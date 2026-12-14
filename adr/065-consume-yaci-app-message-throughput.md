@@ -29,9 +29,15 @@ app-message gossip and is not changed here.
 
 ## Decision
 
-### D1. Bump Yaci to the release that carries ADR 0019
+### D1. Bump Yaci to a published build that carries ADR 0019
 
-Yano takes the Yaci release with ADR 0019 and changes nothing else.
+Yano pins `0.5.0-pre18-c6c1f43-SNAPSHOT`, a build of Yaci `next` published to the BloxBean snapshot
+repository. It carries ADR 0019 together with the rest of `next`. The bump also brings in Yaci's other changes
+since the previous pin, including ADR 0018 (Leios on one connection), the N2N V16 handshake fallback, and
+`ChainsyncAgent` sending recent points in `FindIntersect` on reconnect.
+
+Yaci `next` builds on cardano-client-lib `0.8.0-pre9-SNAPSHOT`, so Yano moves from `0.8.0-pre8` to it as well.
+Both pins move to releases before the next Yano release.
 
 The Yaci changes are additive and binary compatible for Yano and its plugins:
 - the new `AppMsgSubmissionConfig` fields have defaults equal to today's behaviour, for example a window
@@ -52,11 +58,15 @@ needed: no Yano interface or catalog contract changes.
 - Yano X can raise its gossip rate and protect consensus traffic without a Yano code change.
 - Yano's own build and tests run on the new Yaci. Its protocol-100 users are a test registry, a
   conformance fixture and the forwarding peer-client factory.
-- Until Yaci publishes the release, the branch pins a locally published Yaci snapshot and must be
-  re-pinned before merge.
+- Leios prototype chains are now hashed by the rc-2026w49 rule. With CCL pre9, a 12-item (Leios) header's hash
+  is blake2b-256 of its body's bytes followed by its signature, not of the whole header. Every other header
+  layout hashes as before, so mainnet, preprod, preview and devnet are unaffected. Leios prototype chains
+  before w49 are not supported, as Yaci `next` already states. A chainstate synced from such a chain with an
+  earlier build must be resynced.
 
 ## Validation
 
-- Yano `test` passes on the Yaci snapshot.
+- Yano `build`, `appCoreConsumerCheck` and `verifyMavenReleasePublicationScope` pass on the published Yaci and
+  CCL snapshots. One test expectation changes with the header-hash rule above (`YaciBlockDecoderTest`).
 - Yano X's full build and its throughput scenarios ran on a Yano built from this branch (Yano X
   `perf-test/RESULTS-2026-11-25-gossip.md`).

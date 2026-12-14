@@ -5,3 +5,5 @@ transaction-spec/src/test/resources/cbor/dijkstra-vectors.json.
   test_data/dijkstra-fixtures.md (dijkstra8.block: the first Leios certificate, with an announcement)
   expected: {"blockHash": "33a48eee693522320891dd4d1da8ee33c288c854eb25337802dbc4c912571d07", "blockNumber": 17403,
   "slot": 371723, "txCount": 0, "headerItems": 12, "leiosCertificate": true}
+  The recorded blockHash is the whole-header hash of the w36 prototype. Yano asserts f9e10945...2b76, the
+  rc-2026w49 rule (header body bytes, then the signature), which CCL 0.8.0-pre9 follows.
