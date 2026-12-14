@@ -97,8 +97,10 @@ class YaciBlockDecoderTest {
         assertThat(block.getPerasCertificate()).isEqualTo("010203");
         assertThat(block.getHeader()).usingRecursiveComparison().isEqualTo(read.getHeader());
         assertThat(block.getHeader().getHeaderBody().getLeiosCertInBody()).isTrue();
+        //the ledger's hash of a 12-item header, blake2b-256 of its body's bytes then its signature: not the hash of the
+        //whole header (33a48eee…) that Musashi and pallas recorded (SOURCES.txt)
         assertThat(block.getHeader().getHeaderBody().getBlockHash())
-                .isEqualTo("33a48eee693522320891dd4d1da8ee33c288c854eb25337802dbc4c912571d07");
+                .isEqualTo("f9e1094503aaa3ee81a6e00cae20dc0cdcffc7b44d6bd8397f954cb12c372b76");
         assertThat(block.getTransactionBodies()).isEqualTo(read.getTransactionBodies());
         assertThat(block.getInvalidTransactions()).isEqualTo(read.getInvalidTransactions());
     }
