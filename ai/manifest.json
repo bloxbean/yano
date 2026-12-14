@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "site": "https://getyano.dev",
-  "version": "0.1.0-pre22",
-  "sourceRevision": "a6919efc770236f66f15021ba4631743158c4da9",
+  "version": "0.1.0-pre23-SNAPSHOT",
+  "sourceRevision": "a865adec3da0d7c88fcaff6ad8193d1ecbf9339c",
   "sourceRepository": "https://github.com/bloxbean/yano",
   "note": "Source revision at build time. Page and artifact hashes describe the generated content, including local edits. Not a release publication claim.",
   "pages": [
@@ -186,7 +186,7 @@
       "description": "Active packaged configuration values and declared property keys, generated from source.",
       "url": "https://getyano.dev/reference/configuration-catalog/",
       "markdown": "https://getyano.dev/ai/pages/reference/configuration-catalog.md",
-      "sha256": "b8be7ee5201594d3da5cadff075edda417e83b5117b5247b08d6ab1f9c9cd5fc"
+      "sha256": "23ffaea485b8fb7b783a0a2619447fafa642115a3f66639ab52170a4bfb6ff76"
     },
     {
       "title": "Configuration guide",
@@ -266,7 +266,7 @@
     },
     {
       "url": "https://getyano.dev/llms-full.txt",
-      "sha256": "a294e4165efbe704e33602dd4b46fe22105e141733e2546da44a1a53d1f790df"
+      "sha256": "8b5a8bc9424ae4a87f73abf75b0824daf2bf94b558c2f6c80616c536a84fae21"
     },
     {
       "url": "https://getyano.dev/ai/agent-instructions.md",
@@ -274,11 +274,11 @@
     },
     {
       "url": "https://getyano.dev/ai/configuration.json",
-      "sha256": "01fc33a04f84a1cb0fb585ab18c043d5a7fa6a63032ae0736512eecfca042864"
+      "sha256": "d7413404bdf9c2bf38d186a7a08f0179f2a19c12bcb81d7c04e6890cd249dff8"
     },
     {
       "url": "https://getyano.dev/ai/routes.json",
-      "sha256": "4cbdbeda039276598bc3782e9e602dc7d1525edb41a96a406bf1c85076ae6dc5"
+      "sha256": "51b5361d112094f9d9fb18f08b8bc58f0e82cfb993cb7b0561f2740a00dd3159"
     }
   ]
 }
