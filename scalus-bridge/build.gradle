@@ -15,10 +15,14 @@ dependencies {
     api project(':cardano-api')
 
     api libs.scala3.library
+    // Scalus requests the cardano-client-lib 0.7.2 family; Yano and its consumers get the catalog's.
     api(libs.scalus.bloxbean.ccl) {
         exclude group: 'com.bloxbean.cardano'
     }
-    api libs.scalus.cardano.ledger
+    api(libs.scalus.cardano.ledger) {
+        exclude group: 'com.bloxbean.cardano'
+    }
+    api libs.cardano.client.lib
     api libs.blst.java
 
     testImplementation libs.junit.jupiter.api

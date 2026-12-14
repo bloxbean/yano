@@ -38,7 +38,8 @@ java {
 }
 
 // The executable's dependency rules, as in Yano's own app (app/build.gradle): Quarkus owns the
-// logging provider on one SLF4J API, and the Jackson and cardano-client-lib families are aligned.
+// logging provider on one SLF4J API, and the Jackson family is aligned. The cardano-client-lib family
+// needs no rule here: the published Yano modules carry one version, which verifyCardanoClientLibAlignment checks.
 configurations.configureEach {
     exclude group: 'org.slf4j', module: 'slf4j-reload4j'
     exclude group: 'ch.qos.reload4j', module: 'reload4j'
@@ -48,9 +49,6 @@ configurations.configureEach {
         if (group == 'com.fasterxml.jackson' || group.startsWith('com.fasterxml.jackson.')) {
             details.useVersion(details.requested.name == 'jackson-annotations'
                     ? jacksonVersion.replaceFirst(/\.\d+$/, '') : jacksonVersion)
-        }
-        if (group == 'com.bloxbean.cardano' && details.requested.name.startsWith('cardano-client-')) {
-            details.useVersion(cardanoClientLibVersion)
         }
     }
 }
@@ -115,7 +113,27 @@ tasks.named('processResources') {
 // The effective-config helper is the same source Yano's app dumps with.
 sourceSets.test.java.srcDir('../src/configDump/java')
 
+def verifyCardanoClientLibAlignment = tasks.register('verifyCardanoClientLibAlignment') {
+    doLast {
+        def ccl = configurations.runtimeClasspath.incoming.resolutionResult.allComponents
+                .collect { it.id }
+                .findAll { id ->
+                    id instanceof ModuleComponentIdentifier
+                            && id.group == 'com.bloxbean.cardano' && id.module.startsWith('cardano-client-')
+                }
+        def failures = ccl.findAll { it.version != cardanoClientLibVersion }
+                .collect { "consumer resolves ${it.displayName}; expected ${cardanoClientLibVersion}" }
+        if (!ccl.any { it.module == 'cardano-client-lib' }) {
+            failures.add('consumer runtime closure has no cardano-client-lib, so there is nothing to check')
+        }
+        if (!failures.isEmpty()) {
+            throw new GradleException('cardano-client-lib alignment failed:\n - ' + failures.sort().join('\n - '))
+        }
+    }
+}
+
 test {
+    dependsOn verifyCardanoClientLibAlignment
     systemProperty 'yano.consumer-check.fixture-plugin', fixturePluginJar
     systemProperty 'yano.consumer-check.app-effective-config', appEffectiveConfig
 }
