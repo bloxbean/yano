@@ -18,6 +18,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
+import org.yanoproject.ledgerstate.governance.ratification.ProtocolParamGroupClassifier;
+import org.yanoproject.ledgerstate.governance.ratification.ProtocolParamGroupClassifier.ParamGroup;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -137,6 +141,74 @@ class EpochParamTrackerTest {
                         .protocolParamUpdates(Map.of("genesis-key-1", update))
                         .build())
                 .build();
+    }
+
+    @Test
+    void dijkstraOverlayRequiresKnownTransitionAndSurvivesPreviewRestartAndClear() throws Exception {
+        var epochs = new EraProvider() {
+            @Override public Integer resolveFirstEpochOrNull(int era) {
+                return era == Era.Dijkstra.value ? 5 : 0;
+            }
+        };
+        var tracker = createTracker(BASE_PROVIDER, epochs);
+        var ratio = new NonNegativeInterval(BigInteger.valueOf(6), BigInteger.valueOf(5));
+        var unit = new UnitInterval(BigInteger.ONE, BigInteger.TWO);
+        var upgrade = ProtocolParamUpdate.builder()
+                .maxRefScriptSizePerBlock(1048576L).maxRefScriptSizePerTx(204800L)
+                .refScriptCostStride(25600L).refScriptCostMultiplier(ratio)
+                .maxPledgeLeverage(Optional.of(ratio)).minPoolMargin(unit)
+                .leiosAnnouncementPeriodLength(1000L).leiosVotePeriodLength(4000L)
+                .leiosDiffusionPeriodLength(7000L).leiosCommitteeSize(900).leiosQuorumStakeThreshold(unit)
+                .maxEndorserBlockReferencesSize(40000L).maxEndorserBlockTxsSize(260000L)
+                .maxEndorserBlockExMem(BigInteger.valueOf(720000000L))
+                .maxEndorserBlockExSteps(BigInteger.valueOf(200000000000L))
+                .maxRefScriptSizePerEndorserBlock(1048576L).perasMinCandidateBlockAge(90L)
+                .perasHealingFactor(ratio).perasCertBoost(15).perasTargetCommitteeSize(800)
+                .perasBootstrapRound(Optional.of(12L)).perasQuorumThresholdSafetyMargin(unit)
+                .refInputsCostPerMultiAssetPolicy(BigInteger.ONE).refInputsCostPerDatumByte(BigInteger.TWO)
+                .costModels(Map.of(3, "[1,2,-3]")).build();
+        tracker.setDijkstraUpgrade(upgrade);
+        tracker.finalizeEpoch(4);
+        assertThat(tracker.getResolvedParams(4).getMaxRefScriptSizePerBlock()).isNull();
+        var preview = tracker.previewEpochParams(tracker.capturePreviewBase(5), List.of());
+        tracker.finalizeEpoch(5);
+        assertThat(preview).isEqualTo(tracker.getResolvedParams(5));
+        assertThat(preview).usingRecursiveComparison().ignoringExpectedNullFields().isEqualTo(upgrade);
+        var restarted = createTracker(BASE_PROVIDER, epochs);
+        assertThat(restarted.getResolvedParams(5)).isEqualTo(preview);
+        assertThat(restarted.getMaxPledgeLeverage(5)).isEqualTo(ratio);
+        assertThat(restarted.getMinPoolMargin(5)).isEqualTo(unit);
+        assertThat(restarted.getCostModelsRaw(5)).containsEntry("PlutusV4", List.of(1L, 2L, -3L));
+        var clear = ProtocolParamUpdate.builder().perasBootstrapRound(Optional.empty())
+                .maxPledgeLeverage(Optional.empty()).build();
+        assertThat(ProtocolParamGroupClassifier.getAffectedGroups(clear))
+                .containsExactlyInAnyOrder(ParamGroup.NETWORK, ParamGroup.TECHNICAL, ParamGroup.SECURITY);
+        assertThat(ProtocolParamGroupClassifier.getAffectedGroups(ProtocolParamUpdate.builder()
+                .refInputsCostPerDatumByte(BigInteger.ONE).build()))
+                .containsExactlyInAnyOrder(ParamGroup.ECONOMIC, ParamGroup.SECURITY);
+        restarted.finalizeEpoch(6);
+        assertThat(restarted.getResolvedParams(6).getPerasBootstrapRound()).contains(12L);
+        restarted.applyEnactedParamChange(6, clear);
+        var after = createTracker(BASE_PROVIDER, epochs).getResolvedParams(6);
+        assertThat(after.getMaxPledgeLeverage()).isEmpty();
+        assertThat(after.getPerasBootstrapRound()).isEmpty();
+        assertThat(after.getLeiosCommitteeSize()).isEqualTo(900);
+        assertThat(after.getMinPoolMargin()).isEqualTo(unit);
+    }
+
+    @Test
+    void pendingClearIsDistinctFromAbsentOnRestart() throws Exception {
+        var tracker = createTracker();
+        var values = ProtocolParamUpdate.builder().perasBootstrapRound(Optional.of(200L)).build();
+        tracker.applyEnactedParamChange(4, values);
+        var clear = ProtocolParamUpdate.builder().perasBootstrapRound(Optional.empty()).build();
+        try (var batch = new WriteBatch()) {
+            tracker.processTransaction(txWithUpdate(4, clear), 1234, 0, batch);
+            commitBatch(batch);
+        }
+        var restarted = createTracker();
+        restarted.finalizeEpoch(5);
+        assertThat(restarted.getResolvedParams(5).getPerasBootstrapRound()).isEmpty();
     }
 
     // ===== Test 1: pending update survives restart and finalizes =====

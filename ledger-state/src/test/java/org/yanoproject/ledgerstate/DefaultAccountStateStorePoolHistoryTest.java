@@ -1,6 +1,7 @@
 package org.yanoproject.ledgerstate;
 
 import com.bloxbean.cardano.yaci.core.model.Block;
+import com.bloxbean.cardano.yaci.core.model.BlsKey;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.PoolParams;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
@@ -30,6 +31,31 @@ class DefaultAccountStateStorePoolHistoryTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void votingKeysKeepTheirRegistrationEpochThroughReregistrationAndHistory() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(),
+                    LoggerFactory.getLogger(DefaultAccountStateStorePoolHistoryTest.class), true);
+            for (int epoch = 10; epoch <= 12; epoch++) {
+                var key = new BlsKey((epoch < 12 ? "11" : "22").repeat(192), "ab".repeat(96));
+                var registration = PoolRegistration.builder().poolParams(PoolParams.builder()
+                        .operator(POOL_HASH).vrfKeyHash(FIRST_VRF).blsKey(key).build()).build();
+                var tx = TransactionBody.builder().certificates(new ArrayList<>(Arrays.asList(registration))).build();
+                var block = Block.builder().era(Era.Dijkstra).transactionBodies(Arrays.asList(tx)).build();
+                store.applyBlock(new BlockAppliedEvent(Era.Dijkstra, epochStartSlot(epoch), epoch - 9,
+                        "hash" + epoch, block));
+                var stored = store.getPoolRegistrationData(POOL_HASH).orElseThrow();
+                assertThat(stored.blsRegisteredIn()).isEqualTo(epoch < 12 ? 10 : 12);
+                assertThat(stored.blsPublicKey()).isEqualTo(key.getPublicKey());
+                assertThat(stored.blsProof()).isEqualTo(key.getProofOfPossession());
+            }
+            assertThat(store.getPoolRegistrationDataAtEpoch(POOL_HASH, 14).orElseThrow().blsPublicKey())
+                    .isEqualTo("11".repeat(192));
+            assertThat(store.getPoolRegistrationDataAtEpoch(POOL_HASH, 15).orElseThrow().blsPublicKey())
+                    .isEqualTo("22".repeat(192));
+        }
+    }
 
     @Test
     void poolReregistrationAfterRetirement_usesFreshLifecycleActivationEpoch() throws Exception {

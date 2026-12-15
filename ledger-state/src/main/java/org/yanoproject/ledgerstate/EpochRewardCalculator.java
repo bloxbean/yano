@@ -483,7 +483,7 @@ public class EpochRewardCalculator {
                 .reduce(BigInteger.ZERO, BigInteger::add);
 
         // 3. Build pool states from snapshot (before epochInfo, needed for nonOBFTBlockCount)
-        var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch);
+        var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch, PoolFloors.from(paramProvider, paramEpoch));
         // cf-rewards param 9 is "poolsThatProducedBlocksInEpoch" — must only contain
         // pools that actually produced blocks, not ALL pools in the snapshot.
         var poolIds = poolStates.stream()
@@ -650,7 +650,7 @@ public class EpochRewardCalculator {
 
         try (PreparedRewardFlags rewardFlags = prepareRewardCredentialFlags(snapshotKey, accounts);
              PoolMajorCursor pools = new PoolMajorCursor(snapshotKey, stakeEpoch, blockCounts,
-                     accounts, rewardFlags)) {
+                     accounts, rewardFlags, PoolFloors.from(paramProvider, stakeEpoch))) {
             EpochCalculationResult result = StreamingEpochRewardOrchestrator.calculate(
                     epoch, previousReserves, previousTreasury, protocolParameters, epochInfo,
                     retiredPools, accounts.deregistered(), mirCertificates, pools,
@@ -959,7 +959,7 @@ public class EpochRewardCalculator {
     private List<PoolState> buildPoolStates(
             Map<String, AccountStateCborCodec.EpochDelegSnapshot> snapshot,
             Map<String, Long> blockCounts,
-            int epoch) {
+            int epoch, PoolFloors floors) {
 
         // Group delegators by pool
         Map<String, HashSet<Delegator>> poolDelegators = new HashMap<>();
@@ -987,14 +987,28 @@ public class EpochRewardCalculator {
             String poolHash = poolEntry.getKey();
             states.add(buildPoolState(poolHash, poolEntry.getValue(),
                     poolActiveStake.getOrDefault(poolHash, BigInteger.ZERO),
-                    blockCounts, epoch));
+                    blockCounts, epoch, floors));
         }
         return states;
     }
 
+    // Dijkstra Rewards.hs applies floors at reward time. Do not change active stake to
+    // approximate a leverage cap. That cap only changes sigma-prime inside maxPool'.
+    record PoolFloors(BigInteger cost, BigDecimal margin) {
+        static PoolFloors from(EpochParamProvider params, int epoch) {
+            if (params.getProtocolMajor(epoch) < 12) return new PoolFloors(BigInteger.ZERO, BigDecimal.ZERO);
+            if (params.getMaxPledgeLeverage(epoch) != null) {
+                throw new UnsupportedOperationException("cf-rewards cannot apply Dijkstra pledge leverage");
+            }
+            var margin = params.getMinPoolMargin(epoch);
+            if (margin == null) throw new IllegalStateException("Missing Dijkstra minimum pool margin");
+            return new PoolFloors(params.getMinPoolCost(epoch), margin.safeRatio());
+        }
+    }
+
     private PoolState buildPoolState(String poolHash, HashSet<Delegator> delegators,
                                      BigInteger activeStake, Map<String, Long> blockCounts,
-                                     int epoch) {
+                                     int epoch, PoolFloors floors) {
         int blocks = blockCounts.getOrDefault(poolHash, 0L).intValue();
         String rewardAddress = poolHash;
         double margin = 0.0;
@@ -1034,8 +1048,8 @@ public class EpochRewardCalculator {
                 .owners(owners)
                 .ownerActiveStake(ownerActiveStake)
                 .poolFees(BigInteger.ZERO)
-                .margin(BigDecimal.valueOf(margin))
-                .fixedCost(fixedCost)
+                .margin(BigDecimal.valueOf(margin).max(floors.margin()))
+                .fixedCost(fixedCost.max(floors.cost()))
                 .pledge(pledge)
                 .build();
     }
@@ -1043,6 +1057,7 @@ public class EpochRewardCalculator {
     private final class PoolMajorCursor implements Iterator<StreamingEpochRewardOrchestrator.PoolRewardInput>,
             AutoCloseable {
         private final int poolParamsEpoch;
+        private final PoolFloors floors;
         private final Map<String, Long> blockCounts;
         private final StreamingAccountContext accounts;
         private final byte[] prefix;
@@ -1055,7 +1070,8 @@ public class EpochRewardCalculator {
         private PoolMajorCursor(int snapshotEpoch, int poolParamsEpoch,
                                 Map<String, Long> blockCounts,
                                 StreamingAccountContext accounts,
-                                PreparedRewardFlags rewardFlags) {
+                                PreparedRewardFlags rewardFlags, PoolFloors floors) {
+            this.floors = floors;
             this.poolParamsEpoch = poolParamsEpoch;
             this.blockCounts = blockCounts;
             this.accounts = accounts;
@@ -1131,7 +1147,7 @@ public class EpochRewardCalculator {
             }
 
             PoolState pool = buildPoolState(poolHash, delegators, activeStake,
-                    blockCounts, poolParamsEpoch);
+                    blockCounts, poolParamsEpoch, floors);
             credentialKeys.computeIfAbsent(pool.getRewardAddress(),
                     BoundaryCredentialKey::fromAddress);
             if (accounts.deregistered().contains(pool.getRewardAddress())) {
@@ -2165,7 +2181,7 @@ public class EpochRewardCalculator {
                 .map(AccountStateCborCodec.EpochDelegSnapshot::amount)
                 .reduce(BigInteger.ZERO, BigInteger::add);
 
-        var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch);
+        var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch, PoolFloors.from(paramProvider, paramEpoch));
         var rewardRules = resolveRewardRuleContext(epoch, stakeEpoch, protocolParams,
                 blockCounts, totalBlocks, networkConfig);
         protocolParams = rewardRules.protocolParameters();

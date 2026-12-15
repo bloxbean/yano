@@ -9,6 +9,8 @@ import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.PoolVotingThresholds;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
+import com.bloxbean.cardano.yaci.core.types.UnitInterval;
+import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.util.Tuple;
@@ -84,6 +86,12 @@ public class EpochParamTracker implements EpochParamProvider {
     private RocksDB db;
     private ColumnFamilyHandle cfEpochParams;
     private volatile EraProvider eraProvider;
+    private ProtocolParamUpdate dijkstraUpgrade;
+
+    /** Configure the upgrade once at startup. Activation comes only from the ledger era history. */
+    public void setDijkstraUpgrade(ProtocolParamUpdate upgrade) {
+        this.dijkstraUpgrade = upgrade;
+    }
 
     // Accumulated per-epoch resolved params (epoch → full effective snapshot stored as ProtocolParamUpdate).
     // Sorted so carry-forward lookups can resolve gap epochs via floorEntry.
@@ -514,6 +522,7 @@ public class EpochParamTracker implements EpochParamProvider {
         Objects.requireNonNull(base, "base");
         EpochParamTracker view = new EpochParamTracker(baseProvider, enabled);
         view.eraProvider = base.eras();
+        view.dijkstraUpgrade = dijkstraUpgrade;
         view.carryForwardLookup = carryForwardLookup;
         view.epochParams.putAll(base.finalized());
         if (resolved != null) {
@@ -555,6 +564,10 @@ public class EpochParamTracker implements EpochParamProvider {
                 }
             } else {
                 resolved = materializeGenesisSnapshot(epoch);
+            }
+            if (dijkstraUpgrade != null && eraProvider != null && isEraOrLater(epoch, Era.Dijkstra)
+                    && (previous == null || isEraTransition(epoch, Era.Dijkstra))) {
+                resolved = mergeUpdates(resolved, dijkstraUpgrade);
             }
         } else {
             resolved = copyUpdate(resolved);
@@ -733,47 +746,7 @@ public class EpochParamTracker implements EpochParamProvider {
     }
 
     private ProtocolParamUpdate copyUpdate(ProtocolParamUpdate params) {
-        return ProtocolParamUpdate.builder()
-                .minFeeA(params.getMinFeeA())
-                .minFeeB(params.getMinFeeB())
-                .maxBlockSize(params.getMaxBlockSize())
-                .maxTxSize(params.getMaxTxSize())
-                .maxBlockHeaderSize(params.getMaxBlockHeaderSize())
-                .keyDeposit(params.getKeyDeposit())
-                .poolDeposit(params.getPoolDeposit())
-                .maxEpoch(params.getMaxEpoch())
-                .nOpt(params.getNOpt())
-                .poolPledgeInfluence(params.getPoolPledgeInfluence())
-                .expansionRate(params.getExpansionRate())
-                .treasuryGrowthRate(params.getTreasuryGrowthRate())
-                .decentralisationParam(params.getDecentralisationParam())
-                .extraEntropy(params.getExtraEntropy())
-                .protocolMajorVer(params.getProtocolMajorVer())
-                .protocolMinorVer(params.getProtocolMinorVer())
-                .minUtxo(params.getMinUtxo())
-                .minPoolCost(params.getMinPoolCost())
-                .adaPerUtxoByte(params.getAdaPerUtxoByte())
-                .costModels(params.getCostModels() != null ? new LinkedHashMap<>(params.getCostModels()) : null)
-                .costModelsHash(params.getCostModelsHash())
-                .priceMem(params.getPriceMem())
-                .priceStep(params.getPriceStep())
-                .maxTxExMem(params.getMaxTxExMem())
-                .maxTxExSteps(params.getMaxTxExSteps())
-                .maxBlockExMem(params.getMaxBlockExMem())
-                .maxBlockExSteps(params.getMaxBlockExSteps())
-                .maxValSize(params.getMaxValSize())
-                .collateralPercent(params.getCollateralPercent())
-                .maxCollateralInputs(params.getMaxCollateralInputs())
-                .govActionLifetime(params.getGovActionLifetime())
-                .govActionDeposit(params.getGovActionDeposit())
-                .drepDeposit(params.getDrepDeposit())
-                .drepActivity(params.getDrepActivity())
-                .committeeMinSize(params.getCommitteeMinSize())
-                .committeeMaxTermLength(params.getCommitteeMaxTermLength())
-                .poolVotingThresholds(params.getPoolVotingThresholds())
-                .drepVotingThresholds(params.getDrepVotingThresholds())
-                .minFeeRefScriptCostPerByte(params.getMinFeeRefScriptCostPerByte())
-                .build();
+        return mergeUpdates(ProtocolParamUpdate.builder().build(), params);
     }
 
     private int firstNonByronEpoch() {
@@ -827,6 +800,7 @@ public class EpochParamTracker implements EpochParamProvider {
             case "PlutusV1" -> 0;
             case "PlutusV2" -> 1;
             case "PlutusV3" -> 2;
+            case "PlutusV4" -> 3;
             default -> null;
         };
     }
@@ -1147,6 +1121,19 @@ public class EpochParamTracker implements EpochParamProvider {
     }
 
     @Override
+    public UnitInterval getMinPoolMargin(long epoch) {
+        var params = resolve((int) epoch);
+        return params == null ? baseProvider.getMinPoolMargin(epoch) : params.getMinPoolMargin();
+    }
+
+    @Override
+    public NonNegativeInterval getMaxPledgeLeverage(long epoch) {
+        var params = resolve((int) epoch);
+        if (params == null) return baseProvider.getMaxPledgeLeverage(epoch);
+        return params.getMaxPledgeLeverage() == null ? null : params.getMaxPledgeLeverage().orElse(null);
+    }
+
+    @Override
     public BigInteger getMinPoolCost(long epoch) {
         var update = resolve((int) epoch);
         if (update != null) return update.getMinPoolCost();
@@ -1377,7 +1364,36 @@ public class EpochParamTracker implements EpochParamProvider {
                 .poolVotingThresholds(newer.getPoolVotingThresholds() != null ? newer.getPoolVotingThresholds() : older.getPoolVotingThresholds())
                 .drepVotingThresholds(newer.getDrepVotingThresholds() != null ? newer.getDrepVotingThresholds() : older.getDrepVotingThresholds())
                 .minFeeRefScriptCostPerByte(newer.getMinFeeRefScriptCostPerByte() != null ? newer.getMinFeeRefScriptCostPerByte() : older.getMinFeeRefScriptCostPerByte())
+                // Dijkstra. Null leaves the old value unchanged. Optional.empty() clears keys 38 and 53.
+                .maxRefScriptSizePerBlock(prefer(newer.getMaxRefScriptSizePerBlock(), older.getMaxRefScriptSizePerBlock()))
+                .maxRefScriptSizePerTx(prefer(newer.getMaxRefScriptSizePerTx(), older.getMaxRefScriptSizePerTx()))
+                .refScriptCostStride(prefer(newer.getRefScriptCostStride(), older.getRefScriptCostStride()))
+                .refScriptCostMultiplier(prefer(newer.getRefScriptCostMultiplier(), older.getRefScriptCostMultiplier()))
+                .maxPledgeLeverage(prefer(newer.getMaxPledgeLeverage(), older.getMaxPledgeLeverage()))
+                .minPoolMargin(prefer(newer.getMinPoolMargin(), older.getMinPoolMargin()))
+                .leiosAnnouncementPeriodLength(prefer(newer.getLeiosAnnouncementPeriodLength(), older.getLeiosAnnouncementPeriodLength()))
+                .leiosVotePeriodLength(prefer(newer.getLeiosVotePeriodLength(), older.getLeiosVotePeriodLength()))
+                .leiosDiffusionPeriodLength(prefer(newer.getLeiosDiffusionPeriodLength(), older.getLeiosDiffusionPeriodLength()))
+                .leiosCommitteeSize(prefer(newer.getLeiosCommitteeSize(), older.getLeiosCommitteeSize()))
+                .leiosQuorumStakeThreshold(prefer(newer.getLeiosQuorumStakeThreshold(), older.getLeiosQuorumStakeThreshold()))
+                .maxEndorserBlockReferencesSize(prefer(newer.getMaxEndorserBlockReferencesSize(), older.getMaxEndorserBlockReferencesSize()))
+                .maxEndorserBlockTxsSize(prefer(newer.getMaxEndorserBlockTxsSize(), older.getMaxEndorserBlockTxsSize()))
+                .maxEndorserBlockExMem(prefer(newer.getMaxEndorserBlockExMem(), older.getMaxEndorserBlockExMem()))
+                .maxEndorserBlockExSteps(prefer(newer.getMaxEndorserBlockExSteps(), older.getMaxEndorserBlockExSteps()))
+                .maxRefScriptSizePerEndorserBlock(prefer(newer.getMaxRefScriptSizePerEndorserBlock(), older.getMaxRefScriptSizePerEndorserBlock()))
+                .perasMinCandidateBlockAge(prefer(newer.getPerasMinCandidateBlockAge(), older.getPerasMinCandidateBlockAge()))
+                .perasHealingFactor(prefer(newer.getPerasHealingFactor(), older.getPerasHealingFactor()))
+                .perasCertBoost(prefer(newer.getPerasCertBoost(), older.getPerasCertBoost()))
+                .perasTargetCommitteeSize(prefer(newer.getPerasTargetCommitteeSize(), older.getPerasTargetCommitteeSize()))
+                .perasBootstrapRound(prefer(newer.getPerasBootstrapRound(), older.getPerasBootstrapRound()))
+                .perasQuorumThresholdSafetyMargin(prefer(newer.getPerasQuorumThresholdSafetyMargin(), older.getPerasQuorumThresholdSafetyMargin()))
+                .refInputsCostPerMultiAssetPolicy(prefer(newer.getRefInputsCostPerMultiAssetPolicy(), older.getRefInputsCostPerMultiAssetPolicy()))
+                .refInputsCostPerDatumByte(prefer(newer.getRefInputsCostPerDatumByte(), older.getRefInputsCostPerDatumByte()))
                 .build();
+    }
+
+    private static <T> T prefer(T update, T previous) {
+        return update == null ? previous : update;
     }
 
     private Map<String, Object> costModels(ProtocolParamUpdate update) {
@@ -1441,6 +1457,7 @@ public class EpochParamTracker implements EpochParamProvider {
             case 0 -> "PlutusV1";
             case 1 -> "PlutusV2";
             case 2 -> "PlutusV3";
+            case 3 -> "PlutusV4";
             default -> "PlutusV" + language;
         };
     }

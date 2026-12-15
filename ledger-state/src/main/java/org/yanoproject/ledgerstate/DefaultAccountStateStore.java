@@ -3465,9 +3465,21 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 Set<String> owners = params.getPoolOwners() != null ? params.getPoolOwners() : Set.of();
                 String vrfKeyHash = params.getVrfKeyHash();
 
+                var bls = era == Era.Dijkstra ? params.getBlsKey() : null;
+                Integer registeredIn = null;
+                if (bls != null) {
+                    if (bls.getPublicKey() == null || bls.getProofOfPossession() == null) {
+                        throw new IllegalArgumentException("Incomplete BLS pool registration");
+                    }
+                    // An unchanged key cannot renew its age by re-registering the same pool.
+                    var old = treatAsFreshRegistration ? null : AccountStateCborCodec.decodePoolRegistration(prev);
+                    registeredIn = old != null && bls.getPublicKey().equalsIgnoreCase(old.blsPublicKey())
+                            ? old.blsRegisteredIn() : currentEpoch;
+                }
                 var data = new AccountStateCborCodec.PoolRegistrationData(
-                        lifecycleDeposit,
-                        marginNum, marginDen, cost, pledge, rewardAccount, owners, vrfKeyHash);
+                        lifecycleDeposit, marginNum, marginDen, cost, pledge, rewardAccount, owners, vrfKeyHash,
+                        bls == null ? null : bls.getPublicKey(), bls == null ? null : bls.getProofOfPossession(),
+                        registeredIn);
                 byte[] val = AccountStateCborCodec.encodePoolRegistration(data);
                 putStateWithDelta(key, val, batch, deltaOps, blockStateOverlay);
 

@@ -61,15 +61,22 @@ class EraBoundaryTest {
 
     @Test
     void genesisIsOptionalAndExplicitMalformedInputFails(@TempDir Path dir) throws Exception {
-        DijkstraGenesis.validate(null);
+        DijkstraGenesis.load(null);
         Path file = dir.resolve("dijkstra.json");
-        assertThatThrownBy(() -> DijkstraGenesis.validate(file.toString())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DijkstraGenesis.load(file.toString())).isInstanceOf(IllegalArgumentException.class);
         Files.writeString(file, """
                 {"maxRefScriptSizePerBlock":1048576,"maxRefScriptSizePerTx":204800,
-                 "refScriptCostStride":25600,"refScriptCostMultiplier":1.2,"plutusV4CostModel":[1,-2]}
+                 "refScriptCostStride":25600,"refScriptCostMultiplier":1.2,"plutusV4CostModel":[1,-2],
+                 "refInputsCostPerMultiAssetByte":17,"perasBootstrapRound":null}
                 """);
-        DijkstraGenesis.validate(file.toString());
+        var genesis = DijkstraGenesis.load(file.toString());
+        assertThat(genesis.getRefScriptCostMultiplier().getNumerator()).isEqualTo(6);
+        assertThat(genesis.getRefScriptCostMultiplier().getDenominator()).isEqualTo(5);
+        assertThat(genesis.getRefInputsCostPerMultiAssetPolicy()).isEqualTo(17);
+        assertThat(genesis.getPerasBootstrapRound()).isEmpty();
+        assertThat(genesis.getMaxPledgeLeverage()).isNull();
+        assertThat(genesis.getCostModels()).containsEntry(3, "[1,-2]");
         Files.writeString(file, Files.readString(file).replace("1,-2", "1,false"));
-        assertThatThrownBy(() -> DijkstraGenesis.validate(file.toString())).hasMessageContaining("V4");
+        assertThatThrownBy(() -> DijkstraGenesis.load(file.toString())).hasMessageContaining("V4");
     }
 }

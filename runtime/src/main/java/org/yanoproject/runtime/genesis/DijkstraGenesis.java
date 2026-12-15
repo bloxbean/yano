@@ -1,20 +1,28 @@
 package org.yanoproject.runtime.genesis;
 
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
+import com.bloxbean.cardano.yaci.core.types.UnitInterval;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.Optional;
 import java.util.List;
 
 /** Preflight the supplied reference file. Only the enacted hard fork can activate its parameters. */
 public final class DijkstraGenesis {
     private DijkstraGenesis() {}
 
-    public static void validate(String path) {
-        if (path == null || path.isBlank()) return;
+    public static ProtocolParamUpdate load(String path) {
+        if (path == null || path.isBlank()) return null;
         try {
-            var root = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            var root = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                    DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
                     .readTree(Path.of(path).toFile());
             if (root == null || !root.isObject()) throw new IllegalArgumentException("Expected a Dijkstra genesis object");
             for (String key : List.of("maxRefScriptSizePerBlock", "maxRefScriptSizePerTx", "refScriptCostStride")) {
@@ -36,8 +44,94 @@ public final class DijkstraGenesis {
                     }
                 }
             }
+            // The 11.2 template and Yaci snapshot use Policy. The w49 ledger charges per byte.
+            String multiAsset = root.has("refInputsCostPerMultiAssetByte")
+                    ? "refInputsCostPerMultiAssetByte" : "refInputsCostPerMultiAssetPolicy";
+            if (root.has("refInputsCostPerMultiAssetByte") && root.has("refInputsCostPerMultiAssetPolicy")) {
+                throw new IllegalArgumentException("Ambiguous Dijkstra genesis key 55");
+            }
+            var units = root.path("maxEndorserBlockExecutionUnits");
+            var leverage = root.get("maxPledgeLeverage");
+            var round = root.get("perasBootstrapRound");
+            return ProtocolParamUpdate.builder()
+                    .maxRefScriptSizePerBlock(word(root, "maxRefScriptSizePerBlock", 32))
+                    .maxRefScriptSizePerTx(word(root, "maxRefScriptSizePerTx", 32))
+                    .refScriptCostStride(word(root, "refScriptCostStride", 32))
+                    .refScriptCostMultiplier(ratio(root, "refScriptCostMultiplier"))
+                    .maxPledgeLeverage(leverage == null ? null : Optional.ofNullable(ratio(root, "maxPledgeLeverage")))
+                    .minPoolMargin(unit(root, "minPoolMargin"))
+                    .leiosAnnouncementPeriodLength(word(root, "leiosAnnouncementPeriodLength", 32))
+                    .leiosVotePeriodLength(word(root, "leiosVotePeriodLength", 32))
+                    .leiosDiffusionPeriodLength(word(root, "leiosDiffusionPeriodLength", 32))
+                    .leiosCommitteeSize(small(root, "leiosCommitteeSize"))
+                    .leiosQuorumStakeThreshold(unit(root, "leiosQuorumStakeThreshold"))
+                    .maxEndorserBlockReferencesSize(word(root, "maxEndorserBlockReferencesSize", 32))
+                    .maxEndorserBlockTxsSize(word(root, "maxEndorserBlockTxsSize", 32))
+                    .maxEndorserBlockExMem(unsigned(units, "memory", 64))
+                    .maxEndorserBlockExSteps(unsigned(units, "steps", 64))
+                    .maxRefScriptSizePerEndorserBlock(word(root, "maxRefScriptSizePerEndorserBlock", 32))
+                    .perasMinCandidateBlockAge(word(root, "perasMinCandidateBlockAge", 64))
+                    .perasHealingFactor(ratio(root, "perasHealingFactor"))
+                    .perasCertBoost(small(root, "perasCertBoost"))
+                    .perasTargetCommitteeSize(small(root, "perasTargetCommitteeSize"))
+                    .perasBootstrapRound(round == null ? null : Optional.ofNullable(word(root, "perasBootstrapRound", 32)))
+                    .perasQuorumThresholdSafetyMargin(unit(root, "perasQuorumThresholdSafetyMargin"))
+                    .refInputsCostPerMultiAssetPolicy(unsigned(root, multiAsset, 64))
+                    .refInputsCostPerDatumByte(unsigned(root, "refInputsCostPerDatumByte", 64))
+                    .costModels(model == null ? null : Map.of(3, model.toString()))
+                    .build();
         } catch (IOException e) {
             throw new IllegalArgumentException("Cannot load Dijkstra genesis " + path, e);
         }
+    }
+
+    private static BigInteger unsigned(JsonNode root, String key, int bits) {
+        JsonNode value = root.get(key);
+        if (value == null || value.isNull()) return null;
+        BigInteger n = value.bigIntegerValue();
+        if (!value.isIntegralNumber() || n.signum() < 0 || n.bitLength() > bits) {
+            throw new IllegalArgumentException("Invalid Dijkstra genesis " + key);
+        }
+        return n;
+    }
+
+    private static Long word(JsonNode root, String key, int bits) {
+        BigInteger n = unsigned(root, key, bits);
+        return n == null ? null : n.longValue();
+    }
+
+    private static Integer small(JsonNode root, String key) {
+        BigInteger n = unsigned(root, key, 16);
+        return n == null ? null : n.intValueExact();
+    }
+
+    private static NonNegativeInterval ratio(JsonNode root, String key) {
+        JsonNode value = root.get(key);
+        if (value == null || value.isNull()) return null;
+        if (!value.isNumber() || value.decimalValue().signum() < 0) {
+            throw new IllegalArgumentException("Invalid Dijkstra genesis " + key);
+        }
+        var decimal = value.decimalValue();
+        if (decimal.scale() < -20 || decimal.scale() > 64) {
+            throw new IllegalArgumentException("Dijkstra genesis rational out of range " + key);
+        }
+        BigInteger numerator = decimal.unscaledValue().multiply(BigInteger.TEN.pow(Math.max(0, -decimal.scale())));
+        BigInteger denominator = BigInteger.TEN.pow(Math.max(0, decimal.scale()));
+        BigInteger gcd = numerator.gcd(denominator);
+        numerator = numerator.divide(gcd);
+        denominator = denominator.divide(gcd);
+        if (numerator.bitLength() > 64 || denominator.bitLength() > 64) {
+            throw new IllegalArgumentException("Dijkstra genesis rational out of range " + key);
+        }
+        return new NonNegativeInterval(numerator, denominator);
+    }
+
+    private static UnitInterval unit(JsonNode root, String key) {
+        var ratio = ratio(root, key);
+        if (ratio == null) return null;
+        if (ratio.getNumerator().compareTo(ratio.getDenominator()) > 0) {
+            throw new IllegalArgumentException("Invalid Dijkstra genesis " + key);
+        }
+        return new UnitInterval(ratio.getNumerator(), ratio.getDenominator());
     }
 }

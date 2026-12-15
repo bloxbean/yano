@@ -112,3 +112,16 @@ the same library as yaci-store. Identical inputs produce identical outputs — a
 | Pool states | `snapshot[N-2]` + pool params | N-2 |
 | Retired pools | `PREFIX_POOL_RETIRE` where epoch=N | N |
 | Deregistered | Stake events in fee epoch slot range | N-1 |
+
+### Dijkstra state (ADR-066)
+
+The epoch tracker carries the configured upgrade into transition previews and
+enacted parameters. An absent leverage or bootstrap update preserves the previous
+value. Explicit null clears it. Parameter 55 accepts either pinned genesis spelling,
+never both. Governance rows keep the original action CBOR and its decoding era.
+Older rows use the Conway decoder.
+
+Pool history records the BLS key, proof and registration epoch. The reward paths
+apply the PV12 margin floor and reject non-neutral leverage until the reward
+calculation supports the new saturation rule. Pool rotation and transition parity
+remain release gates. The runtime still stops before Dijkstra application.

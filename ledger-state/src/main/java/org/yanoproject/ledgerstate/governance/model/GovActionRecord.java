@@ -1,5 +1,6 @@
 package org.yanoproject.ledgerstate.governance.model;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.model.governance.actions.GovAction;
 
@@ -31,5 +32,26 @@ public record GovActionRecord(
         String prevActionTxHash,
         Integer prevActionIndex,
         GovAction govAction,
-        long proposalSlot
-) {}
+        long proposalSlot,
+        Era sourceEra,
+        String originalActionHex
+) {
+    public GovActionRecord(BigInteger deposit, String returnAddress, int proposedInEpoch, int expiresAfterEpoch,
+                           GovActionType actionType, String prevActionTxHash, Integer prevActionIndex,
+                           GovAction govAction, long proposalSlot) {
+        this(deposit, returnAddress, proposedInEpoch, expiresAfterEpoch, actionType, prevActionTxHash,
+                prevActionIndex, govAction, proposalSlot, Era.Conway, null);
+    }
+
+    public GovActionRecord {
+        if (sourceEra != Era.Conway && sourceEra != Era.Dijkstra) {
+            throw new IllegalArgumentException("Unsupported governance source era " + sourceEra);
+        }
+        if (sourceEra == Era.Dijkstra && (originalActionHex == null || govAction == null)) {
+            throw new IllegalArgumentException("Missing Dijkstra governance action");
+        }
+        if (govAction != null && govAction.getType() != actionType) {
+            throw new IllegalArgumentException("Stored governance action type mismatch");
+        }
+    }
+}
