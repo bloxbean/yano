@@ -12,6 +12,7 @@ import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 
+import java.util.HexFormat;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -19,6 +20,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JavaEngineFactoriesTest {
+
+    @Test
+    void dijkstraChecksOriginalGuardsWithoutApprovingOrRunningConway() {
+        String credential = "8200581c" + "12".repeat(28);
+        String body = "0081825820" + "aa".repeat(32) + "0001800200";
+        String required = "1818a1" + credential;
+        String child = "178183a30081825820" + "bb".repeat(32) + "000180" + required + "f6a0f6";
+        assertPv12("a4" + body + child, "UTXOW.MissingRequiredGuards");
+        assertPv12("a5" + body + "0e81" + credential + child, "ENGINE.EraNotSupported");
+        assertPv12("a4" + body + required + "f6", "UTXOW.MissingRequiredGuards");
+        assertPv12("a5" + body + "0e81" + credential + required + "01", "UTXOW.MalformedGuardDatums");
+        assertPv12("a5" + body + "0e81" + credential + required + "f6", "ENGINE.EraNotSupported");
+        assertPv12("a4" + body + "0300", "UTXO.OutsideValidityIntervalUTxO");
+        assertPv12("a4" + body + "04818200" + credential, "ENGINE.DecodingFailure");
+        assertPv12("a380", "ENGINE.DecodingFailure");
+    }
+
+    private void assertPv12(String body, String expected) {
+        var bytes = HexFormat.of().parseHex("84" + body + "a0f5f6");
+        var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
+                MutationWorld.builder(EngineTestSupport.params(12)).build(), EngineTestSupport.env(12),
+                TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
+        assertThat(EngineTestSupport.names(result)).containsExactly(expected);
+    }
 
     @Test
     void isDiscoveredAndTheFormerJavaIdIsRefused() {

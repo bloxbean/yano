@@ -14,6 +14,7 @@ import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSet;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSets;
 import org.yanoproject.ledger.rules.effects.TxEffects;
+import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.effects.TxEffectsDeriver;
 import org.yanoproject.ledger.rules.conway.tx.RawTransaction;
 import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
@@ -139,6 +140,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         ValidationEnv env = request.env();
         ProtocolParams params = view.protocolParams().require("protocol parameters");
         int major = env.ledgerProtocolMajor(params);
+        if (major == 12) return TxValidationOutcome.Invalid.of(DijkstraChecks.check(txCbor, env.currentSlot()));
         Optional<ConwayRuleSet> rules = ConwayRuleSets.forProtocol(major);
         if (rules.isEmpty()) {
             return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported(
