@@ -28,7 +28,7 @@ are offline.
 | Yano JVM Conway devnet | The existing producer crosses two short epochs | Native, Docker, consumer and public network regressions |
 | Haskell 11.2.0 local devnet | Conway control, forced transition at epoch 1, spend and replay rejection | Enacted PV12 and identical Yano state |
 | DijkstraNet, magic 6 | Ten-field header and unified body verification | Live independent validation |
-| Musashi w49, magic 164 | Twelve-field headers, 31,395 announcement, 31,396 companion, 236 ordered IDs and exact replies | The predecessor's own EB, historical committee, live acquisition and ledger replay |
+| Musashi w49, magic 164 | Twelve-field headers, 31,395 announcement, 31,396 companion, 236 ordered IDs and exact replies | The predecessor's own EB, historical committee, continuous failover and ledger replay |
 
 ### Run evidence
 
@@ -65,6 +65,29 @@ block bytes to match.
 ```sh
 ./gradlew -Dyano.qualifyDijkstraWriter=true :runtime:test --tests '*EndorserCandidateTest.cclMust*'
 ```
+
+## Live Musashi and local dependencies
+
+The opt-in test uses the public relay on magic 164 and a temporary database.
+It fetches the announcing parent and verifies the captured 31,396 block and 236
+endorsed transactions. The first stored body is the standalone block 31,397.
+It then checks a multi-batch EB at 31,399 with 1,518 transactions, reopens the
+database, reconnects through 31,401, rolls back to 31,398 and requires identical
+companion bytes after replay. It checks data availability and storage only.
+
+[CCL #774](https://github.com/bloxbean/cardano-client-lib/pull/774) at
+`2ac804b1` passed the 97-byte writer gate and live test locally. Publish the
+snapshot to Maven Local and run the following to use it throughout the app.
+
+```sh
+./gradlew -PuseMavenLocal=true -PlocalCclVersion=0.8.0-pre9-dijkstra-writer-SNAPSHOT \
+  -Dyano.musashi=true -Dyano.qualifyDijkstraWriter=true verifyCardanoClientLibAlignment \
+  :runtime:test --rerun --tests '*MusashiSyncTest' --tests '*Endorser*Test'
+```
+
+For a coordinated JuLC build add `-PlocalJulcVersion=<exact-version>-SNAPSHOT`.
+These overrides require the exact artifacts in Maven Local. Leave them unset
+for normal builds. The release catalog and the era gates remain unchanged.
 
 ## Upgrade and recovery
 

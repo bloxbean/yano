@@ -7,6 +7,24 @@ pluginManagement {
 
 rootProject.name = 'yano'
 
+// ADR-066. Only explicitly requested, locally published snapshots may replace a catalog pin.
+dependencyResolutionManagement {
+    versionCatalogs {
+        libs {
+            [localCclVersion: 'cardano-client-lib', localJulcVersion: 'julc'].each { property, alias ->
+                def snapshot = providers.gradleProperty(property).orNull
+                if (snapshot != null) {
+                    if (providers.gradleProperty('useMavenLocal').orNull != 'true' ||
+                            !(snapshot ==~ /[A-Za-z0-9._-]+-SNAPSHOT/)) {
+                        throw new GradleException("$property requires -PuseMavenLocal=true and an exact snapshot version")
+                    }
+                    version(alias, snapshot)
+                }
+            }
+        }
+    }
+}
+
 // ADR-064 D11: the dependency-direction guardrail (task verifyNoYanoXDependency, part of check).
 // Applied here so that it also covers plugin requests and the root buildscript.
 apply from: 'gradle/no-yano-x.gradle'
