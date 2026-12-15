@@ -3,6 +3,7 @@ package org.yanoproject.ledger.rules.conway.utxow;
 import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.junit.jupiter.api.Test;
+import org.yanoproject.ledger.rules.phase2.ScriptCollection;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -120,6 +121,25 @@ class PlutusScriptDecoderTest {
 
     private static boolean ok(int language, byte[] script, int pv) {
         return PlutusScriptDecoder.isWellFormed(language, script, pv);
+    }
+
+    @Test
+    void dijkstraAvailabilityAndProgramVersionAreCheckedAtDifferentStages() {
+        byte[] unit = cbor(unitConstant(lam(program(1, 2))).finish());
+        for (int language = 1; language <= 4; language++) {
+            for (int tag = 101; tag <= 105; tag++) {
+                assertThat(ok(language, builtin(tag), 11)).isFalse();
+                assertThat(ok(language, builtin(tag), 12)).isTrue();
+            }
+            assertThat(ok(language, builtin(106), 12)).isFalse();
+            assertThat(ok(language, unit, 13)).isFalse();
+            assertThat(ok(language, unit, 11)).isEqualTo(language < 4);
+            assertThat(ok(language, unit, 12)).isTrue();
+            assertThat(ScriptCollection.plutusCoreVersionError(language, unit, 11)).isPresent();
+            assertThat(ScriptCollection.plutusCoreVersionError(language, unit, 12)).isEmpty();
+            byte[] remainder = HexUtil.decodeHexString("45010200249900");
+            assertThat(ok(language, remainder, 12)).isEqualTo(language <= 2);
+        }
     }
 
     // ------------------------------------------------------------------ envelope and framing
