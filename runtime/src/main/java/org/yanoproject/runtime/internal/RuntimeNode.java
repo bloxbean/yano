@@ -1,5 +1,7 @@
 package org.yanoproject.runtime.internal;
 
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
+import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
 import com.bloxbean.cardano.yaci.core.common.Constants;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
@@ -416,6 +418,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         this.l1EventFanout = new org.yanoproject.runtime.events.L1EventFanout(
                 ev.enabled() ? this.eventBus : null);
         this.txSubsystem = new TxSubsystem(eventBus, scheduler, this.runtimeOptions, this::getUtxoState, log);
+        this.txSubsystem.setValidationEngines(null, () -> CanonicalStateGate.of(chainState));
         AtomicReference<Supplier<List<PeerStoreEntry>>> peerStoreSupplierRef =
                 new AtomicReference<>(List::of);
         this.relayConnectionManager = new DefaultRelayConnectionManager(
@@ -1078,6 +1081,11 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             @Override
             public void runBootstrapRecovery() {
                 loadGenesisConfigForStartup();
+                if (genesisConfig != null && (config.isEnableBlockProducer() || config.isEnableBootstrap())) {
+                    EraBoundary.requireSupportedProtocol(genesisConfig.getProtocolVersionMajor());
+                    var shelley = genesisConfig.getShelleyGenesisData();
+                    if (shelley != null) EraBoundary.requireSupportedProtocol(shelley.protocolMajor());
+                }
                 utxoSubsystem.initializeOrValidateFullStateGenesis(
                         genesisConfig, config.getProtocolMagic());
                 if (config.isEnableBootstrap() && config.isEnableClient()
@@ -1290,12 +1298,16 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     }
 
     private ProtocolVersionSupplier createBlockProtocolVersionSupplier() {
-        return resolveBlockProtocolVersionSupplier(
+        var supplier = resolveBlockProtocolVersionSupplier(
                 epochParamsTrackingEnabled(),
                 effectiveEpochParamProvider(),
                 getLedgerStateProvider(),
                 this::createStaticBlockProtocolVersionSupplier,
                 this::createGenesisBlockProtocolVersionSupplier);
+        return slot -> {
+            CanonicalStateGate.of(chainState).eraBoundary().requireReady();
+            return supplier.getProtocolVersion(slot);
+        };
     }
 
     public static ProtocolVersionSupplier resolveBlockProtocolVersionSupplier(boolean epochParamsTrackingEnabled,
@@ -1582,6 +1594,10 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     public void start() {
         requirePluginTeardownAllowed("start the runtime");
         requireSafeRestart(unsafeLedgerApplyShutdown);
+        if (!isRunning.get()) {
+            DijkstraGenesis.validate(config.getDijkstraGenesisFile());
+            CanonicalStateGate.of(chainState).eraBoundary().checkStoredTip(chainState);
+        }
         try {
             kernel.start(hostLifecycle::restartReady);
         } catch (KernelLifecycleException e) {
@@ -1644,6 +1660,9 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                             + "Set a provider via setBootstrapDataProvider() before calling start().");
         }
 
+        // The legacy provider contract supplies points, but no era or protocol version.
+        log.warn("Synthetic bootstrap trusts the provider to supply a pre-Dijkstra point. "
+                + "The provider metadata cannot attest to the ledger era.");
         log.info("=== Bootstrap State Mode ===");
         log.info("Block: {}", config.getBootstrapBlockNumber() <= 0 ? "latest" : config.getBootstrapBlockNumber());
 
@@ -1684,6 +1703,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
      * Start the server component
      */
     private void startServer() {
+        CanonicalStateGate.of(chainState).eraBoundary().requireReady();
         serveSubsystem.start();
     }
 
@@ -3396,6 +3416,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
 
                     @Override
                     public void reinitializeUtxoAndReconcileAfterSnapshotRestore() {
+                        CanonicalStateGate.of(chainState).eraBoundary().checkStoredTip(chainState);
                         utxoSubsystem.reinitializeAndReconcileAfterSnapshotRestore();
                         utxoStore = utxoSubsystem.store();
                     }

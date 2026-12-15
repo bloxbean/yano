@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.apply;
 
+import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import org.yanoproject.api.config.YanoPropertyKeys;
 import org.yanoproject.runtime.chain.InMemoryChainState;
@@ -34,6 +35,19 @@ class LedgerApplyProcessorTest {
         }
         System.clearProperty(YanoPropertyKeys.RESOURCE_PROFILE);
         System.clearProperty(YanoPropertyKeys.LedgerApply.MAX_QUEUED_DECODED_BYTES);
+    }
+
+    @Test
+    void localEraStopDoesNotAskForAnotherPeer() throws Exception {
+        processor = newProcessor(10, 1024 * 1024, 8);
+        long generation = processor.openGeneration();
+        var result = processor.enqueueApplyBlock(generation, "fork", 10, () -> {
+            EraBoundary.requireSupportedProtocol(12);
+            return LedgerApplyProcessor.Outcome.APPLIED;
+        });
+        processor.start();
+        assertEquals(LedgerApplyProcessor.Outcome.FAILED, get(result));
+        assertTrue(recoveryReasons.isEmpty());
     }
 
     @Test

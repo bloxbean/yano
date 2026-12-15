@@ -61,3 +61,16 @@ and verification tasks; see `build.gradle` for their properties.
 ## Notes
 
 - Logging: the runtime carries `slf4j-reload4j` and `reload4j` as implementation dependencies.
+
+### Dijkstra readiness (ADR-066)
+
+Set `yano.genesis.dijkstra-genesis-file` to a local reference JSON file to check
+its reference-script settings and optional V4 cost vector at startup. This
+preflight does not activate a hard fork or install a cost model.
+
+The runtime stops before applying an unsupported Dijkstra body, even with
+validation disabled. Missing certified data is reported separately. Transaction
+admission and forging consult the same stop state. A successful rewind before
+the blocked slot clears it. Startup and snapshot restore also check stored era
+metadata and the available tip envelope. Legacy synthetic bootstrap providers
+only attest to a point, so use a known pre-Dijkstra point with those providers.

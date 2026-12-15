@@ -413,16 +413,18 @@ public class EpochParamTracker implements EpochParamProvider {
      * a preview never falls back to a live read.
      */
     public static final class CapturedEras implements EraProvider {
-        private static final Era[] ERAS = {Era.Alonzo, Era.Babbage, Era.Conway};
+        private static final Era[] ERAS = {Era.Alonzo, Era.Babbage, Era.Conway, Era.Dijkstra};
 
         private final int epoch;
         private final Map<Long, Boolean> eraOrLater;
         private final Integer firstConwayEpoch;
+        private final Integer firstDijkstraEpoch;
 
-        private CapturedEras(int epoch, Map<Long, Boolean> eraOrLater, Integer firstConwayEpoch) {
+        private CapturedEras(int epoch, Map<Long, Boolean> eraOrLater, Integer firstConwayEpoch, Integer firstDijkstraEpoch) {
             this.epoch = epoch;
             this.eraOrLater = eraOrLater;
             this.firstConwayEpoch = firstConwayEpoch;
+            this.firstDijkstraEpoch = firstDijkstraEpoch;
         }
 
         /** Captures {@code live}'s answers for {@code epoch - 1} and {@code epoch}. */
@@ -434,7 +436,8 @@ public class EpochParamTracker implements EpochParamProvider {
                     answers.put(key(e, era.getValue()), live.isEraOrLater(e, era.getValue()));
                 }
             }
-            return new CapturedEras(epoch, Map.copyOf(answers), live.resolveFirstConwayEpochOrNull());
+            return new CapturedEras(epoch, Map.copyOf(answers), live.resolveFirstConwayEpochOrNull(),
+                    live.resolveFirstEpochOrNull(Era.Dijkstra.getValue()));
         }
 
         private static long key(int epoch, int eraValue) {
@@ -458,6 +461,7 @@ public class EpochParamTracker implements EpochParamProvider {
 
         @Override
         public Integer resolveFirstEpochOrNull(int eraValue) {
+            if (eraValue == Era.Dijkstra.getValue()) return firstDijkstraEpoch;
             if (eraValue == Era.Conway.getValue()) {
                 return firstConwayEpoch;
             }

@@ -188,6 +188,7 @@ public class InMemoryChainState implements ChainState, NonceStateStore,
         mutationSequence.begin();
         try {
             rollbackToUnsequenced(target);
+            canonicalStateGate.eraBoundary().rollback(target.getHash() == null ? -1 : target.getSlot());
         } finally {
             mutationSequence.end();
         }
@@ -241,6 +242,7 @@ public class InMemoryChainState implements ChainState, NonceStateStore,
         mutationSequence.begin();
         try {
             rollbackToOriginUnsequenced();
+            canonicalStateGate.eraBoundary().rollback(-1);
         } finally {
             mutationSequence.end();
         }
