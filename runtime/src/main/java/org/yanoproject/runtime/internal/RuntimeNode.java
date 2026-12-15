@@ -4,7 +4,6 @@ import org.yanoproject.runtime.genesis.DijkstraGenesis;
 import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
 import com.bloxbean.cardano.yaci.core.common.Constants;
-import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.config.YaciConfig;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.Block;
@@ -2726,9 +2725,10 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         if (!isRunning.get()) {
             throw new IllegalStateException("Cannot submit transaction while node is not running");
         }
-        return txSubsystem.submitTransaction(
-                txCbor,
-                (txHash, acceptedTxCbor) -> syncSubsystem.submitTxBytes(txHash, acceptedTxCbor, TxBodyType.CONWAY));
+        return txSubsystem.submitTransaction(txCbor, (txHash, ignored) -> {
+            var pending = txSubsystem.pendingTransaction(txHash);
+            if (pending != null) syncSubsystem.submitTxBytes(txHash, pending.txBytes(), pending.txBodyType());
+        });
     }
 
     @Override

@@ -594,7 +594,12 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
         return memPool.size();
     }
 
-    /** Whether the mempool currently holds the transaction (hex hash). */
+    /** The pool owns the accepted bytes and the era selected by validation, including on duplicates. */
+    public MemPoolTransaction pendingTransaction(String txHash) {
+        requireEraReady();
+        return memPool.getTransaction(txHash);
+    }
+
     public boolean containsTransaction(String txHash) {
         return txHash != null && memPool.contains(txHash);
     }

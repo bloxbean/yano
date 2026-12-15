@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.mempool;
 
 import org.yanoproject.api.model.MemPoolTransaction;
+import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.ValidatedTx;
 
@@ -29,6 +30,15 @@ public record MempoolEntry(MemPoolTransaction transaction, TxProjection projecti
         parents = Set.copyOf(parents);
     }
 
+    static TxBodyType wireEra(ValidatedTx provenance) {
+        return switch (provenance.validatedProtocolMajor()) {
+            case 9, 10, 11 -> TxBodyType.CONWAY;
+            case 12 -> TxBodyType.DIJKSTRA;
+            default -> throw new IllegalArgumentException("Unsupported submission protocol "
+                    + provenance.validatedProtocolMajor());
+        };
+    }
+
     public String txHash() {
         return projection.txHash();
     }
@@ -44,6 +54,9 @@ public record MempoolEntry(MemPoolTransaction transaction, TxProjection projecti
 
     /** @return this entry after a re-validation that produced {@code provenance} */
     public MempoolEntry revalidated(ValidatedTx provenance, Set<String> newParents) {
-        return new MempoolEntry(transaction, projection, provenance, origin, newParents);
+        var era = wireEra(provenance);
+        var updated = transaction.txBodyType() == era ? transaction : new MemPoolTransaction(
+                transaction.seqId(), transaction.txHash(), transaction.txBytes(), era, transaction.insertedAt());
+        return new MempoolEntry(updated, projection, provenance, origin, newParents);
     }
 }
