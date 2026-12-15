@@ -31,7 +31,7 @@ The [Hard Fork Working Group scope][scope], [two-phase plan][plan] and [ledger r
 | [CIP-0118](https://cips.cardano.org/cip/CIP-0118) nested transactions | PV12 allows independently signed sub-transactions inside a batch with top-level fees and collateral. They have their own IDs, witnesses, outputs, certificates and governance effects. | M3, M4, M7 |
 | [CIP-0112](https://cips.cardano.org/cip/CIP-0112) guards | PV12 generalizes required signers to ordered credentials. Validate required top-level guards, native guard conditions and the guarding script purpose. | M3, M4 |
 | [CIP-0159](https://cips.cardano.org/cip/CIP-0159) phase 1 and [CIP-0181](https://cips.cardano.org/cip/CIP-0181) | PV12 adds direct deposits, balance constraints and partial withdrawals with legacy-script restrictions. Remove Conway's DRep-delegation prerequisite for withdrawals. Later account extensions are outside this decision. | M3, M4 |
-| [Plutus V4](https://github.com/IntersectMBO/plutus/issues/7342) | PV12 adds a context for the new ledger structures. Cost-model delivery, language activation and evaluator support are distinct. Preserve a model supplied ahead of the fork without enabling V4 early. | M2, M4 |
+| [Plutus V4](https://github.com/IntersectMBO/plutus/issues/7342) | PV12 adds a context for the new ledger structures. Cost-model delivery, language activation and evaluator support are distinct. Preserve a model supplied ahead of the fork without enabling V4 early. | J, M2, M4, M7 |
 | Reference scripts and reference inputs | Make existing reference-script limits and price tiers parameter-driven. Carry the new reference-input prices at PV12. The scope tracker targets charging at PV13. Confirm the final rule and units before enabling it. | M2, M4, M7 |
 | [CIP-0023](https://cips.cardano.org/cip/CIP-0023) and [CIP-0050](https://cips.cardano.org/cip/CIP-0050) | Model the pool margin floor and pledge leverage limit at PV12. Zero floor and absent leverage are neutral. The planning sources differ on timing of the margin rule. Test both neutral and effective values against the selected ledger. | M2, M3 |
 | [CIP-0164](https://cips.cardano.org/cip/CIP-0164) Linear Leios | PV12 brings voting keys, committees, announcements, EBs and certificates. A network can have Dijkstra blocks before any EB is certified. Follow the selected deployment's activation rules and parameter updates. | M2, M5–M9 |
@@ -127,6 +127,32 @@ Translate existing accounts, UTxOs, governance state, snapshots and pool indexes
 - **Committee.** Validate pool BLS proofs of possession, uniqueness, re-registration, retirement and expiry. Derive the [ledger committee][committee] from the appropriate stake snapshot, descending stake with ascending pool ID ties. Preserve keyless seats and active-stake weights. Check committee membership, signer bitmap, key availability, quorum and aggregate signature over the **announcing header hash**. Under the [reference rule][cert], require the same epoch and a minimum slot gap of `ceil((3 × announcementMs + voteMs + diffusionMs) / slotMs)`. Revalidate against each target. Reuse a vetted BLS implementation with Haskell vectors and native packaging tests.
 - **Participation.** Following a certificate needs no local voting key. Serving data, validating transactions, signing votes and issuing blocks each require separate evidence. Keep Praos selection on RBs. An EB cannot compete as a chain tip or confer Peras weight.
 
+### D7. Treat JuLC support as a prerequisite for PV12 script validation
+
+JuLC [`0.1.0-pre22` and the inspected `main` branch][julc] resolve to `b782bf4c`. A direct probe of the published `julc-vm` JAR resolved V1, V2 and V3 at PV11. All three threw `UnsupportedLedgerTargetException` at PV12. [`ProtocolFeatureRegistry`][registry] caps the major at 11 and `PlutusLanguage` ends at V3. **A PV12 block containing only existing scripts already needs a JuLC upgrade.** An era-aware CCL reader cannot supply that capability.
+
+There are two callers with different responsibilities.
+
+| Path | Ownership and decision |
+|---|---|
+| Validation, replay and forging (`java-julc`) | Yano's [`JulcScriptPhaseEvaluator`][phase] constructs ledger arguments via `ConwayTxInfoTranslator`. [`JulcMachine`][machine] uses JuLC's `JulcScriptAdapter` and `JavaVmProvider` directly, with the redeemer's declared budget. Keep context construction in Yano. Require J1–J3 and J5 validation evidence before M4 exits. |
+| ExUnits estimation (`julc`) | [`JulcTxEvaluator`][estimate] delegates to JuLC's [`JulcTransactionEvaluator`][upestimate], which rejects V4. `CclTxConverter` rejects guarding. The current Yano result is keyed by tag and index alone. Require J4 before offering this estimator for Dijkstra in M7. An estimate cannot establish block validity. |
+
+Check engine support **before** well-formedness or evaluation. Today `JulcMachine.isWellFormed` catches runtime failures as malformed scripts. A missing profile must yield an unsupported-engine result, never a ledger rejection or a phase-2 failure that could validate a collateral-only transaction. Do not substitute PV11, map V4 to V3 or retry with another engine. This dependency does not block CBOR ingestion, EB fetching or fixture replay without execution.
+
+The following matrix is from [Plutus `59be1926a`][plutus] as a development reference. M0 must pin the actual node's Plutus revision alongside ledger and consensus. The [version table][versions], language-specific `EvaluationContext` and `ParamName` files and [evaluation rules][eval] determine the profile.
+
+| Ledger language at PV12 | Builtin semantics variant | Ordered cost parameter names | Successful return |
+|---|---|---|---|
+| V1, V2 | F | 351 each | Any successful result |
+| V3, V4 | G | 369 each | Builtin unit |
+
+The counts describe this revision. Validate each named model independently. Apply the pinned ledger rules for missing, shorter or longer vectors. Keep the Plutus language, the program's Plutus Core version and the effective protocol major distinct. In this revision all four languages gain Plutus Core 1.2.0 and batch 7. Full scope checking covers `case` and `constr` from PV12. Matching on `Data` additionally requires program version 1.2.0 or later.
+
+For V4, follow [Dijkstra translation][txinfo] and the [Plutus data encoding][contexts]. Supply one list-encoded context with transaction info, redeemer, script info and executing script hash. A top-level guarding script sees `TopTxInfo` including child transaction information, guard-specific datums by transaction ID, starting balance constraints and the simplified batch view. A sub-transaction guard gets no such enclosing value. Preserve indexed sum constructors and list-encoded records. A fourth field appended to a V3 constructor would produce different data.
+
+**Scope boundary.** JuLC's compiler, optimizer, typed V4 authoring API, blueprint generation and other VM backends can ship separately. Yano can validate externally built scripts with the Java VM. The Plutus BLS builtins do not provide evidence of Leios voting-key or certificate interoperability. M6 requires its own verification vectors.
+
 ### Alternatives and costs
 
 Switching the whole follower to `BlockSync` would bypass Yano's header selection, range control and recovery barriers. Persisting only the merged Yaci block would lose the wire commitments. Refetching all EBs on restart would make offline recovery depend on archival peers. The companion record adds storage and read amplification, and waiting for an EB can stall later bodies. Measure retained bytes, queue occupancy and recovery time under realistic loads before setting limits. Sharing a single verified traversal reduces the risk that a faster projection path computes different effects.
@@ -138,24 +164,37 @@ Use each ID in the implementing PR. Tick it only with a merged change and linked
 | Milestone | Prerequisites | Primary implementation areas |
 |---|---|---|
 | M0 | None | Testkit, conformance, dependency alignment |
+| J | M0 | JuLC PV12 Java VM, Yano integration and ExUnits estimator |
 | M1 | M0 | Runtime genesis, era history, header and body validation |
 | M2 | M1 | Ledger state, epoch processing, governance |
 | M3 | M1, M2 | Cardano API, UTxO, accounts, archive |
-| M4 | M2, M3 | Ledger rules, script evaluators, conformance |
+| M4 | M2, M3, J1–J3 and J5 | Ledger rules, script evaluators, conformance |
 | M5 | M1, Yaci completion API for live testing | Peer sessions, ordered apply, chain storage |
 | M6 | M4, M5, BLS verification | Consensus, ledger state, sync |
-| M7 | M4, M6 for certification | Mempool, transaction services, diffusion |
+| M7 | M4, J4 for JuLC estimates, M6 for certification | Mempool, transaction services, diffusion |
 | M8 | M6, M7, Yaci responders | P2P, server, query and history APIs |
 | M9 | M8, unified writer and voting support | Block producer, devnet, consensus |
 | M10 | Applicable role milestones | QA, compatibility, deployment, operator documentation |
 
 ### M0 — Freeze a reproducible target
 
-- [ ] **0.1** Record node, ledger, consensus, network, CDDL, fixture and genesis hashes for a Conway baseline, a Dijkstra transition without EBs and an active Leios case. Compare the selected candidate to the drift list above.
+- [ ] **0.1** Record node, ledger, consensus, Plutus, network, CDDL, fixture and genesis hashes for a Conway baseline, a Dijkstra transition without EBs and an active Leios case. Compare the selected candidate to the drift list above.
 - [ ] **0.2** Verify CCL, Yaci, julc and Scalus resolution in the app, published consumer and native build. Record unsupported operations and coordinate strict decoding, V4 evaluation, EB delivery, server codecs and unified writing with upstream owners.
 - [ ] **0.3** Extend `testkit` and `ledger-conformance` with versioned input bytes and independent expected headers, verdicts, failure tags, effects, parameters and state digests. Label missing corpora explicitly.
 
 **Exit** — A clean checkout reproduces the reference cases. A missing target or skipped corpus cannot yield a passing gate.
+
+### J — JuLC execution and estimation
+
+Start alongside M1 after pinning the Plutus reference in M0. J1 and J2 belong upstream in JuLC. Yano owns J3. J4 and J5 require coordinated changes and tests. Track the implementing PRs here.
+
+- [ ] **J1** Extend `julc-core` and `julc-vm` with a PV12 profile for V1–V4, language and program gates, F/G semantics and the pinned FLAT limits. Update `JulcScriptAdapter` to enforce the V3/V4 trailing-byte rule. Preserve rejection of unqualified future targets.
+- [ ] **J2** In `julc-vm-java` implement the selected scope and casing rules, model parsing, provider configuration and metering. Verify experimental `MultiIndexArray` (101) and add `Policies`, `AssetCount`, `KeepPolicies` and `DropPolicies` (102–105 at the reference revision). Test arity, failures and exact CPU/memory per language against Haskell.
+- [ ] **J3** Pin the qualified JuLC artifacts together in Yano. Align `PlutusScriptDecoder` (currently capped at tag 100), `ScriptCollection` (through 1.1.0), `JulcMachine` and phase-2 collection with the same target. Add V4 argument construction, strict decoding and unit returns. Carry body identity in Yano’s `ScriptOutcome`. Keep provider caches isolated across language, version, model update and rollback.
+- [ ] **J4** Extend `julc-cardano-client-lib` estimation for V4 witness and reference scripts, guards and nested bodies. Carry body identity through the CCL result contract and Yano's `EvaluationResult`. Prove two children with identical purpose and index remain distinct. Reuse common context encoding where it satisfies both paths.
+- [ ] **J5** Extend JuLC differential tests and Yano conformance, shadow replay and native parity. Compare encoded arguments, success or failure stage and exact ExUnits across PV11→12→11, including old scripts, new builtins, scope errors, non-unit returns, budget exhaustion and unavailable profiles.
+
+**Exit** — M4 requires J1–J3 and J5 validation evidence on JVM and native. M7 also requires J4 and estimation parity for the advertised JuLC path. Record the tested artifacts and reference revisions for each.
 
 ### M1 — Decode, recognize and safely stop at the fork
 
@@ -185,7 +224,7 @@ Use each ID in the implementing PR. Tick it only with a merged change and linked
 
 - [ ] **4.1** Dispatch `JavaLedgerValidationEngine` by era through existing `TxValidationRequest` and `ValidationEnv`. Extend the ledger rules for sub-ledgers, entities, validity and forecast, witness duplicates, batch limits, minimum UTxO, conservation, reference-script tiers and legacy restrictions. Keep typed predicate failures and exact rule ordering.
 - [ ] **4.2** Support ordered key/script guards (14), the union of required top-level guards (24), native `RequireGuard` (6), and `Guarding` redeemers (6) indexed in credential order including keys. Check nil datums for key/native guards and required data for Plutus guards.
-- [ ] **4.3** Add V4 script hash prefix 4, witness key 8, auxiliary key 5, reference-script storage, per-body integrity hashes, language views and execution budgets. Extend `ScriptPhaseEvaluator` and the julc translator for top/sub contexts. Test V1–V3 restrictions, unsupported sub-script languages and phase-2 verdict mismatch.
+- [ ] **4.3** Add V4 script hash prefix 4, witness key 8, auxiliary key 5, reference-script storage, per-body integrity hashes, language views and execution budgets. Extend `ScriptPhaseEvaluator` and Yano’s Dijkstra translator for top/sub contexts. Test V1–V3 restrictions, unsupported sub-script languages and phase-2 verdict mismatch.
 - [ ] **4.4** Test `java-julc`, `java-scalus`, `scalus` and evaluation APIs against their actual capabilities. Report unsupported contexts explicitly. Extend `SyncBlockValidator`, dumps and conformance reporting to distinguish rejected, unavailable, skipped and verified cases.
 
 **Exit** — An ordinary PV12 chain crosses from Conway with matching reference verdicts and ledger state. Include negative vectors and at least one V4 guard in a nested batch. Unsupported engines cannot silently approve or fall back.
@@ -254,3 +293,14 @@ Use each ID in the implementing PR. Tick it only with a merged change and linked
 [committee]: https://github.com/IntersectMBO/cardano-ledger/blob/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/libs/cardano-ledger-core/src/Cardano/Ledger/State/Leios.hs
 [forker]: https://github.com/IntersectMBO/ouroboros-consensus/blob/9a86feebb6e95625f5f0acf8d60a82a989ead3a4/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs#L513-L548
 [newledger]: https://github.com/IntersectMBO/cardano-ledger/tree/eeef6515f5d53177205b71ed14751046ab12377c
+[julc]: https://github.com/bloxbean/julc/tree/b782bf4c1858a779c4d2e60ae5273c8c888edfc9
+[registry]: https://github.com/bloxbean/julc/blob/b782bf4c1858a779c4d2e60ae5273c8c888edfc9/julc-vm/src/main/java/org/julclang/vm/ProtocolFeatureRegistry.java
+[upestimate]: https://github.com/bloxbean/julc/blob/b782bf4c1858a779c4d2e60ae5273c8c888edfc9/julc-cardano-client-lib/src/main/java/org/julclang/clientlib/eval/JulcTransactionEvaluator.java
+[phase]: ../script-evaluators/src/main/java/org/yanoproject/ledger/scripteval/phase2/JulcScriptPhaseEvaluator.java
+[machine]: ../script-evaluators/src/main/java/org/yanoproject/ledger/scripteval/phase2/JulcMachine.java
+[estimate]: ../script-evaluators/src/main/java/org/yanoproject/ledger/scripteval/JulcTxEvaluator.java
+[plutus]: https://github.com/IntersectMBO/plutus/tree/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi
+[versions]: https://github.com/IntersectMBO/plutus/blob/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi/Common/Versions.hs
+[eval]: https://github.com/IntersectMBO/plutus/blob/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi/Common/Eval.hs
+[contexts]: https://github.com/IntersectMBO/plutus/blob/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi/V4/Contexts.hs
+[txinfo]: https://github.com/IntersectMBO/cardano-ledger/blob/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/TxInfo.hs
