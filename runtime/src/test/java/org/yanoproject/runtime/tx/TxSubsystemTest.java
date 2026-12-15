@@ -28,6 +28,8 @@ import org.yanoproject.ledger.rules.TransactionEvaluator;
 import org.yanoproject.runtime.blockproducer.TransactionValidationException;
 import org.yanoproject.runtime.blockproducer.TransactionValidationService;
 import org.yanoproject.runtime.chain.DefaultMemPool;
+import org.yanoproject.runtime.chain.InMemoryChainState;
+import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.chain.DefaultMempoolEvictionPolicy;
 import org.yanoproject.runtime.chain.MempoolAdmissionException;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
@@ -60,6 +62,32 @@ class TxSubsystemTest {
     void tearDown() {
         eventBus.close();
         scheduler.shutdownNow();
+    }
+
+    @Test
+    void stopsLocalAndPeerAdmissionUntilSuccessfulRewind() {
+        var chain = new InMemoryChainState();
+        var boundary = chain.canonicalStateGate().eraBoundary();
+        var subsystem = new TxSubsystem(eventBus, scheduler, RuntimeOptions.defaults(), () -> null,
+                LoggerFactory.getLogger(TxSubsystemTest.class));
+        subsystem.setValidationEngines(null, chain::canonicalStateGate);
+        try {
+            subsystem.start();
+            assertThatThrownBy(() -> boundary.checkEffectiveProtocol(12, 60))
+                    .isInstanceOf(EraBoundary.UnsupportedEra.class);
+            assertThat(subsystem.admitting()).isFalse();
+            assertThatThrownBy(() -> subsystem.submitTransaction(sampleTxCbor(), (id, bytes) -> {
+                throw new AssertionError("unexpected relay");
+            })).isInstanceOf(EraBoundary.UnsupportedEra.class);
+            assertThatThrownBy(() -> subsystem.admitTransaction(sampleTxCbor(), "peer"))
+                    .isInstanceOf(EraBoundary.UnsupportedEra.class);
+            assertThat(subsystem.mempoolSize()).isZero();
+            chain.rollbackToOrigin();
+            assertThat(subsystem.admitting()).isTrue();
+            assertThat(subsystem.submitTransaction(sampleTxCbor(), null)).isNotEmpty();
+        } finally {
+            subsystem.close();
+        }
     }
 
     @Test

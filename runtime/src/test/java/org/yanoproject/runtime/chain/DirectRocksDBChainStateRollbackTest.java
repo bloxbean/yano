@@ -39,6 +39,25 @@ class DirectRocksDBChainStateRollbackTest {
     }
 
     @Test
+    void restartBeforeDijkstraKeepsHeaderSyncAndBlocksAdmissionUntilRealRewind() {
+        chainState.storeBlock(hash(1), 1L, 10L, new byte[]{1});
+        chainState.storeBlockHeader(hash(1), 1L, 10L, new byte[]{1});
+        chainState.storeBlockHeader(hash(2), 2L, 20L, HexUtil.decodeHexString("8207d8184180"));
+        chainState.storeBlockHeader(hash(3), 3L, 30L, HexUtil.decodeHexString("8207d8184180"));
+        chainState.close();
+        chainState = new DirectRocksDBChainState(tempDir.resolve("testdb").toString());
+        var boundary = chainState.canonicalStateGate().eraBoundary();
+        boundary.checkStoredTip(chainState);
+        assertThat(boundary.reason()).contains("ChainSync era 7");
+        assertThat(chainState.getTip().getSlot()).isEqualTo(10);
+        assertThat(chainState.getHeaderTip().getSlot()).isEqualTo(30);
+        chainState.rollbackTo(new Point(20L, HexUtil.encodeHexString(hash(2))));
+        assertThat(boundary.ready()).isFalse();
+        chainState.rollbackTo(new Point(10L, HexUtil.encodeHexString(hash(1))));
+        assertThat(boundary.ready()).isTrue();
+    }
+
+    @Test
     void fullRollbackRemovesOnlyEraStartsPastTheRetainedPointAcrossRestart() {
         chainState.storeBlock(hash(1), 1L, 10L, new byte[]{1});
         chainState.storeBlockHeader(hash(1), 1L, 10L, new byte[]{1});

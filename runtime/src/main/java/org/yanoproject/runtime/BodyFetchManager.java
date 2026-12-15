@@ -752,6 +752,7 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             }
 
             canonicalWrite = CanonicalStateGate.of(chainState).enterWrite();
+            CanonicalStateGate.of(chainState).eraBoundary().requireReady();
             tipBeforeStore = chainState.getTip();
             boolean freshChain = tipBeforeStore == null;
             chainState.storeBlock(
@@ -960,6 +961,7 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             }
 
             canonicalWrite = CanonicalStateGate.of(chainState).enterWrite();
+            CanonicalStateGate.of(chainState).eraBoundary().requireReady();
             tipBeforeStore = chainState.getTip();
             boolean freshChain = tipBeforeStore == null;
             chainState.storeBlock(
@@ -1123,6 +1125,7 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             }
 
             canonicalWrite = CanonicalStateGate.of(chainState).enterWrite();
+            CanonicalStateGate.of(chainState).eraBoundary().requireReady();
             tipBeforeStore = chainState.getTip();
             boolean freshChain = tipBeforeStore == null;
             chainState.storeBlock(

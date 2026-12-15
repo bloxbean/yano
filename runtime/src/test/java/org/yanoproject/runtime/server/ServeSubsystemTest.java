@@ -4,6 +4,7 @@ import com.bloxbean.cardano.yaci.core.network.server.NodeServer;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import org.yanoproject.runtime.chain.InMemoryChainState;
+import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.tx.TransactionAdmission;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -16,8 +17,52 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ServeSubsystemTest {
+
+    @Test
+    void liveRelayPausesAtUnsupportedBodyAndResumesOnlyAfterRewind() throws Exception {
+        var state = new InMemoryChainState();
+        var boundary = state.canonicalStateGate().eraBoundary();
+        var server = new ServeSubsystem(0, 42, state, noopTransactionAdmission(), true,
+                LoggerFactory.getLogger(ServeSubsystemTest.class));
+        try {
+            server.start();
+            assertTrue(server.isRunning());
+            var worker = (Thread) getField(server, "serverThread");
+            assertThrows(EraBoundary.UnsupportedEra.class, () -> boundary.checkEffectiveProtocol(12, 60));
+            assertNull(server.server());
+            assertFalse(server.notifyNewDataAvailable());
+            assertTrue(server.health().message().contains("protocol 12"));
+            worker.join(10000);
+            assertFalse(worker.isAlive());
+            server.start();
+            assertFalse(server.isRunning());
+            state.rollbackToOrigin();
+            long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (!server.isRunning() && System.nanoTime() < deadline) Thread.sleep(20);
+            assertTrue(server.isRunning());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void operatorStopWhilePausedCancelsAutomaticResume() {
+        var state = new InMemoryChainState();
+        var boundary = state.canonicalStateGate().eraBoundary();
+        var server = new ServeSubsystem(0, 42, state, noopTransactionAdmission(), true,
+                LoggerFactory.getLogger(ServeSubsystemTest.class));
+        assertThrows(EraBoundary.UnsupportedEra.class, () -> boundary.checkEffectiveProtocol(12, 1));
+        server.start();
+        assertFalse(server.isRunning());
+        server.stop();
+        state.rollbackToOrigin();
+        assertTrue(boundary.ready());
+        assertFalse(server.isRunning());
+    }
 
     @Test
     void stopAndAwaitRetainsHandlesWhenServerThreadDoesNotStop() throws Exception {

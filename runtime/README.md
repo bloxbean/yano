@@ -85,3 +85,10 @@ endorser data. No Dijkstra transaction is sent to the Conway shadow evaluator.
 
 Run the offline references with
 `./gradlew :runtime:test --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest'`.
+
+On a capability stop the Cardano server stops accepting work and shuts down
+on a separate thread. An operator stop cancels automatic restart. A successful
+rewind before the blocked point lets a requested server resume. A stored
+ChainSync wrapper for the next unsupported block also pauses serving,
+submission and production on restart. Header sync can still rewind. The
+app-only endpoint has no Cardano chain and remains independent.
