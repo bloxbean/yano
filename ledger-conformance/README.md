@@ -26,6 +26,7 @@ Test packages under `org.yanoproject.ledger.conformance`:
 
 Data and scripts:
 
+- [Dijkstra wire references](src/test/resources/dijkstra/README.md) for ADR-066 M0, including the Conway control and Musashi LeiosFetch replies.
 - `vectors/cardano-blueprint/` - vendored, pinned blueprint vectors ([README](vectors/cardano-blueprint/README.md)).
 - `node-diversity/` - `corpora.env` (pinned corpora), `fetch-corpora.sh`, `score-reports.sh`.
 - `docs/` - generated reports (`baseline-2026-09.md`, `blueprint-vectors-2026-09.md`); `conformanceReport`
