@@ -1,0 +1,339 @@
+# ADR-066 — Dijkstra and Linear Leios in Yano
+
+- **Status** — Proposed, umbrella design and implementation tracker
+- **Date** — 2026-12-15
+- **Risk** — High. A node can follow every header and still omit an entire block of transactions, spend the wrong outputs or restore a different ledger after restart.
+- **Tracks** — [Yano #239](https://github.com/bloxbean/yano/issues/239) and the node work following the [cross-repository codec rollout](https://github.com/bloxbean/yano/pull/243).
+- **Related** — [Ordered apply](network/005-yaci-yano-data-flow-and-ordered-ledger-apply.md), [chain selection](consensus/002-validation-aware-chain-selection-and-praos-readiness.md), [ledger rules](056-conway-java-ledger-rules-with-state-overlays.md), [conformance](060-node-diversity-conformance-reports.md), [dependency pins](065-consume-yaci-app-message-throughput.md).
+
+## Decision
+
+Keep Yano's selected header chain and ordered apply pipeline. **One ranking block (RB) is one canonical point, one commit and one rollback unit.** If it certifies an endorser block (EB), require the verified EB bytes as part of that commit. Evaluate the EB against the parent state before advancing to the certifying slot. Keep the original RB separately for hashing and BlockFetch. Make live application and offline replay consume the same data.
+
+Adopt Dijkstra in stages. First prove ordinary protocol version 12 (PV12) blocks, including nested ledger effects. Then prove certified EB application. Gate admission, relay service and production separately. Until a path is ready, stop it at its last supported point with an explicit reason. Existing Conway networks keep their behaviour. This ADR changes no runtime defaults or supported networks.
+
+See the [feature inventory](#what-is-planned-and-what-is-pinned), [design](#design-and-code-impact) and [milestone checklist](#implementation-tracker).
+
+### A concrete failure case
+
+In [Yaci's Musashi w49 capture][fixtures], RB 31,395 at slot 655205 announces EB `d0a14566…`. Its child 31,396 at 655229 has a **73-byte body with zero inline transactions**. The EB reference map is 8,734 bytes and commits to **236 transactions totalling 307,036 bytes**. RB 31,397 has 68 inline transactions. The hashes of both parent links, encoded body hashes and sizes, all 236 full-transaction hashes and lengths, and all 236 body IDs were independently checked from the fixture bytes for this ADR.
+
+A follower storing only the RB can report the right tip while missing all 236 transactions. A follower that merges Yaci objects in memory can look correct until replay. A validator that checks those transactions at 655229 can reach a different validity-interval verdict. These are three separate tests. The capture lacks the EB certified by 31,395, so use that RB as an authenticated predecessor for the pair test or supply the earlier data for full replay.
+
+## What is planned and what is pinned
+
+The [Hard Fork Working Group scope][scope], [two-phase plan][plan] and [ledger readiness tracker][ready] describe intent. The target node's ledger, consensus, network revision, genesis and enacted parameters govern behaviour. No activation date, magic number or testnet default is a consensus rule.
+
+| Feature | Planned activation and Yano impact | Work |
+|---|---|---|
+| [CIP-0176](https://cips.cardano.org/cip/CIP-0176) unified block body | PV12 replaces parallel transaction segments with complete transactions plus optional Leios and Peras certificates. Preserve the exact encoded body and invalid flags. | M1, M5, M9 |
+| [CIP-0167](https://cips.cardano.org/cip/CIP-0167) validity flag | PV12 removes the submitter's choice of validity. Distinguish admission bytes, block bytes and the fee size. Producers supply the block verdict. | M1, M4, M7, M9 |
+| [CIP-0118](https://cips.cardano.org/cip/CIP-0118) nested transactions | PV12 allows independently signed sub-transactions inside a batch with top-level fees and collateral. They have their own IDs, witnesses, outputs, certificates and governance effects. | M3, M4, M7 |
+| [CIP-0112](https://cips.cardano.org/cip/CIP-0112) guards | PV12 generalizes required signers to ordered credentials. Validate required top-level guards, native guard conditions and the guarding script purpose. | M3, M4 |
+| [CIP-0159](https://cips.cardano.org/cip/CIP-0159) phase 1 and [CIP-0181](https://cips.cardano.org/cip/CIP-0181) | PV12 adds direct deposits, balance constraints and partial withdrawals with legacy-script restrictions. Remove Conway's DRep-delegation prerequisite for withdrawals. Later account extensions are outside this decision. | M3, M4 |
+| [Plutus V4](https://github.com/IntersectMBO/plutus/issues/7342) | PV12 adds a context for the new ledger structures. Cost-model delivery, language activation and evaluator support are distinct. Preserve a model supplied ahead of the fork without enabling V4 early. | J, M2, M4, M7 |
+| Reference scripts and reference inputs | Make existing reference-script limits and price tiers parameter-driven. Carry the new reference-input prices at PV12. The scope tracker targets charging at PV13. Confirm the final rule and units before enabling it. | M2, M4, M7 |
+| [CIP-0023](https://cips.cardano.org/cip/CIP-0023) and [CIP-0050](https://cips.cardano.org/cip/CIP-0050) | Model the pool margin floor and pledge leverage limit at PV12. Zero floor and absent leverage are neutral. The planning sources differ on timing of the margin rule. Test both neutral and effective values against the selected ledger. | M2, M3 |
+| [CIP-0164](https://cips.cardano.org/cip/CIP-0164) Linear Leios | PV12 brings voting keys, committees, announcements, EBs and certificates. A network can have Dijkstra blocks before any EB is certified. Follow the selected deployment's activation rules and parameter updates. | M2, M5–M9 |
+| [CIP-0140](https://cips.cardano.org/cip/CIP-0140) Peras | PV12 carries the fields and parameters. Follow the target's pre-activation certificate rules. Defer boosts, voting, finality and chain-selection changes to a separate decision for the intra-era fork, currently planned for PV13. | M1, M2, M10 |
+
+### Baseline and upstream dependencies
+
+| Evidence reviewed | Already available | Remaining boundary |
+|---|---|---|
+| [Yano main at a865adec3][base], [catalog](../gradle/libs.versions.toml) | Yaci `0.5.0-pre18-c6c1f43-SNAPSHOT`, CCL `0.8.0-pre9-SNAPSHOT`, julc `0.1.0-pre22`. Testkit can supply a Dijkstra genesis to an external node. | A snapshot coordinate alone cannot identify a reproducible build. Verify the resolved artifacts, including published consumers ([#274](https://github.com/bloxbean/yano/pull/274)). |
+| [CCL master at a08ae6c7][ccl], merged [#748](https://github.com/bloxbean/cardano-client-lib/pull/748), [#767](https://github.com/bloxbean/cardano-client-lib/pull/767), [#768](https://github.com/bloxbean/cardano-client-lib/pull/768) | Era-aware raw views and transaction models, w49 hashing, transaction-building changes including deposit-bearing stake certificates. | Use CCL for CBOR and hashes. Confirm strict PV12 decoding and unified block writing separately. The inspected `RawBlockBody.of` still builds parallel segments. Track [CCL #766](https://github.com/bloxbean/cardano-client-lib/issues/766) and [V4 tooling](https://github.com/bloxbean/cardano-client-lib/issues/769). |
+| [Yaci next at c6c1f43e][yaci], merged [#276](https://github.com/bloxbean/yaci/pull/276), [#277](https://github.com/bloxbean/yaci/pull/277), [#278](https://github.com/bloxbean/yaci/pull/278) | Dijkstra models, client LeiosNotify/Fetch, verified EB completion on one connection for `BlockSync` and `BlockRangeSync`. [Usage guide][usage] describes callback semantics. | Yano uses `PeerClient`. The completion helpers are internal. The merged `Block` preserves raw RB CBOR and a reference summary, insufficient to replay or serve the EB. Coordinate the missing contract with [Yaci #275][yaci275]. |
+| [Yaci w49 integration references][pin], [CDDL][cddl], [Dijkstra rules][rules], [consensus forker][forker] | Development references. Ledger `4c43974d0e`, consensus `9a86feeb`, network `7732e7ec`. | Keep a second target for the actual hard-fork candidate. Test plain Dijkstra and Leios independently. An 11.2 devnet and w49 can differ even where both say PV12 or V16. |
+
+**Use the release lock for the Musashi capture.** The [rc-2026w49 lock][release-lock] selects [node `2d43d1c5`][release-node], which pins ledger `7e72138b`, consensus `d6856cd1` and network `7732e7ec`. Its [CDDL][release-cddl] uses 192-byte pool BLS keys and 96-byte proofs. The [release genesis][release-genesis] has 369 V4 cost parameters. The development CDDL above uses 96/48 bytes. Record both sets separately and check the running node's effective parameters before using a capture for ledger conformance.
+
+**Known drift already matters.** [Ledger master at eeef6515f][newledger] includes [uncompressed pool BLS keys and proofs](https://github.com/IntersectMBO/cardano-ledger/pull/6290) (192/96 bytes versus 96/48), [a V4 cost-model count change](https://github.com/IntersectMBO/cardano-ledger/pull/6348) (251 to 369), [two-way certificate flag checking](https://github.com/IntersectMBO/cardano-ledger/pull/6336), [POOLUPDATE after SNAP](https://github.com/IntersectMBO/cardano-ledger/pull/6310) and [forecast checks](https://github.com/IntersectMBO/cardano-ledger/pull/6350). Track [HARDFORK](https://github.com/IntersectMBO/cardano-ledger/issues/6343) as well. Pin one coherent rule set per supported release. Never try both decoders until one accepts a block. Keep historical fixtures labelled by revision.
+
+## Design and code impact
+
+### D1. Choose the era once and keep the original bytes
+
+Resolve the expected era from the network transition and ticked ledger view for the slot. Validate the wire discriminator against it. Use stored era metadata for historical replay. For an observer without governance state, require a trusted transition point or explicitly trusted source and report that limitation. Keep chain protocol version, decoder era, header layout and negotiated transport version separate.
+
+| Coordinate | Conway | Dijkstra |
+|---|---|---|
+| BlockFetch envelope and Yaci model era | 7 | 8 |
+| ChainSync hard-fork index, local-state era and `TxBodyType` | 6 | 7 |
+| Ledger decoder major | 9 across PV9–11 | 12 for the new era |
+| Effective major | From enacted parameters | From enacted parameters, including later intra-era changes |
+
+Use the existing era types and one tested mapping at the boundary. No enum arithmetic. `EraProviderImpl` already discovers starts. Fix the Conway ceiling in `DirectRocksDBChainState.getFirstNonByronEraStartSlot`, development genesis initialization in `RuntimeNode` and transition capture in `EpochParamTracker.CapturedEras`. Distinguish the activation epoch from the slot of its first produced block. Preview, commit, restart and rollback must agree even with empty slots.
+
+- **Header.** Keep `RawHeader.hash()` in `ShelleyHeaderView` and use it in production, recovery and point comparisons. For the w49 12-field body, hash the original header body followed by raw KES signature bytes with Blake2b-256. Earlier layouts including the 10-field development variant retain the whole-header rule. Check the KES signing payload separately against the target. Preserve VRF, opcert, nonce, leader and continuity checks. Replace [`HeaderValidationPipeline`](../runtime/src/main/java/org/yanoproject/runtime/sync/validation/HeaderValidationPipeline.java)'s exact version-pair comparison on the new layout with the ledger's supported-major lower bound. The software tag is informational. Neither field updates ledger parameters.
+- **RB.** Decode `[8, [header, [transactions, leiosCertOrNil, perasCertOrNil]]]`. Check the encoded inner body's byte length and `RawBlock.bodyHash()`, including the certificates. `SyncBlock.digest` currently skips a missing invalid-index segment and its bare-block dispatch handles four or five fields. Supply an explicit era for bare input. Never skip Dijkstra body verification because invalidity moved.
+- **Transaction.** Submit `[body, witnesses, auxOrNil]`. The pinned decoder also admits the legacy form with `true` before auxiliary data. Reject submitted `false`. In a Dijkstra block the boolean comes **last**. Keep `RawBlock.transaction(i)` for exact block bytes and `invalidTxIndexes()` for verdicts. `txBytes(i)` reconstructs submission bytes and loses that flag. The verified fixture and CDDL take precedence over the field order in the fixture README. A ledger ID hashes the original body. An EB entry hashes and sizes the whole block transaction. Keep fee size distinct from both.
+- **Strictness.** `HaskellPolicy` and `RawTransaction` on main implement Conway semantics. Reuse CCL strict reads as [CCL #750](https://github.com/bloxbean/cardano-client-lib/pull/750) and [Yano #253](https://github.com/bloxbean/yano/pull/253) land. Require PV12 vectors for each context. A successful lenient model read alone never authorizes admission.
+
+### D2. Complete the selected chain before ordered application
+
+[`PeerSession`](../runtime/src/main/java/org/yanoproject/runtime/peer/PeerSession.java) drives `PeerClient.fetch` through [`BodyFetchManager`](../runtime/src/main/java/org/yanoproject/runtime/BodyFetchManager.java). [`PipelineDataListener`](../runtime/src/main/java/org/yanoproject/runtime/PipelineDataListener.java) submits ordered work to `LedgerApplyProcessor` with generation fences, byte limits, epoch barriers and rollback. Retain this machinery and the independent candidate header path. Do not start a second ChainSync follower.
+
+1. Extend Yaci's existing one-connection implementation at the `PeerClient` boundary. Request an ordered completion callback exposing the original RB, parent point, exact EB reference bytes and ordered raw block transactions alongside its existing mapped block. Also request offline assembly from those bytes. Keep the wire codecs, bitmap, hash checks and retry mechanics in Yaci. Forward the contract through Yano's peer factories and connection tracking. This upstream work blocks live EB sync. Stored fixtures allow earlier development.
+2. Use the selected **immediate parent by hash** for the announcement. An announcement alone creates no ledger effects. A child can certify the parent's EB and announce a different one. A child without a certificate supersedes the previous announcement. Resolve a missing range-start parent internally and verify its linkage without emitting another apply. Fail on an unavailable parent. A Byron epoch boundary block is unrelated.
+3. At the w49 pin require matching header flag and body certificate, zero own transactions on a certifier and a matching parent announcement. Use the announcement slot and EB hash as the fetch point. Verify the inner tag-24 payload against the announced hash and size, then the complete ordered set of full-transaction hashes and lengths against the ordered map. Reject omissions, extras, duplicates and reordering. Verify separately from the certificate signature.
+4. Bound pending requests, decoded bytes and buffered completions including EB data. Reserve capacity before fetching, release it on every terminal path and keep Netty and the apply worker free of network waits. Hold later bodies and range-end signals behind a pending predecessor. On rollback invalidate abandoned work before delivery, advance the existing generation on recovery and reject stale completions. Check selection again at apply.
+5. A timeout, pruned response or bad payload from a peer is a retrieval failure. Retry within the peer budget, then fail over from the durable body cursor. Never enable delivery without EB transactions. Distinguish unavailable local state or unsupported rules from a proven invalid block. Only a deterministic consensus failure can invalidate a candidate. Expose the stalled point, reason and retry count.
+
+### D3. Commit, rewind and replay one complete point
+
+Keep `ChainState.getBlock` and `ChainBlockReader.getBlockByNumber` byte-compatible. Add a versioned companion record keyed by **certifying RB hash** for certified EBs only. Store the announcing point, EB hash and size, original ordered references and length-delimited original block transactions. Derive transaction IDs and mapped models on read. Keep a lookup by EB point when serving needs it. A speculative cache entry has no canonical standing.
+
+- In [`DirectRocksDBChainState`](../runtime/src/main/java/org/yanoproject/runtime/chain/DirectRocksDBChainState.java) write the companion and RB in the same body/index/tip `WriteBatch`. Mirror the invariant in `InMemoryChainState`. Reject a certifier through the old raw-only write path. Validate ownership on reads. Use `StartupMigrationRunner` for store version checks. Older Conway rows require no rewrite. An old certifier with missing data needs verified backfill or rewind and resync. A pre-w49 chain with different point hashes needs a fresh database.
+- Provide one complete read through the `cardano-api` reader contract for replay, state recovery, history and block queries. Preserve raw access for wire clients. Implement the read under the same canonical snapshot, checking the expected point. Distinguish pruned, unsupported and corrupt from an ordinary block with no EB. Keep the parent announcement available at the retained boundary.
+- Run integrity checks before `BodyFetchManager` publishes a complete received block. Keep `CanonicalStateGate` closed to readers through state application. Retain the existing compensation rollback on post-store failure. The chain batch does **not** atomically commit all subscriber stores. Recover from their durable cursors, replay complete points and reconcile before reopening reads. Publish one canonical tip change on success. Never emit a second block or count a second issuer for the EB.
+- Roll back companion, lookup, effects, fee facts, projections and era markers with the child. Restore the parent's pending announcement. Prune with the RB after replay, rollback and archive retention requirements are met. Include companions in snapshot export, restore, sparse backfill and time travel. Recheck their digests on import. Coordinate any exported interface changes with compatibility tests.
+- Keep `BlockAppliedEvent` as one RB event with Yaci's completed transaction list and EB provenance. Route `DefaultUtxoStore` replay, [`DefaultAccountStateStore`](../ledger-state/src/main/java/org/yanoproject/ledgerstate/DefaultAccountStateStore.java) catch-up, `YaciBlockDecoder`, `YaciUtxoHistoryDecoder`, `YaciBlockArchiveDecoder`, wallet scans and REST reads through the complete path. A plugin reading raw CBOR still sees the RB only. Document both views.
+
+### D4. Apply one ordered batch of effects per top-level transaction
+
+Put the shared traversal of the Yaci block in `cardano-api`, already used by `ledger-state`, `ledger-rules`, `runtime` and archive. Keep the validation fold in `ledger-rules`. Preserve the dependency direction. The traversal identifies RB or EB source, top-level index and ID, optional sub-index and ID, original body and witness slices, and the top-level verdict. Never flatten children into independent mempool entries or renumber top-level invalid indexes.
+
+| Stage | State transition |
+|---|---|
+| Begin | Capture the pre-batch UTxO and accounts and open a private overlay. Keep the original view for witness and reference lookups, starting intervals, aggregate withdrawals and input availability. |
+| Sub-transactions | Traverse key 23 in order before the top-level body. Check sub-body field exclusions, signatures and script hashes per body. Apply `SUBENTITIES`, `SUBGOV` and `SUBUTXOW` as specified, using the running state for conflicts. Outputs use the sub-body hash and local index. A newly produced output cannot satisfy a lookup required against the original UTxO. |
+| Top level | Check the remaining spend set, batch value conservation, fee, collateral, execution units and reference-script limits. Apply legacy-mode checks where required. Use the original pool state and post-sub pool state where the rule distinguishes them. |
+| Finish | A valid batch exposes all effects in order. For an allowed phase-2-invalid block transaction, run the applicable phase-1 and verdict checks, then take only the collateral path including return and fee. No regular spends, deposits, certificates, votes or sub-outputs survive. A rejected batch exposes nothing. |
+
+Extend [`TxEffectsDeriver`](../ledger-rules/src/main/java/org/yanoproject/ledger/rules/effects/TxEffectsDeriver.java), `IntraTxFold` and `OverlayLedgerView` to represent the ordered per-body results as one admission outcome. Share the traversal with `DefaultUtxoProcessor` input prefetch, `DefaultUtxoStore` writes, `TransactionOutputProjector`, account and governance processors, eviction, archive and wallet indexes. Keep the sub-ID for proposals and outpoints, and the enclosing ID for inclusion and rollback. A later top-level transaction can spend an earlier valid sub-output. Preserve original datum and reference-script bytes throughout.
+
+`DefaultAccountStateStore.processWithdrawal` currently sets the balance to zero. For Dijkstra, check exact or lower-inclusive, upper-exclusive intervals against the current account (key 26) and the starting account (27). Check network and registration, enforce aggregate withdrawals against original balances and the legacy full-drain exception. Debit the overlay, apply certificates, then credit direct deposits (25) against post-certificate accounts. Count these deposits as produced value, separate from stake deposits. Cover repeated credentials, invalid parents, simultaneous registration and deposits, and rollback.
+
+### D5. Enact parameters and translate state at the boundary
+
+Use `NetworkGenesisConfig`, `GenesisFileResolver` and the existing genesis parsers to supply the target Dijkstra upgrade values. Extend the same [`EpochParamTracker`](../ledger-state/src/main/java/org/yanoproject/ledgerstate/EpochParamTracker.java) overlay, preview and persistence paths. Preserve exact rational values, unsigned ranges, update presence and cost models. Keep a complete internal view if a CCL API DTO cannot yet carry all fields.
+
+| Update keys | Preserve and consume |
+|---|---|
+| 34–37 | Maximum reference-script bytes per RB and transaction, tier stride and multiplier, alongside the existing base price. |
+| 38–39 | Maximum pledge leverage and minimum pool margin. Apply in reward calculations and relevant snapshot inputs, including the streaming path. |
+| 40–44 | Announcement, vote and diffusion periods in milliseconds, committee size and quorum stake threshold. |
+| 45–48 | Separate EB limits for reference bytes, transaction bytes, execution units and reference scripts. |
+| 49–54 | Peras candidate age, healing factor, boost, committee size, bootstrap round and safety margin. Preserve while inactive. |
+| 55–56 | Reference-input multi-asset overhead **per byte** and datum bytes. Yaci's key 55 accessor still says `Policy`. Check units against the pinned CDDL. |
+
+Keys 38 and 53 have three states in an update — absent keeps the old value, explicit nil clears it, present replaces it. Carry all fields through `ProtocolParamGroupClassifier`, proposal key checks, ratification thresholds, guardrail evaluation, enactment, preview, queries and parameter digests. Save original action CBOR and source era in [`GovernanceCborCodec`](../ledger-state/src/main/java/org/yanoproject/ledgerstate/governance/GovernanceCborCodec.java). Use `GovActionSerializer.deserialize(bytes, era)` with the CCL era. Old untagged records are Conway where provenance proves it. Translate pending proposals at the fork. Stop on missing enactment data instead of swallowing codec exceptions.
+
+Translate existing accounts, UTxOs, governance state, snapshots and pool indexes, including rebuilding active and pending VRF/BLS ownership. Reconcile genesis pools. Follow the pinned `EPOCH` order in both `EpochBoundaryPreview` and `EpochBoundaryProcessor`. Test retirement, future pool parameters, snapshot timing, committee delay, reward rounding, fees, refunds and AdaPot conservation across fork, rewind and re-entry.
+
+### D6. Separate completeness, validation and participation
+
+- **Following.** Require a complete point and correct state effects even where existing validation settings trust the upstream. `BodyValidatorFactory` currently supports only `none`. [`ShadowSyncValidator`](../runtime/src/main/java/org/yanoproject/runtime/validation/shadowsync/ShadowSyncValidator.java) counts every non-Conway era as pre-Conway and captures only RB CBOR. Make readiness and diagnostic coverage explicit. A trusted-source follower must say which checks it omits. It cannot claim independent validation, serve as a validating relay or forge.
+- **Enforcement.** Reuse the pre-application capture and compensation model in [proposed ADR-061](https://github.com/bloxbean/yano/pull/229). Validate ordinary blocks against the ticked view. For a certifier, first stage the EB on the state left by its parent, at the announcement slot, with its own `EBLEDGERS` limits. Then tick to the child, verify `BBODY` and `LEIOSCERT`, and replace or clear the announcement. Publish the combined effects only on success. Capture both slots in diagnostics. Never run the EB twice through a merged transaction list.
+- **Committee.** Validate pool BLS proofs of possession, uniqueness, re-registration, retirement and expiry. Derive the [ledger committee][committee] from the appropriate stake snapshot, descending stake with ascending pool ID ties. Preserve keyless seats and active-stake weights. Check committee membership, signer bitmap, key availability, quorum and aggregate signature over the **announcing header hash**. Under the [reference rule][cert], require the same epoch and a minimum slot gap of `ceil((3 × announcementMs + voteMs + diffusionMs) / slotMs)`. Revalidate against each target. Reuse a vetted BLS implementation with Haskell vectors and native packaging tests.
+- **Participation.** Following a certificate needs no local voting key. Serving data, validating transactions, signing votes and issuing blocks each require separate evidence. Keep Praos selection on RBs. An EB cannot compete as a chain tip or confer Peras weight.
+
+### D7. Treat JuLC support as a prerequisite for PV12 script validation
+
+JuLC [`0.1.0-pre22` and the inspected `main` branch][julc] resolve to `b782bf4c`. A direct probe of the published `julc-vm` JAR resolved V1, V2 and V3 at PV11. All three threw `UnsupportedLedgerTargetException` at PV12. [`ProtocolFeatureRegistry`][registry] caps the major at 11 and `PlutusLanguage` ends at V3. **A PV12 block containing only existing scripts already needs a JuLC upgrade.** An era-aware CCL reader cannot supply that capability.
+
+There are two callers with different responsibilities.
+
+| Path | Ownership and decision |
+|---|---|
+| Validation, replay and forging (`java-julc`) | Yano's [`JulcScriptPhaseEvaluator`][phase] constructs ledger arguments via `ConwayTxInfoTranslator`. [`JulcMachine`][machine] uses JuLC's `JulcScriptAdapter` and `JavaVmProvider` directly, with the redeemer's declared budget. Keep context construction in Yano. Require J1–J3 and J5 validation evidence before M4 exits. |
+| ExUnits estimation (`julc`) | [`JulcTxEvaluator`][estimate] delegates to JuLC's [`JulcTransactionEvaluator`][upestimate], which rejects V4. `CclTxConverter` rejects guarding. The current Yano result is keyed by tag and index alone. Require J4 before offering this estimator for Dijkstra in M7. An estimate cannot establish block validity. |
+
+Check engine support **before** well-formedness or evaluation. Today `JulcMachine.isWellFormed` catches runtime failures as malformed scripts. A missing profile must yield an unsupported-engine result, never a ledger rejection or a phase-2 failure that could validate a collateral-only transaction. Do not substitute PV11, map V4 to V3 or retry with another engine. This dependency does not block CBOR ingestion, EB fetching or fixture replay without execution.
+
+The following matrix is from [Plutus `59be1926a`][plutus] as a development reference. M0 must pin the actual node's Plutus revision alongside ledger and consensus. The [version table][versions], language-specific `EvaluationContext` and `ParamName` files and [evaluation rules][eval] determine the profile.
+
+| Ledger language at PV12 | Builtin semantics variant | Ordered cost parameter names | Successful return |
+|---|---|---|---|
+| V1, V2 | F | 351 each | Any successful result |
+| V3, V4 | G | 369 each | Builtin unit |
+
+The counts describe this revision. Validate each named model independently. Apply the pinned ledger rules for missing, shorter or longer vectors. Keep the Plutus language, the program's Plutus Core version and the effective protocol major distinct. In this revision all four languages gain Plutus Core 1.2.0 and batch 7. Full scope checking covers `case` and `constr` from PV12. Matching on `Data` additionally requires program version 1.2.0 or later.
+
+For V4, follow [Dijkstra translation][txinfo] and the [Plutus data encoding][contexts]. Supply one list-encoded context with transaction info, redeemer, script info and executing script hash. A top-level guarding script sees `TopTxInfo` including child transaction information, guard-specific datums by transaction ID, starting balance constraints and the simplified batch view. A sub-transaction guard gets no such enclosing value. Preserve indexed sum constructors and list-encoded records. A fourth field appended to a V3 constructor would produce different data.
+
+**Scope boundary.** JuLC's compiler, optimizer, typed V4 authoring API, blueprint generation and other VM backends can ship separately. Yano can validate externally built scripts with the Java VM. The Plutus BLS builtins do not provide evidence of Leios voting-key or certificate interoperability. M6 requires its own verification vectors.
+
+### D8. Deliver incrementally on `main` and release by capability
+
+**Keep `main` releasable after every merge.** Use short-lived branches for individual tasks or small groups with one testable outcome. Stack a PR on its prerequisite when review can proceed in parallel. Merge the parent first, then retarget the child to `main`, remove any already-merged commits from its diff and rerun checks against that base. A temporary integration branch can exercise several pending changes together. It carries no release or long-term development history. Keep [#239](https://github.com/bloxbean/yano/issues/239) as the durable tracker after the umbrella PR merges.
+
+**Isolate behaviour by era.** Resolve the era and effective parameters once at each entry point as in D1. Dispatch to era-specific rules where semantics diverge. Share unchanged behaviour under the existing regression tests. Keep Conway encodings, ledger results, database reads, network defaults, public APIs and configuration stable. Do not select Dijkstra by network name, software version or a collection of permanent feature switches. Exercise experimental paths with pinned fixtures and isolated devnets. Test the return to Conway on rollback as carefully as entry into Dijkstra.
+
+**Distinguish recognition from readiness.** A build may decode a header before it can apply the body. Check the requested role and its dependencies at startup, at the transition and on resume. If the next point requires unsupported rules or unavailable certified data, preserve the last complete durable point, identify the missing capability and halt the affected path. Never fall back to Conway validation, bypass validation automatically, advertise unsupported protocols or forge across that boundary. Header progress alone cannot establish ledger readiness.
+
+#### Merge evidence
+
+Every implementation PR names its tracker IDs, affected capabilities, Conway impact, tests run and remaining gaps. Include the relevant checks below even for a shared dependency change whose new fields are only used in Dijkstra.
+
+| Change | Evidence before merge |
+|---|---|
+| Codec, era dispatch or dependency pin | Pre-fork bytes and IDs unchanged, positive and negative target vectors, supported version matrix and consumer alignment |
+| Ledger or epoch processing | Conway conformance plus matching preview, commit, rewards, governance and AdaPot across the affected boundary |
+| Peer or apply pipeline | Haskell interoperability, mixed versions, disconnect, rollback and recovery without losing or duplicating effects |
+| Storage or projection | Open an existing Conway database, restart, replay and rewind. Demonstrate backup and restore before any irreversible migration |
+| Validation or production | Reference verdicts, shadow comparisons and JVM/native parity for the claimed role, plus devnet peer acceptance for forging |
+
+#### Release strategy
+
+1. Continue the normal Yano release line. Ship completed, isolated changes progressively while Conway remains supported. Milestones are evidence gates, independent of version numbers. A release can include Dijkstra decoding while listing Dijkstra ledger application as unsupported.
+2. Use the catalog's published Yaci and CCL snapshots for development while releases are unavailable. Record resolved builds and checksums with the reference evidence. Recheck alignment, conformance and interoperability when a snapshot changes. Follow [ADR-065](065-consume-yaci-app-message-throughput.md) for replacing development snapshots with qualified releases before a Yano release.
+3. After M0, prioritize era handling, state translation, nested effects and EB persistence. Work on committee checks, phase-1 rules, networking and query surfaces as their inputs become available. Schedule JuLC execution and estimation late. Keep M4 and dependent role exits open until their J gates pass. A trusted-source experiment provides no independent-validation evidence.
+4. Apply M10 throughout delivery. Run [release QA](../qa/README.md) on each release candidate, retaining the existing Conway gates. Publish the tested network, protocol, engine and role matrix, experimental limitations, last safe downgrade point and recovery instructions. Promote each role only after its own exit criteria and reference-network rehearsal pass. Requalify after incompatible upstream changes.
+
+### Alternatives and costs
+
+Switching the whole follower to `BlockSync` would bypass Yano's header selection, range control and recovery barriers. Persisting only the merged Yaci block would lose the wire commitments. Refetching all EBs on restart would make offline recovery depend on archival peers. The companion record adds storage and read amplification, and waiting for an EB can stall later bodies. Measure retained bytes, queue occupancy and recovery time under realistic loads before setting limits. Sharing a single verified traversal reduces the risk that a faster projection path computes different effects.
+
+## Implementation tracker
+
+Use each ID in the implementing PR. Tick it only with a merged change and linked test evidence. The umbrella PR tracks milestone completion until merge, then #239 carries the checklist. M5 can start with fixtures while M2–M4 proceed. M6 joins those paths. Apply M10 separately to each role.
+
+| Milestone | Prerequisites | Primary implementation areas |
+|---|---|---|
+| M0 | None | Testkit, conformance, dependency alignment |
+| J | M0 | JuLC PV12 Java VM, Yano integration and ExUnits estimator |
+| M1 | M0 | Runtime genesis, era history, header and body validation |
+| M2 | M1 | Ledger state, epoch processing, governance |
+| M3 | M1, M2 | Cardano API, UTxO, accounts, archive |
+| M4 | M2, M3, J1–J3 and J5 | Ledger rules, script evaluators, conformance |
+| M5 | M1, Yaci completion API for live testing | Peer sessions, ordered apply, chain storage |
+| M6 | M4, M5, BLS verification | Consensus, ledger state, sync |
+| M7 | M4, J4 for JuLC estimates, M6 for certification | Mempool, transaction services, diffusion |
+| M8 | M6, M7, Yaci responders | P2P, server, query and history APIs |
+| M9 | M8, unified writer and voting support | Block producer, devnet, consensus |
+| M10 | Applicable role milestones | QA, compatibility, deployment, operator documentation |
+
+### M0 — Freeze a reproducible target
+
+- [ ] **0.1** Record node, ledger, consensus, Plutus, network, CDDL, fixture and genesis hashes for a Conway baseline, a Dijkstra transition without EBs and an active Leios case. Compare the selected candidate to the drift list above.
+- [ ] **0.2** Verify CCL, Yaci, julc and Scalus resolution in the app, published consumer and native build. Record unsupported operations and coordinate strict decoding, V4 evaluation, EB delivery, server codecs and unified writing with upstream owners.
+- [ ] **0.3** Extend `testkit` and `ledger-conformance` with versioned input bytes and independent expected headers, verdicts, failure tags, effects, parameters and state digests. Label missing corpora explicitly.
+
+**Exit** — A clean checkout reproduces the reference cases. A missing target or skipped corpus cannot yield a passing gate.
+
+### J — JuLC execution and estimation
+
+Pin the Plutus reference in M0. Defer JuLC implementation until the independent ledger and transport work is ready. J1 and J2 belong upstream in JuLC. Yano owns J3. J4 and J5 require coordinated changes and tests. The linked JuLC issues track upstream delivery. Keep the Yano tasks open until the corresponding integration checks pass.
+
+- [ ] **J1** [JuLC #386](https://github.com/bloxbean/julc/issues/386) — Extend `julc-core` and `julc-vm` with a PV12 profile for V1–V4, language and program gates, F/G semantics and the pinned FLAT limits. Update `JulcScriptAdapter` to enforce the V3/V4 trailing-byte rule. Preserve rejection of unqualified future targets.
+- [ ] **J2** [JuLC #387](https://github.com/bloxbean/julc/issues/387) — In `julc-vm-java` implement the selected scope and casing rules, model parsing, provider configuration and metering. Verify experimental `MultiIndexArray` (101) and add `Policies`, `AssetCount`, `KeepPolicies` and `DropPolicies` (102–105 at the reference revision). Test arity, failures and exact CPU/memory per language against Haskell.
+- [ ] **J3** Pin the qualified JuLC artifacts together in Yano. Align `PlutusScriptDecoder` (currently capped at tag 100), `ScriptCollection` (through 1.1.0), `JulcMachine` and phase-2 collection with the same target. Add V4 argument construction, strict decoding and unit returns. Carry body identity in Yano’s `ScriptOutcome`. Keep provider caches isolated across language, version, model update and rollback.
+- [ ] **J4** [JuLC #388](https://github.com/bloxbean/julc/issues/388) — Extend `julc-cardano-client-lib` estimation for V4 witness and reference scripts, guards and nested bodies. Carry body identity through the CCL result contract and Yano's `EvaluationResult`. Prove two children with identical purpose and index remain distinct. Reuse common context encoding where it satisfies both paths.
+- [ ] **J5** [JuLC #389](https://github.com/bloxbean/julc/issues/389) — Extend JuLC differential tests and Yano conformance, shadow replay and native parity. Compare encoded arguments, success or failure stage and exact ExUnits across PV11→12→11, including old scripts, new builtins, scope errors, non-unit returns, budget exhaustion and unavailable profiles.
+
+**Exit** — M4 requires J1–J3 and J5 validation evidence on JVM and native. M7 also requires J4 and estimation parity for the advertised JuLC path. Record the tested artifacts and reference revisions for each.
+
+### M1 — Decode, recognize and safely stop at the fork
+
+- [ ] **1.1** Implement D1 mappings, genesis loading and transition detection for sync, bootstrap, snapshots and devnet. Clear stale era metadata on fork rollback. Reject unknown versions before canonical mutation.
+- [ ] **1.2** Update strict header, KES and protocol-view checks, block envelope handling, raw body checks and shadow parsing. Exercise producer version above, equal to and below the effective major and a nonzero software tag.
+- [ ] **1.3** Add capability checks before body commit, submission, serving and production. Report unsupported Dijkstra or missing EB data separately from a peer-invalid verdict.
+
+**Exit** — Both layouts match reference points and body digests. Crossing, starting in Dijkstra, reconnecting and rewinding work at the header level. Unsupported bodies leave the durable body tip unchanged.
+
+### M2 — Translate and persist ledger state
+
+- [ ] **2.1** Implement upgrade translation, pool ownership indexes, genesis overlays, epoch preview, all 23 new parameter keys and V4 cost-model key 3. Round-trip absent, nil and value updates, including pending and enacted state.
+- [ ] **2.2** Fix governance action storage and reload at the source. Test proposal creation in both eras, ratification across the boundary, mixed parameter groups, guardrail failures, enactment after restart, expiry and rollback.
+- [ ] **2.3** Implement the pinned pool transition order, committee snapshots, leverage and margin calculation in both reward paths. Expose new fields through effective parameter suppliers and DTOs.
+
+**Exit** — Compare preview with commit and the Haskell node over the transition and subsequent reward and committee rotations. State after restart and rewind matches uninterrupted replay.
+
+### M3 — Apply nested transactions and account changes
+
+- [ ] **3.1** Implement D4 traversal and batch effects for persistent and in-memory stores. Handle deposits, refunds, mint, pool and DRep certificates, proposals, votes, auxiliary data, collateral return, fees and script references. Enforce deposit-bearing registration tags 7/8 and removed tags 0/1/5/6 by era.
+- [ ] **3.2** Implement guarded account updates, partial and legacy withdrawals, balance intervals and direct deposits. Retain Conway's delegation check only where applicable.
+- [ ] **3.3** Extend projections, filters, wallet indexes and transaction lookup. Define parent and child IDs, source, ordinal, status and rollback for API consumers. Verify sub-ID spends, same-batch double spending, a sub-DRep registration, duplicate submission and an invalid parent.
+
+**Exit** — Live apply, replay, rebuild and rollback yield identical UTxO, balances, governance, fees and history. No child is charged a second top-level fee.
+
+### M4 — Validate ordinary Dijkstra and execute scripts
+
+- [ ] **4.1** Dispatch `JavaLedgerValidationEngine` by era through existing `TxValidationRequest` and `ValidationEnv`. Extend the ledger rules for sub-ledgers, entities, validity and forecast, witness duplicates, batch limits, minimum UTxO, conservation, reference-script tiers and legacy restrictions. Keep typed predicate failures and exact rule ordering.
+- [ ] **4.2** Support ordered key/script guards (14), the union of required top-level guards (24), native `RequireGuard` (6), and `Guarding` redeemers (6) indexed in credential order including keys. Check nil datums for key/native guards and required data for Plutus guards.
+- [ ] **4.3** Add V4 script hash prefix 4, witness key 8, auxiliary key 5, reference-script storage, per-body integrity hashes, language views and execution budgets. Extend `ScriptPhaseEvaluator` and Yano’s Dijkstra translator for top/sub contexts. Test V1–V3 restrictions, unsupported sub-script languages and phase-2 verdict mismatch.
+- [ ] **4.4** Test `java-julc`, `java-scalus`, `scalus` and evaluation APIs against their actual capabilities. Report unsupported contexts explicitly. Extend `SyncBlockValidator`, dumps and conformance reporting to distinguish rejected, unavailable, skipped and verified cases.
+
+**Exit** — An ordinary PV12 chain crosses from Conway with matching reference verdicts and ledger state. Include negative vectors and at least one V4 guard in a nested batch. Unsupported engines cannot silently approve or fall back.
+
+### M5 — Deliver and persist certified data
+
+- [ ] **5.1** Integrate the D2 Yaci contract into supervised and decorated peers. Test single-connection fetch, V16 negotiation, parent lookup, range boundaries, ordering, cancellation, peer change and bounded retry. Test protocols 18 and 19 with tag-24 replies and V16 MSB-first 64-bit bitmap windows. A V15 fallback must never imply EB availability.
+- [ ] **5.2** Implement the D3 companion write, complete read and offline assembly in both stores. Include recovery cursors, pruning, archive export, restore, startup migration and sparse replay.
+- [ ] **5.3** Inject missing, corrupt, oversized and reordered data, duplicate callbacks, slow peers and disconnects. Crash before and after the chain batch and during each subscriber update. Test two forks at the same slot with different announcements.
+
+**Exit** — Replay 31,396 from its prepared parent without a network and recover the exact ordered 236 IDs. Roll back to 31,395 and apply again exactly once. A broken companion never yields an empty successful block.
+
+### M6 — Validate and follow Linear Leios
+
+- [ ] **6.1** Implement D6 committee and certificate verification, including key rotation, missing keys, duplicate ownership, timing edges, wrong signing point and cross-epoch certification. Test quorum boundaries using exact weights.
+- [ ] **6.2** Integrate EB-before-child application with preview, canonical commit, rollback, shadow validation and enforcement. Check independent RB/EB limits, invalid flags, certificate presence both ways, new announcement replacement and ordinary children that abandon an EB.
+- [ ] **6.3** Compare ordered effects and state against a pinned Leios node. Include an EB transaction valid at the parent but expired at the child, an invalid certificate after successful EB staging and a fork abandoning a pending fetch.
+
+**Exit** — Complete a reference range and live catch-up with zero missed certified transactions or unexplained state differences. Demonstrate bounded backpressure, recovery from an unavailable peer and deterministic rejection of invalid chains before enabling independent validation.
+
+### M7 — Admit, evaluate and diffuse transactions
+
+- [ ] **7.1** Replace `TxBodyType.CONWAY` in `DefaultMemPool`, `LedgerMempool` and `RuntimeNode` forwarding. Select the submission era from the ticked view even for ambiguous legacy bytes. Verify original body ID, fee size and diffusion encoding. Never rewrite signed body fields.
+- [ ] **7.2** Extend admission overlays, conflict sets, dependency ordering, eviction and rebuild for sub-inputs, sub-outputs and EB confirmations. Invalidate cached verdicts on era, parameter, point and relevant state changes. Revalidate after fork rollback.
+- [ ] **7.3** Update `tx-services`, REST evaluation and submission, SDK and host pricing views. Return per-body purpose/index and errors without collisions. Test V4 scripts, fee tier edges, rejected legacy forms and remote acceptance.
+
+**Exit** — Local and peer admission agree with Haskell for supported cases. A parent remains one mempool item. Certification evicts it and conflicting spends, while announcement alone evicts nothing.
+
+### M8 — Serve peers and consumers
+
+- [ ] **8.1** Keep [`ServeSubsystem`](../runtime/src/main/java/org/yanoproject/runtime/server/ServeSubsystem.java)'s current Cardano version ceiling until responder support is complete. Implement and test LeiosNotify (18), LeiosFetch (19), protocol-version-specific transaction submission windows and handshake data through Yaci. Test mixed peers, byte limits, pruned requests and app-protocol coexistence. The w49 four-field V16 handshake differs from the five-field 11.2 variant. Negotiate only a proven combination.
+- [ ] **8.2** Serve exact RB bytes via BlockFetch and verified reference/transaction subsets by EB point and negotiated bitmap. Define retention for recent offers and unconfirmed data separately from canonical storage. Test interoperability in both directions.
+- [ ] **8.3** Verify block, transaction, archive, wallet and parameter APIs against the same canonical point. For node-to-client integrations, verify LocalChainSync inlining, era history, parameter and governance query shapes and pool/committee queries against the selected node. Check query IDs 40 and 41 and the full parameter array against the negotiated version before relying on Conway query defaults. Track Yaci codec gaps. A new general local-state server is a separate scope decision.
+
+**Exit** — A reference peer can sync through Yano, recover certified data and submit transactions. No advertised version promises missing responders. Old clients retain their documented Conway behaviour.
+
+### M9 — Produce and vote on an isolated devnet
+
+- [ ] **9.1** Update [`DevnetBlockBuilder`](../runtime/src/main/java/org/yanoproject/runtime/blockproducer/DevnetBlockBuilder.java), `SignedBlockBuilder` and `BlockProducerHelper` to use a tested unified CCL writer, era-correct wrappers, hash, version info, KES payload and events. Remove Conway-only size selection. Prove ordinary PV12 forging first.
+- [ ] **9.2** Add EB construction, transaction reservation, announcement and data availability, notification and vote diffusion. Validate candidate data before voting. Handle committee eligibility, key provisioning, rotation, expiry, durable vote history, duplicate prevention and missed deadlines.
+- [ ] **9.3** Assemble and verify certificates, choose the correct empty certifying or ordinary body, and route self-produced data through the same commit path. Exercise failed quorum, fork switches, restart, stale candidates, clock skew and mempool reconciliation.
+
+**Exit** — Haskell peers accept Yano-produced ordinary and certified blocks and votes across multiple epochs. Require separate operator and key-management review before enabling production outside devnet.
+
+### M10 — Qualify each supported role and publish limits
+
+- [ ] **10.1** Extend [release QA](../qa/README.md), `qa/harness/haskell-sync.sh`, `epoch-crossing.sh`, `past-time-travel.sh`, sparse backfill, native parity, Docker and consumer checks. Keep existing Byron–Conway suites and conformance baselines unchanged.
+- [ ] **10.2** Measure p50/p95/p99 EB wait and apply latency, range throughput, retained and queued bytes, memory, disk growth and rollback time versus the same hardware and reference ranges. Set budgets from measurements. Expose header/body lag, failed fetches, missing data, certificate failures and validation coverage by era.
+- [ ] **10.3** Publish pinned artifacts, evidence and a capability matrix by network, engine and role. Document upgrade, backups, rewind/resync, corrupt-store handling, downgrade boundaries and unsupported later forks. Repeat after each incompatible upstream change.
+
+**Exit** — Record evidence separately for follower (M0–M6), submission (plus M7), relay (plus M8) and production (plus M9). Apply M10 to each release. Rehearse preview and pre-production before mainnet. No missing required vectors, unexplained ledger differences, stale canonical effects or unsupported capability claims.
+
+[scope]: https://github.com/IntersectMBO/cardano-node/issues/6634
+[plan]: https://github.com/IntersectMBO/product-website/blob/master/docs/hardfork-planning/dijkstra.md
+[ready]: https://github.com/IntersectMBO/cardano-ledger/issues/5604
+[base]: https://github.com/bloxbean/yano/tree/a865adec3da0d7c88fcaff6ad8193d1ecbf9339c
+[ccl]: https://github.com/bloxbean/cardano-client-lib/tree/a08ae6c7ba4f3a49a4ed137f75bd8b4ef25ff298
+[yaci]: https://github.com/bloxbean/yaci/tree/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042
+[yaci275]: https://github.com/bloxbean/yaci/issues/275
+[usage]: https://github.com/bloxbean/yaci/blob/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042/docs/leios/leios-usage-guide.md
+[release-lock]: https://github.com/input-output-hk/ouroboros-leios/blob/f29ddfb0e04ee76d80a2b95898e36c2fc410f35f/flake.lock
+[release-node]: https://github.com/IntersectMBO/cardano-node/blob/2d43d1c55d653dcdea665f638d24bc5a5349391a/cabal.project
+[release-cddl]: https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/cddl/data/dijkstra.cddl
+[release-genesis]: https://github.com/input-output-hk/ouroboros-leios/blob/f29ddfb0e04ee76d80a2b95898e36c2fc410f35f/testnet/config/dijkstra-genesis.json
+[pin]: https://github.com/bloxbean/yaci/blob/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042/docs/leios/leios-spec-tracking.md
+[fixtures]: https://github.com/bloxbean/yaci/tree/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042/core/src/test/resources/leios/w49
+[cddl]: https://github.com/IntersectMBO/cardano-ledger/blob/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/eras/dijkstra/impl/cddl/data/dijkstra.cddl
+[rules]: https://github.com/IntersectMBO/cardano-ledger/tree/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules
+[cert]: https://github.com/IntersectMBO/cardano-ledger/blob/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules/LeiosCert.hs
+[committee]: https://github.com/IntersectMBO/cardano-ledger/blob/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/libs/cardano-ledger-core/src/Cardano/Ledger/State/Leios.hs
+[forker]: https://github.com/IntersectMBO/ouroboros-consensus/blob/9a86feebb6e95625f5f0acf8d60a82a989ead3a4/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Forker.hs#L513-L548
+[newledger]: https://github.com/IntersectMBO/cardano-ledger/tree/eeef6515f5d53177205b71ed14751046ab12377c
+[julc]: https://github.com/bloxbean/julc/tree/b782bf4c1858a779c4d2e60ae5273c8c888edfc9
+[registry]: https://github.com/bloxbean/julc/blob/b782bf4c1858a779c4d2e60ae5273c8c888edfc9/julc-vm/src/main/java/org/julclang/vm/ProtocolFeatureRegistry.java
+[upestimate]: https://github.com/bloxbean/julc/blob/b782bf4c1858a779c4d2e60ae5273c8c888edfc9/julc-cardano-client-lib/src/main/java/org/julclang/clientlib/eval/JulcTransactionEvaluator.java
+[phase]: ../script-evaluators/src/main/java/org/yanoproject/ledger/scripteval/phase2/JulcScriptPhaseEvaluator.java
+[machine]: ../script-evaluators/src/main/java/org/yanoproject/ledger/scripteval/phase2/JulcMachine.java
+[estimate]: ../script-evaluators/src/main/java/org/yanoproject/ledger/scripteval/JulcTxEvaluator.java
+[plutus]: https://github.com/IntersectMBO/plutus/tree/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi
+[versions]: https://github.com/IntersectMBO/plutus/blob/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi/Common/Versions.hs
+[eval]: https://github.com/IntersectMBO/plutus/blob/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi/Common/Eval.hs
+[contexts]: https://github.com/IntersectMBO/plutus/blob/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi/V4/Contexts.hs
+[txinfo]: https://github.com/IntersectMBO/cardano-ledger/blob/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/TxInfo.hs
