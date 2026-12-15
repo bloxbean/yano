@@ -153,13 +153,40 @@ For V4, follow [Dijkstra translation][txinfo] and the [Plutus data encoding][con
 
 **Scope boundary.** JuLC's compiler, optimizer, typed V4 authoring API, blueprint generation and other VM backends can ship separately. Yano can validate externally built scripts with the Java VM. The Plutus BLS builtins do not provide evidence of Leios voting-key or certificate interoperability. M6 requires its own verification vectors.
 
+### D8. Deliver incrementally on `main` and release by capability
+
+**Keep `main` releasable after every merge.** Use short-lived branches for individual tasks or small groups with one testable outcome. Stack a PR on its prerequisite when review can proceed in parallel. Merge the parent first, then retarget the child to `main`, remove any already-merged commits from its diff and rerun checks against that base. A temporary integration branch can exercise several pending changes together. It carries no release or long-term development history. Keep [#239](https://github.com/bloxbean/yano/issues/239) as the durable tracker after the umbrella PR merges.
+
+**Isolate behaviour by era.** Resolve the era and effective parameters once at each entry point as in D1. Dispatch to era-specific rules where semantics diverge. Share unchanged behaviour under the existing regression tests. Keep Conway encodings, ledger results, database reads, network defaults, public APIs and configuration stable. Do not select Dijkstra by network name, software version or a collection of permanent feature switches. Exercise experimental paths with pinned fixtures and isolated devnets. Test the return to Conway on rollback as carefully as entry into Dijkstra.
+
+**Distinguish recognition from readiness.** A build may decode a header before it can apply the body. Check the requested role and its dependencies at startup, at the transition and on resume. If the next point requires unsupported rules or unavailable certified data, preserve the last complete durable point, identify the missing capability and halt the affected path. Never fall back to Conway validation, bypass validation automatically, advertise unsupported protocols or forge across that boundary. Header progress alone cannot establish ledger readiness.
+
+#### Merge evidence
+
+Every implementation PR names its tracker IDs, affected capabilities, Conway impact, tests run and remaining gaps. Include the relevant checks below even for a shared dependency change whose new fields are only used in Dijkstra.
+
+| Change | Evidence before merge |
+|---|---|
+| Codec, era dispatch or dependency pin | Pre-fork bytes and IDs unchanged, positive and negative target vectors, supported version matrix and consumer alignment |
+| Ledger or epoch processing | Conway conformance plus matching preview, commit, rewards, governance and AdaPot across the affected boundary |
+| Peer or apply pipeline | Haskell interoperability, mixed versions, disconnect, rollback and recovery without losing or duplicating effects |
+| Storage or projection | Open an existing Conway database, restart, replay and rewind. Demonstrate backup and restore before any irreversible migration |
+| Validation or production | Reference verdicts, shadow comparisons and JVM/native parity for the claimed role, plus devnet peer acceptance for forging |
+
+#### Release strategy
+
+1. Continue the normal Yano release line. Ship completed, isolated changes progressively while Conway remains supported. Milestones are evidence gates, independent of version numbers. A release can include Dijkstra decoding while listing Dijkstra ledger application as unsupported.
+2. Use the catalog's published Yaci and CCL snapshots for development while releases are unavailable. Record resolved builds and checksums with the reference evidence. Recheck alignment, conformance and interoperability when a snapshot changes. Follow [ADR-065](065-consume-yaci-app-message-throughput.md) for replacing development snapshots with qualified releases before a Yano release.
+3. After M0, prioritize era handling, state translation, nested effects and EB persistence. Work on committee checks, phase-1 rules, networking and query surfaces as their inputs become available. Schedule JuLC execution and estimation late. Keep M4 and dependent role exits open until their J gates pass. A trusted-source experiment provides no independent-validation evidence.
+4. Apply M10 throughout delivery. Run [release QA](../qa/README.md) on each release candidate, retaining the existing Conway gates. Publish the tested network, protocol, engine and role matrix, experimental limitations, last safe downgrade point and recovery instructions. Promote each role only after its own exit criteria and reference-network rehearsal pass. Requalify after incompatible upstream changes.
+
 ### Alternatives and costs
 
 Switching the whole follower to `BlockSync` would bypass Yano's header selection, range control and recovery barriers. Persisting only the merged Yaci block would lose the wire commitments. Refetching all EBs on restart would make offline recovery depend on archival peers. The companion record adds storage and read amplification, and waiting for an EB can stall later bodies. Measure retained bytes, queue occupancy and recovery time under realistic loads before setting limits. Sharing a single verified traversal reduces the risk that a faster projection path computes different effects.
 
 ## Implementation tracker
 
-Use each ID in the implementing PR. Tick it only with a merged change and linked test evidence. The umbrella PR tracks milestone completion. M5 can start with fixtures while M2–M4 proceed. M6 joins those paths. Apply M10 separately to each role.
+Use each ID in the implementing PR. Tick it only with a merged change and linked test evidence. The umbrella PR tracks milestone completion until merge, then #239 carries the checklist. M5 can start with fixtures while M2–M4 proceed. M6 joins those paths. Apply M10 separately to each role.
 
 | Milestone | Prerequisites | Primary implementation areas |
 |---|---|---|
@@ -186,7 +213,7 @@ Use each ID in the implementing PR. Tick it only with a merged change and linked
 
 ### J — JuLC execution and estimation
 
-Start alongside M1 after pinning the Plutus reference in M0. J1 and J2 belong upstream in JuLC. Yano owns J3. J4 and J5 require coordinated changes and tests. The linked JuLC issues track upstream delivery. Keep the Yano tasks open until the corresponding integration checks pass.
+Pin the Plutus reference in M0. Defer JuLC implementation until the independent ledger and transport work is ready. J1 and J2 belong upstream in JuLC. Yano owns J3. J4 and J5 require coordinated changes and tests. The linked JuLC issues track upstream delivery. Keep the Yano tasks open until the corresponding integration checks pass.
 
 - [ ] **J1** [JuLC #386](https://github.com/bloxbean/julc/issues/386) — Extend `julc-core` and `julc-vm` with a PV12 profile for V1–V4, language and program gates, F/G semantics and the pinned FLAT limits. Update `JulcScriptAdapter` to enforce the V3/V4 trailing-byte rule. Preserve rejection of unqualified future targets.
 - [ ] **J2** [JuLC #387](https://github.com/bloxbean/julc/issues/387) — In `julc-vm-java` implement the selected scope and casing rules, model parsing, provider configuration and metering. Verify experimental `MultiIndexArray` (101) and add `Policies`, `AssetCount`, `KeepPolicies` and `DropPolicies` (102–105 at the reference revision). Test arity, failures and exact CPU/memory per language against Haskell.
