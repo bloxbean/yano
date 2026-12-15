@@ -3,6 +3,7 @@ package org.yanoproject.runtime.chain;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.exception.CborRuntimeException;
 import com.bloxbean.cardano.client.transaction.raw.BlockEnvelope;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawEbReferences;
@@ -28,7 +29,15 @@ final class EndorserData {
 
     static void requireStandalone(byte[] raw) {
         if (raw == null || raw.length < 3 || (raw[0] == (byte) 0x82 && Byte.toUnsignedInt(raw[1]) < 8)) return;
-        if (!Long.valueOf(8).equals(EraBoundary.envelopeIndex(raw))) return;
+        // Only recognizable Dijkstra envelopes are subject to companion ownership.
+        // Legacy storage also accepts opaque recovery records. Reconciliation validates those.
+        Long index;
+        try {
+            index = EraBoundary.envelopeIndex(raw);
+        } catch (CborRuntimeException unrecognized) {
+            return;
+        }
+        if (index == null || index != 8) return;
         var envelope = BlockEnvelope.of(raw);
         // Historical bootstrap markers contain only the era and an empty array. There is
         // no certificate to persist. The startup era boundary still rejects these points.
