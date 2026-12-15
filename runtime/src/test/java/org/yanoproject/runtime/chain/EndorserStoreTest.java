@@ -1,0 +1,108 @@
+package org.yanoproject.runtime.chain;
+
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
+import org.junit.jupiter.api.Test;
+import org.rocksdb.ColumnFamilyHandle;
+import org.rocksdb.RocksDB;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.*;
+
+class EndorserStoreTest {
+    private final byte[] parent = fixture("block-31395");
+    private final byte[] child = fixture("block-31396");
+    private final byte[] parentHash = RawBlock.of(parent).rawHeader().hash();
+    private final byte[] hash = RawBlock.of(child).rawHeader().hash();
+    private final byte[] references = ((MsgLeiosBlock) LeiosFetchStateBase.deserialize(
+            fixture("msg-leios-block-d0a14566"))).getEndorserBlock().getCbor();
+    private final ArrayList<byte[]> txs = new ArrayList<>(((MsgLeiosBlockTxs) LeiosFetchStateBase.deserialize(
+            fixture("msg-leios-block-txs-d0a14566"))).getTransactions());
+
+    EndorserStoreTest() throws IOException {}
+
+    @Test
+    void rocksRestartAndRollback(@TempDir Path dir) throws Exception {
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            db.forceStoreBlockHeader(parentHash, 31395L, 655205L, RawBlock.of(parent).header().bytes());
+            // The historical fixture starts at an authenticated predecessor. Its earlier EB
+            // is absent. Seed the historical body row directly, never through the new writer.
+            db.forceStoreBlock(parentHash, 31395L, 655205L, new byte[]{0});
+            ((RocksDB) db.getDb()).put((ColumnFamilyHandle) db.getColumnFamilyHandle("blocks"), parentHash, parent);
+            assertThatThrownBy(() -> db.readCertifiedBlock(parentHash)).hasMessageContaining("Missing");
+            apply(db);
+        }
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            check(db);
+            rewind(db);
+        }
+    }
+
+    @Test
+    void memoryRollback() throws Exception {
+        var db = new InMemoryChainState() {
+            @Override public byte[] getBlockByNumber(Long number) {
+                return number == 31395L ? parent : super.getBlockByNumber(number);
+            }
+        };
+        db.storeBlock(parentHash, 31395L, 655205L, new byte[]{0});
+        apply(db);
+        rewind(db);
+    }
+
+    private void apply(EndorserStore db) throws Exception {
+        db.storeBlockHeader(hash, 31396L, 655229L, RawBlock.of(child).header().bytes());
+        assertThatThrownBy(() -> db.storeBlock(hash, 31396L, 655229L, child))
+                .hasMessageContaining("requires endorser data");
+        assertThatThrownBy(() -> db.storeCertifiedBlock(child, references, txs.subList(1, txs.size())))
+                .hasMessageContaining("count");
+        Collections.swap(txs, 0, 1);
+        assertThatThrownBy(() -> db.storeCertifiedBlock(child, references, txs))
+                .isInstanceOf(IllegalArgumentException.class);
+        Collections.swap(txs, 0, 1);
+        assertThat(db.getBlock(hash)).isNull();
+        assertThat(db.companion(hash)).isNull();
+        db.storeCertifiedBlock(child, references, txs);
+        check(db);
+    }
+
+    private void rewind(EndorserStore db) throws Exception {
+        db.rollbackTo(655205L);
+        assertThat(db.companion(hash)).isNull();
+        assertThat(db.getBlock(hash)).isNull();
+        assertThat(db.getBlockByNumber(31395L)).isEqualTo(parent);
+        apply(db);
+    }
+
+    private void check(EndorserStore db) throws Exception {
+        assertThat(db.getBlock(hash)).isEqualTo(child);
+        var complete = db.readCertifiedBlock(hash);
+        assertThat(complete.getTransactionBodies()).hasSize(236);
+        String ids = complete.getTransactionBodies().stream().map(tx -> tx.getTxHash())
+                .collect(Collectors.joining("\n", "", "\n"));
+        assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(ids.getBytes(StandardCharsets.US_ASCII))))
+                .isEqualTo("26cc23b6553f065602a01445e2bf6c3e6122c779be4eb039f74d097c997ae46a");
+        var corrupt = db.companion(hash);
+        corrupt[corrupt.length - 1] ^= 1;
+        assertThatThrownBy(() -> EndorserData.assemble(child, corrupt)).hasMessageContaining("transaction");
+        assertThatThrownBy(() -> EndorserData.assemble(child, null)).hasMessageContaining("Missing");
+    }
+
+    private static byte[] fixture(String name) throws IOException {
+        try (var in = EndorserStoreTest.class.getResourceAsStream("/dijkstra/musashi-w49/" + name + ".cbor")) {
+            return in.readAllBytes();
+        }
+    }
+}
