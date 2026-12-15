@@ -74,3 +74,14 @@ admission and forging consult the same stop state. A successful rewind before
 the blocked slot clears it. Startup and snapshot restore also check stored era
 metadata and the available tip envelope. Legacy synthetic bootstrap providers
 only attest to a point, so use a known pre-Dijkstra point with those providers.
+
+The signature profile verifies the original DijkstraNet and Musashi captures.
+The protocol-view stage keeps exact version matching for the 10-field layout.
+For the 12-field Leios layout it checks that the producer supports at least the
+effective PV12 and treats the software tag as informational. BlockFetch checks
+the ranking block's own body length, hash and certificate flag before reporting
+a local capability stop. A certificate still requires separate validation and
+endorser data. No Dijkstra transaction is sent to the Conway shadow evaluator.
+
+Run the offline references with
+`./gradlew :runtime:test --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest'`.

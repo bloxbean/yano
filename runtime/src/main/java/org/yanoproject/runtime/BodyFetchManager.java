@@ -38,6 +38,7 @@ import org.yanoproject.p2p.peer.PeerHealth;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.yanoproject.runtime.sync.validation.BodyValidationContext;
 import org.yanoproject.runtime.sync.validation.BodyValidationException;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.BodyValidationResult;
 import org.yanoproject.runtime.sync.validation.BodyValidator;
 import lombok.extern.slf4j.Slf4j;
@@ -707,6 +708,7 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             }
 
             var boundary = CanonicalStateGate.of(chainState).eraBoundary();
+            if (era == Era.Dijkstra) DijkstraBody.verify(blockBytes, hash);
             boundary.checkBody(era, block, blockBytes, slot);
             EpochParamProvider params = epochParamProvider;
             if (era == Era.Conway && params != null) {

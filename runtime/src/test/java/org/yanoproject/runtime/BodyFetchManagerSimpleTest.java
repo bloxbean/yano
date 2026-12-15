@@ -1,10 +1,13 @@
 package org.yanoproject.runtime;
 
 import org.yanoproject.runtime.era.EraBoundary;
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.BlockHeader;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.HeaderBody;
+import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.helper.PeerClient;
@@ -63,18 +66,25 @@ class BodyFetchManagerSimpleTest {
     }
     
     @Test
-    void unsupportedBodyLeavesTheLastCompletePointAndRollbackReopensConway() {
-        Block conway = createTestBlock(10, 1, "11".repeat(32));
-        bodyFetchManager.onBlock(Era.Conway, conway, List.of());
+    void unsupportedBodyLeavesTheLastCompletePointAndRollbackReopensConway() throws Exception {
+        try (var input = getClass().getResourceAsStream("/dijkstra/devnet-11.2.0/before.cbor")) {
+            byte[] bytes = input.readAllBytes();
+            var before = RawBlock.of(bytes).rawHeader();
+            chainState.storeBlock(before.hash(), before.blockNumber(), before.slot(), bytes);
+        }
         var tip = chainState.getTip();
-        Block next = createTestBlock(20, 2, "22".repeat(32));
+        Block next;
+        try (var input = getClass().getResourceAsStream("/dijkstra/devnet-11.2.0/after.cbor")) {
+            byte[] bytes = input.readAllBytes();
+            next = Block.builder().era(Era.Dijkstra).header(BlockSerializer.INSTANCE.deserialize(bytes).getHeader())
+                    .cbor(HexUtil.encodeHexString(bytes)).build();
+        }
         var failure = assertThrows(EraBoundary.UnsupportedEra.class,
                 () -> bodyFetchManager.onBlock(Era.Dijkstra, next, List.of()));
         assertTrue(failure.getMessage().contains("Dijkstra"));
         assertEquals(tip.getSlot(), chainState.getTip().getSlot());
         assertFalse(chainState.canonicalStateGate().eraBoundary().ready());
-        chainState.storeBlockHeader(tip.getBlockHash(), 1L, 10L, new byte[]{1});
-        chainState.rollbackTo(new Point(10L, "11".repeat(32)));
+        chainState.rollbackTo(new Point(tip.getSlot(), HexUtil.encodeHexString(tip.getBlockHash())));
         assertTrue(chainState.canonicalStateGate().eraBoundary().ready());
     }
 
