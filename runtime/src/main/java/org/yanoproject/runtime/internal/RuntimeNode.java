@@ -1703,7 +1703,6 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
      * Start the server component
      */
     private void startServer() {
-        CanonicalStateGate.of(chainState).eraBoundary().requireReady();
         serveSubsystem.start();
     }
 

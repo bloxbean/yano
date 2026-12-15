@@ -487,6 +487,7 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
         String txHash = admitTransaction(txCbor, "rest-api");
 
         if (acceptedSubmitter != null) {
+            requireEraReady();
             acceptedSubmitter.accept(txHash, txCbor);
         }
 
@@ -562,6 +563,7 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
             eventBus.publish(validateEvent,
                     EventMetadata.builder().origin(eventOrigin).build(),
                     PublishOptions.builder().build());
+            requireEraReady();
             return validateEvent.rejections();
         };
     }
@@ -923,9 +925,13 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
         }
     }
 
-    private void ensureAccepting() {
+    private void requireEraReady() {
         var gate = canonicalStateGate.get();
         if (gate != null) gate.eraBoundary().requireReady();
+    }
+
+    private void ensureAccepting() {
+        requireEraReady();
         if (closed) {
             throw new IllegalStateException("Transaction subsystem is closed");
         }
