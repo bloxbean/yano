@@ -143,4 +143,4 @@ Run `qa/release-qa.sh --only epoch-crossing-jvm,dijkstra-reference-jvm` for the
 existing Conway development network and the opt-in [ADR-066 qualification checks](dijkstra.md).
 The second job uses the pinned node cache described in [testkit](../testkit/README.md).
 It does not change the default release categories. Check the capability matrix
-before interpreting a pass. The separate production writer gate is still red.
+before interpreting a pass. The writer gate passes with the local CCL fix. The catalog snapshot still fails it.
