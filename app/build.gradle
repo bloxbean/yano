@@ -3,6 +3,7 @@ import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 
+import java.nio.file.Files
 import java.security.MessageDigest
 
 plugins {
@@ -781,6 +782,51 @@ def effectiveConfigDump = tasks.register('effectiveConfigDump', Test) {
     outputs.file(appEffectiveConfig)
 }
 
+// ADR-066 M0.2. SNAPSHOT coordinates alone do not identify the bytes under test.
+def dijkstraDependencies = layout.buildDirectory.file('reports/adr066/dependencies.tsv')
+def verifyDijkstraDependencies = tasks.register('verifyDijkstraDependencies') {
+    group = 'verification'
+    description = 'Verify era dependencies against the catalog and optionally the native-image input JARs'
+    inputs.files(configurations.runtimeClasspath)
+    outputs.file(dijkstraDependencies)
+    outputs.upToDateWhen { false }
+    def nativeInput = providers.gradleProperty('nativeInputLib')
+    doLast {
+        def expected = [
+            'com.bloxbean.cardano:yaci-core': libs.versions.yaci.get(),
+            'com.bloxbean.cardano:cardano-client-ledger-cbor': cardanoClientLibVersion,
+            'com.bloxbean.cardano:cardano-client-transaction-spec': cardanoClientLibVersion,
+            'org.julclang:julc-vm-java': libs.versions.julc.get(),
+            'org.scalus:scalus-cardano-ledger_3': libs.scalus.cardano.ledger.get().version,
+            'org.scalus:scalus_3': libs.scalus.cardano.ledger.get().version
+        ]
+        def jars = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts
+        def report = dijkstraDependencies.get().asFile
+        report.parentFile.mkdirs()
+        def lines = expected.collect { module, version ->
+            def matches = jars.findAll { it.moduleVersion.id.module.toString() == module }
+            if (matches.size() != 1 || matches.first().moduleVersion.id.version != version) {
+                throw new GradleException("Expected one ${module}:${version}, found ${matches*.moduleVersion*.id}")
+            }
+            def jar = matches.first()
+            def sha = MessageDigest.getInstance('SHA-256').digest(jar.file.bytes).encodeHex().toString()
+            if (nativeInput.isPresent()) {
+                def prefix = module.replace(':', '.')
+                def nativeJars = fileTree(rootProject.file(nativeInput.get())).files.findAll {
+                    it.name.startsWith(prefix + '-') && it.name.endsWith('.jar')
+                }
+                if (nativeJars.size() != 1 || nativeJars.first().name != "${prefix}-${version}.jar"
+                        || Files.mismatch(jar.file.toPath(), nativeJars.first().toPath()) != -1L) {
+                    throw new GradleException("Native input mismatch for ${module}:${version} in ${nativeInput.get()}")
+                }
+            }
+            "${module}:${version}\t${sha}"
+        }
+        report.setText(lines.join('\n') + '\n', 'UTF-8')
+        logger.lifecycle("ADR-066 dependencies verified, report=${report}")
+    }
+}
+
 // ADR-064 D8/M1 downstream-consumer check: app/consumer-check is a separate
 // Quarkus build that composes yano-app-core from the staged publications, with
 // this executable's dependency forces, a fixture REST resource and key filter,
@@ -795,6 +841,8 @@ tasks.register('appCoreConsumerCheck', Exec) {
     dependsOn rootProject.allprojects.collect { candidate ->
         candidate.tasks.matching { it.name == 'publishAllPublicationsToStagingRepository' }
     }
+    dependsOn verifyDijkstraDependencies
+    inputs.file(dijkstraDependencies)
     inputs.files(fileTree('consumer-check') { exclude 'build/**', '.gradle/**' })
     inputs.files(fileTree('src/configDump'), conformanceFixtureJar, effectiveConfigDump)
     // Every staged module jar; the staged files themselves carry fresh snapshot timestamps on each run.
@@ -812,6 +860,7 @@ tasks.register('appCoreConsumerCheck', Exec) {
         commandLine rootProject.file(isWindowsHost() ? 'gradlew.bat' : 'gradlew').absolutePath,
                 '--no-daemon', 'test',
                 "-PyanoVersion=${project.version}",
+                "-PeraDependencyReport=${dijkstraDependencies.get().asFile.absolutePath}",
                 "-PyanoStagingRepository=${stagingRepositoryForConsumerCheck.get()}",
                 "-PquarkusPluginVersion=${quarkusPluginVersion}",
                 "-PquarkusPlatformVersion=${quarkusPlatformVersion}",
