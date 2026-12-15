@@ -128,10 +128,19 @@ Two isolated single-pool runs reuse the PV10 devnet credentials, 0.2-second slot
 per epoch and k=4. The first stays in Conway. The second sets `TestDijkstraHardForkAtEpoch=1`.
 Each run starts with a fresh system time. Inspect `testkit/build/dijkstra/{conway,fork}/`
 after a successful run for per-run genesis SHA-256, tips, parameters, UTxOs, original block
-envelopes and the producer log. These blocks have no transactions or EBs. Compare the
+envelopes and the producer log. The boundary blocks have no transactions or EBs. Compare the
 last Conway block to the first Dijkstra block by parent hash, allowing empty slots.
 The forced fork retains enacted PV10 while the producer advertises 12. This exercises
 the era transition and body layout only. PV12 enactment needs a separate ledger reference.
+
+After the boundary check the fork run spends a 10 ADA genesis output locked by a native
+`all []` script. The submitted envelope in `src/test/resources/dijkstra/spend.json` pays
+9 ADA back to that script with a 1 ADA fee. The CLI must report the new output and remove
+only the original input. The harness submits the same transaction again, requires
+`DijkstraApplyTxError (AllInputsAreSpent ...)`, waits for the first spend to become
+immutable and checks the full UTxO set again. The test pins SHA-256 over the CLI's exact
+JSON stdout for both UTxO sets and the epoch-one parameters. Changing CLI formatting
+requires deliberate review. These hashes describe UTxO state, not every ledger substate.
 
 The [11.2.0 genesis template](https://github.com/IntersectMBO/cardano-node/blob/dac0d7ab2dfdee1f9eda901589e3c6ac8eaa1899/configuration/cardano/testnet-template-dijkstra.json)
 is vendored unchanged under `src/test/resources/dijkstra`. The release binary identifies
