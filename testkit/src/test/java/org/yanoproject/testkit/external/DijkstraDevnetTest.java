@@ -28,6 +28,9 @@ class DijkstraDevnetTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int EPOCH_LENGTH = 60;
     private static final int K = 4;
+    private static final String SCRIPT_ADDRESS = "70d441227553a0f1a965fee7d60a0f724b368dd1bddbc208730fccebcf";
+    private static final String INPUT = "5bcc3b8aeeadc34dd88de8f11af926c63f970d72da194ea9e66a5a8da43f4ab0#0";
+    private static final String TX_ID = "c302d1c921362818bdf846f6faea6ed55a54188836d0f696b12c210b6b08b8e1";
     private static final String REVISION = "dac0d7ab2dfdee1f9eda901589e3c6ac8eaa1899";
 
     @TempDir Path work;
@@ -81,6 +84,7 @@ class DijkstraDevnetTest {
                 if (epoch == 1 && fork) assertEquals(251, params.at("/costModels/PlutusV4").size());
                 query(cli, evidence.resolve("utxo-" + epoch + ".json"), "utxo", "--whole-utxo");
             }
+            if (fork) spendAndReplay(cli, evidence);
         } finally {
             producer.destroy();
             if (!producer.waitFor(10, TimeUnit.SECONDS)) producer.destroyForcibly().waitFor();
@@ -88,6 +92,44 @@ class DijkstraDevnetTest {
         checkChain(evidence, fork);
         assertEquals(JSON.readTree(evidence.resolve("utxo-0.json").toFile()),
                 JSON.readTree(evidence.resolve("utxo-1.json").toFile()), "Empty blocks must preserve UTxOs");
+    }
+
+    private void spendAndReplay(Path cli, Path evidence) throws Exception {
+        // A native all-of [] script on a private devnet, with no key material.
+        try (var stream = getClass().getResourceAsStream("/dijkstra/spend.json")) {
+            assertNotNull(stream);
+            Files.copy(stream, work.resolve("spend.json"));
+        }
+        assertEquals("2cc130189af38594ffa494bd37fb5293bc98cfa657afed48ee9c7ea50fc18ec6",
+                sha256(evidence.resolve("params-1.json")));
+        assertEquals("cf0aa2c6447ec9d703a56a5d30989614229f6d90fa7e175d2b89e51878fdeda6",
+                sha256(evidence.resolve("utxo-1.json")));
+        var expected = (ObjectNode) JSON.readTree(evidence.resolve("utxo-1.json").toFile());
+        var output = (ObjectNode) expected.required(INPUT);
+        assertEquals(10_000_000L, output.at("/value/lovelace").longValue());
+        expected.remove(INPUT);
+        ((ObjectNode) output.get("value")).put("lovelace", 9_000_000);
+        expected.set(TX_ID + "#0", output);
+        var submit = new ProcessBuilder(cli.toString(), "dijkstra", "transaction", "submit",
+                "--tx-file", "spend.json", "--testnet-magic", "42", "--socket-path", "n.sock");
+        execute(evidence.resolve("submit.txt"), submit);
+        Instant deadline = Instant.now().plusSeconds(15);
+        Path after = evidence.resolve("utxo-spent.json");
+        while (!expected.equals(query(cli, after, "utxo", "--whole-utxo"))) {
+            assertTrue(Instant.now().isBefore(deadline), "Expected one spend and 1 ADA fee, see " + after);
+            Thread.sleep(200);
+        }
+        assertEquals("e1223072cb93892b4989a6f9b857401b67efa36c0c4711b34d923b1ac130e703", sha256(after));
+        Path rejected = evidence.resolve("replay.txt");
+        int exit = runCommand(rejected, submit.redirectErrorStream(true));
+        assertTrue(exit != 0 && Files.readString(rejected).contains("DijkstraApplyTxError (AllInputsAreSpent"),
+                "Unexpected replay verdict, see " + rejected);
+        long confirmed = query(cli, evidence.resolve("confirmed.json"), "tip").required("block").asLong();
+        while (query(cli, evidence.resolve("immutable.json"), "tip").required("block").asLong() <= confirmed + K) {
+            assertTrue(Instant.now().isBefore(deadline), "Spend did not become immutable");
+            Thread.sleep(300);
+        }
+        assertEquals(expected, query(cli, evidence.resolve("utxo-replayed.json"), "utxo", "--whole-utxo"));
     }
 
     private Instant prepare(HaskellCardanoNodeProcess node, Path evidence, boolean fork) throws Exception {
@@ -115,6 +157,7 @@ class DijkstraDevnetTest {
         Path shelleyFile = genesis.resolve("shelley-genesis.json");
         var shelley = (ObjectNode) JSON.readTree(shelleyFile.toFile());
         shelley.put("systemStart", start.toString()).put("epochLength", EPOCH_LENGTH).put("securityParam", K);
+        if (fork) ((ObjectNode) shelley.required("initialFunds")).put(SCRIPT_ADDRESS, 10_000_000L);
         JSON.writeValue(shelleyFile.toFile(), shelley);
         Path byronFile = genesis.resolve("byron-genesis.json");
         var byron = (ObjectNode) JSON.readTree(byronFile.toFile());
@@ -138,6 +181,7 @@ class DijkstraDevnetTest {
     private void checkChain(Path evidence, boolean fork) throws Exception {
         byte[] previous = null;
         boolean crossed = false;
+        int spends = 0;
         try (var files = Files.list(work.resolve("db/immutable"))) {
             for (Path file : files.filter(p -> p.toString().endsWith(".chunk")).sorted().toList()) {
                 byte[] chunk = Files.readAllBytes(file);
@@ -149,7 +193,14 @@ class DijkstraDevnetTest {
                     if (previous != null) assertArrayEquals(previous, header.prevHash().orElseThrow());
                     assertEquals(fork && header.slot() >= EPOCH_LENGTH ? 8 : 7, item.get(0).asLong());
                     assertArrayEquals(header.bodyHash(), block.bodyHash());
-                    assertEquals(0, block.txCount());
+                    if (block.txCount() != 0) {
+                        assertTrue(fork && crossed);
+                        assertEquals(1, block.txCount());
+                        assertEquals(TX_ID, HexFormat.of().formatHex(block.tx(0).txId()));
+                        assertEquals(0, block.invalidTxIndexes().length);
+                        Files.write(evidence.resolve("spend.cbor"), item.bytes());
+                        spends++;
+                    }
                     assertTrue(block.leiosCertificate().isEmpty());
                     if (!crossed) {
                         if (header.slot() >= EPOCH_LENGTH) {
@@ -162,6 +213,7 @@ class DijkstraDevnetTest {
                 }
             }
         }
+        assertEquals(fork ? 1 : 0, spends);
         assertTrue(crossed, "Missing immutable boundary blocks");
     }
 
@@ -174,11 +226,15 @@ class DijkstraDevnetTest {
     }
 
     private void execute(Path output, ProcessBuilder builder) throws IOException, InterruptedException {
+        assertEquals(0, runCommand(output, builder), builder.command().toString());
+    }
+
+    private int runCommand(Path output, ProcessBuilder builder) throws IOException, InterruptedException {
         Process child = builder.directory(work.toFile()).redirectOutput(output.toFile())
                 .redirectError(ProcessBuilder.Redirect.INHERIT).start();
         try {
             assertTrue(child.waitFor(10, TimeUnit.SECONDS), "Timed out " + builder.command());
-            assertEquals(0, child.exitValue(), builder.command().toString());
+            return child.exitValue();
         } finally {
             if (child.isAlive()) child.destroyForcibly();
         }

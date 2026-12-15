@@ -1,7 +1,7 @@
 # Dijkstra wire references
 
 [ADR-066 M0](../../../../../adr/066-dijkstra-and-linear-leios.md#m0--freeze-a-reproducible-target)
-starts with four offline decoding checks. Run from the repository root with the catalog dependencies available.
+includes five offline decoding checks. Run from the repository root with the catalog dependencies available.
 
 ```sh
 ./gradlew :ledger-conformance:test --tests '*DijkstraReferenceBlockTest' verifyCardanoClientLibAlignment
@@ -32,6 +32,18 @@ byte length. The transaction ID hashes only the first item, the body. The [relea
 the item order in the capture notes. The expected ID digest is SHA-256 of upstream `tx-ids-31396.txt`
 (lowercase hexadecimal, one LF after every ID). These IDs were derived from the bytes independently
 of Yaci's mapper. The capture has no db-sync verdicts.
+
+## Local 11.2.0 ledger reference
+
+`devnet-11.2.0` contains three unchanged envelopes from the immutable chunks produced by
+[the live testkit run](../../../../../testkit/README.md#conway-and-dijkstra-reference-producer-adr-066-m01).
+The last Conway block at slot 59 links directly to the first Dijkstra block at 60.
+Slot 68 contains the accepted spend. The intervening empty blocks are omitted.
+The producer's `TraceAdoptedBlock` events supply the expected hashes. The CLI supplies
+the transaction ID, UTxO changes, parameters and rejection verdict. The included genesis
+checksums identify this capture, whose system start varies across runs.
+Run `:testkit:dijkstraDevnetTest` for the live state and replay assertions.
+The offline test checks decoding and the inputs, outputs and fee in the accepted block.
 
 ## Musashi release evidence
 
@@ -69,13 +81,11 @@ builds. Snapshots can move. Recheck both classpaths and rerun conformance when t
 
 ## Remaining M0 evidence
 
-- **0.1** The Conway control and DijkstraNet block are independent samples. Obtain a contiguous fork
-  replay, full build plans including Plutus, effective parameters and genesis evidence for the selected networks.
-- **0.2** Check published consumers, native builds and unsupported operations. Classpath resolution
-  cannot establish PV12 evaluation, strict decoding, unified writing or peer service.
-- **0.3** Add testkit replay with independent verdicts, failure tags, effects and state digests.
-  The parent serves only as an announcement and chain link. Its own certified EB is absent.
-  These tests perform neither committee verification nor ledger application.
+- **0.1** Recheck the final candidate and enacted PV12 against the forced fork and the separate w49 network.
+- **0.2** Repeat dependency checks after snapshot changes and when #274 removes the consumer override.
+- **0.3** Extend the ordinary spend and replay reference to nested transactions, scripts and certified
+  ledger effects as those capabilities land. The w49 parent serves only as an announcement and chain link.
+  Its own certified EB is absent. Committee verification and full ledger parity remain open.
 
 [dijkstra]: https://github.com/bloxbean/yaci/tree/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042/core/src/test/resources/block/dijkstra
 [w49]: https://github.com/bloxbean/yaci/tree/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042/core/src/test/resources/leios/w49

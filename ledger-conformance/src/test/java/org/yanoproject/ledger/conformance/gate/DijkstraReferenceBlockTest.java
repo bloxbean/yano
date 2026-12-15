@@ -56,6 +56,38 @@ class DijkstraReferenceBlockTest {
     }
 
     @Test
+    void haskellDevnetChangesLayoutAtEpochOneAndIncludesTheAcceptedSpend() throws IOException {
+        Block before = checkBlock(fixture("devnet-11.2.0/before",
+                "755469aee0277cb74308a63f35dbb0b7c9194052504d341bb8e91e64fe1f282c"),
+                Era.Conway, 10, 59, 59, "f5ac896d98ebcea260056e2e16f74002b80669910d1843464e4f5e441515ef93");
+        Block after = checkBlock(fixture("devnet-11.2.0/after",
+                "315d955e9accbd4b983bc9ec392e08f68ddc71d5c356f280ba64e76cec7a4a60"),
+                Era.Dijkstra, 10, 60, 60, "bb1fd29fd2b0bdeccf517be4957ed4c6152d885aa81d04d577b4a99007fb469c");
+        assertThat(after.getHeader().getHeaderBody().getPrevHash())
+                .isEqualTo(before.getHeader().getHeaderBody().getBlockHash());
+        assertThat(before.getTransactionBodies()).isEmpty();
+        assertThat(after.getTransactionBodies()).isEmpty();
+
+        byte[] bytes = fixture("devnet-11.2.0/spend",
+                "3d68fae690865f8c8d622e5b3c8a0d3b9429d4a0e2a7893a073702ecd6c4fe5f");
+        Block spend = checkBlock(bytes, Era.Dijkstra, 10, 68, 68,
+                "d56816ce7adb312b5af7d65e2f519c8448bafc2d4dce4a6f1b4e4d1ed49e37b9");
+        assertThat(spend.getTransactionBodies()).hasSize(1);
+        assertThat(spend.getTransactionBodies().getFirst().getTxHash())
+                .isEqualTo("c302d1c921362818bdf846f6faea6ed55a54188836d0f696b12c210b6b08b8e1");
+        RawBlock raw = RawBlock.of(bytes);
+        assertThat(raw.invalidTxIndexes()).isEmpty();
+        var tx = raw.tx(0);
+        assertThat(tx.bodySetItems(0)).hasSize(1);
+        assertThat(HEX.formatHex(tx.bodySetItems(0).getFirst().get(0).byteString()))
+                .isEqualTo("5bcc3b8aeeadc34dd88de8f11af926c63f970d72da194ea9e66a5a8da43f4ab0");
+        assertThat(tx.bodySetItems(0).getFirst().get(1).asLong()).isZero();
+        assertThat(tx.outputs()).hasSize(1);
+        assertThat(tx.outputs().getFirst().value().asLong()).isEqualTo(9_000_000);
+        assertThat(tx.bodyField(2).orElseThrow().asLong()).isEqualTo(1_000_000);
+    }
+
+    @Test
     void musashiCanCarryAnInlineTransactionWithoutAnAnnouncementOrCertificate() throws IOException {
         byte[] bytes = fixture("musashi-w49/block-31573",
                 "19336b2a3dccb97fcc25306a8b8e2b13b52d34c47f2bf7bbe37ed1c5a73c16e5");
