@@ -39,6 +39,12 @@ class ScalusEngineReapplyTest {
     }
 
     @Test
+    void tickedDijkstraViewStopsEvenAmbiguousBytesBeforeConwayDeserialization() {
+        var invalid = (TxValidationOutcome.Invalid) validate(new byte[0], MutationWorld.view(12), MutationWorld.env(), null);
+        assertThat(invalid.failures().getFirst().qualifiedName()).isEqualTo("ENGINE.EraNotSupported");
+    }
+
+    @Test
     void aValidatedTransactionIsReappliedWithItsProvenance() {
         byte[] tx = ConwayTxBuilder.build(MutationWorld.simpleSpec(), world).cbor();
 
