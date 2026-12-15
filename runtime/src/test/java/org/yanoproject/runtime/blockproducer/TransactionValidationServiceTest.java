@@ -1,6 +1,13 @@
 package org.yanoproject.runtime.blockproducer;
 
+import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.common.model.SlotConfig;
+import com.bloxbean.cardano.client.plutus.spec.PlutusV4Script;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.api.utxo.UtxoState;
+import org.yanoproject.api.utxo.model.Utxo;
+import org.yanoproject.ledger.rules.TransactionEvaluator;
+import org.yanoproject.ledger.scripteval.JulcTxEvaluator;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.TransactionValidator;
 import org.yanoproject.ledger.rules.ValidationError;
@@ -135,6 +142,39 @@ class TransactionValidationServiceTest {
 
         assertThat(overlayService.validate(txCbor, ignored -> resolved).valid()).isTrue();
         assertThat(supplier.getScript(scriptHash)).isEmpty();
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
+    void estimateV4GuardFromTheResolvedReferenceInput() throws Exception {
+        var script = PlutusV4Script.builder().cborHex("46450102002499").build();
+        var hex = HexFormat.of();
+        String hash = hex.formatHex(script.getScriptHash());
+        var ref = new Outpoint("cc".repeat(32), 0);
+        var input = new Utxo(ref,
+                "addr_test1qz2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3jcu5d8ps7zex2k2xt3uqxgjqnnj83ws8lhrn648jjxtwq2ytjqp",
+                BigInteger.TEN, List.of(), null, null, hex.formatHex(script.scriptRefBytes()),
+                hash, false, 1, 1, null);
+        var params = new ProtocolParams();
+        params.setProtocolMajorVer(12);
+        params.setMaxTxExMem("50");
+        params.setMaxTxExSteps("50");
+        var prices = new LinkedHashMap<String, List<Long>>();
+        prices.put("PlutusV4", Collections.nCopies(369, 1L));
+        params.setCostModelsRaw(prices);
+        var supplier = new YaciScriptSupplier(utxoState);
+        var evaluator = new JulcTxEvaluator(() -> params, supplier, new SlotConfig(1000, 0, 0));
+        var estimation = new TransactionEvaluationService(evaluator, utxoState);
+        // No script witnesses. The only script is attached to the reference input.
+        byte[] cbor = hex.parseHex("84a50080018002000ed90102818201581c" + hash
+                + "12d9010281825820" + ref.txHash() + "00a105a18206008207820000f5f6");
+        assertThat(supplier.getScript(hash)).isEmpty();
+        var estimates = estimation.evaluate(cbor, points -> {
+            assertThat(points).containsExactly(ref);
+            return Map.of(ref, input);
+        });
+        assertThat(estimates).containsExactly(new TransactionEvaluator.EvaluationResult("guarding", 0, 5, 5));
+        assertThat(supplier.getScript(hash)).isEmpty();
     }
 
     /**

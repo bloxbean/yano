@@ -190,6 +190,7 @@ tasks.named('processTestResources') {
 
 // ADR-066 production qualification. The pinned CCL snapshot still writes the parallel layout.
 tasks.named('test') {
+    systemProperty 'yano.qualifyJulcDijkstra', providers.systemProperty('yano.qualifyJulcDijkstra').getOrElse('false')
     systemProperty 'yano.qualifyDijkstraWriter', providers.systemProperty('yano.qualifyDijkstraWriter').getOrElse('false')
     systemProperty 'yano.musashi', providers.systemProperty('yano.musashi').getOrElse('false')
 }
