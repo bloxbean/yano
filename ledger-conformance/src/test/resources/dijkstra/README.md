@@ -1,0 +1,85 @@
+# Dijkstra wire references
+
+[ADR-066 M0](../../../../../adr/066-dijkstra-and-linear-leios.md#m0--freeze-a-reproducible-target)
+starts with four offline decoding checks. Run from the repository root with the catalog dependencies available.
+
+```sh
+./gradlew :ledger-conformance:test --tests '*DijkstraReferenceBlockTest' verifyCardanoClientLibAlignment
+```
+
+The standard conformance task runs these checks without a node, Amaru checkout or network connection.
+[The test](../../java/org/yanoproject/ledger/conformance/gate/DijkstraReferenceBlockTest.java)
+pins SHA-256 over each binary input, including the decoded Conway envelope. Missing or changed bytes fail the test.
+Keep old captures when adding a new protocol revision.
+
+## Inputs and expected results
+
+| Case | Origin and transformation | What to check |
+|---|---|---|
+| Conway | Reuse [conway2.block](../../../../../runtime/src/test/resources/wallet/eras/conway2.block) through the existing Gradle property. Decode the hex. | Block 1183499, parallel arrays, one transaction. |
+| DijkstraNet, magic 6 | [Yaci vectors and attribution][dijkstra], from blinklabs-io/gouroboros v0.217.1 (Apache-2.0), cardano-node 11.2.0. Prefix decoded `dijkstranet-first-block.txt` with `82 08` to restore the era envelope. | Block 64739, ten header fields, unified empty body, no certificate flag. |
+| Musashi, magic 164 | [Yaci w49 capture][w49] on 2026-12-10. Decode each same-named `.hex` into `.cbor` without re-encoding. | Block 31573, twelve header fields, flag false, one inline transaction. |
+| Musashi, same capture | Blocks 31395 and 31396 and the two LeiosFetch V16 replies for EB `d0a14566…`. | The parent announces the EB. The child carries a certificate and zero inline transactions. Match all 236 ordered references and transaction IDs. |
+
+For an independent check, take slices of the original CBOR. Use Blake2b-256 for the whole ten-field
+header (including the signature), or for the twelve-field header body followed by the unwrapped KES
+signature. The Conway body digest hashes the concatenated hashes of the four body segments.
+Dijkstra hashes the encoded unified body directly. Check block hashes against the capture notes where available.
+
+For the EB, hash the inner tag-24 payloads. Each map entry commits to the **whole transaction** and its
+byte length. The transaction ID hashes only the first item, the body. The [release CDDL][cddl] and all
+236 captured transactions put the validity boolean **last**, after auxiliary data or null. This corrects
+the item order in the capture notes. The expected ID digest is SHA-256 of upstream `tx-ids-31396.txt`
+(lowercase hexadecimal, one LF after every ID). These IDs were derived from the bytes independently
+of Yaci's mapper. The capture has no db-sync verdicts.
+
+## Musashi release evidence
+
+The [rc-2026w49 lock][lock] selects cardano-node `2d43d1c55d653dcdea665f638d24bc5a5349391a`.
+Its [cabal.project][node] pins ledger `7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f`,
+consensus `d6856cd1ef9bf303cd73798f5aff6032f555c5d6` and network `7732e7ec55aebe14248b4958fd58050a7d723d71`.
+The [CDDL][cddl] specifies 192/96-byte BLS keys/proofs. The [Dijkstra genesis][config] has 369 V4
+parameters. These are SHA-256 checksums of Git file contents, distinct from node genesis hashes.
+The release configuration alone cannot attest to a live relay's configuration.
+
+| Source | SHA-256 |
+|---|---|
+| Ledger `eras/dijkstra/impl/cddl/data/dijkstra.cddl` | `2d143bcb6763aa6d7512e9102df769ab3fc1f11549e553f568bab31741867c78` |
+| `testnet/config/byron-genesis.json` | `abc6ba0be4d7e3bbd74c4388b222f963d4deb0614c324302d6189516d19754b8` |
+| `testnet/config/shelley-genesis.json` | `c3fb5a489e3a45d82bfe68bc6991f34b8532000eae1b15e247be0c38319584b3` |
+| `testnet/config/alonzo-genesis.json` | `5e5b1f0776c6d84bcd15bc7df4f9368884b7c433296657e54722175ce71f1318` |
+| `testnet/config/conway-genesis.json` | `9a7bdb6f68c6672a8afa202e8cfc6fdf40b00de9cb9c27cbcec784cdc6deae0e` |
+| `testnet/config/dijkstra-genesis.json` | `2418ce76a7262d60029cecf5bc7613b854dd1f52dec3968b88cf6c22797f2a89` |
+
+## Development dependencies observed on 2026-12-15
+
+The app runtime and conformance test runtime resolved identical JARs for the entries below. The first
+three match the timestamped builds in the BloxBean snapshot repository for Yaci
+`0.5.0-pre18-c6c1f43-SNAPSHOT` and CCL `0.8.0-pre9-SNAPSHOT`. These observations record the tested
+builds. Snapshots can move. Recheck both classpaths and rerun conformance when they change.
+
+| Artifact | Build | JAR SHA-256 |
+|---|---|---|
+| yaci-core | 0.5.0-pre18-c6c1f43-20261214.052551-1 | `a69ff00235d80db2e2e4ba745a74de5f8f90f19ffdd54421535cfdbf1f694d56` |
+| cardano-client-ledger-cbor | 0.8.0-pre9-20261213.140520-1 | `e95c4d38934e5fad3d3959bdc7e5bb1b736840054ac0418cd389f19093a424d8` |
+| cardano-client-transaction-spec | 0.8.0-pre9-20261213.140520-1 | `ee815852520d95c1b487339784a237eb62b1c3dd94c86bbaa0bbd317abc86e12` |
+| julc-vm-java | 0.1.0-pre22 | `1770c0176e9a61ac320ce5bd4950e4470b6368b8f2bfdb3c06ae416b42cccdd2` |
+| scalus_3 | 1.1.1 | `64de87af14f7da70afe8fdbad3e07d356bcd243b35736ea508ec8472d0bd3ff3` |
+| scalus-cardano-ledger_3 | 1.1.1 | `da9f4560b3f0a6a8b90252383f14a32566fabe6d9361d9455551d7eaec2a17e6` |
+
+## Remaining M0 evidence
+
+- **0.1** The Conway control and DijkstraNet block are independent samples. Obtain a contiguous fork
+  replay, full build plans including Plutus, effective parameters and genesis evidence for the selected networks.
+- **0.2** Check published consumers, native builds and unsupported operations. Classpath resolution
+  cannot establish PV12 evaluation, strict decoding, unified writing or peer service.
+- **0.3** Add testkit replay with independent verdicts, failure tags, effects and state digests.
+  The parent serves only as an announcement and chain link. Its own certified EB is absent.
+  These tests perform neither committee verification nor ledger application.
+
+[dijkstra]: https://github.com/bloxbean/yaci/tree/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042/core/src/test/resources/block/dijkstra
+[w49]: https://github.com/bloxbean/yaci/tree/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042/core/src/test/resources/leios/w49
+[lock]: https://github.com/input-output-hk/ouroboros-leios/blob/f29ddfb0e04ee76d80a2b95898e36c2fc410f35f/flake.lock
+[node]: https://github.com/IntersectMBO/cardano-node/blob/2d43d1c55d653dcdea665f638d24bc5a5349391a/cabal.project
+[cddl]: https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/cddl/data/dijkstra.cddl
+[config]: https://github.com/input-output-hk/ouroboros-leios/tree/f29ddfb0e04ee76d80a2b95898e36c2fc410f35f/testnet/config
