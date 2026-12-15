@@ -157,6 +157,17 @@ public final class ServeSubsystem implements Subsystem {
         this.appLayerAgentFactories = agentFactories != null ? List.copyOf(agentFactories) : List.of();
     }
 
+    static VersionTable supportedVersions(long magic, int peerSharing, boolean app) {
+        var table = app ? N2NVersionTableConstant.v11AndAboveWithAppLayer(magic, false, peerSharing, false)
+                : N2NVersionTableConstant.v11AndAbove(magic, false, peerSharing, false);
+        // A future Yaci default must not imply Yano can answer LeiosNotify/Fetch or V16 TxSubmission.
+        for (long version : List.copyOf(table.getVersionDataMap().keySet())) {
+            if (version > N2NVersionTableConstant.PROTOCOL_V15 && version < N2NVersionTableConstant.PROTOCOL_V100)
+                table.remove(version);
+        }
+        return table;
+    }
+
     private NodeServer createServer() {
         if (appOnly) {
             if (appLayerAgentFactories.isEmpty()) {
@@ -186,9 +197,7 @@ public final class ServeSubsystem implements Subsystem {
                     log);
             int peerSharing = relayAutoDiscovery ? 1 : 0;
             List<AgentFactory> appFactories = appLayerAgentFactories;
-            VersionTable versionTable = appFactories.isEmpty()
-                    ? N2NVersionTableConstant.v11AndAbove(protocolMagic, false, peerSharing, false)
-                    : N2NVersionTableConstant.v11AndAboveWithAppLayer(protocolMagic, false, peerSharing, false);
+            VersionTable versionTable = supportedVersions(protocolMagic, peerSharing, !appFactories.isEmpty());
             List<AgentFactory> agentFactories = new ArrayList<>();
             if (relayAutoDiscovery) {
                 agentFactories.add(() -> new PeerSharingServerAgent(peerSharingProvider::peers));

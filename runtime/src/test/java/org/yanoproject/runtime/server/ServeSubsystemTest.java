@@ -23,6 +23,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class ServeSubsystemTest {
 
     @Test
+    void capsCardanoAtV15WithoutRemovingAppProtocols() {
+        var cardano = ServeSubsystem.supportedVersions(42L, 1, false).getVersionDataMap();
+        var mixed = ServeSubsystem.supportedVersions(42L, 1, true).getVersionDataMap();
+        assertTrue(cardano.containsKey(15L));
+        assertTrue(cardano.keySet().stream().allMatch(version -> version <= 15));
+        assertTrue(mixed.containsKey(100L));
+        assertTrue(mixed.keySet().containsAll(cardano.keySet()));
+        assertFalse(mixed.containsKey(16L));
+    }
+
+    @Test
     void liveRelayPausesAtUnsupportedBodyAndResumesOnlyAfterRewind() throws Exception {
         var state = new InMemoryChainState();
         var boundary = state.canonicalStateGate().eraBoundary();

@@ -4,6 +4,9 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
 import org.junit.jupiter.api.Test;
 import org.rocksdb.ColumnFamilyHandle;
 import org.rocksdb.RocksDB;
@@ -31,6 +34,26 @@ class EndorserStoreTest {
             fixture("msg-leios-block-txs-d0a14566"))).getTransactions());
 
     EndorserStoreTest() throws IOException {}
+
+    @Test
+    void exactV16RepliesAndSparseWindows() throws Exception {
+        var data = EndorserData.decode(child, EndorserData.prepare(parent, child, references, txs));
+        var point = new LeiosPoint(655205, RawBlock.of(parent).rawHeader().ebReferencesAnnouncement().orElseThrow().hash());
+        var encoding = MsgLeiosBlockTxsRequest.BitmapEncoding.BYTE_STRING;
+        assertThat(data.references(point, 9000).serialize()).isEqualTo(fixture("msg-leios-block-d0a14566"));
+        var all = new MsgLeiosBlockTxsRequest(point, LeiosTxBitmap.firstN(236), encoding);
+        assertThat(data.transactions(all, 310000).serialize()).isEqualTo(fixture("msg-leios-block-txs-d0a14566"));
+        var sparse = new MsgLeiosBlockTxsRequest(point, LeiosTxBitmap.fromIndices(235, 64, 63, 0), encoding);
+        var reply = data.transactions(sparse, 310000);
+        assertThat(reply.getTransactions()).containsExactly(txs.get(0), txs.get(63), txs.get(64), txs.get(235));
+        assertThatThrownBy(() -> data.transactions(sparse, reply.serialize().length - 1)).hasMessageContaining("budget");
+        assertThatThrownBy(() -> data.transactions(new MsgLeiosBlockTxsRequest(point,
+                LeiosTxBitmap.fromIndices(236), encoding), 310000)).hasMessageContaining("range");
+        assertThatThrownBy(() -> data.references(new LeiosPoint(655206, point.getEbHash()), 9000))
+                .hasMessageContaining("point");
+        assertThatThrownBy(() -> data.transactions(new MsgLeiosBlockTxsRequest(point, all.getBitmap()), 310000))
+                .hasMessageContaining("V16");
+    }
 
     @Test
     void rocksRestartAndRollback(@TempDir Path dir) throws Exception {
