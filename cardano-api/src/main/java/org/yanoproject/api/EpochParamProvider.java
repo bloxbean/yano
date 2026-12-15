@@ -130,6 +130,8 @@ public interface EpochParamProvider {
     default int getNOpt(long epoch) { return 500; }
 
     /** Minimum pool cost in lovelace. */
+    default UnitInterval getMinPoolMargin(long epoch) { return null; }
+    default NonNegativeInterval getMaxPledgeLeverage(long epoch) { return null; }
     default BigInteger getMinPoolCost(long epoch) { return new BigInteger("170000000"); }
 
     /** Protocol major version for the given epoch. */

@@ -1,6 +1,7 @@
 package org.yanoproject.ledgerstate.governance;
 
 import co.nstant.in.cbor.model.*;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.model.governance.actions.GovAction;
 import com.bloxbean.cardano.yaci.core.model.serializers.governance.GovActionSerializer;
@@ -27,7 +28,7 @@ public final class GovernanceCborCodec {
 
     // --- GovActionRecord (prefix 0x60) ---
     // {0: deposit, 1: returnAddress, 2: proposedInEpoch, 3: expiresAfterEpoch,
-    //  4: actionType, 5: prevActionTxHash, 6: prevActionIndex, 7: govActionJson, 8: proposalSlot}
+    //  4: actionType, 5: prevActionTxHash, 6: prevActionIndex, 7: action CBOR, 8: proposalSlot, 9: source era}
 
     public static byte[] encodeGovAction(GovActionRecord rec) {
         Map map = new Map();
@@ -41,12 +42,12 @@ public final class GovernanceCborCodec {
             map.put(new UnsignedInteger(6), new UnsignedInteger(rec.prevActionIndex()));
         }
         if (rec.govAction() != null) {
-            try {
-                byte[] govActionCbor = GovActionSerializer.INSTANCE.serialize(rec.govAction());
-                map.put(new UnsignedInteger(7), new ByteString(govActionCbor));
-            } catch (Exception e) {
-                // Log but don't fail — govAction is needed for enactment but not for ratification
-            }
+            byte[] bytes = rec.originalActionHex() != null ? HexUtil.decodeHexString(rec.originalActionHex())
+                    : GovActionSerializer.INSTANCE.serialize(rec.govAction());
+            map.put(new UnsignedInteger(7), new ByteString(bytes));
+        }
+        if (rec.originalActionHex() != null) {
+            map.put(new UnsignedInteger(9), new UnicodeString(rec.sourceEra().name()));
         }
         map.put(new UnsignedInteger(8), new UnsignedInteger(rec.proposalSlot()));
         return CborSerializationUtil.serialize(map, true);
@@ -70,20 +71,17 @@ public final class GovernanceCborCodec {
             prevActionIndex = CborSerializationUtil.toInt(map.get(new UnsignedInteger(6)));
         }
 
-        GovAction govAction = null;
-        DataItem govCborDi = map.get(new UnsignedInteger(7));
-        if (govCborDi instanceof ByteString bs) {
-            try {
-                govAction = GovActionSerializer.INSTANCE.deserialize(bs.getBytes());
-            } catch (Exception e) {
-                // Could not deserialize — govAction will be null
-            }
-        }
+        DataItem source = map.get(new UnsignedInteger(9));
+        Era era = source == null ? Era.Conway : Era.valueOf(((UnicodeString) source).getString());
+        DataItem payload = map.get(new UnsignedInteger(7));
+        byte[] original = payload == null ? null : ((ByteString) payload).getBytes();
+        GovAction govAction = original == null ? null : GovActionSerializer.INSTANCE.deserialize(original, era);
 
         long proposalSlot = CborSerializationUtil.toLong(map.get(new UnsignedInteger(8)));
 
         return new GovActionRecord(deposit, returnAddress, proposedInEpoch, expiresAfterEpoch,
-                actionType, prevActionTxHash, prevActionIndex, govAction, proposalSlot);
+                actionType, prevActionTxHash, prevActionIndex, govAction, proposalSlot, era,
+                source != null && original != null ? HexUtil.encodeHexString(original) : null);
     }
 
     // --- ProposalLifecycleRecord (prefix 0x71) ---

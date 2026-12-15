@@ -1,6 +1,11 @@
 package org.yanoproject.ledgerstate.governance;
 
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
+import com.bloxbean.cardano.yaci.core.model.governance.ProposalProcedure;
+import com.bloxbean.cardano.yaci.core.model.serializers.governance.GovActionSerializer;
+import org.yanoproject.ledgerstate.governance.ratification.EnactmentProcessor;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.DeltaOp;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
@@ -44,6 +49,30 @@ class GovernanceBlockProcessorTest {
 
     private void commit(WriteBatch batch) throws Exception {
         rocks.db().write(new WriteOptions(), batch);
+    }
+
+    @Test
+    void keepsExactProposalBytesAndDijkstraFieldsForEnactment() throws Exception {
+        // Deliberately non-minimal encoding of 1 to catch re-serialization.
+        String raw = "8400f6a3182218011826f6183503f6";
+        var action = GovActionSerializer.INSTANCE.deserialize(HexUtil.decodeHexString(raw), Era.Dijkstra);
+        var proposal = ProposalProcedure.builder().govAction(action).deposit(BigInteger.ONE).build();
+        var tx = TransactionBody.builder().txHash("11".repeat(32))
+                .cbor("a114d90102818401581d" + "00".repeat(29) + raw + "82605820" + "00".repeat(32))
+                .proposalProcedures(List.of(proposal)).build();
+        var block = Block.builder().era(com.bloxbean.cardano.yaci.core.model.Era.Dijkstra)
+                .transactionBodies(List.of(tx)).build();
+        try (var batch = new WriteBatch()) {
+            processor.processBlock(block, 100L, 3, batch, new ArrayList<>());
+            commit(batch);
+        }
+        var record = rocks.governanceStore().getAllActiveProposals().values().iterator().next();
+        assertThat(record.originalActionHex()).isEqualTo(raw);
+        assertThat(record.sourceEra()).isEqualTo(Era.Dijkstra);
+        var update = EnactmentProcessor.enactedParamUpdate(record);
+        assertThat(update.getMaxRefScriptSizePerBlock()).isEqualTo(1L);
+        assertThat(update.getMaxPledgeLeverage()).isEmpty();
+        assertThat(update.getPerasBootstrapRound()).contains(3L);
     }
 
     // ===== Donation Accumulation =====

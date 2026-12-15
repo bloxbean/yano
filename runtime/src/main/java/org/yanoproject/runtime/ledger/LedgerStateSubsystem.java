@@ -1,5 +1,7 @@
 package org.yanoproject.runtime.ledger;
 
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.yaci.core.model.HeaderBody;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
@@ -67,6 +69,14 @@ import java.util.function.Supplier;
  */
 public final class LedgerStateSubsystem implements Subsystem {
     private final YanoConfig config;
+    private ProtocolParamUpdate dijkstraUpgrade;
+
+    public void setDijkstraUpgrade(ProtocolParamUpdate upgrade) {
+        dijkstraUpgrade = upgrade;
+        if (effectiveEpochParamProvider() instanceof EpochParamTracker tracker) {
+            tracker.setDijkstraUpgrade(upgrade);
+        }
+    }
     private final RuntimeOptions runtimeOptions;
     private final ChainState chainState;
     private final ChainBlockReader chainBlockReader;
@@ -496,6 +506,7 @@ public final class LedgerStateSubsystem implements Subsystem {
             defaultStore.setParamTracker(paramTrackerInstance);
             log.info("Epoch param tracker enabled (in-memory only)");
         }
+        if (paramTrackerInstance != null) paramTrackerInstance.setDijkstraUpgrade(dijkstraUpgrade);
         if (paramTrackerInstance != null && config.isDevMode()) {
             // Devnet block producer can jump epochs (restart/restore at wall-clock slots),
             // leaving gap epochs without finalized entries. Carry-forward resolves them

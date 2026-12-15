@@ -89,7 +89,13 @@ public final class AccountStateCborCodec {
 
     public record PoolRegistrationData(BigInteger deposit, BigInteger marginNum, BigInteger marginDen,
                                 BigInteger cost, BigInteger pledge, String rewardAccount, Set<String> owners,
-                                String vrfKeyHash) {
+                                String vrfKeyHash, String blsPublicKey, String blsProof, Integer blsRegisteredIn) {
+        public PoolRegistrationData(BigInteger deposit, BigInteger marginNum, BigInteger marginDen,
+                                    BigInteger cost, BigInteger pledge, String rewardAccount, Set<String> owners,
+                                    String vrfKeyHash) {
+            this(deposit, marginNum, marginDen, cost, pledge, rewardAccount, owners, vrfKeyHash, null, null, null);
+        }
+
         public PoolRegistrationData(BigInteger deposit, BigInteger marginNum, BigInteger marginDen,
                                     BigInteger cost, BigInteger pledge, String rewardAccount, Set<String> owners) {
             this(deposit, marginNum, marginDen, cost, pledge, rewardAccount, owners, null);
@@ -115,6 +121,11 @@ public final class AccountStateCborCodec {
         }
         if (data.vrfKeyHash() != null && !data.vrfKeyHash().isBlank()) {
             map.put(new UnsignedInteger(7), new ByteString(HexUtil.decodeHexString(data.vrfKeyHash())));
+        }
+        if (data.blsPublicKey() != null) {
+            map.put(new UnsignedInteger(8), new ByteString(HexUtil.decodeHexString(data.blsPublicKey())));
+            map.put(new UnsignedInteger(9), new ByteString(HexUtil.decodeHexString(data.blsProof())));
+            map.put(new UnsignedInteger(10), new UnsignedInteger(data.blsRegisteredIn()));
         }
         return CborSerializationUtil.serialize(map, true);
     }
@@ -151,8 +162,16 @@ public final class AccountStateCborCodec {
         DataItem vrfDi = map.get(new UnsignedInteger(7));
         String vrfKeyHash = (vrfDi instanceof ByteString bs)
                 ? HexUtil.encodeHexString(bs.getBytes()) : null;
+        var bls = (ByteString) map.get(new UnsignedInteger(8));
+        var proof = (ByteString) map.get(new UnsignedInteger(9));
+        var epoch = map.get(new UnsignedInteger(10));
+        if ((bls == null) != (proof == null) || (bls == null) != (epoch == null)) {
+            throw new IllegalArgumentException("Incomplete BLS pool registration");
+        }
         return new PoolRegistrationData(deposit, marginNum, marginDen, cost, pledge,
-                rewardAccount, owners, vrfKeyHash);
+                rewardAccount, owners, vrfKeyHash, bls == null ? null : HexUtil.encodeHexString(bls.getBytes()),
+                proof == null ? null : HexUtil.encodeHexString(proof.getBytes()),
+                epoch == null ? null : CborSerializationUtil.toInt(epoch));
     }
 
     /** Legacy decode: returns only the deposit from pool registration data (backward-compatible). */

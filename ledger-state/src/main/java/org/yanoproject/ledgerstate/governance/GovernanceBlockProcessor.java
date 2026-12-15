@@ -1,5 +1,9 @@
 package org.yanoproject.ledgerstate.governance;
 
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawProposal;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.certs.*;
@@ -71,13 +75,15 @@ public class GovernanceBlockProcessor {
         // This avoids WriteBatch visibility issues when multiple txs donate in the same block
         // (db.get reads committed state, not in-flight batch).
         BigInteger blockDonations = BigInteger.ZERO;
+        Era sourceEra = block.getEra() == com.bloxbean.cardano.yaci.core.model.Era.Dijkstra
+                ? Era.Dijkstra : Era.Conway;
 
         for (int txIdx = 0; txIdx < txs.size(); txIdx++) {
             if (invalidIdx.contains(txIdx)) continue;
             TransactionBody tx = txs.get(txIdx);
 
             // 1. Process proposal submissions
-            processProposals(tx, slot, currentEpoch, batch, deltaOps);
+            processProposals(tx, sourceEra, slot, currentEpoch, batch, deltaOps);
 
             // 2. Accumulate donations
             BigInteger donation = tx.getDonation();
@@ -95,11 +101,15 @@ public class GovernanceBlockProcessor {
 
     // ===== Proposal Processing =====
 
-    private void processProposals(TransactionBody tx, long slot, int currentEpoch,
+    private void processProposals(TransactionBody tx, Era sourceEra, long slot, int currentEpoch,
                                   WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
         List<ProposalProcedure> proposals = tx.getProposalProcedures();
         if (proposals == null || proposals.isEmpty()) return;
 
+        var originals = proposalBytes(tx);
+        if (!originals.isEmpty() && originals.size() != proposals.size()) {
+            throw new IllegalArgumentException("Inconsistent proposal count in " + tx.getTxHash());
+        }
         int govActionLifetime = paramProvider.getGovActionLifetime(currentEpoch);
 
         for (int idx = 0; idx < proposals.size(); idx++) {
@@ -124,8 +134,9 @@ public class GovernanceBlockProcessor {
                     action.getType(),
                     prevTxHash,
                     prevIndex,
-                    action, // fully parsed GovAction object (for enactment)
-                    slot
+                    action, slot, sourceEra,
+                    originals.isEmpty() ? null : HexUtil.encodeHexString(
+                            RawProposal.of(originals.get(idx), sourceEra).govAction().span().bytes())
             );
 
             GovActionId id = new GovActionId(tx.getTxHash(), idx);
@@ -138,6 +149,12 @@ public class GovernanceBlockProcessor {
                     tx.getTxHash().substring(0, 8), idx, action.getType(),
                     currentEpoch, record.expiresAfterEpoch());
         }
+    }
+
+    private static List<CborSpan> proposalBytes(TransactionBody tx) {
+        if (tx.getCbor() == null) return List.of();
+        var proposals = CborSpan.of(HexUtil.decodeHexString(tx.getCbor())).field(20).orElseThrow();
+        return proposals.untagIf(258).items();
     }
 
     private GovActionId extractPrevGovActionId(GovAction action) {

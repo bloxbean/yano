@@ -66,7 +66,8 @@ and verification tasks; see `build.gradle` for their properties.
 
 Set `yano.genesis.dijkstra-genesis-file` to a local reference JSON file to check
 its reference-script settings and optional V4 cost vector at startup. This
-preflight does not activate a hard fork or install a cost model.
+prepares the parameter overlay for an enacted transition. Loading the file
+does not activate a hard fork.
 
 The runtime stops before applying an unsupported Dijkstra body, even with
 validation disabled. Missing certified data is reported separately. Transaction

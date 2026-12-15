@@ -1595,7 +1595,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         requirePluginTeardownAllowed("start the runtime");
         requireSafeRestart(unsafeLedgerApplyShutdown);
         if (!isRunning.get()) {
-            DijkstraGenesis.validate(config.getDijkstraGenesisFile());
+            ledgerStateSubsystem.setDijkstraUpgrade(DijkstraGenesis.load(config.getDijkstraGenesisFile()));
             CanonicalStateGate.of(chainState).eraBoundary().checkStoredTip(chainState);
         }
         try {

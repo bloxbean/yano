@@ -43,9 +43,7 @@ public final class GovernanceSnapshotReader {
      * @param txHash        proposing transaction id, lowercase hex
      * @param index         index in the transaction's proposal procedures
      * @param record        the decoded proposal state
-     * @param govActionCbor the governance action CBOR as the store recorded it (yaci's
-     *                      re-serialisation of the parsed action, not guaranteed to be the on-chain
-     *                      bytes), or {@code null} when the record has no payload
+     * @param govActionCbor the governance action CBOR as the store recorded it (legacy rows may be re-encoded), or {@code null} when the record has no payload
      */
     public record StoredProposal(String txHash, int index, GovActionRecord record, byte[] govActionCbor) {
         public StoredProposal {
