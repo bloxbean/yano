@@ -53,7 +53,7 @@ investigating a discrepancy.
 | Role | Available evidence | Release blocker |
 |---|---|---|
 | Follower | Stop and recovery, ledger component tests, offline rollback and replay, generated BLS tests | Complete M1–M6, including enactment, reward and committee rotation, independent proofs, full ledger predicates, live failover and state comparison |
-| Submission | Revalidation preserves signed bytes, child spends evict conflicts | M7 overlays, per-body evaluation and remote acceptance. Neither Java engine accepts PV12. Scalus declines it before decoding |
+| Submission | Revalidation preserves signed bytes, child spends evict conflicts | M7 overlays, per-body evaluation and remote acceptance. The catalog engines decline PV12. The local JuLC experiment below exercises the machine separately |
 | Relay | V15 ceiling and byte-exact offline subsets | M8 live protocols 18 and 19, V16 submission and handshake interoperability, retention and query compatibility |
 | Producer | Ordered 236-entry commitment and independent byte limits | M9 writer, KES and vote safety, isolated multi-epoch reference acceptance and operator review |
 
@@ -85,7 +85,20 @@ snapshot to Maven Local and run the following to use it throughout the app.
   :runtime:test --rerun --tests '*MusashiSyncTest' --tests '*Endorser*Test'
 ```
 
-For a coordinated JuLC build add `-PlocalJulcVersion=<exact-version>-SNAPSHOT`.
+To qualify the Java machine with [JuLC #394](https://github.com/bloxbean/julc/pull/394)
+at `a3e99ad2`, publish JuLC against the same local CCL build. Substitute the
+published commit suffix if you rebuild another revision.
+
+```sh
+./gradlew -PuseMavenLocal=true -PlocalCclVersion=0.8.0-pre9-dijkstra-writer-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-a3e99ad2-SNAPSHOT -Dyano.qualifyJulcDijkstra=true \
+  :script-evaluators:test --tests '*Julc*Test' \
+  :ledger-rules:test --tests '*PlutusScriptDecoderTest' --tests '*ScriptCollection*Test'
+```
+
+The qualification uses synthetic prices to check target selection, budget
+exhaustion and unit results. It does not build a ledger V4 context or establish
+network ExUnit parity.
 These overrides require the exact artifacts in Maven Local. Leave them unset
 for normal builds. The release catalog and the era gates remain unchanged.
 

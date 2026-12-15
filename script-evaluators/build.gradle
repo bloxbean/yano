@@ -27,3 +27,8 @@ publishing {
         }
     }
 }
+
+// ADR-066 J3. Run the evaluator qualification explicitly with a PV12-capable JuLC snapshot.
+tasks.named('test') {
+    systemProperty 'yano.qualifyJulcDijkstra', providers.systemProperty('yano.qualifyJulcDijkstra').getOrElse('false')
+}

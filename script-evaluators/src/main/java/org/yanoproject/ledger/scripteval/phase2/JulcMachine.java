@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * The julc CEK machine ({@code julc-vm-java}'s {@link JavaVmProvider}) as the ledger runs Plutus: a script decoded as
  * a program of its language at the protocol version, applied to its arguments, evaluated with the redeemer's declared
- * ExUnits as the budget and the protocol parameters' cost model; a PlutusV3 script must return {@code ()}
+ * ExUnits as the budget and the protocol parameters' cost model; a PlutusV3 or V4 script must return {@code ()}
  * (plutus-ledger-api {@code InvalidReturnValue}, Common/Eval.hs:300-308).
  *
  * <p>A {@link JavaVmProvider} stores its cost model in the instance, and julc's {@code JulcTransactionEvaluator}
@@ -70,7 +70,7 @@ final class JulcMachine {
      * Runs a script.
      *
      * @param scriptHash    the script hash (hex), for the decoded-program cache
-     * @param language      1, 2 or 3
+     * @param language      1 through 4
      * @param script        the {@code PlutusBinary}
      * @param costModel     the language's cost model from the protocol parameters, in the ledger's order
      * @param args          the script arguments
@@ -97,9 +97,9 @@ final class JulcMachine {
                     yield new Outcome(false, used.memoryUnits(), used.cpuSteps(), success.traces(),
                             "budget exceeded: used " + used + ", declared mem=" + mem + " steps=" + steps);
                 }
-                if (language == 3 && !isUnit(success.resultTerm())) {
+                if (language >= 3 && !isUnit(success.resultTerm())) {
                     yield new Outcome(false, used.memoryUnits(), used.cpuSteps(), success.traces(),
-                            "InvalidReturnValue: a PlutusV3 script must return BuiltinUnit");
+                            "InvalidReturnValue: a PlutusV" + language + " script must return BuiltinUnit");
                 }
                 yield new Outcome(true, used.memoryUnits(), used.cpuSteps(), success.traces(), null);
             }
@@ -127,7 +127,7 @@ final class JulcMachine {
 
     /** A V1/V2 script is decoded from its leading CBOR item ({@link PlutusScriptDecoder#leadingItem}). */
     private static Program decode(int language, byte[] script, LedgerEvaluationTarget target) {
-        byte[] binary = language == 3 ? script : PlutusScriptDecoder.leadingItem(script);
+        byte[] binary = language >= 3 ? script : PlutusScriptDecoder.leadingItem(script);
         return JulcScriptAdapter.toProgram(HexUtil.encodeHexString(cborBytes(binary)), target);
     }
 
@@ -160,12 +160,10 @@ final class JulcMachine {
     }
 
     static PlutusLanguage language(int language) {
-        return switch (language) {
-            case 1 -> PlutusLanguage.PLUTUS_V1;
-            case 2 -> PlutusLanguage.PLUTUS_V2;
-            case 3 -> PlutusLanguage.PLUTUS_V3;
-            default -> throw new IllegalArgumentException("not a Plutus language: " + language);
-        };
+        if (language < 1 || language > 4)
+            throw new IllegalArgumentException("not a Plutus language: " + language);
+        // A provider that predates V4 cannot supply this target. Never substitute V3.
+        return PlutusLanguage.valueOf("PLUTUS_V" + language);
     }
 
     /** Wraps bytes in a definite CBOR byte string (julc's transport wrapper around the {@code PlutusBinary}). */
