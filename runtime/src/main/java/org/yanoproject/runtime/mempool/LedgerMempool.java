@@ -5,7 +5,6 @@ import com.bloxbean.cardano.client.exception.CborDeserializationException;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionBody;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
-import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.VetoableEvent;
 import lombok.extern.slf4j.Slf4j;
@@ -449,7 +448,7 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
             try {
                 next = view.apply(valid.effects());
                 MemPoolTransaction transaction = new MemPoolTransaction(cursor.incrementAndGet(),
-                        HexUtil.decodeHexString(txHash), owned, TxBodyType.CONWAY);
+                        HexUtil.decodeHexString(txHash), owned, MempoolEntry.wireEra(valid.validated()));
                 entry = new MempoolEntry(transaction, projection, valid.validated(), origin, parents);
                 indexes = s.indexes().add(entry);
             } catch (RuntimeException e) {

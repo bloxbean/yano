@@ -20,6 +20,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
+import org.yanoproject.ledger.rules.ValidatedTx;
+import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
@@ -208,6 +210,20 @@ class LedgerMempoolTest {
     }
 
     // ------------------------------------------------------------------ admission over the overlay
+
+    @Test
+    void revalidationChangesOnlyTheDiffusionEraAcrossTheForkAndBack() {
+        accept(pay(1));
+        var original = mempool.published().entries().getFirst();
+        var v = original.validated();
+        var pv12 = new ValidatedTx(v.txCbor(), v.txId(), 12, v.validatedEpoch(), v.validatedPhase2EnvDigest(),
+                v.phase2Valid(), v.origin());
+        var updated = original.revalidated(pv12, original.parents());
+        assertThat(updated.transaction().txBodyType()).isEqualTo(TxBodyType.DIJKSTRA);
+        assertThat(updated.transaction().txBytes()).isSameAs(original.txBytes());
+        assertThat(updated.transaction().txHash()).isEqualTo(v.txId());
+        assertThat(updated.revalidated(v, original.parents()).transaction()).isEqualTo(original.transaction());
+    }
 
     @Test
     void admissionSeesTheCertificateEffectsOfEarlierMempoolTransactions() {
