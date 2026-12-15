@@ -85,20 +85,38 @@ snapshot to Maven Local and run the following to use it throughout the app.
   :runtime:test --rerun --tests '*MusashiSyncTest' --tests '*Endorser*Test'
 ```
 
-To qualify the Java machine with [JuLC #394](https://github.com/bloxbean/julc/pull/394)
-at `a3e99ad2`, publish JuLC against the same local CCL build. Substitute the
-published commit suffix if you rebuild another revision.
+To exercise the Java machine and the reference-script estimation path together,
+publish [CCL #775](https://github.com/bloxbean/cardano-client-lib/pull/775)
+at `a4b99499` and [JuLC #395](https://github.com/bloxbean/julc/pull/395) at
+`8f05ef44`. These include the writer and VM changes. Run each command in its
+own checkout. Update the JuLC commit suffix after rebuilding another revision.
 
 ```sh
-./gradlew -PuseMavenLocal=true -PlocalCclVersion=0.8.0-pre9-dijkstra-writer-SNAPSHOT \
-  -PlocalJulcVersion=0.1.0-pre22-dijkstra-a3e99ad2-SNAPSHOT -Dyano.qualifyJulcDijkstra=true \
-  :script-evaluators:test --tests '*Julc*Test' \
-  :ledger-rules:test --tests '*PlutusScriptDecoderTest' --tests '*ScriptCollection*Test'
+# CCL
+./gradlew -PskipSigning -Pversion=0.8.0-pre9-dijkstra-ref-SNAPSHOT publishToMavenLocal
+
+# JuLC
+./gradlew -Pversion=0.1.0-pre22-dijkstra-ref-SNAPSHOT \
+  -PcardanoClientLibVersion=0.8.0-pre9-dijkstra-ref-SNAPSHOT \
+  :julc-core:publishToMavenLocal :julc-vm:publishToMavenLocal :julc-bls:publishToMavenLocal \
+  :julc-ledger-api:publishToMavenLocal :julc-compiler:publishToMavenLocal \
+  :julc-stdlib:publishToMavenLocal :julc-vm-java:publishToMavenLocal \
+  :julc-cardano-client-lib:publishToMavenLocal
+
+# Yano
+./gradlew -PuseMavenLocal=true -PlocalCclVersion=0.8.0-pre9-dijkstra-ref-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-8f05ef44-SNAPSHOT \
+  -Dyano.qualifyJulcDijkstra=true -Dyano.qualifyDijkstraWriter=true -Dyano.musashi=true \
+  :runtime:test --tests '*TransactionValidationServiceTest' --tests '*MusashiSyncTest' \
+  --tests '*EndorserCandidateTest' --tests '*EndorserStoreTest' \
+  :script-evaluators:test :ledger-rules:test verifyCardanoClientLibAlignment
 ```
 
-The qualification uses synthetic prices to check target selection, budget
-exhaustion and unit results. It does not build a ledger V4 context or establish
-network ExUnit parity.
+The guard has no script witness. The runtime supplies the V4 reference from
+the caller's resolved UTxO, then clears the scope. At synthetic unit prices,
+the guard consumes five memory units and five steps. This exercises estimation.
+Ledger validation requires independent contexts and real network budgets.
+
 These overrides require the exact artifacts in Maven Local. Leave them unset
 for normal builds. The release catalog and the era gates remain unchanged.
 
