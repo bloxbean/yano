@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,7 +18,8 @@ import java.util.TreeSet;
 /**
  * The transactions of one stored Shelley-family block, reassembled from the block's own bytes (ADR-056 Phase 7a).
  *
- * <p>A block stores its transactions as four parallel segments: bodies, witness sets, auxiliary data (a map by
+ * <p>Dijkstra retains each original [body, witnesses, auxiliary data, isValid] and hashes its unified body.
+ * Alonzo through Conway store transactions in four parallel segments: bodies, witness sets, auxiliary data (a map by
  * index) and the indexes of the phase-2-invalid transactions. Each transaction is reassembled exactly as Haskell's
  * segregated-witness decoder does ({@code alonzoSegwitTx}): {@code [body, witnesses, is_valid, auxiliary data or
  * null]}, from the <em>original</em> byte slices of each segment, never a re-encoding (CCL's
@@ -36,7 +38,7 @@ public record SyncBlock(List<byte[]> txs, List<String> txIds, Set<Integer> inval
     /**
      * The block body's size and hash: Shelley {@code validateBlockBodySize} / {@code validateBlockBodyHash}
      * (Shelley/Rules/Bbody.hs, called from Alonzo {@code alonzoBbodyTransition}, cardano-ledger {@code f649f975}).
-     * For an Alonzo-and-later body the size is the length of its four segments as stored
+     * For an Alonzo through Conway body the size is the length of its four segments as stored
      * ({@code blockBodySize = length . encCBORGroup}, Alonzo/BlockBody/Internal.hs:103) and the hash is
      * {@code blake2b_256(h(bodies) ‖ h(witnesses) ‖ h(auxiliary data) ‖ h(invalid transactions))} over the original
      * segment bytes ({@code hashAlonzoSegWits}, :188-211).
@@ -87,9 +89,14 @@ public record SyncBlock(List<byte[]> txs, List<String> txIds, Set<Integer> inval
      * @throws IllegalArgumentException when the bytes are not a Shelley-family block
      */
     public static SyncBlock parse(byte[] blockBytes) {
+        return parse(blockBytes, null);
+    }
+
+    /** A bare Dijkstra block needs its era. An envelope must agree with any supplied era. */
+    public static SyncBlock parse(byte[] blockBytes, Era expected) {
         Objects.requireNonNull(blockBytes, "blockBytes");
         try {
-            RawBlock block = block(blockBytes);
+            RawBlock block = expected == null ? block(blockBytes) : RawBlock.of(blockBytes, expected);
             Set<Integer> invalid = new TreeSet<>();
             for (int index : block.invalidTxIndexes()) {
                 invalid.add(index);
@@ -97,7 +104,7 @@ public record SyncBlock(List<byte[]> txs, List<String> txIds, Set<Integer> inval
             List<byte[]> txs = new ArrayList<>(block.txCount());
             List<String> ids = new ArrayList<>(block.txCount());
             for (int i = 0; i < block.txCount(); i++) {
-                txs.add(block.txBytes(i));
+                txs.add(block.era() == Era.Dijkstra ? block.transaction(i).bytes() : block.txBytes(i));
                 ids.add(HexUtil.encodeHexString(block.tx(i).txId()));
             }
             return new SyncBlock(txs, ids, invalid, digest(block));
@@ -126,10 +133,15 @@ public record SyncBlock(List<byte[]> txs, List<String> txIds, Set<Integer> inval
     }
 
     /**
-     * @return the body digest, or {@code null} when the block has no {@code invalid_transactions} or its header has
+     * @return the body digest, or {@code null} when a pre-Dijkstra block has no {@code invalid_transactions} or its header has
      *         the items of no header layout (CCL's {@link RawHeader})
      */
     private static BodyDigest digest(RawBlock block) {
+        if (block.era() == Era.Dijkstra) {
+            var body = DijkstraBody.read(block);
+            return new BodyDigest(body.header().bodySize(), HexUtil.encodeHexString(body.header().bodyHash()),
+                    body.size(), HexUtil.encodeHexString(body.hash()));
+        }
         Optional<CborSpan> invalid = block.invalidTransactions();
         if (invalid.isEmpty()) {
             return null;

@@ -425,8 +425,11 @@ public final class HeaderValidationPipeline implements HeaderValidator {
                         STAGE_PROTOCOL_VIEW,
                         "protocol view unavailable for slot " + header.slot());
             }
-            if (header.protocolMajor() != view.protocolMajor()
-                    || header.protocolMinor() != view.protocolMinor()) {
+            // The second field in header_version_info is an informational software tag.
+            boolean compatible = context.blockHeader().getHeaderBody().getLeiosCertInBody() != null
+                    ? view.protocolMajor() == 12 && header.protocolMajor() >= view.protocolMajor()
+                    : header.protocolMajor() == view.protocolMajor() && header.protocolMinor() == view.protocolMinor();
+            if (!compatible) {
                 return HeaderValidationResult.rejected(
                         PROFILE_PRAOS_LEDGER,
                         STAGE_PROTOCOL_VIEW,

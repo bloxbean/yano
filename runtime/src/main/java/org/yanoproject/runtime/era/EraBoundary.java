@@ -38,10 +38,10 @@ public final class EraBoundary {
         if (block.getEra() != null && block.getEra() != era) {
             throw new IllegalArgumentException("Block model and callback eras disagree");
         }
-        if (isEnvelope(bytes)) {
-            long index = BlockEnvelope.eraIndexOf(bytes);
+        Long index = envelopeIndex(bytes);
+        if (index != null) {
             if (index > Era.Conway.value || index < 0) halt(slot, "Unsupported BlockFetch era " + index);
-            if (EraUtil.getEra((int) index) != era) {
+            if (EraUtil.getEra(index.intValue()) != era) {
                 throw new IllegalArgumentException("BlockFetch era " + index + " disagrees with " + era);
             }
         }
@@ -56,20 +56,24 @@ public final class EraBoundary {
             if (start.isPresent()) halt(start.getAsLong(), "Dijkstra ledger state is unsupported");
         }
         if (tip != null) {
-            byte[] bytes = state.getBlock(tip.getBlockHash());
-            if (isEnvelope(bytes)) {
-                long index = BlockEnvelope.eraIndexOf(bytes);
-                if (index > Era.Conway.value || index < 0) halt(tip.getSlot(), "Unsupported stored era " + index);
+            Long index = envelopeIndex(state.getBlock(tip.getBlockHash()));
+            if (index != null && (index > Era.Conway.value || index < 0)) {
+                halt(tip.getSlot(), "Unsupported stored era " + index);
             }
         }
         stop = null;
     }
 
-    private static boolean isEnvelope(byte[] bytes) {
-        if (bytes == null || bytes.length == 0) return false;
+    private static Long envelopeIndex(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return null;
         int prefix = Byte.toUnsignedInt(bytes[0]);
         // Historical synthetic blocks may be bare four/five-item arrays.
-        return prefix == 0x82 || (prefix >= 0x98 && prefix <= 0x9b) || prefix == 0x9f;
+        if (prefix == 0x82 || (prefix >= 0x98 && prefix <= 0x9b) || prefix == 0x9f) {
+            return BlockEnvelope.eraIndexOf(bytes);
+        }
+        // A tag-24 wrapper carries the entire envelope inside a byte string.
+        if (prefix >= 0xd8 && prefix <= 0xdb) return BlockEnvelope.of(bytes).eraIndex();
+        return null;
     }
 
     private synchronized void halt(long slot, String reason) {

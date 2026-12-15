@@ -29,7 +29,7 @@ class EraBoundaryTest {
     @Test
     void wrongCallbackCannotHideAnUnsupportedEnvelopeOrRestoredBody() {
         var boundary = new EraBoundary();
-        for (String hex : new String[]{"820880", "820980"}) {
+        for (String hex : new String[]{"820880", "820980", "d81843820880"}) {
             byte[] bytes = HexFormat.of().parseHex(hex);
             assertThatThrownBy(() -> boundary.checkBody(Era.Conway, Block.builder().build(), bytes, 1))
                     .isInstanceOf(EraBoundary.UnsupportedEra.class);

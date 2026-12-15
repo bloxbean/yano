@@ -179,3 +179,10 @@ tasks.register('verifyWalletHistory', JavaExec) {
             providers.gradleProperty('walletVerifyOutput').getOrElse('')
 }
 
+
+// Share the captured wire bytes without linking runtime to the conformance module.
+tasks.named('processTestResources') {
+    from(rootProject.file('ledger-conformance/src/test/resources')) {
+        include 'dijkstra/**/*.cbor'
+    }
+}
