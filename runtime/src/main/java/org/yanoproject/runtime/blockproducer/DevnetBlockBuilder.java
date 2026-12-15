@@ -95,12 +95,13 @@ public class DevnetBlockBuilder {
      */
     public BlockBuildResult buildBlock(long blockNumber, long slot, byte[] prevHash,
                                        List<byte[]> transactions) {
+        var version = resolveProtocolVersion(slot);
         // 1. Compute block body
         RawBlockBody body = computeBlockBody(transactions);
         enforceBlockLimits(slot, body.size(), transactions);
 
         // 2. Build header array: [[header_body], signature]
-        Array headerArray = buildHeaderArray(blockNumber, slot, prevHash, body.size(), body.hash());
+        Array headerArray = buildHeaderArray(blockNumber, slot, prevHash, body.size(), body.hash(), version);
 
         // 3-5. Compute block hash, assemble full block and wrapped header
         return assembleBlock(headerArray, body, blockNumber, slot, transactions != null ? transactions.size() : 0);
@@ -112,6 +113,7 @@ public class DevnetBlockBuilder {
      * mempool and are eligible for the next block.
      */
     public List<byte[]> fitTransactions(long slot, List<byte[]> transactions) {
+        resolveProtocolVersion(slot);
         if (transactions == null || transactions.isEmpty()) {
             return List.of();
         }
@@ -331,7 +333,7 @@ public class DevnetBlockBuilder {
      * blockBodySize, blockBodyHash, operationalCert, protocolVersion]
      */
     protected Array buildHeaderArray(long blockNumber, long slot, byte[] prevHash,
-                                   long bodySize, byte[] bodyHash) {
+                                   long bodySize, byte[] bodyHash, ProtocolVersion protocolVersion) {
         Array headerBody = new Array();
 
         // 0: blockNumber
@@ -365,7 +367,6 @@ public class DevnetBlockBuilder {
         opCert.add(new ByteString(new byte[OPCERT_SIGMA_LENGTH]));
         headerBody.add(opCert);
         // 9: protocolVersion [major, minor]
-        ProtocolVersion protocolVersion = resolveProtocolVersion(slot);
         Array protoVersion = new Array();
         protoVersion.add(new UnsignedInteger(protocolVersion.major()));
         protoVersion.add(new UnsignedInteger(protocolVersion.minor()));

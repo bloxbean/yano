@@ -87,13 +87,14 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     public BlockBuildResult buildBlock(long blockNumber, long slot, byte[] prevHash,
                                        List<byte[]> transactions) {
         ensureNoPendingNonceCommit();
+        var version = resolveProtocolVersion(slot);
         // Preview without mutating; the mutation is applied when the stored block is committed.
         byte[] epochNonce = epochNonceState.previewEpochNonceForSlot(slot);
         if (epochNonce == null) {
             throw new IllegalStateException("Epoch nonce not available for slot " + slot);
         }
         BlockSigner.VrfSignResult vrfResult = blockSigner.computeVrf(keys.getVrfSkey(), slot, epochNonce);
-        return buildBlockInternal(blockNumber, slot, prevHash, transactions, vrfResult);
+        return buildBlockInternal(blockNumber, slot, prevHash, transactions, vrfResult, version);
     }
 
     /**
@@ -111,19 +112,19 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
                                        List<byte[]> transactions,
                                        BlockSigner.VrfSignResult precomputedVrf) {
         ensureNoPendingNonceCommit();
-        return buildBlockInternal(blockNumber, slot, prevHash, transactions, precomputedVrf);
+        return buildBlockInternal(blockNumber, slot, prevHash, transactions, precomputedVrf, resolveProtocolVersion(slot));
     }
 
     private BlockBuildResult buildBlockInternal(long blockNumber, long slot, byte[] prevHash,
                                                  List<byte[]> transactions,
-                                                 BlockSigner.VrfSignResult vrfResult) {
+                                                 BlockSigner.VrfSignResult vrfResult, ProtocolVersion protocolVersion) {
         // 1. Compute block body
         RawBlockBody body = computeBlockBody(transactions);
         enforceBlockBodySize(slot, body.size());
 
         // 2. Build header body CBOR array
         Array headerBody = buildSignedHeaderBody(blockNumber, slot, prevHash,
-                body.size(), body.hash(), vrfResult);
+                body.size(), body.hash(), vrfResult, protocolVersion);
 
         // 3. Serialize header body for KES signing
         byte[] headerBodyCborBytes = CborSerializationUtil.serialize(headerBody);
@@ -244,7 +245,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
      */
     private Array buildSignedHeaderBody(long blockNumber, long slot, byte[] prevHash,
                                          long bodySize, byte[] bodyHash,
-                                         BlockSigner.VrfSignResult vrfResult) {
+                                         BlockSigner.VrfSignResult vrfResult, ProtocolVersion protocolVersion) {
         OpCert opCert = keys.getOpCert();
         Array headerBody = new Array();
 
@@ -279,7 +280,6 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         opCertArray.add(new ByteString(opCert.getColdSignature()));
         headerBody.add(opCertArray);
         // 9: protocolVersion [major, minor]
-        ProtocolVersion protocolVersion = resolveProtocolVersion(slot);
         Array protoVersion = new Array();
         protoVersion.add(new UnsignedInteger(protocolVersion.major()));
         protoVersion.add(new UnsignedInteger(protocolVersion.minor()));
