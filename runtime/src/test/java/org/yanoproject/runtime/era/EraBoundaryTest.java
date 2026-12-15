@@ -1,0 +1,75 @@
+package org.yanoproject.runtime.era;
+
+import com.bloxbean.cardano.yaci.core.common.EraUtil;
+import com.bloxbean.cardano.yaci.core.common.TxBodyType;
+import com.bloxbean.cardano.yaci.core.model.Block;
+import com.bloxbean.cardano.yaci.core.model.Era;
+import com.bloxbean.cardano.yaci.core.model.LeiosCertificate;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.yanoproject.runtime.chain.InMemoryChainState;
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HexFormat;
+
+import static org.assertj.core.api.Assertions.*;
+
+class EraBoundaryTest {
+    @Test
+    void wireAndLocalStateCoordinatesStayDistinct() {
+        assertThat(EraUtil.getEra(7)).isEqualTo(Era.Conway);
+        assertThat(EraUtil.getEra(8)).isEqualTo(Era.Dijkstra);
+        assertThat(TxBodyType.DIJKSTRA.getValue()).isEqualTo(7);
+        assertThat(TxBodyType.DIJKSTRA.getEra().name()).isEqualTo("Dijkstra");
+        assertThat(EraUtil.getEra(9)).isNull();
+    }
+
+    @Test
+    void wrongCallbackCannotHideAnUnsupportedEnvelopeOrRestoredBody() {
+        var boundary = new EraBoundary();
+        for (String hex : new String[]{"820880", "820980"}) {
+            byte[] bytes = HexFormat.of().parseHex(hex);
+            assertThatThrownBy(() -> boundary.checkBody(Era.Conway, Block.builder().build(), bytes, 1))
+                    .isInstanceOf(EraBoundary.UnsupportedEra.class);
+            var chain = new InMemoryChainState();
+            chain.storeBlock(new byte[32], 1L, 1L, bytes);
+            assertThatThrownBy(() -> boundary.checkStoredTip(chain)).isInstanceOf(EraBoundary.UnsupportedEra.class);
+        }
+    }
+
+    @Test
+    void effectiveProtocolBlocksFallbackEvenIfPeerSaysConway() {
+        var boundary = new EraBoundary();
+        boundary.checkEffectiveProtocol(11, 50);
+        assertThatThrownBy(() -> boundary.checkEffectiveProtocol(12, 60))
+                .isInstanceOf(EraBoundary.UnsupportedEra.class);
+        assertThatThrownBy(boundary::requireReady).hasMessageContaining("protocol 12");
+        boundary.rollback(60);
+        assertThat(boundary.ready()).isFalse();
+        boundary.rollback(59);
+        assertThat(boundary.ready()).isTrue();
+    }
+
+    @Test
+    void incompleteCertificateIsReportedAsLocalMissingData() {
+        var block = Block.builder().era(Era.Dijkstra).leiosCertificate(new LeiosCertificate("00", "01")).build();
+        assertThatThrownBy(() -> new EraBoundary().checkBody(Era.Dijkstra, block, new byte[0], 99))
+                .isInstanceOf(EraBoundary.UnsupportedEra.class).hasMessageContaining("Missing certified").hasMessageContaining("99");
+    }
+
+    @Test
+    void genesisIsOptionalAndExplicitMalformedInputFails(@TempDir Path dir) throws Exception {
+        DijkstraGenesis.validate(null);
+        Path file = dir.resolve("dijkstra.json");
+        assertThatThrownBy(() -> DijkstraGenesis.validate(file.toString())).isInstanceOf(IllegalArgumentException.class);
+        Files.writeString(file, """
+                {"maxRefScriptSizePerBlock":1048576,"maxRefScriptSizePerTx":204800,
+                 "refScriptCostStride":25600,"refScriptCostMultiplier":1.2,"plutusV4CostModel":[1,-2]}
+                """);
+        DijkstraGenesis.validate(file.toString());
+        Files.writeString(file, Files.readString(file).replace("1,-2", "1,false"));
+        assertThatThrownBy(() -> DijkstraGenesis.validate(file.toString())).hasMessageContaining("V4");
+    }
+}

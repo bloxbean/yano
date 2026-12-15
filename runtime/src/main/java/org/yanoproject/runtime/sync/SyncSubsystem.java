@@ -2028,12 +2028,13 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
 
     private PeerSession createPeerSession() {
         ConfiguredUpstreamPeer activeUpstream = activeUpstreamPeer();
+        var effectiveParams = ledgerStateSubsystem.effectiveEpochParamProvider();
         var session = new PeerSession(
                 activeUpstream.endpoint(),
                 chainState,
                 eventBus,
                 this,
-                epochParamProviderSupplier.get(),
+                effectiveParams != null ? effectiveParams : epochParamProviderSupplier.get(),
                 peerClientFactory,
                 headerValidator,
                 bodyValidator);

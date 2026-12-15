@@ -406,7 +406,8 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
     @Override
     public boolean admitting() {
         LedgerMempool ledger = ledgerMempool;
-        return accepting && (ledger == null || ledger.status() == LedgerMempool.Status.READY);
+        var gate = canonicalStateGate.get();
+        return accepting && (gate == null || gate.eraBoundary().ready()) && (ledger == null || ledger.status() == LedgerMempool.Status.READY);
     }
 
     private boolean catchingUp() {
@@ -923,6 +924,8 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
     }
 
     private void ensureAccepting() {
+        var gate = canonicalStateGate.get();
+        if (gate != null) gate.eraBoundary().requireReady();
         if (closed) {
             throw new IllegalStateException("Transaction subsystem is closed");
         }

@@ -39,6 +39,23 @@ class DirectRocksDBChainStateRollbackTest {
     }
 
     @Test
+    void fullRollbackRemovesOnlyEraStartsPastTheRetainedPointAcrossRestart() {
+        chainState.storeBlock(hash(1), 1L, 10L, new byte[]{1});
+        chainState.storeBlockHeader(hash(1), 1L, 10L, new byte[]{1});
+        chainState.storeBlock(hash(2), 2L, 20L, new byte[]{2});
+        chainState.storeBlockHeader(hash(2), 2L, 20L, new byte[]{2});
+        chainState.setEraStartSlot(7, 10L);
+        chainState.setEraStartSlot(8, 20L);
+        chainState.rollbackTo(10L);
+        chainState.close();
+        chainState = new DirectRocksDBChainState(tempDir.resolve("testdb").toString());
+        assertThat(chainState.getEraStartSlot(7)).hasValue(10L);
+        assertThat(chainState.getEraStartSlot(8)).isEmpty();
+        chainState.setEraStartSlot(8, 24L);
+        assertThat(chainState.getEraStartSlot(8)).hasValue(24L);
+    }
+
+    @Test
     void rollbackToOriginOnEmptyChainStateIsNoop() {
         assertThatCode(() -> chainState.rollbackTo(0L)).doesNotThrowAnyException();
     }

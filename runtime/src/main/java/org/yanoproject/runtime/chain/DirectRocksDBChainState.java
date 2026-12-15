@@ -932,6 +932,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
         mutationSequence.begin();
         try {
             rollbackToUnsequenced(target);
+            canonicalStateGate.eraBoundary().rollback(target.getHash() == null ? -1 : target.getSlot());
         } finally {
             mutationSequence.end();
         }
@@ -985,6 +986,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
         mutationSequence.begin();
         try {
             rollbackToOriginUnsequenced();
+            canonicalStateGate.eraBoundary().rollback(-1);
         } finally {
             mutationSequence.end();
         }
@@ -1202,6 +1204,11 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
     private void performFullRollback(ResolvedRollbackPoint target) throws RocksDBException {
         try (WriteBatch batch = new WriteBatch(); WriteOptions wo = new WriteOptions()) {
             DeleteCounts deleted = stageDeletesAfter(batch, target, true);
+            for (Era era : Era.values()) {
+                if (getEraStartSlot(era.value).orElse(-1) > target.slot()) {
+                    batch.delete(metadataHandle, eraStartKey(era.value));
+                }
+            }
             ChainTip newTip = target.toTip();
             batch.put(metadataHandle, HEADER_TIP_KEY, serializeChainTip(newTip));
             batch.put(metadataHandle, TIP_KEY, serializeChainTip(newTip));
@@ -2118,6 +2125,10 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
     private static final String ERA_START_SLOT_PREFIX = "era_";
     private static final String ERA_START_SLOT_SUFFIX = "_start_slot";
 
+    private static byte[] eraStartKey(int value) {
+        return (ERA_START_SLOT_PREFIX + value + ERA_START_SLOT_SUFFIX).getBytes(StandardCharsets.UTF_8);
+    }
+
     /**
      * Store the start slot for a given era value in the metadata column family.
      * Idempotent: if already stored, this is a no-op.
@@ -2126,7 +2137,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
      * @param slot     the first slot of this era
      */
     public void setEraStartSlot(int eraValue, long slot) {
-        byte[] key = (ERA_START_SLOT_PREFIX + eraValue + ERA_START_SLOT_SUFFIX).getBytes(StandardCharsets.UTF_8);
+        byte[] key = eraStartKey(eraValue);
         try {
             byte[] existing = db.get(metadataHandle, key);
             if (existing != null) {
@@ -2146,7 +2157,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
      * @return the start slot, or empty if not stored
      */
     public OptionalLong getEraStartSlot(int eraValue) {
-        byte[] key = (ERA_START_SLOT_PREFIX + eraValue + ERA_START_SLOT_SUFFIX).getBytes(StandardCharsets.UTF_8);
+        byte[] key = eraStartKey(eraValue);
         try {
             byte[] val = db.get(metadataHandle, key);
             if (val != null) {
@@ -2170,10 +2181,9 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
     public OptionalLong getFirstNonByronEraStartSlot() {
         long minSlot = Long.MAX_VALUE;
         boolean found = false;
-        // Eras 2 (Shelley) through 7 (Conway)
-        for (int era = Era.Shelley.value;
-             era <= Era.Conway.value; era++) {
-            var opt = getEraStartSlot(era);
+        for (Era era : Era.values()) {
+            if (era == Era.Byron) continue;
+            var opt = getEraStartSlot(era.value);
             if (opt.isPresent() && opt.getAsLong() < minSlot) {
                 minSlot = opt.getAsLong();
                 found = true;

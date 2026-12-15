@@ -425,6 +425,9 @@ public class YanoProducer {
     @ConfigProperty(name = YanoPropertyKeys.Genesis.ALONZO_FILE)
     java.util.Optional<String> alonzoGenesisFile;
 
+    @ConfigProperty(name = YanoPropertyKeys.Genesis.DIJKSTRA_FILE)
+    Optional<String> dijkstraGenesisFile = Optional.empty();
+
     @ConfigProperty(name = YanoPropertyKeys.Genesis.CONWAY_FILE)
     java.util.Optional<String> conwayGenesisFile;
 
@@ -541,6 +544,7 @@ public class YanoProducer {
                 .byronGenesisFile(resolvedByronGenesis)
                 .alonzoGenesisFile(resolvedAlonzoGenesis)
                 .conwayGenesisFile(resolvedConwayGenesis)
+                .dijkstraGenesisFile(dijkstraGenesisFile.orElse(null))
                 .protocolParametersFile(protocolParametersFile.orElse(null))
                 .enableBootstrap(bootstrapEnabled)
                 .bootstrapBlockNumber(bootstrapBlockNumber)

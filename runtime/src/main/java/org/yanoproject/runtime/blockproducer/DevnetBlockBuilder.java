@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.blockproducer;
 
+import org.yanoproject.runtime.era.EraBoundary;
 import co.nstant.in.cbor.model.*;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
@@ -379,6 +380,8 @@ public class DevnetBlockBuilder {
     }
 
     protected ProtocolVersion resolveProtocolVersion(long slot) {
-        return protocolVersionSupplier.getProtocolVersion(slot);
+        ProtocolVersion version = protocolVersionSupplier.getProtocolVersion(slot);
+        EraBoundary.requireSupportedProtocol(version.major());
+        return version;
     }
 }

@@ -693,15 +693,6 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
                 return BlockApplyResult.SKIPPED_STALE;
             }
 
-            // Publish BlockReceived before storage
-            EventMetadata recvMeta = EventMetadata.builder()
-                    .origin("runtime")
-                    .slot(slot)
-                    .blockNo(blockNumber)
-                    .blockHash(hash)
-                    .build();
-            eventBus.publish(new BlockReceivedEvent(era, slot, blockNumber, hash, block), recvMeta, PublishOptions.builder().build());
-
             // Store the complete block (header + body)
             // Require CBOR bytes for proper storage
             if (block.getCbor() == null || block.getCbor().isEmpty()) {
@@ -714,6 +705,23 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             } catch (Exception e) {
                 throw new RuntimeException("Invalid block CBOR hex format for block: " + hash + ", CBOR: " + block.getCbor(), e);
             }
+
+            var boundary = CanonicalStateGate.of(chainState).eraBoundary();
+            boundary.checkBody(era, block, blockBytes, slot);
+            EpochParamProvider params = epochParamProvider;
+            if (era == Era.Conway && params != null) {
+                int epoch = params.getEpochSlotCalc().slotToEpoch(slot);
+                boundary.checkEffectiveProtocol(params.getProtocolMajor(epoch), slot);
+            }
+
+            // Publish BlockReceived before storage
+            EventMetadata recvMeta = EventMetadata.builder()
+                    .origin("runtime")
+                    .slot(slot)
+                    .blockNo(blockNumber)
+                    .blockHash(hash)
+                    .build();
+            eventBus.publish(new BlockReceivedEvent(era, slot, blockNumber, hash, block), recvMeta, PublishOptions.builder().build());
 
             byte[] hashBytes;
             try {
