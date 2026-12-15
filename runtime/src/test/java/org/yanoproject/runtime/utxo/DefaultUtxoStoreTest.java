@@ -607,6 +607,30 @@ class DefaultUtxoStoreTest {
                 "a historical cutoff must not invalidate the current completeness marker");
     }
 
+    @Test
+    void dijkstraUsesChildIdsAndKeepsInvalidIndexesOnParents() {
+        var child = pointerOutputTransaction("01".repeat(32), 5_000_000);
+        var parent = TransactionBody.builder().txHash("02".repeat(32))
+                .subTransactions(List.of(SubTransaction.builder().body(child).build())).build();
+        var spend = pointerOutputTransaction("03".repeat(32), 4_000_000).toBuilder()
+                .inputs(Set.of(TransactionInput.builder().transactionId(child.getTxHash()).index(0).build())).build();
+        var invalid = pointerOutputTransaction("04".repeat(32), 3_000_000);
+        var block = Block.builder().era(Era.Dijkstra).transactionBodies(List.of(parent, spend, invalid))
+                .invalidTransactions(List.of(2)).build();
+        store.applyBlock(new BlockAppliedEvent(Era.Dijkstra, 1, 1, "aa".repeat(32), block));
+        assertNull(getUnspent(UtxoKeyUtil.outpointKey(child.getTxHash(), 0)));
+        assertNotNull(getUnspent(UtxoKeyUtil.outpointKey(spend.getTxHash(), 0)));
+        assertNull(getUnspent(UtxoKeyUtil.outpointKey(invalid.getTxHash(), 0)));
+        store.rollbackTo(new RollbackEvent(Point.ORIGIN, true));
+        assertNull(getUnspent(UtxoKeyUtil.outpointKey(child.getTxHash(), 0)));
+        assertNull(getUnspent(UtxoKeyUtil.outpointKey(spend.getTxHash(), 0)));
+        var bad = parent.toBuilder().inputs(spend.getInputs()).build();
+        var malformed = block.toBuilder().transactionBodies(List.of(bad)).invalidTransactions(List.of()).build();
+        assertThrows(RuntimeException.class, () ->
+                store.applyBlock(new BlockAppliedEvent(Era.Dijkstra, 1, 1, "aa".repeat(32), malformed)));
+        assertNull(getUnspent(UtxoKeyUtil.outpointKey(child.getTxHash(), 0)));
+    }
+
     private TransactionBody pointerOutputTransaction(String txHash, long lovelace) {
         return TransactionBody.builder()
                 .txHash(txHash)

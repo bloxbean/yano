@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.utxo;
 
+import org.yanoproject.api.chain.BlockTransactions;
 import co.nstant.in.cbor.model.Map;
 import org.yanoproject.api.utxo.UtxoReadView;
 import co.nstant.in.cbor.model.UnsignedInteger;
@@ -1462,9 +1463,6 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
             } catch (Throwable ignored) {
             }
 
-            List<Integer> invList = block.getInvalidTransactions();
-            Set<Integer> invalidIdx = (invList != null) ? new HashSet<>(invList) : Collections.emptySet();
-            List<TransactionBody> txs = block.getTransactionBodies();
             List<UtxoDeltaCodec.OutRef> createdRefs = new ArrayList<>();
             List<UtxoDeltaCodec.OutRef> spentRefs = new ArrayList<>();
             java.util.Map<StakeCredentialId, BigInteger> stakeBalanceDeltas = newStakeBalanceDeltaMap();
@@ -1486,9 +1484,9 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
             // The pre-fetched ctx only sees cfUnspent state BEFORE this block's outputs.
             java.util.HashMap<String, byte[]> intraBlockOutputs = new java.util.HashMap<>();
 
-            for (int i = 0; i < txs.size(); i++) {
-                var tx = txs.get(i);
-                boolean invalid = invalidIdx.contains(i);
+            for (var effect : BlockTransactions.effects(block, e.era())) {
+                var tx = effect.body();
+                boolean invalid = effect.invalid();
                 if (!invalid) {
                     if (tx.getInputs() != null) {
                         for (var in : tx.getInputs()) {

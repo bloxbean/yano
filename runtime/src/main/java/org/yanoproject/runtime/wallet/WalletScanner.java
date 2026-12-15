@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.wallet;
 
+import org.yanoproject.api.chain.BlockTransactions;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.TransactionOutput;
@@ -108,11 +109,9 @@ public final class WalletScanner implements WalletScan {
     }
 
     private void process(Block block, ChainPoint point, List<WalletScanEvent> events) {
-        Set<Integer> invalid = block.getInvalidTransactions() == null ? Set.of() : Set.copyOf(block.getInvalidTransactions());
-        List<TransactionBody> transactions = block.getTransactionBodies() == null ? List.of() : block.getTransactionBodies();
-        for (int i = 0; i < transactions.size(); i++) {
-            TransactionBody tx = transactions.get(i);
-            boolean valid = !invalid.contains(i);
+        for (var effect : BlockTransactions.effects(block, block.getEra())) {
+            TransactionBody tx = effect.body();
+            boolean valid = !effect.invalid();
             boolean matched = false;
             List<Outpoint> inputs = new ArrayList<>();
             var effectiveInputs = valid ? tx.getInputs() : tx.getCollateralInputs();
