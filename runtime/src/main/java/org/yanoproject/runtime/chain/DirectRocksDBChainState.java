@@ -6,7 +6,7 @@ import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.serializers.ByronEbBlockSerializer;
 import java.math.BigInteger;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
-import com.bloxbean.cardano.yaci.core.storage.ChainState;
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.CanonicalBlockReference;
@@ -57,7 +57,7 @@ import java.util.OptionalLong;
  * This implementation uses RocksDB directly without any caching layer.
  */
 @Slf4j
-public class DirectRocksDBChainState implements ChainState, AutoCloseable, RocksDbSupplier,
+public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, RocksDbSupplier,
         NonceStateStore, RocksDbAccess, PointRollbackCapableStore, ByronEbHeaderStore,
         OriginRollbackCapable, PointRollbackCapable, ChainStateRecovery, ChainStateSnapshots,
         NearestSlotLookup, NearestPointLookup,
@@ -544,6 +544,29 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
 
     @Override
     public void storeBlock(byte[] blockHash, Long blockNumber, Long slot, byte[] block) {
+        EndorserData.requireStandalone(block);
+        writeBlock(blockHash, blockNumber, slot, block, null);
+    }
+
+    @Override
+    public synchronized void storeCertifiedBlock(byte[] child, byte[] references, List<byte[]> transactions) {
+        byte[] raw = child.clone();
+        var header = RawBlock.of(raw).rawHeader();
+        var parent = getBlockByNumber(header.blockNumber() - 1);
+        byte[] data = EndorserData.prepare(parent, raw, references, transactions);
+        writeBlock(header.hash(), header.blockNumber(), header.slot(), raw, data);
+    }
+
+    @Override
+    public byte[] companion(byte[] hash) {
+        try {
+            return db.get(metadataHandle, EndorserData.key(hash));
+        } catch (RocksDBException e) {
+            throw new IllegalStateException("Cannot read endorser data", e);
+        }
+    }
+
+    private void writeBlock(byte[] blockHash, Long blockNumber, Long slot, byte[] block, byte[] data) {
         try {
             // MANDATORY CONTINUITY CHECK: Prevent gaps in chainstate
             if (blockNumber > 1) {
@@ -591,6 +614,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
                  WriteOptions writeOptions = new WriteOptions()) {
                 // Store block
                 batch.put(blocksHandle, blockHash, block);
+                if (data != null) batch.put(metadataHandle, EndorserData.key(blockHash), data);
 
                 // IMPORTANT: Do NOT update indices here - only headers should manage indices
                 // This prevents body sync from overwriting header mappings during forks
@@ -757,6 +781,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
      * Used only during bootstrap to seed synthetic chain entries at arbitrary block numbers.
      */
     public void forceStoreBlock(byte[] blockHash, Long blockNumber, Long slot, byte[] block) {
+        EndorserData.requireStandalone(block);
         try (WriteBatch batch = new WriteBatch();
              WriteOptions writeOptions = new WriteOptions()) {
             batch.put(blocksHandle, blockHash, block);
@@ -1011,6 +1036,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
                     if (blockHash != null) {
                         if (db.get(blocksHandle, blockHash) != null) {
                             batch.delete(blocksHandle, blockHash);
+                            batch.delete(metadataHandle, EndorserData.key(blockHash));
                             blocksDeleted++;
                         }
                         if (db.get(headersHandle, blockHash) != null) {
@@ -1032,6 +1058,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
                     byte[] hash = Arrays.copyOf(iterator.value(), iterator.value().length);
                     if (db.get(blocksHandle, hash) != null) {
                         batch.delete(blocksHandle, hash);
+                        batch.delete(metadataHandle, EndorserData.key(hash));
                         blocksDeleted++;
                     }
                     if (db.get(headersHandle, hash) != null) {
@@ -1241,6 +1268,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
                 if (blockHash != null) {
                     if (deleteBodies && db.get(blocksHandle, blockHash) != null) {
                         batch.delete(blocksHandle, blockHash);
+                        batch.delete(metadataHandle, EndorserData.key(blockHash));
                         bodies++;
                     }
                     if (db.get(headersHandle, blockHash) != null) {
@@ -1267,6 +1295,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
 
                 if (deleteBodies && db.get(blocksHandle, blockHash) != null) {
                     batch.delete(blocksHandle, blockHash);
+                    batch.delete(metadataHandle, EndorserData.key(blockHash));
                     bodies++;
                 }
                 if (db.get(headersHandle, blockHash) != null) {

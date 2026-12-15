@@ -97,7 +97,7 @@ public final class EraBoundary {
         update(null);
     }
 
-    private static Long envelopeIndex(byte[] bytes) {
+    public static Long envelopeIndex(byte[] bytes) {
         if (bytes == null || bytes.length == 0) return null;
         int prefix = Byte.toUnsignedInt(bytes[0]);
         // Historical synthetic blocks may be bare four/five-item arrays.
