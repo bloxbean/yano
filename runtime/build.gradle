@@ -20,6 +20,7 @@ dependencies {
 
     implementation libs.cardano.client.core
     implementation libs.cardano.client.crypto.ext
+    implementation libs.blst.java
     api project(':ledger-rules')
     api project(':ledger-state')
     implementation libs.jackson.databind
