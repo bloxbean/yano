@@ -136,3 +136,11 @@ to the ledger rules or the ledger state.
    above Yano's. Koios `pool_list` still reports pools registered and retired in the same
    transaction as registered, although POOLREAP retired them and refunded their deposits.
    AdaPots written before ADR-058 have no deposit categories and are listed, not compared.
+
+## Dijkstra reference checks
+
+Run `qa/release-qa.sh --only epoch-crossing-jvm,dijkstra-reference-jvm` for the
+existing Conway development network and the opt-in [ADR-066 qualification checks](dijkstra.md).
+The second job uses the pinned node cache described in [testkit](../testkit/README.md).
+It does not change the default release categories. Check the capability matrix
+before interpreting a pass. The separate production writer gate is still red.

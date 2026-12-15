@@ -33,6 +33,7 @@ compat-native|compat|native|SDK compatibility: CCL, Mesh, Evolution|40|qa/harnes
 load-jvm|load|jvm|SDK load and chained transactions|60|qa/harness/compat.sh jvm "qa-$RUN_ID-load-jvm" --load-only
 docker-dist|docker|jvm|Docker Compose bundle on devnet: launcher, mounts, API, snapshots, upgrade|30|qa/harness/docker-dist.sh
 docker-public|docker-public|jvm|Docker Compose bundle on preprod, preview and mainnet|75|qa/harness/docker-public.sh
+dijkstra-reference-jvm|dijkstra|jvm|Dijkstra transition and Musashi offline replay|15|qa/harness/dijkstra-reference.sh
 ledger-rules-native|ledger-rules|native|Validation engines: JVM vs native parity (java-julc, java-scalus, scalus; PV 9-11)|90|qa/harness/ledger-rules-native-parity.sh'
 DEFAULT_CATEGORIES=l1,e2e,compat,docker
 HARNESS_PORTS="7171 7172 13441 13442 3103 12889 12899 7181 13451 7191 13461 7281 7282 7283 13551 13552 13553"
@@ -42,8 +43,8 @@ usage() {
 Usage: qa/release-qa.sh [options]
 
   --categories LIST  comma-separated: l1, e2e, compat, docker, load,
-                     docker-public, ledger-rules (default: l1,e2e,compat,docker;
-                     load, docker-public and ledger-rules are opt-in)
+                     docker-public, dijkstra, ledger-rules (default: l1,e2e,compat,docker;
+                     load, docker-public, dijkstra and ledger-rules are opt-in)
   --only IDS         run exactly these test ids (see --list); overrides --categories
   --quick            skip native variants
   --build            always rebuild the JVM jar and native binary
