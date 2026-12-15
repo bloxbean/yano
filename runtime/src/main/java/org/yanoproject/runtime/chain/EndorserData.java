@@ -15,6 +15,15 @@ import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 
+import co.nstant.in.cbor.model.Array;
+import co.nstant.in.cbor.model.ByteString;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosRawCbor;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
+import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
+
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -25,7 +34,53 @@ import java.util.List;
  * announcement even after pruning. This verifies data availability, not the BLS signature. */
 final class EndorserData {
     private static final byte VERSION = 1;
-    private EndorserData() {}
+    private final LeiosPoint point;
+    private final byte[] references;
+    private final List<byte[]> transactions;
+
+    private EndorserData(LeiosPoint point, byte[] references, List<byte[]> transactions) {
+        this.point = point;
+        this.references = references;
+        this.transactions = transactions;
+    }
+
+    private static ByteString tagged(byte[] bytes) {
+        var item = new ByteString(bytes);
+        item.setTag(24L);
+        return item;
+    }
+
+    MsgLeiosBlock references(LeiosPoint requested, int maxBytes) {
+        if (!point.equals(requested)) throw new IllegalArgumentException("Unknown endorser point");
+        if (references.length > maxBytes) throw new IllegalArgumentException("Reference reply exceeds budget");
+        var reply = new MsgLeiosBlock(LeiosRawCbor.of(CborSerializationUtil.serialize(tagged(references))));
+        if (reply.serialize().length > maxBytes) throw new IllegalArgumentException("Reference reply exceeds budget");
+        return reply;
+    }
+
+    MsgLeiosBlockTxs transactions(MsgLeiosBlockTxsRequest request, int maxBytes) {
+        if (!point.equals(request.getPoint())) throw new IllegalArgumentException("Unknown endorser point");
+        if (request.getEncoding() != MsgLeiosBlockTxsRequest.BitmapEncoding.BYTE_STRING)
+            throw new IllegalArgumentException("Expected V16 bitmap");
+        var selected = new Array();
+        long size = 0;
+        for (var window : request.getBitmap().getWindows().entrySet()) {
+            long mask = window.getValue();
+            while (mask != 0) {
+                int bit = Long.numberOfLeadingZeros(mask);
+                int index = window.getKey() * Long.SIZE + bit;
+                if (index >= transactions.size()) throw new IllegalArgumentException("Transaction index out of range");
+                byte[] tx = transactions.get(index);
+                size += tx.length;
+                if (size > maxBytes) throw new IllegalArgumentException("Transaction reply exceeds budget");
+                selected.add(tagged(tx));
+                mask &= ~(Long.MIN_VALUE >>> bit);
+            }
+        }
+        var reply = new MsgLeiosBlockTxs(LeiosRawCbor.of(CborSerializationUtil.serialize(selected)));
+        if (reply.serialize().length > maxBytes) throw new IllegalArgumentException("Transaction reply exceeds budget");
+        return reply;
+    }
 
     static void requireStandalone(byte[] raw) {
         if (raw == null || raw.length < 3 || (raw[0] == (byte) 0x82 && Byte.toUnsignedInt(raw[1]) < 8)) return;
@@ -73,6 +128,13 @@ final class EndorserData {
     }
 
     static Block assemble(byte[] child, byte[] data) {
+        var verified = decode(child, data);
+        var ref = new LeiosEndorserBlockRef(HexUtil.encodeHexString(verified.point.getEbHash()),
+                verified.point.getSlot(), verified.references.length, verified.transactions.size());
+        return BlockSerializer.withEndorserBlockTxs(BlockSerializer.INSTANCE.deserialize(child), ref, verified.transactions);
+    }
+
+    static EndorserData decode(byte[] child, byte[] data) {
         if (child == null || data == null) throw new IllegalStateException("Missing certified block or companion");
         var block = RawBlock.of(child, Era.Dijkstra);
         var certifier = block.rawHeader();
@@ -88,7 +150,8 @@ final class EndorserData {
         var announcement = parent.ebReferencesAnnouncement().orElseThrow();
         int size = in.getInt();
         if (size != announcement.size()) throw new IllegalArgumentException("Wrong reference size");
-        var refs = RawEbReferences.of(read(in, size));
+        var references = read(in, size);
+        var refs = RawEbReferences.of(references);
         if (!Arrays.equals(refs.hash(), announcement.hash())) throw new IllegalArgumentException("Wrong reference hash");
         var transactions = new ArrayList<byte[]>();
         var seen = new HashSet<String>();
@@ -100,9 +163,7 @@ final class EndorserData {
             transactions.add(tx);
         }
         if (in.hasRemaining()) throw new IllegalArgumentException("Trailing companion data");
-        var ref = new LeiosEndorserBlockRef(HexUtil.encodeHexString(announcement.hash()),
-                parent.slot(), size, transactions.size());
-        return BlockSerializer.withEndorserBlockTxs(BlockSerializer.INSTANCE.deserialize(child), ref, transactions);
+        return new EndorserData(new LeiosPoint(parent.slot(), announcement.hash()), references, transactions);
     }
 
     private static byte[] read(ByteBuffer in, int size) {
