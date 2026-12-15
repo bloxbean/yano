@@ -1,5 +1,6 @@
 package org.yanoproject.ledgerstate;
 
+import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.util.StoredBlockUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
@@ -3271,9 +3272,18 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             batchReverseRemoved = new HashMap<>();
 
             if (txs != null) {
-                for (int txIdx = 0; txIdx < txs.size(); txIdx++) {
-                    if (invalidIdx.contains(txIdx)) continue;
-                    TransactionBody tx = txs.get(txIdx);
+                boolean dijkstra = event.era() == Era.Dijkstra;
+                int network = networkMagic == SharedPoolRewardAddresses.MAINNET_MAGIC ? 1 : 0;
+                for (var effect : BlockTransactions.effects(block, event.era())) {
+                    if (effect.invalid()) continue;
+                    int txIdx = effect.parentIndex();
+                    TransactionBody tx = effect.body();
+                    if (dijkstra) {
+                        DijkstraAccounts.check(effect, network, account -> {
+                            var raw = getStateWithOverlay(accountKey(account.type(), account.hash()), blockStateOverlay);
+                            return raw == null ? null : AccountStateCborCodec.decodeStakeAccount(raw).reward();
+                        });
+                    }
 
                     // Per Cardano ledger spec (shelley-ledger.pdf): UTXOW (withdrawals) before DELEGS (certificates).
                     // Processing withdrawals first ensures that a same-tx deregistration correctly
@@ -3285,8 +3295,12 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     Map<String, BigInteger> withdrawals = tx.getWithdrawals();
                     if (withdrawals != null) {
                         for (var entry : withdrawals.entrySet()) {
-                            processWithdrawal(entry.getKey(), entry.getValue(), batch, deltaOps,
-                                    blockStateOverlay);
+                            if (dijkstra) {
+                                changeReward(DijkstraAccounts.Account.parse(entry.getKey(), network),
+                                        entry.getValue(), true, batch, deltaOps, blockStateOverlay);
+                            } else {
+                                processWithdrawal(entry.getKey(), entry.getValue(), batch, deltaOps, blockStateOverlay);
+                            }
                         }
                     }
 
@@ -3307,8 +3321,14 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                         }
                     }
 
+                    if (dijkstra && tx.getDirectDeposits() != null) {
+                        for (var deposit : tx.getDirectDeposits().entrySet()) {
+                            changeReward(DijkstraAccounts.Account.parse(deposit.getKey(), network),
+                                    deposit.getValue(), false, batch, deltaOps, blockStateOverlay);
+                        }
+                    }
                     // Track protocol parameter updates (persisted atomically via batch)
-                    if (paramTracker != null && paramTracker.isEnabled()) {
+                    if (effect.topLevel() && paramTracker != null && paramTracker.isEnabled()) {
                         paramTracker.processTransaction(tx, slot, txIdx, batch);
                     }
                 }
@@ -4261,6 +4281,17 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         deltaOps.add(new DeltaOp(OP_PUT, key, prev));
         // Update overlay
         if (batchForwardDeleg != null) batchForwardDeleg.put(credId, val);
+    }
+
+    private void changeReward(DijkstraAccounts.Account account, BigInteger amount, boolean debit,
+                              WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay) throws RocksDBException {
+        byte[] key = accountKey(account.type(), account.hash());
+        byte[] prev = getStateWithOverlay(key, overlay);
+        if (prev == null) throw new IllegalArgumentException("Unregistered account");
+        var state = AccountStateCborCodec.decodeStakeAccount(prev);
+        var reward = DijkstraAccounts.update(state.reward(), amount, debit);
+        putStateWithDelta(key, prev, AccountStateCborCodec.encodeStakeAccount(reward, state.deposit()),
+                batch, deltaOps, overlay);
     }
 
     private void processWithdrawal(String rewardAddrHex, BigInteger amount,

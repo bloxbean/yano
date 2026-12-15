@@ -1,5 +1,6 @@
 package org.yanoproject.ledgerstate.governance;
 
+import org.yanoproject.api.chain.BlockTransactions;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawProposal;
@@ -65,12 +66,6 @@ public class GovernanceBlockProcessor {
      */
     public void processBlock(Block block, long slot, int currentEpoch,
                              WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
-        List<Integer> invList = block.getInvalidTransactions();
-        Set<Integer> invalidIdx = (invList != null) ? new HashSet<>(invList) : Collections.emptySet();
-        List<TransactionBody> txs = block.getTransactionBodies();
-
-        if (txs == null) return;
-
         // Accumulate donations across all txs in the block first, then write once.
         // This avoids WriteBatch visibility issues when multiple txs donate in the same block
         // (db.get reads committed state, not in-flight batch).
@@ -78,9 +73,9 @@ public class GovernanceBlockProcessor {
         Era sourceEra = block.getEra() == com.bloxbean.cardano.yaci.core.model.Era.Dijkstra
                 ? Era.Dijkstra : Era.Conway;
 
-        for (int txIdx = 0; txIdx < txs.size(); txIdx++) {
-            if (invalidIdx.contains(txIdx)) continue;
-            TransactionBody tx = txs.get(txIdx);
+        for (var effect : BlockTransactions.effects(block, block.getEra())) {
+            if (effect.invalid()) continue;
+            TransactionBody tx = effect.body();
 
             // 1. Process proposal submissions
             processProposals(tx, sourceEra, slot, currentEpoch, batch, deltaOps);

@@ -1,6 +1,8 @@
 package org.yanoproject.ledgerstate;
 
+import org.yanoproject.api.chain.BlockTransactions;
 import com.bloxbean.cardano.yaci.core.model.Block;
+import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.certs.*;
 import com.bloxbean.cardano.yaci.core.model.governance.Drep;
@@ -262,15 +264,17 @@ public class InMemoryAccountStateStore implements AccountStateStore {
             pruneOldSnapshots(currentEpoch - 1 - SNAPSHOT_RETENTION_EPOCHS);
         }
 
-        List<Integer> invList = block.getInvalidTransactions();
-        Set<Integer> invalidIdx = (invList != null) ? new HashSet<>(invList) : Collections.emptySet();
-        List<TransactionBody> txs = block.getTransactionBodies();
-
-        if (txs != null) {
-            for (int txIdx = 0; txIdx < txs.size(); txIdx++) {
-                if (invalidIdx.contains(txIdx)) continue;
-                TransactionBody tx = txs.get(txIdx);
-
+        boolean dijkstra = event.era() == Era.Dijkstra;
+        try {
+            for (var effect : BlockTransactions.effects(block, event.era())) {
+                if (effect.invalid()) continue;
+                int txIdx = effect.parentIndex();
+                TransactionBody tx = effect.body();
+                if (dijkstra) {
+                    DijkstraAccounts.check(effect, 0, account ->
+                            getRewardBalance(account.type(), account.hash()).orElse(null));
+                    changeRewards(tx.getWithdrawals(), true, delta);
+                }
                 List<Certificate> certs = tx.getCertificates();
                 if (certs != null) {
                     for (int certIdx = 0; certIdx < certs.size(); certIdx++) {
@@ -280,15 +284,32 @@ public class InMemoryAccountStateStore implements AccountStateStore {
                 }
 
                 Map<String, BigInteger> withdrawals = tx.getWithdrawals();
-                if (withdrawals != null) {
+                if (dijkstra) {
+                    changeRewards(tx.getDirectDeposits(), false, delta);
+                } else if (withdrawals != null) {
                     for (var entry : withdrawals.entrySet()) {
                         processWithdrawal(entry.getKey(), entry.getValue(), delta);
                     }
                 }
             }
+        } catch (RuntimeException failure) {
+            restore(delta);
+            throw failure;
         }
-
         deltaStack.push(delta);
+    }
+
+    private void changeRewards(Map<String, BigInteger> amounts, boolean debit, BlockDelta delta) {
+        if (amounts == null) return;
+        amounts.forEach((address, amount) -> {
+            var account = DijkstraAccounts.Account.parse(address, 0);
+            String key = credKey(account.type(), account.hash());
+            var prev = accounts.get(key);
+            if (prev == null) throw new IllegalArgumentException("Unregistered account");
+            var reward = DijkstraAccounts.update(prev.reward, amount, debit);
+            if (!delta.prevAccounts.containsKey(key)) delta.prevAccounts.put(key, prev);
+            accounts.put(key, new StakeAccountEntry(reward, prev.deposit));
+        });
     }
 
     private void processCertificate(Certificate cert, long slot, int currentEpoch,
@@ -363,7 +384,7 @@ public class InMemoryAccountStateStore implements AccountStateStore {
                 int ct = credTypeFromModel(rd.getDrepCredential());
                 String key = credKey(ct, rd.getDrepCredential().getHash());
                 BigInteger deposit = rd.getCoin() != null ? rd.getCoin() : BigInteger.ZERO;
-                delta.prevDRepRegistrations.put(key, drepRegistrations.get(key));
+                if (!delta.prevDRepRegistrations.containsKey(key)) delta.prevDRepRegistrations.put(key, drepRegistrations.get(key));
                 drepRegistrations.put(key, deposit);
                 if (delta.prevTotalDeposited == null) delta.prevTotalDeposited = totalDeposited;
                 totalDeposited = totalDeposited.add(deposit);
@@ -372,7 +393,7 @@ public class InMemoryAccountStateStore implements AccountStateStore {
                 int ct = credTypeFromModel(ud.getDrepCredential());
                 String key = credKey(ct, ud.getDrepCredential().getHash());
                 BigInteger prevDeposit = drepRegistrations.get(key);
-                delta.prevDRepRegistrations.put(key, prevDeposit);
+                if (!delta.prevDRepRegistrations.containsKey(key)) delta.prevDRepRegistrations.put(key, prevDeposit);
                 drepRegistrations.remove(key);
                 if (prevDeposit != null) {
                     if (delta.prevTotalDeposited == null) delta.prevTotalDeposited = totalDeposited;
@@ -387,13 +408,13 @@ public class InMemoryAccountStateStore implements AccountStateStore {
                 int coldCt = credTypeFromModel(ac.getCommitteeColdCredential());
                 String coldKey = credKey(coldCt, ac.getCommitteeColdCredential().getHash());
                 String hotHash = ac.getCommitteeHotCredential().getHash();
-                delta.prevCommitteeHotKeys.put(coldKey, committeeHotKeys.get(coldKey));
+                if (!delta.prevCommitteeHotKeys.containsKey(coldKey)) delta.prevCommitteeHotKeys.put(coldKey, committeeHotKeys.get(coldKey));
                 committeeHotKeys.put(coldKey, hotHash);
             }
             case ResignCommitteeColdCert rc -> {
                 int ct = credTypeFromModel(rc.getCommitteeColdCredential());
                 String coldKey = credKey(ct, rc.getCommitteeColdCredential().getHash());
-                delta.prevCommitteeResignations.put(coldKey, committeeResignations.get(coldKey));
+                if (!delta.prevCommitteeResignations.containsKey(coldKey)) delta.prevCommitteeResignations.put(coldKey, committeeResignations.get(coldKey));
                 committeeResignations.put(coldKey, Boolean.TRUE);
             }
             case MoveInstataneous mir -> {
@@ -405,9 +426,9 @@ public class InMemoryAccountStateStore implements AccountStateStore {
 
     private void registerStake(StakeCredential cred, BigInteger deposit, long slot, BlockDelta delta) {
         String key = credKey(credTypeInt(cred.getType()), cred.getHash());
-        delta.prevAccounts.put(key, accounts.get(key));
+        if (!delta.prevAccounts.containsKey(key)) delta.prevAccounts.put(key, accounts.get(key));
         accounts.put(key, new StakeAccountEntry(BigInteger.ZERO, deposit));
-        delta.prevAccountRegistrationSlots.put(key, accountRegistrationSlots.get(key));
+        if (!delta.prevAccountRegistrationSlots.containsKey(key)) delta.prevAccountRegistrationSlots.put(key, accountRegistrationSlots.get(key));
         accountRegistrationSlots.put(key, slot);
         if (delta.prevTotalDeposited == null) {
             delta.prevTotalDeposited = totalDeposited;
@@ -418,7 +439,7 @@ public class InMemoryAccountStateStore implements AccountStateStore {
     private void deregisterStake(StakeCredential cred, BlockDelta delta) {
         String key = credKey(credTypeInt(cred.getType()), cred.getHash());
         var prev = accounts.get(key);
-        delta.prevAccounts.put(key, prev);
+        if (!delta.prevAccounts.containsKey(key)) delta.prevAccounts.put(key, prev);
         if (prev != null) {
             if (delta.prevTotalDeposited == null) {
                 delta.prevTotalDeposited = totalDeposited;
@@ -427,27 +448,27 @@ public class InMemoryAccountStateStore implements AccountStateStore {
             if (totalDeposited.signum() < 0) totalDeposited = BigInteger.ZERO;
         }
         accounts.remove(key);
-        delta.prevAccountRegistrationSlots.put(key, accountRegistrationSlots.get(key));
+        if (!delta.prevAccountRegistrationSlots.containsKey(key)) delta.prevAccountRegistrationSlots.put(key, accountRegistrationSlots.get(key));
         accountRegistrationSlots.remove(key);
         // Per Haskell ledger: deregistration completely removes the entry from dsAccounts,
         // discarding the pool and DRep delegations. Re-registration starts fresh with no delegation.
-        delta.prevPoolDelegations.put(key, poolDelegations.get(key));
+        if (!delta.prevPoolDelegations.containsKey(key)) delta.prevPoolDelegations.put(key, poolDelegations.get(key));
         poolDelegations.remove(key);
-        delta.prevDRepDelegations.put(key, drepDelegations.get(key));
+        if (!delta.prevDRepDelegations.containsKey(key)) delta.prevDRepDelegations.put(key, drepDelegations.get(key));
         drepDelegations.remove(key);
     }
 
     private void delegateToPool(StakeCredential cred, String poolHash,
                                 long slot, int txIdx, int certIdx, BlockDelta delta) {
         String key = credKey(credTypeInt(cred.getType()), cred.getHash());
-        delta.prevPoolDelegations.put(key, poolDelegations.get(key));
+        if (!delta.prevPoolDelegations.containsKey(key)) delta.prevPoolDelegations.put(key, poolDelegations.get(key));
         poolDelegations.put(key, new PoolDelegEntry(poolHash, slot, txIdx, certIdx));
     }
 
     private void delegateToDRep(StakeCredential cred, Drep drep,
                                 long slot, int txIdx, int certIdx, BlockDelta delta) {
         String key = credKey(credTypeInt(cred.getType()), cred.getHash());
-        delta.prevDRepDelegations.put(key, drepDelegations.get(key));
+        if (!delta.prevDRepDelegations.containsKey(key)) delta.prevDRepDelegations.put(key, drepDelegations.get(key));
         drepDelegations.put(key, new DRepDelegEntry(
                 drepTypeInt(drep.getType()), drep.getHash(), slot, txIdx, certIdx));
     }
@@ -462,7 +483,7 @@ public class InMemoryAccountStateStore implements AccountStateStore {
                 if (amount == null || amount.signum() <= 0) continue;
 
                 String key = credKey(credTypeInt(cred.getType()), cred.getHash());
-                delta.prevMirRewards.put(key, mirRewards.get(key));
+                if (!delta.prevMirRewards.containsKey(key)) delta.prevMirRewards.put(key, mirRewards.get(key));
                 BigInteger existing = mirRewards.getOrDefault(key, BigInteger.ZERO);
                 mirRewards.put(key, existing.add(amount));
             }
@@ -492,7 +513,7 @@ public class InMemoryAccountStateStore implements AccountStateStore {
         var prev = accounts.get(key);
         if (prev == null) return;
 
-        delta.prevAccounts.put(key, prev);
+        if (!delta.prevAccounts.containsKey(key)) delta.prevAccounts.put(key, prev);
         BigInteger newReward = prev.reward.subtract(amount);
         if (newReward.signum() < 0) newReward = BigInteger.ZERO;
         accounts.put(key, new StakeAccountEntry(newReward, prev.deposit));
@@ -538,6 +559,65 @@ public class InMemoryAccountStateStore implements AccountStateStore {
 
     // --- Rollback ---
 
+    private void restore(BlockDelta delta) {
+        // Restore accounts
+        for (var e : delta.prevAccounts.entrySet()) {
+            if (e.getValue() != null) accounts.put(e.getKey(), e.getValue());
+            else accounts.remove(e.getKey());
+        }
+        // Restore account registration slots
+        for (var e : delta.prevAccountRegistrationSlots.entrySet()) {
+            if (e.getValue() != null) accountRegistrationSlots.put(e.getKey(), e.getValue());
+            else accountRegistrationSlots.remove(e.getKey());
+        }
+        // Restore pool delegations
+        for (var e : delta.prevPoolDelegations.entrySet()) {
+            if (e.getValue() != null) poolDelegations.put(e.getKey(), e.getValue());
+            else poolDelegations.remove(e.getKey());
+        }
+        // Restore drep delegations
+        for (var e : delta.prevDRepDelegations.entrySet()) {
+            if (e.getValue() != null) drepDelegations.put(e.getKey(), e.getValue());
+            else drepDelegations.remove(e.getKey());
+        }
+        // Restore pool deposits
+        for (var e : delta.prevPoolDeposits.entrySet()) {
+            if (e.getValue() != null) poolDeposits.put(e.getKey(), e.getValue());
+            else poolDeposits.remove(e.getKey());
+        }
+        // Restore pool retirements
+        for (var e : delta.prevPoolRetirements.entrySet()) {
+            if (e.getValue() != null) poolRetirements.put(e.getKey(), e.getValue());
+            else poolRetirements.remove(e.getKey());
+        }
+        // Restore MIR rewards
+        for (var e : delta.prevMirRewards.entrySet()) {
+            if (e.getValue() != null) mirRewards.put(e.getKey(), e.getValue());
+            else mirRewards.remove(e.getKey());
+        }
+        if (delta.prevMirPotToReserves != null) mirPotToReserves = delta.prevMirPotToReserves;
+        if (delta.prevMirPotToTreasury != null) mirPotToTreasury = delta.prevMirPotToTreasury;
+        // Restore drep registrations
+        for (var e : delta.prevDRepRegistrations.entrySet()) {
+            if (e.getValue() != null) drepRegistrations.put(e.getKey(), e.getValue());
+            else drepRegistrations.remove(e.getKey());
+        }
+        // Restore committee hot keys
+        for (var e : delta.prevCommitteeHotKeys.entrySet()) {
+            if (e.getValue() != null) committeeHotKeys.put(e.getKey(), e.getValue());
+            else committeeHotKeys.remove(e.getKey());
+        }
+        // Restore committee resignations
+        for (var e : delta.prevCommitteeResignations.entrySet()) {
+            if (e.getValue() != null) committeeResignations.put(e.getKey(), e.getValue());
+            else committeeResignations.remove(e.getKey());
+        }
+        // Restore total deposited
+        if (delta.prevTotalDeposited != null) {
+            totalDeposited = delta.prevTotalDeposited;
+        }
+    }
+
     @Override
     public void rollbackTo(RollbackEvent event) {
         if (!enabled) return;
@@ -549,62 +629,7 @@ public class InMemoryAccountStateStore implements AccountStateStore {
 
             deltaStack.pop();
 
-            // Restore accounts
-            for (var e : delta.prevAccounts.entrySet()) {
-                if (e.getValue() != null) accounts.put(e.getKey(), e.getValue());
-                else accounts.remove(e.getKey());
-            }
-            // Restore account registration slots
-            for (var e : delta.prevAccountRegistrationSlots.entrySet()) {
-                if (e.getValue() != null) accountRegistrationSlots.put(e.getKey(), e.getValue());
-                else accountRegistrationSlots.remove(e.getKey());
-            }
-            // Restore pool delegations
-            for (var e : delta.prevPoolDelegations.entrySet()) {
-                if (e.getValue() != null) poolDelegations.put(e.getKey(), e.getValue());
-                else poolDelegations.remove(e.getKey());
-            }
-            // Restore drep delegations
-            for (var e : delta.prevDRepDelegations.entrySet()) {
-                if (e.getValue() != null) drepDelegations.put(e.getKey(), e.getValue());
-                else drepDelegations.remove(e.getKey());
-            }
-            // Restore pool deposits
-            for (var e : delta.prevPoolDeposits.entrySet()) {
-                if (e.getValue() != null) poolDeposits.put(e.getKey(), e.getValue());
-                else poolDeposits.remove(e.getKey());
-            }
-            // Restore pool retirements
-            for (var e : delta.prevPoolRetirements.entrySet()) {
-                if (e.getValue() != null) poolRetirements.put(e.getKey(), e.getValue());
-                else poolRetirements.remove(e.getKey());
-            }
-            // Restore MIR rewards
-            for (var e : delta.prevMirRewards.entrySet()) {
-                if (e.getValue() != null) mirRewards.put(e.getKey(), e.getValue());
-                else mirRewards.remove(e.getKey());
-            }
-            if (delta.prevMirPotToReserves != null) mirPotToReserves = delta.prevMirPotToReserves;
-            if (delta.prevMirPotToTreasury != null) mirPotToTreasury = delta.prevMirPotToTreasury;
-            // Restore drep registrations
-            for (var e : delta.prevDRepRegistrations.entrySet()) {
-                if (e.getValue() != null) drepRegistrations.put(e.getKey(), e.getValue());
-                else drepRegistrations.remove(e.getKey());
-            }
-            // Restore committee hot keys
-            for (var e : delta.prevCommitteeHotKeys.entrySet()) {
-                if (e.getValue() != null) committeeHotKeys.put(e.getKey(), e.getValue());
-                else committeeHotKeys.remove(e.getKey());
-            }
-            // Restore committee resignations
-            for (var e : delta.prevCommitteeResignations.entrySet()) {
-                if (e.getValue() != null) committeeResignations.put(e.getKey(), e.getValue());
-                else committeeResignations.remove(e.getKey());
-            }
-            // Restore total deposited
-            if (delta.prevTotalDeposited != null) {
-                totalDeposited = delta.prevTotalDeposited;
-            }
+            restore(delta);
         }
 
         // Clean up epoch snapshots beyond target
