@@ -187,3 +187,8 @@ tasks.named('processTestResources') {
         include 'dijkstra/**/*.cbor'
     }
 }
+
+// ADR-066 production qualification. The pinned CCL snapshot still writes the parallel layout.
+tasks.named('test') {
+    systemProperty 'yano.qualifyDijkstraWriter', providers.systemProperty('yano.qualifyDijkstraWriter').getOrElse('false')
+}

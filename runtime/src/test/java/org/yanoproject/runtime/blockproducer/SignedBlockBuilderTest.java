@@ -20,6 +20,7 @@ import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.runtime.era.EraBoundary;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -122,6 +123,13 @@ class SignedBlockBuilderTest {
         freshBuilder.commitPendingNonceState();
 
         BlockTestUtil.assertCarriesTransactionsAsSubmitted(result.blockCbor(), txs);
+    }
+
+    @Test
+    void unsupportedProtocolStopsBeforeSigningOrNonceStaging() {
+        var builder = createFreshBuilder(null, ProtocolVersionSupplier.fixed(12, 0));
+        assertThrows(EraBoundary.UnsupportedEra.class, () -> builder.buildBlock(1, 77, new byte[32], List.of()));
+        assertThrows(EraBoundary.UnsupportedEra.class, () -> builder.buildBlock(1, 77, new byte[32], List.of(), null));
     }
 
     @Test

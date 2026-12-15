@@ -2,6 +2,7 @@ package org.yanoproject.runtime.blockproducer;
 
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
+import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.network.server.NodeServer;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
@@ -78,7 +79,15 @@ public final class BlockProducerHelper {
         log.info("Block producer epoch tracking reset to epoch {} at slot {}", previousEpoch, tipSlot);
     }
 
+    private static Era producedEra(DevnetBlockBuilder.BlockBuildResult result) {
+        Long index = EraBoundary.envelopeIndex(result.blockCbor());
+        if (index == null || index != Era.Conway.value)
+            throw new IllegalArgumentException("Unsupported produced block era " + index);
+        return Era.Conway;
+    }
+
     private static void storeBlock(ChainState chainState, DevnetBlockBuilder.BlockBuildResult result) {
+        producedEra(result);
         chainState.storeBlockHeader(result.blockHash(), result.blockNumber(), result.slot(), result.wrappedHeaderCbor());
         chainState.storeBlock(result.blockHash(), result.blockNumber(), result.slot(), result.blockCbor());
     }
@@ -129,7 +138,7 @@ public final class BlockProducerHelper {
 
         try {
             eventBus.publish(
-                    new BlockProducedEvent(Era.Conway.getValue(), result.slot(), result.blockNumber(),
+                    new BlockProducedEvent(producedEra(result).getValue(), result.slot(), result.blockNumber(),
                             result.blockHash(), txCount),
                     meta, opts);
 
@@ -139,7 +148,7 @@ public final class BlockProducerHelper {
 
             Block block = BlockSerializer.INSTANCE.deserialize(result.blockCbor());
             eventBus.publish(
-                    new BlockAppliedEvent(Era.Conway, result.slot(), result.blockNumber(),
+                    new BlockAppliedEvent(block.getEra(), result.slot(), result.blockNumber(),
                             hashHex, block),
                     meta, opts);
         } catch (Exception e) {
@@ -176,7 +185,7 @@ public final class BlockProducerHelper {
             return;
         }
         int epoch = epochProvider.getEpochSlotCalc().slotToEpoch(result.slot());
-        eventBus.publish(new GenesisBlockEvent(Era.Conway, epoch, result.slot(), result.blockNumber(), hashHex,
+        eventBus.publish(new GenesisBlockEvent(producedEra(result), epoch, result.slot(), result.blockNumber(), hashHex,
                         bootstrapData, producerPoolHashSupplier.get()),
                 meta, opts);
         previousEpoch = epoch;
