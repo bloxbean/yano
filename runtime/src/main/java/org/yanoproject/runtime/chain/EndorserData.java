@@ -3,6 +3,7 @@ package org.yanoproject.runtime.chain;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.BlockEnvelope;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawEbReferences;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
@@ -27,7 +28,12 @@ final class EndorserData {
 
     static void requireStandalone(byte[] raw) {
         if (raw == null || raw.length < 3 || (raw[0] == (byte) 0x82 && Byte.toUnsignedInt(raw[1]) < 8)) return;
-        if (Long.valueOf(8).equals(EraBoundary.envelopeIndex(raw)) && RawBlock.of(raw).leiosCertificate().isPresent()) {
+        if (!Long.valueOf(8).equals(EraBoundary.envelopeIndex(raw))) return;
+        var envelope = BlockEnvelope.of(raw);
+        // Historical bootstrap markers contain only the era and an empty array. There is
+        // no certificate to persist. The startup era boundary still rejects these points.
+        if (envelope.block().majorType() == 4 && envelope.block().size() == 0) return;
+        if (RawBlock.of(envelope).leiosCertificate().isPresent()) {
             throw new IllegalArgumentException("Certifying block requires endorser data");
         }
     }
