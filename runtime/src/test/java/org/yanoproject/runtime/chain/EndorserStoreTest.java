@@ -17,12 +17,19 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
+import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgCanceled;
+import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgDone;
+import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBlockOffer;
+import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBlockTxsOffer;
+import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosNotificationRequestNext;
+import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgQuit;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.runtime.server.LeiosFetchResponder;
+import org.yanoproject.runtime.server.LeiosNotifyResponder;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.api.util.StoredBlockUtil;
@@ -103,6 +110,20 @@ class EndorserStoreTest {
                 .writeShort(bytes.length).writeBytes(bytes);
     }
 
+    private static byte[] muxPayload(EmbeddedChannel channel, int protocol) {
+        ByteBuf reply = channel.readOutbound();
+        try {
+            reply.skipBytes(4);
+            assertThat(reply.readUnsignedShort()).isEqualTo(0x8000 | protocol);
+            var payload = new byte[reply.readUnsignedShort()];
+            reply.readBytes(payload);
+            assertThat(reply.readableBytes()).isZero();
+            return payload;
+        } finally {
+            reply.release();
+        }
+    }
+
     @Test
     @EnabledIfSystemProperty(named = "yano.qualifyLeiosResponder", matches = "true")
     void serverSessionNegotiatesBeforeDispatchingProtocol19(@TempDir Path dir) throws Exception {
@@ -113,27 +134,23 @@ class EndorserStoreTest {
             try {
                 var work = new ArrayDeque<Runnable>();
                 var agent = new LeiosFetchResponder(db, work::add, 9000, 310000);
+                var notifications = new LeiosNotifyResponder(db, work::add, 9000);
                 var versions = N2NVersionTableConstant.forLeiosFetch(164);
-                new NodeServerSession(channel, versions, db, null, null, List.of(() -> agent));
+                new NodeServerSession(channel, versions, db, null, null, List.of(() -> agent, () -> notifications));
                 channel.pipeline().fireChannelActive();
                 channel.writeInbound(frame(0, new ProposedVersions(versions).serialize()));
                 assertThat(agent.getProtocolVersion().getVersionNumber()).isEqualTo(16);
                 ByteBuf handshake = channel.readOutbound();
                 handshake.release();
+                notifications.offer(point);
+                channel.writeInbound(frame(18, new MsgLeiosNotificationRequestNext().serialize()));
+                assertThat(work).hasSize(1);
+                work.remove().run();
+                assertThat(muxPayload(channel, 18)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
                 channel.writeInbound(frame(19, request.serialize()));
                 assertThat(work).hasSize(1);
                 work.remove().run();
-                ByteBuf reply = channel.readOutbound();
-                try {
-                    reply.skipBytes(4);
-                    assertThat(reply.readUnsignedShort()).isEqualTo(0x8000 | 19);
-                    var payload = new byte[reply.readUnsignedShort()];
-                    reply.readBytes(payload);
-                    assertThat(payload).isEqualTo(fixture("msg-leios-block-d0a14566"));
-                    assertThat(reply.readableBytes()).isZero();
-                } finally {
-                    reply.release();
-                }
+                assertThat(muxPayload(channel, 19)).isEqualTo(fixture("msg-leios-block-d0a14566"));
             } finally {
                 channel.finishAndReleaseAll();
             }
@@ -198,6 +215,83 @@ class EndorserStoreTest {
         work.remove().run();
         assertThat(response(channel)).isEmpty();
         channel.finishAndReleaseAll();
+    }
+
+    private static LeiosNotifyResponder notifications(EndorserStore store, EmbeddedChannel channel,
+                                                        ArrayDeque<Runnable> work, int version) {
+        var agent = new LeiosNotifyResponder(store, work::add, 9000);
+        agent.setChannel(channel);
+        agent.setProtocolVersion(new AcceptVersion(version, new N2NVersionData(164, false, 0, false)));
+        return agent;
+    }
+
+    private static byte[] notification(EmbeddedChannel channel) {
+        Segment segment = channel.readOutbound();
+        assertThat(segment.getProtocol()).isEqualTo(0x8000 | 18);
+        return segment.getPayload();
+    }
+
+    @Test
+    void offersOnlyRetainedPairsAndRechecksRollback(@TempDir Path dir) throws Exception {
+        var channel = new EmbeddedChannel();
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            seedParent(db);
+            apply(db);
+            var work = new ArrayDeque<Runnable>();
+            var agent = notifications(db, channel, work, 16);
+            agent.offer(new LeiosPoint(point.getSlot(), new byte[32]));
+            agent.offer(point);
+            assertThat(work).isEmpty();
+            var next = new MsgLeiosNotificationRequestNext();
+            agent.receiveResponse(channel, agent.deserializeResponse(next.serialize()));
+            assertThat(work).hasSize(1);
+            work.remove().run();
+            assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
+            agent.receiveResponse(next);
+            work.remove().run();
+            assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockTxsOffer(point).serialize());
+
+            agent.receiveResponse(next);
+            assertThat(work).isEmpty();
+            agent.offer(point);
+            work.remove().run();
+            assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
+            agent.receiveResponse(next);
+            db.rollbackTo(point.getSlot());
+            work.remove().run();
+            assertThat(agent.isDone()).isTrue();
+            assertThat(channel.isActive()).isFalse();
+            assertThat(channel.outboundMessages()).isEmpty();
+        } finally {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void quietNotifyQuitCancelsOnceAndDropsLateCompletions() {
+        var work = new ArrayDeque<Runnable>();
+        var db = new InMemoryChainState();
+        var channel = new EmbeddedChannel();
+        var agent = notifications(db, channel, work, 16);
+        agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+        agent.offer(point);
+        agent.receiveResponse(new MsgQuit());
+        assertThat(notification(channel)).isEqualTo(new MsgCanceled().serialize());
+        assertThat(notification(channel)).isEqualTo(new MsgDone().serialize());
+        work.remove().run();
+        assertThat(agent.isDone()).isTrue();
+        assertThat(channel.isActive()).isTrue();
+        assertThat(channel.outboundMessages()).isEmpty();
+        channel.finishAndReleaseAll();
+        for (int version : List.of(15, 16)) {
+            channel = new EmbeddedChannel();
+            agent = notifications(db, channel, work, version);
+            agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+            if (version == 16) agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+            assertThat(channel.isActive()).isFalse();
+            assertThat(work).isEmpty();
+            channel.finishAndReleaseAll();
+        }
     }
 
     @Test

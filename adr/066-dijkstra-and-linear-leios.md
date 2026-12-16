@@ -100,6 +100,14 @@ The complete-read API resolves the exact RB hash, checks the canonical point and
 
 For retained W49 replies, resolve the announcement slot in the selected header index. Only its direct certifying successor can supply the companion. Check the parent link, point, ordered bytes, reply size and canonical mutation sequence before returning data. A pruned announcing body is recoverable while its header and the certifier with its companion remain. A missing certifier, rollback, stale point or corrupt companion ends availability. Unconfirmed announcements need separate retention and cannot be served by this path.
 
+The isolated protocol 18 responder advertises only retained companions.
+Keep at most the current pair and the latest waiting point per connection.
+A request on a quiet connection waits. Check availability off the event loop
+before each half of the offer, including after a rollback. On pipelined Quit,
+answer an outstanding request or cancel it once before Done. Discard late
+work. The Fetch and Notify responders share the negotiated V16 gate. Keep
+both out of public registration until submission and two-way tests pass.
+
 ### D4. Apply one ordered batch of effects per top-level transaction
 
 Put the shared traversal of the Yaci block in `cardano-api`, already used by `ledger-state`, `ledger-rules`, `runtime` and archive. Keep the validation fold in `ledger-rules`. Preserve the dependency direction. The traversal identifies RB or EB source, top-level index and ID, optional sub-index and ID, original body and witness slices, and the top-level verdict. Never flatten children into independent mempool entries or renumber top-level invalid indexes.
@@ -258,7 +266,7 @@ The [qualification record](../qa/dijkstra.md#combined-w49-qualification) identif
 | M4 and J | Batch balance, fee tiers, collateral and budgets, guard checks, native evaluation and V4 estimates | Complete legacy and purpose-specific witnesses, certificate and account entitlement, per-body integrity and V1–V4 contexts. Compare verdict order, encoded arguments and costs with the pinned ledger. Preserve exact ratios through the public snapshot and query paths |
 | M5–M6 | Bounded fetch, storage, rewind, index reads and [historical BLST verification](../ledger-conformance/src/test/resources/dijkstra/README.md#historical-musashi-committee-evidence) at 14,499 and 31,396, including a pruned parent | Match the committee and ledger effects derived by Yano to the same reference point. Exercise failure during fetch, commit, subscriber replay and live peer replacement |
 | M7 | Body-aware evaluation, child conflicts and original submission bytes | Prove admission and eviction across forks, remote acceptance and revalidation against the selected state |
-| M8 | Four-field negotiation, live protocol 18 offers and retained protocol 19 replies | Complete outbound offers and V16 submission, retention and query behavior, then prove two-way interoperability before changing the public ceiling |
+| M8 | Four-field negotiation, live protocol 18 client and isolated retained protocol 18/19 replies | Complete unconfirmed offers and V16 submission, retention and query behavior, then prove two-way interoperability before changing the public ceiling |
 | M9 | Isolated ordinary and certifying block construction, KES and generated votes | Persist vote decisions, enforce availability, deadlines and rotation, and exercise self-commit and failover on an isolated multi-epoch network |
 | M10 | JVM transition and regression jobs plus reproducible local integration | Qualify the selected role on release dependencies, native and container builds, consumer paths and sustained performance and recovery workloads |
 
