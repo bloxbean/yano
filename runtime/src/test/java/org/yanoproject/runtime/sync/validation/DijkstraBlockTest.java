@@ -111,6 +111,42 @@ class DijkstraBlockTest {
         assertThat(SyncBlock.parse(bytes).body().hashMatches()).isFalse();
     }
 
+    // BbodySpec records the latest announcement, including a new one carried by a certifying block.
+    @Test
+    void successorAnnouncesItsOwnReferencesAndAnInlineBlockCanClearTheAnnouncement() throws Exception {
+        var first = RawBlock.of(fixture(ANNOUNCING));
+        var next = RawBlock.of(fixture(CERTIFYING));
+        var prior = DijkstraBody.read(first).verifiedHeader();
+        var successor = DijkstraBody.read(next).verifiedHeader();
+        assertThat(successor.prevHash().orElseThrow()).containsExactly(prior.hash());
+        assertThat(next.leiosCertificate()).isPresent();
+        assertThat(successor.ebReferencesAnnouncement().orElseThrow().hash())
+                .isNotEqualTo(prior.ebReferencesAnnouncement().orElseThrow().hash());
+        var inline = RawBlock.of(fixture(INLINE));
+        var header = DijkstraBody.read(inline).verifiedHeader();
+        assertThat(header.ebReferencesAnnouncement()).isEmpty();
+        var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
+        assertThatThrownBy(() -> committee.certify(inline, header.slot() + 1, List.of(),
+                LeiosVoteFixture.enactedParameters(), 1000, LeiosVoteFixture::musashiEpoch))
+                .hasMessageContaining("No announcement");
+    }
+
+    @Test
+    void aCertificateNeedsAnAnnouncementEvenWhenItsParentHashMatches() throws Exception {
+        // Exercise the committee check after header validation. Keep both body commitments intact.
+        var parentBytes = CborSpan.of(fixture(ANNOUNCING));
+        var announcement = parentBytes.get(1).get(0).get(0).get(11);
+        var parent = RawBlock.of(parentBytes.replacing(List.of(announcement), List.of(new byte[]{(byte) 0xf6})));
+        var childBytes = CborSpan.of(fixture(CERTIFYING));
+        var previous = childBytes.get(1).get(0).get(0).get(2);
+        var child = RawBlock.of(childBytes.replacing(List.of(previous),
+                List.of(CborSerializationUtil.serialize(new ByteString(parent.rawHeader().hash())))));
+        assertThat(child.rawHeader().prevHash().orElseThrow()).containsExactly(parent.rawHeader().hash());
+        var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
+        assertThatThrownBy(() -> committee.verify(parent, child, LeiosVoteFixture.enactedParameters(),
+                1000, LeiosVoteFixture::musashiEpoch)).hasMessageContaining("Wrong announcing block");
+    }
+
     @Test
     void malformedAnnouncementAndCertificateLengthsFailBeforeLedgerValidation() throws IOException {
         var parent = CborSpan.of(fixture(ANNOUNCING));

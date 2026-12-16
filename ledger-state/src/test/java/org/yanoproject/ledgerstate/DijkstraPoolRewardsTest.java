@@ -8,7 +8,11 @@ import org.cardanofoundation.rewards.calculation.domain.PoolState;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.Set;
 
 import static java.math.BigInteger.ONE;
@@ -22,6 +26,31 @@ class DijkstraPoolRewardsTest {
     private static final NonNegativeInterval CAP = new NonNegativeInterval(valueOf(3), BigInteger.TWO);
     private static final UnitInterval THIRD = new UnitInterval(ONE, valueOf(3));
     private static final UnitInterval NONE = new UnitInterval(ZERO, ONE);
+
+    @Test
+    void matchesW49HaskellAndFormalMaxPoolWithAndWithoutLeverage() throws Exception {
+        byte[] bytes;
+        try (var in = getClass().getResourceAsStream("/dijkstra/w49-max-pool.txt")) {
+            assertThat(in).isNotNull();
+            bytes = in.readAllBytes();
+        }
+        assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
+                .isEqualTo("2c920c6cac92f768ac55cd3182db94503d53c7d0a16e03a5d5b31abf8f8d9171");
+        var cases = new String(bytes, StandardCharsets.US_ASCII).lines().toList();
+        assertThat(cases).hasSize(200);
+        int capped = 0;
+        for (var row : cases) {
+            var values = Arrays.stream(row.split(" ")).map(BigInteger::new).toArray(BigInteger[]::new);
+            assertThat(values).hasSize(10);
+            var influence = new NonNegativeInterval(values[1], values[2]);
+            var leverage = values[4].signum() == 0 ? null : new NonNegativeInterval(values[3], values[4]);
+            if (leverage != null) capped++;
+            var rewards = new DijkstraPoolRewards(values[0].intValueExact(), influence, leverage, NONE, pool -> NONE);
+            // Both rational inputs share the same exact supply. All calculations remain integral.
+            assertThat(rewards.maximum(values[5], values[6], values[7], values[8])).as(row).isEqualTo(values[9]);
+        }
+        assertThat(capped).isEqualTo(100);
+    }
 
     @Test
     void fractionalLeverageChangesOnlyMaximumAndFloorsEachCoinAmount() {

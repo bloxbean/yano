@@ -78,7 +78,9 @@ silently to W49.
 Two runs with seed 490012 produced identical suite digests. All 970 examples in
 42 registered suites and 70 examples across seven additional implementation
 suites and the Dijkstra-only POOL registration passed. Both maxPool properties
-passed 100 generated checks each in Haskell. They are separate from the Java counts.
+passed 100 generated checks each in Haskell. The [reward test](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/DijkstraPoolRewardsTest.java)
+matches all 200 [exported maxima](../../qa/haskell/README.md#w49-maxpool-properties)
+separately from the LEDGER and NEWEPOCH counts.
 
 | Source | LEDGER | NEWEPOCH | Total |
 | --- | ---: | ---: | ---: |
@@ -149,6 +151,22 @@ The trace identifies the suite and one-based example and step ordinals.
 To update the checked-in summary use the local flags above with
 `:ledger-conformance:conformanceReport --tests '*DijkstraImpTest'` and
 `-PamaruScenariosDir=<amaru checkout>`.
+
+## Audit of the 30 examples without a transition
+
+The [report](dijkstra-imp-results.md) preserves each path. Of the 30 examples,
+21 are conditional on an earlier era or protocol. These are the Conway
+GOVCERT (2), MEMPOOL (1), RATIFY (2) and UTXOW (4) cases, the eight Alonzo
+UTXOW cases and four Alonzo bootstrap-address UTXOS cases. Keep them for
+review when the pin changes. The other nine exercise direct checks.
+
+| Upstream example | Independent coverage and limits |
+| --- | --- |
+| AlonzoUTXOS/1 | [JuLC #399](https://github.com/bloxbean/julc/pull/399) checks the open PV12 TTL-only upper bound and exact POSIX milliseconds at the unsigned slot maximum. |
+| MEMPOOL/3 | The direct port below rejects an empty parent before LEDGER. |
+| Implementation BBODY/3–5 and /9 | [DijkstraBlockTest](../../runtime/src/test/java/org/yanoproject/runtime/sync/validation/DijkstraBlockTest.java) checks two successive announcements, an inline block without one, refusal to certify it and the missing-announcement check with a matching parent hash. Yano reads the direct parent header. These tests do not compare Haskell's stored announcement field after every block. |
+| Implementation SNAP/1 | [LeiosStakeSnapshotTest](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/LeiosStakeSnapshotTest.java) checks the 21-epoch mainnet key lifetime including activation delay. |
+| ShelleyEPOCH/4 and implementation SNAP/3 | [Genesis bootstrap tests](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/DefaultAccountStateStoreGenesisBootstrapTest.java) check the initial mark and replay. The initial set, go and first voting committee still need direct-start evidence. The current store requires a completed source epoch and refuses a voting epoch below two. |
 
 ## Direct MEMPOOL checks
 
