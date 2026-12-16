@@ -3,6 +3,7 @@ package org.yanoproject.runtime.blockproducer;
 import co.nstant.in.cbor.model.*;
 import com.bloxbean.cardano.client.crypto.BlockProducerKeys;
 import com.bloxbean.cardano.client.crypto.kes.OpCert;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawBlockBody;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
@@ -12,7 +13,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Block builder that produces cryptographically valid Conway-era blocks
+ * Block builder that produces signed blocks
  * with real VRF proofs, KES signatures, and operational certificates.
  * <p>
  * Extends {@link DevnetBlockBuilder} to reuse its block body (each transaction as submitted) and block assembly.
@@ -119,8 +120,12 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
                                                  List<byte[]> transactions,
                                                  BlockSigner.VrfSignResult vrfResult, ProtocolVersion protocolVersion) {
         // 1. Compute block body
-        RawBlockBody body = computeBlockBody(transactions);
-        enforceBlockBodySize(slot, body.size());
+        RawBlockBody body = computeBlockBody(protocolVersion, transactions);
+        if (body.era() == Era.Dijkstra) {
+            enforceBlockLimits(slot, body, transactions);
+        } else {
+            enforceBlockBodySize(slot, body.size());
+        }
 
         // 2. Build header body CBOR array
         Array headerBody = buildSignedHeaderBody(blockNumber, slot, prevHash,
@@ -241,7 +246,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     }
 
     /**
-     * Build the signed header body as a 10-element CBOR array.
+     * Build the signed header body in the selected era.
      */
     private Array buildSignedHeaderBody(long blockNumber, long slot, byte[] prevHash,
                                          long bodySize, byte[] bodyHash,
@@ -279,12 +284,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         opCertArray.add(new UnsignedInteger(opCert.getKesPeriod()));
         opCertArray.add(new ByteString(opCert.getColdSignature()));
         headerBody.add(opCertArray);
-        // 9: protocolVersion [major, minor]
-        Array protoVersion = new Array();
-        protoVersion.add(new UnsignedInteger(protocolVersion.major()));
-        protoVersion.add(new UnsignedInteger(protocolVersion.minor()));
-        headerBody.add(protoVersion);
-
+        appendHeaderTail(headerBody, protocolVersion);
         return headerBody;
     }
 }

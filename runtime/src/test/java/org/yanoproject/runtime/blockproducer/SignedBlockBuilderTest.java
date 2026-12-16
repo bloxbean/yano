@@ -14,7 +14,10 @@ import com.bloxbean.cardano.client.crypto.kes.Sum6KesSigner;
 import com.bloxbean.cardano.client.crypto.vrf.VrfResult;
 import com.bloxbean.cardano.client.crypto.vrf.VrfVerifier;
 import com.bloxbean.cardano.client.crypto.vrf.cardano.CardanoVrfInput;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.yanoproject.runtime.chain.InMemoryChainState;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.runtime.chain.InMemoryChainState;
@@ -83,6 +86,12 @@ class SignedBlockBuilderTest {
 
     private static SignedBlockBuilder createFreshBuilder(NonceStateStore store,
                                                         ProtocolVersionSupplier protocolVersionSupplier) {
+        EpochNonceState freshNonce = freshNonce();
+        return new SignedBlockBuilder(keys, SLOTS_PER_KES_PERIOD, MAX_KES_EVOLUTIONS,
+                freshNonce, store, protocolVersionSupplier);
+    }
+
+    private static EpochNonceState freshNonce() {
         EpochNonceState freshNonce = new EpochNonceState(EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOTS_COEFF);
         try {
             Path base = Paths.get("src/test/resources/devnet");
@@ -91,8 +100,40 @@ class SignedBlockBuilderTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
-        return new SignedBlockBuilder(keys, SLOTS_PER_KES_PERIOD, MAX_KES_EVOLUTIONS,
-                freshNonce, store, protocolVersionSupplier);
+        return freshNonce;
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
+    void isolatedDijkstraSignatureCoversTheFullHeaderAndRejectedStoreRollsBackNonce() {
+        var nonce = freshNonce();
+        var signed = new SignedBlockBuilder(keys, SLOTS_PER_KES_PERIOD, MAX_KES_EVOLUTIONS, nonce, null) {
+            @Override
+            protected ProtocolVersion resolveProtocolVersion(long slot) {
+                return new ProtocolVersion(12, 9);
+            }
+        };
+        var result = signed.buildBlock(0, 0, null, List.of());
+        var block = RawBlock.of(result.blockCbor(), Era.Dijkstra);
+        var header = block.rawHeader();
+        assertThat(header.highestSupportedMajorVersion()).hasValue(12);
+        assertThat(header.selfReportedSoftwareTag()).hasValue(0);
+        assertThat(header.leiosCertInBody()).contains(false);
+        assertThat(header.ebReferencesAnnouncement()).isEmpty();
+        assertThat(header.bodyHash()).isEqualTo(block.bodyHash());
+        var verifier = CryptoExtConfiguration.INSTANCE.getKesVerifier();
+        var key = new Sum6KesSigner().deriveVerificationKey(keys.getKesSkey());
+        var message = header.bodySpan().bytes();
+        assertTrue(verifier.verify(header.bodySignature(), message, key, 0));
+        message[message.length - 2] ^= 1;
+        assertFalse(verifier.verify(header.bodySignature(), message, key, 0));
+
+        var state = new InMemoryChainState();
+        assertThrows(IllegalArgumentException.class, () -> BlockProducerHelper.storeProducedBlock(state, signed, result));
+        assertThat(state.getHeaderTip()).isNull();
+        assertThat(state.getTip()).isNull();
+        assertThat(signed.buildBlock(0, 0, null, List.of()).blockHash()).isEqualTo(result.blockHash());
+        signed.rollbackPendingNonceState();
     }
 
     @Test
