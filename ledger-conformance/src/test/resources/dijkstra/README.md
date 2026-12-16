@@ -72,6 +72,41 @@ The URL may change on a network reset. Preserve this capture and its startup che
 | `testnet/config/conway-genesis.json` | `9a7bdb6f68c6672a8afa202e8cfc6fdf40b00de9cb9c27cbcec784cdc6deae0e` |
 | `testnet/config/dijkstra-genesis.json` | `2418ce76a7262d60029cecf5bc7613b854dd1f52dec3968b88cf6c22797f2a89` |
 
+## Historical Musashi committee evidence
+
+An isolated, non-producing [W49a release](https://github.com/input-output-hk/ouroboros-leios/releases/tag/rc-2026w49a)
+node synchronized from genesis on magic 164 using the [published network files](https://book.play.dev.cardano.org/adv-musashi.html).
+The Linux ARM64 archive had SHA-256 `93348327d651cdb82b697cd5414593834fc593138a258e2d53792cf629a50d76`.
+The node reported 11.3.0.164, revision `e03416909feecf583004640c7b914b40f780f95c`.
+Keep the explicit `dijkstra` CLI prefix. In this distribution `latest query leios-committee`
+selected Conway and failed with an era mismatch.
+
+Query `tip`, `leios-committee`, `protocol-parameters`, `stake-snapshot --all-stake-pools`
+and `ledger-state` with `cardano-cli dijkstra query`, `--testnet-magic 164` and the
+local socket. Confirm the tip epoch before and after each capture. For epoch 14
+the committee and parameter queries were bracketed by blocks 14,484 and 14,490.
+The ledger dump’s `lastEpoch` was 14. The frozen set is
+`stateBefore.esSnapshots.pstakeSet.snapShot.stakePoolsSnapShot`.
+Today's pool state can already contain replacement keys. Preserve the registration
+epoch and key from the frozen set.
+
+* `musashi-w49/parameters-14.json` contains the original parameter response.
+  The EB transaction cap increased from 260,000 in epoch 13 to 2,000,000 in epoch 14.
+  The reference cap increased from 40,000 to 308,000. Recheck both at every target epoch.
+* `committee-14.json` projects the 109 frozen pools to ID, integer stake, BLS key,
+  registration epoch and proof. Sort by descending stake and ascending pool ID.
+  Compare each key and exact stake fraction to both `pstakeSet.leiosCommittee`
+  and the CLI’s `currentLeiosCommittee`. Match each 192-byte public key to its
+  96-byte proof from pool registrations in the ranking block chunks or endorsed
+  transaction payloads in the node's Leios database. Verify every proof with BLST.
+  Keyless pools retain their weight. No private keys or node databases are fixtures.
+* The two original ranking blocks are complete CBOR records from immutable
+  chunk 281. Block 14,499 certifies 14,498. The 27 signers carry
+  265,664,480,907,776 of 345,255,629,213,869 stake. The threshold is 3/4.
+  The parent header hash is the signed message. The certificate test pins
+  the four file hashes, rejects the wrong signing point and drops the largest
+  signer to test quorum. This test does not apply the endorsed transactions.
+
 ## Development dependencies observed on 2026-12-15
 
 The app runtime and conformance test runtime resolved identical JARs for the entries below. The first
