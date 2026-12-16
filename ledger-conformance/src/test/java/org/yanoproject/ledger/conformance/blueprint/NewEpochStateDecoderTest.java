@@ -1,5 +1,6 @@
 package org.yanoproject.ledger.conformance.blueprint;
 
+import com.bloxbean.cardano.client.spec.Era;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.fixtures.blueprint.BlueprintVectorLoader;
 import org.yanoproject.ledger.rules.fixtures.blueprint.ConwayPParamsDecoder;
@@ -15,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 
@@ -53,6 +55,29 @@ class NewEpochStateDecoderTest {
                         new PoolId(POOL), DRepTarget.credential(CredentialKey.key(DREP))));
         assertThat(decoded.view().account(CredentialKey.script(DREP)).isAbsent()).isTrue();
         assertThat(decoded.keys().accounts()).containsExactly(CredentialKey.key(STAKE));
+    }
+
+    @Test
+    void dijkstraChecksReverseDelegationsEvenIfForwardAccountsAgree() {
+        byte[] accounts = cbor(w -> {
+            w.map(1);
+            credential(w, 0, STAKE);
+            w.arr(4).uint(5).uint(2_000_000).bytes(POOL).arr(2).uint(0).bytes(DREP);
+        });
+        var state = decoder(pparams(false)).decode(nes(accounts, utxoCbor(), pstate(false)));
+        assertThat(state.unsupported()).isEmpty();
+        // Same forward accounts on both sides. The pool lists a stale script credential
+        // instead of the stake key and the registered DRep has lost the stake key.
+        var expected = new NewEpochStateDecoder.Decoded(state.view(), state.params(), state.epoch(), state.populated(),
+                state.unsupported(), state.keys(), state.notes(), state.votes(),
+                Map.of(CredentialKey.script(STAKE), new PoolId(POOL)), Map.of());
+        var touched = new FinalStateCheck.Touched();
+        assertThat(FinalStateCheck.compare(expected, state.view(), touched, Era.Conway)).isEmpty();
+        assertThat(FinalStateCheck.compare(expected, state.view(), touched, Era.Dijkstra))
+                .hasSize(3)
+                .anyMatch(diff -> diff.startsWith("pool delegator " + CredentialKey.key(STAKE)))
+                .anyMatch(diff -> diff.startsWith("pool delegator " + CredentialKey.script(STAKE)))
+                .anyMatch(diff -> diff.startsWith("DRep delegator " + CredentialKey.key(STAKE)));
     }
 
     @Test

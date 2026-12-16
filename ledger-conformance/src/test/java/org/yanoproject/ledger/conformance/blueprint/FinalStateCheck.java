@@ -12,6 +12,7 @@ import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
 import org.yanoproject.ledger.rules.view.model.DRepState;
+import org.yanoproject.ledger.rules.view.model.DRepTarget;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.PoolId;
 import org.yanoproject.ledger.rules.view.model.PoolKeys;
@@ -41,8 +42,9 @@ import java.util.function.Function;
  * Keys come from both sides: the final state's, the initial state's and every key an applied transaction touched.</p>
  *
  * <p>The Dijkstra replay also checks proposal action bytes, return accounts, changed parameter keys
- * and active and pending pool terms. Its caller checks votes and pot deltas separately.
- * <p>Outside this comparison are proposal anchors, DRep anchors and delegator sets, the committee threshold,
+ * and active and pending pool terms. It compares pool and DRep delegator sets with the resulting accounts.
+ * Its caller checks votes and pot deltas separately.
+ * <p>Outside this comparison are proposal anchors, DRep anchors, the committee threshold,
  * the constitution anchor, the deposit, fee and donation totals, the stake distribution and snapshots (the Java rules
  * do not read these, and the view model does not hold them), and the treasury, the enacted roots and the dormant-epoch
  * count (the rules read them, but only an epoch boundary changes them, and a compared vector crosses none).</p>
@@ -102,8 +104,20 @@ final class FinalStateCheck {
             compare(diffs, "utxo " + op.txHash() + "#" + op.index(), haskell.utxo(op), actual.utxo(op),
                     UtxoEntry::output);
         }
-        for (CredentialKey c : union(expected.keys().accounts(), touched.accounts)) {
-            compare(diffs, "account " + c, haskell.account(c), actual.account(c), Function.identity());
+        var accounts = union(expected.keys().accounts(), touched.accounts);
+        if (era == Era.Dijkstra) {
+            accounts.addAll(expected.poolDelegations().keySet());
+            accounts.addAll(expected.drepDelegations().keySet());
+        }
+        for (CredentialKey c : accounts) {
+            var account = actual.account(c);
+            compare(diffs, "account " + c, haskell.account(c), account, Function.identity());
+            if (era == Era.Dijkstra) {
+                compare(diffs, "pool delegator " + c, Lookup.ofNullable(expected.poolDelegations().get(c)),
+                        account.map(AccountState::delegatedPool), Function.identity());
+                compare(diffs, "DRep delegator " + c, Lookup.ofNullable(expected.drepDelegations().get(c)),
+                        account.map(AccountState::drepDelegation).map(DRepTarget::credential), Function.identity());
+            }
         }
         for (PoolId p : union(expected.keys().pools(), touched.pools)) {
             compare(diffs, "pool " + p, haskell.pool(p), actual.pool(p), pool -> poolSummary(pool, era == Era.Dijkstra));

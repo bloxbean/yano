@@ -134,6 +134,11 @@ do not check the proof bytes. Successful
 transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
 plus fee, donation and deposit deltas. This includes UTxO, accounts, active
 and pending pool keys and terms, DRep summaries, committee members and proposals.
+Read the delegator sets that W49 stores under each active pool and registered
+DRep independently of the stake accounts. Reject duplicate membership within
+each kind. Check both indexes against the accounts after applying Yano's
+effects, including credentials found only in the indexes. Virtual DReps have
+no registered credential. Their forward account assignments are still checked.
 Compare the exact governance action CBOR from each W49 state with the applied
 proposal along with its return address and parameter keys. The Dijkstra decoder
 uses the fixture era even in cases that deliberately vary the protocol version.
