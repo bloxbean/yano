@@ -208,8 +208,12 @@ public final class RawTransaction {
      * (scalus-bridge).
      */
     public int size() {
-        CborSpan auxData = auxData();
-        return 1 + body().length() + witnessSet().length() + (auxData == null ? 1 : auxData.length());
+        return sizeForFee(tx);
+    }
+
+    /** The three-item size encoding shared by Conway and Dijkstra omits the phase-2 validity flag. */
+    public static int sizeForFee(RawTx tx) {
+        return 1 + tx.body().length() + tx.witnessSet().length() + tx.auxData().map(CborSpan::length).orElse(1);
     }
 
     /** @return the spending inputs, in encoded order */
