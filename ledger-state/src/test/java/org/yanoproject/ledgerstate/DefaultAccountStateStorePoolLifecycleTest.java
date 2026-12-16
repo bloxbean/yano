@@ -3,6 +3,7 @@ package org.yanoproject.ledgerstate;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.PoolParams;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.certs.Certificate;
 import com.bloxbean.cardano.yaci.core.model.certs.PoolRegistration;
@@ -17,6 +18,7 @@ import com.bloxbean.cardano.yaci.core.model.governance.Drep;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.archive.EpochArchiveStagingSink;
 import org.yanoproject.api.config.YanoPropertyKeys;
+import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 import org.junit.jupiter.api.AfterEach;
@@ -500,6 +502,44 @@ class DefaultAccountStateStorePoolLifecycleTest {
         store = restartedStore();
         assertThat(poolReapRelevantState()).isEqualTo(before);
         assertThat(store.getPoolReapProgress()).isNull();
+    }
+
+    @Test
+    void dijkstraResumesInterruptedReapBeforePublishingTheNextVotingSet() {
+        prepareRetiringPool();
+        configureDijkstra();
+        long slot = epochStartSlot(12);
+        store.setBoundaryStarted(new EpochArchiveStagingSink.Boundary(11, 12, slot, 3));
+        store.setBoundaryStep(12, EpochBoundaryProcessor.STEP_REWARDS);
+        store.setPoolReapCommitHook(checkpoint -> {
+            if (checkpoint.sequence() == 0 && checkpoint.moment() == PoolReapProcessor.CommitMoment.AFTER)
+                throw new SimulatedCrash();
+        });
+        assertThatThrownBy(() -> boundaryProcessor(rewardCalculator()).recoverInterruptedBoundary())
+                .isInstanceOf(SimulatedCrash.class);
+        assertThat(store.getBoundaryStep(12)).isEqualTo(EpochBoundaryProcessor.STEP_REWARDS);
+        assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(13)).hasMessageContaining("Incomplete Leios boundary");
+
+        store = restartedStore();
+        configureDijkstra();
+        var processor = boundaryProcessor(rewardCalculator());
+        processor.recoverInterruptedBoundary();
+        assertThat(store.getBoundaryStep(12)).isEqualTo(EpochBoundaryProcessor.STEP_COMPLETE);
+        assertThat(store.leiosStakeForVotingEpoch(13).pools()).isEmpty();
+        assertPoolReapedExactlyOnce();
+        processor.recoverInterruptedBoundary();
+        assertPoolReapedExactlyOnce();
+    }
+
+    private void configureDijkstra() {
+        store.setEraProvider(new EraProvider() {
+            @Override public Integer resolveFirstEpochOrNull(int era) {
+                return era == Era.Dijkstra.getValue() ? 11 : 0;
+            }
+        });
+        var tracker = new EpochParamTracker(epochParams(), true);
+        tracker.applyEnactedParamChange(12, ProtocolParamUpdate.builder().leiosCommitteeSize(10).build());
+        store.setParamTracker(tracker);
     }
 
     @Test

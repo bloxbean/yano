@@ -176,7 +176,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     // another snapshot purpose without migrating these keys.
     private static final int INITIAL_MARK_SNAPSHOT_KEY = -1;
     // Epoch boundary completion tracking — stores the last completed step for crash recovery.
-    // Format: 8 bytes (epoch as int, step as int). Steps: 0=started, 1=rewards, 2=snapshot, 3=poolreap, 4=governance, 5=complete
+    // Format: 8 bytes (epoch as int, step as int). Steps: 0=started, 1=rewards, 2/3=snapshot and pool reap in era order, 4=governance, 5=complete
     static final byte[] META_BOUNDARY_STEP = "meta.boundary_step".getBytes(StandardCharsets.UTF_8);
     private static final byte[] META_BOUNDARY_COORDINATES =
             "meta.boundary.coordinates.v1".getBytes(StandardCharsets.UTF_8);
@@ -4930,9 +4930,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     private LeiosStakeSnapshot leiosMark(int epoch, Set<String> retired, Map<String, BigInteger> stakes)
             throws RocksDBException {
         int markEpoch = Math.addExact(epoch, 1);
-        var params = paramTracker != null && paramTracker.isEnabled() ? paramTracker.getResolvedParams(markEpoch) : null;
-        if (params == null || params.getLeiosCommitteeSize() == null)
-            throw new IllegalStateException("Missing Leios parameters for epoch " + markEpoch);
+        int committeeSize = committeeSize(markEpoch);
         int votingEpoch = Math.addExact(markEpoch, 1);
         var pools = new ArrayList<LeiosStakeSnapshot.Candidate>();
         try (var it = db.newIterator(cfState)) {
@@ -4954,10 +4952,41 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
         if (!stakes.isEmpty()) throw new IllegalStateException("Leios stake without registered pool");
         return new LeiosStakeSnapshot(votingEpoch, LeiosStakeSnapshot.maxKeyAge(epochParamProvider),
-                params.getLeiosCommitteeSize(), pools);
+                committeeSize, pools);
+    }
+
+    private int committeeSize(int markEpoch) {
+        var params = paramTracker != null && paramTracker.isEnabled() ? paramTracker.getResolvedParams(markEpoch) : null;
+        if (params == null || params.getLeiosCommitteeSize() == null)
+            throw new IllegalStateException("Missing Leios parameters for epoch " + markEpoch);
+        return params.getLeiosCommitteeSize();
+    }
+
+    // Governance consumes delegation rows. Bind the enacted committee size to the frozen pool
+    // data in the same write as the boundary marker, including recovery after governance committed.
+    void completeDijkstraBoundary(int markEpoch) {
+        var snapshot = readLeiosMark(Math.addExact(markEpoch, 1));
+        int size = committeeSize(markEpoch);
+        try (var batch = new WriteBatch(); var options = new WriteOptions()) {
+            if (size != snapshot.committeeSize()) {
+                var updated = new LeiosStakeSnapshot(snapshot.votingEpoch(), snapshot.maxKeyAge(), size, snapshot.pools());
+                batch.put(cfEpochSnapshot, LeiosStakeSnapshot.key(markEpoch - 1), updated.encode());
+            }
+            setBoundaryStepBatch(markEpoch, EpochBoundaryProcessor.STEP_COMPLETE, batch);
+            db.write(options, batch);
+        } catch (RocksDBException failure) {
+            throw new IllegalStateException("Cannot complete Dijkstra boundary " + markEpoch, failure);
+        }
     }
 
     public LeiosStakeSnapshot leiosStakeForVotingEpoch(int votingEpoch) {
+        int step = getBoundaryStep(votingEpoch - 1);
+        if (step >= EpochBoundaryProcessor.STEP_STARTED && step < EpochBoundaryProcessor.STEP_COMPLETE)
+            throw new IllegalStateException("Incomplete Leios boundary for voting epoch " + votingEpoch);
+        return readLeiosMark(votingEpoch);
+    }
+
+    private LeiosStakeSnapshot readLeiosMark(int votingEpoch) {
         if (votingEpoch < 2) throw new IllegalArgumentException("No Leios set for epoch " + votingEpoch);
         int sourceEpoch = votingEpoch - 2;
         try {
@@ -6029,7 +6058,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     /**
      * Get the last completed boundary step for the given epoch.
      * Returns -1 if no boundary processing has been started for this epoch.
-     * Steps: 0=started, 1=rewards, 2=snapshot, 3=poolreap, 4=governance, 5=complete
+     * Steps: 0=started, 1=rewards, 2/3=snapshot and pool reap in era order, 4=governance, 5=complete
      */
     public int getBoundaryStep(int epoch) {
         try {
