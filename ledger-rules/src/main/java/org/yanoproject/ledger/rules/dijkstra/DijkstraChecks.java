@@ -114,8 +114,8 @@ public final class DijkstraChecks {
                 var member = batch.get(i);
                 var child = member == tx ? OptionalInt.empty() : OptionalInt.of(i);
                 var localGuards = member == tx ? guards : guards(member);
-                failure = checkGuardDatums(member, required, scripts);
-                if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
+                var guardFailure = checkGuardDatums(member, required, scripts);
+                if (guardFailure != null && member != tx) return new Rejected(childFailure(guardFailure));
                 var body = member.body(Era.Dijkstra);
                 var needs = DijkstraWitnessNeeds.resolve(body, resolved, entities.certState().current(), tx.isValid());
                 var hashes = needs.scripts();
@@ -131,7 +131,7 @@ public final class DijkstraChecks {
                 failure = checkWitnesses(member, needs, verified);
                 if (failure == null) failure = checkDatums(member, resolved, scripts, legacy);
                 if (failure == null && member == tx) {
-                    var rejection = checkRedeemers(member, needs, scripts, child, programs, null);
+                    var rejection = checkRedeemers(member, needs, scripts, child, programs, guardFailure);
                     if (rejection != null) return rejection;
                 }
                 if (failure == null) failure = checkMetadata(member);
@@ -398,13 +398,19 @@ public final class DijkstraChecks {
         var actual = member.witnessSet(Era.Dijkstra).redeemers().orElse(List.of()).stream()
                 .map(RawRedeemer::from).sorted(Comparator.comparingLong(RawRedeemer::key)).toList();
         var difference = UtxowSubject.compareRedeemers(needed, actual);
-        if (failure == null && !difference.extra().isEmpty())
-            failure = ConwayPredicate.EXTRA_REDEEMERS.failure(difference.extra().toString());
-        if (failure == null && !difference.missing().isEmpty())
-            failure = ConwayPredicate.MISSING_REDEEMERS.failure(difference.missing().toString());
+        var witnesses = new ArrayList<LedgerFailure>();
+        if (!difference.extra().isEmpty())
+            witnesses.add(ConwayPredicate.EXTRA_REDEEMERS.failure(difference.extra().toString()));
+        if (!difference.missing().isEmpty())
+            witnesses.add(ConwayPredicate.MISSING_REDEEMERS.failure(difference.missing().toString()));
         if (failure != null) {
-            if (child.isEmpty()) return new Rejected(failure);
-            return childRejection(member, childFailure(failure), scripts, needed, actual);
+            if (child.isPresent()) witnesses.addFirst(failure);
+            else witnesses.add(failure);
+        }
+        if (!witnesses.isEmpty()) {
+            if (child.isPresent()) witnesses.replaceAll(DijkstraChecks::childFailure);
+            collectErrors(member, child.isPresent(), scripts, needs.purposes(), needed, actual, witnesses);
+            return new Rejected(witnesses);
         }
         if (!actual.isEmpty()) {
             String id = HexUtil.encodeHexString(member.txId());
@@ -417,31 +423,34 @@ public final class DijkstraChecks {
         return null;
     }
 
-    // W49 still collects contexts after a child witness failure. No VM runs on this path.
-    private static Rejected childRejection(RawTx member, LedgerFailure witness, BatchScripts scripts,
-                                           List<NeededScript> needed, List<RawRedeemer> actual) {
-        if (needed.isEmpty()) return new Rejected(witness);
+    // W49 still collects contexts after witness failures. No VM runs on this path.
+    private static void collectErrors(RawTx member, boolean child, BatchScripts scripts, List<NeededScript> purposes,
+                                      List<NeededScript> needed, List<RawRedeemer> actual, List<LedgerFailure> failures) {
+        if (needed.isEmpty()) return;
         var pointers = new HashSet<Long>();
+        var hashes = new HashSet<Long>();
+        for (var purpose : purposes) hashes.add(RawRedeemer.key(purpose.tag(), purpose.index()));
         RawRedeemer invalid = null;
         for (var redeemer : actual) {
             pointers.add(redeemer.key());
-            if (invalid == null && !pointsToItem(member.body(Era.Dijkstra), redeemer)) invalid = redeemer;
+            if (invalid == null && !hashes.contains(redeemer.key())) invalid = redeemer;
         }
         var errors = new ArrayList<String>();
         for (var purpose : needed) {
             var script = scripts.get(purpose.hash());
             if (!pointers.contains(RawRedeemer.key(purpose.tag(), purpose.index()))) {
                 errors.add("NoRedeemer " + ScriptCollection.purposeName(purpose.tag()) + "[" + purpose.index() + "]");
-            } else if (script.language() < RawScript.PLUTUS_V4) {
+            } else if (child && script.language() < RawScript.PLUTUS_V4) {
                 errors.add("BadTranslation UnsupportedScriptInSubTx " + script.languageName()
                         + " " + HexUtil.encodeHexString(member.txId()));
-            } else if (invalid != null) {
-                errors.add("BadTranslation RedeemerPointerPointsToNothing "
+            } else if (invalid != null && script.language() >= RawScript.PLUTUS_V2) {
+                String reason = !pointsToItem(member.body(Era.Dijkstra), invalid) ? "RedeemerPointerPointsToNothing"
+                        : script.language() == RawScript.PLUTUS_V4 ? "ScriptHashNotFoundForPurpose" : null;
+                if (reason != null) errors.add("BadTranslation " + reason + " "
                         + ScriptCollection.purposeName(invalid.tag()) + "[" + invalid.index() + "]");
             }
         }
-        if (errors.isEmpty()) return new Rejected(witness);
-        return new Rejected(List.of(witness, ScriptCollection.collectErrorsFailure(errors)));
+        if (!errors.isEmpty()) failures.add(ScriptCollection.collectErrorsFailure(errors));
     }
 
     private static boolean pointsToItem(RawTxBody body, RawRedeemer pointer) {

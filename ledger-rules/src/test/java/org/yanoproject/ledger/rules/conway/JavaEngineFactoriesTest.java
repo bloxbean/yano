@@ -177,7 +177,7 @@ class JavaEngineFactoriesTest {
         assertPv12(guarded, "UTXOW.MissingVKeyWitnessesUTXOW");
         assertSigned(guarded, witness(guarded), "ENGINE.EraNotSupported");
         assertPv12("a4" + body + required + "f6", "UTXOW.MissingRequiredGuards");
-        assertPv12("a5" + body + "0e81" + credential + required + "01", "UTXOW.MalformedGuardDatums");
+        assertKeySigned("a5" + body + "0e81" + credential + required + "01", "UTXOW.MalformedGuardDatums");
         String guardedParent = "a5" + body + "0e81" + credential + required + "f6";
         assertSigned(guardedParent, witness(guardedParent), "ENGINE.EraNotSupported");
         assertPv12("a4" + body + "0300", "UTXO.OutsideValidityIntervalUTxO");
@@ -368,8 +368,8 @@ class JavaEngineFactoriesTest {
         assertPv12("a4" + parent + "0e81" + script, "UTXOW.MissingScriptWitnessesUTXOW");
         String child = "178183a20081825820" + CHILD_INPUT + "000180a10881" + program + "f6";
         String batch = "a6" + prefix + TWO_INPUT_FEE + "0e81" + script + child + "1818a1" + script;
-        assertPv12(batch + "f6", "UTXOW.MalformedGuardDatums");
-        assertPv12(batch + "01", "UTXOW.MissingRedeemers");
+        assertPv12Failures(batch + "f6", true, "UTXOW.MissingRedeemers", "UTXOW.MalformedGuardDatums", "UTXOS.CollectErrors");
+        assertPv12Failures(batch + "01", true, "UTXOW.MissingRedeemers", "UTXOS.CollectErrors");
         String redeemer = "a105a18206008201820000";
         assertSigned(batch + "01", redeemer, "UTXOW.ScriptIntegrityHashMismatch");
         // blake2b256(a18206008201820000 a103f6). Only the parent uses the child's V4 program.
@@ -384,7 +384,8 @@ class JavaEngineFactoriesTest {
         assertPv12(repriced, "ENGINE.EraNotSupported", null, withSignature(repriced, redeemer), true, params);
         String collateral = "10a300581d60" + "00".repeat(28) + "011a001e848003d818498204" + program;
         String withReference = "a6" + parent + "0e81" + script + collateral + "1818a1" + script;
-        assertPv12(withReference + "f6", "UTXOW.MalformedGuardDatums");
+        assertPv12Failures(withReference + "f6", true, "UTXOW.MissingRedeemers", "UTXOW.MalformedGuardDatums",
+                "UTXOS.CollectErrors");
         assertSigned(withReference + "01", redeemer, "UTXOW.ScriptIntegrityHashMismatch");
         assertSignedWithRedeemer("a8" + parent + integrity + COLLATERAL + "0e81" + script + collateral
                 + "1818a1" + script + "01", redeemer, "ENGINE.EraNotSupported");
@@ -767,7 +768,7 @@ class JavaEngineFactoriesTest {
         String v3Spend = prefix + "bb".repeat(32) + "000180";
         assertSigned("a3" + v2Spend + ONE_INPUT_FEE, v2, "UTXOW.UnspendableUTxONoDatumHash");
         assertSigned("a3" + v3Spend + ONE_INPUT_FEE, v3, "UTXOW.MissingRequiredDatums");
-        assertSigned("a3" + v3Spend + ONE_INPUT_FEE, v3WithDatum, "UTXOW.MissingRedeemers");
+        assertSigned("a3" + v3Spend + ONE_INPUT_FEE, v3WithDatum, "UTXOW.MissingRedeemers", "UTXOS.CollectErrors");
         String parent = prefix + PARENT_INPUT + "000180";
         String child = prefix + CHILD_INPUT + "000180";
         String reference = "1281825820" + "bb".repeat(32) + "00";
@@ -782,7 +783,7 @@ class JavaEngineFactoriesTest {
         assertSigned(legacy, v3WithDatum, "UTXOW.NotAllowedSupplementalDatums");
         String noWitnesses = "a4" + parent + TWO_INPUT_FEE + "178183a2" + v3Spend + "a0f6";
         assertPv12Failures(noWitnesses, null, v3, true, EngineTestSupport.params(12), "f6",
-                "SUBUTXOW.SubMissingRequiredDatums", "UTXOS.CollectErrors");
+                "SUBUTXOW.SubMissingRequiredDatums", "SUBUTXOW.SubMissingRedeemers", "UTXOS.CollectErrors");
         // Isolate the missing datum with a present spending redeemer. V3 cannot translate child contexts.
         var params = EngineTestSupport.params(12);
         params.getCostModelsRaw().put("PlutusV3", List.of(1L, -2L));
@@ -837,9 +838,10 @@ class JavaEngineFactoriesTest {
         String both = "a105a2" + spending + guarding;
         String body = "a6" + base + redeemerHash(both) + COLLATERAL + guard;
         assertSignedWithRedeemer(body, both, "ENGINE.EraNotSupported");
-        assertSignedWithRedeemer(body, onlySpend, "UTXOW.MissingRedeemers");
-        assertSignedWithRedeemer(body, "a105a1" + guarding, "UTXOW.MissingRedeemers");
-        assertSignedWithRedeemer(body, both.replace("820601", "820600"), "UTXOW.ExtraRedeemers");
+        assertSignedWithRedeemer(body, onlySpend, "UTXOW.MissingRedeemers", "UTXOS.CollectErrors");
+        assertSignedWithRedeemer(body, "a105a1" + guarding, "UTXOW.MissingRedeemers", "UTXOS.CollectErrors");
+        assertSignedWithRedeemer(body, both.replace("820601", "820600"),
+                "UTXOW.ExtraRedeemers", "UTXOW.MissingRedeemers", "UTXOS.CollectErrors");
     }
 
     @Test
@@ -1026,7 +1028,7 @@ class JavaEngineFactoriesTest {
         return "a10081825820" + hex.formatHex(key.verificationKey()) + "5840" + hex.formatHex(signature);
     }
 
-    private void assertSignedWithRedeemer(String body, String redeemerMap, String expected) {
+    private void assertSignedWithRedeemer(String body, String redeemerMap, String... expected) {
         assertSigned(body, withSignature(body, redeemerMap), expected);
     }
 
