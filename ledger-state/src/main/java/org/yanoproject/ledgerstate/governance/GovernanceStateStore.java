@@ -4,7 +4,9 @@ import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
 import org.yanoproject.ledgerstate.governance.epoch.DRepExpiryCalculator;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.yanoproject.ledgerstate.DefaultAccountStateStore;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.BatchStateOverlay;
+import org.yanoproject.ledgerstate.DefaultAccountStateStore.RewardRestCredential;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.DeltaOp;
 import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
 import org.yanoproject.ledgerstate.governance.model.DRepStateRecord;
@@ -252,6 +254,16 @@ public class GovernanceStateStore {
     public Optional<GovActionRecord> getProposal(String txHash, int govIdx) throws RocksDBException {
         byte[] val = db.get(cfState, govActionKey(txHash, govIdx));
         return val != null ? Optional.of(GovernanceCborCodec.decodeGovAction(val)) : Optional.empty();
+    }
+
+    /** Voting stake includes deposits of proposals still active after enactment and expiry. */
+    public Map<RewardRestCredential, BigInteger> activeProposalDeposits() throws RocksDBException {
+        var result = new HashMap<RewardRestCredential, BigInteger>();
+        for (var proposal : getAllActiveProposals().values()) {
+            var key = DefaultAccountStateStore.rewardRestCredential(proposal.returnAddress(), proposal.deposit());
+            if (key != null) result.merge(key, proposal.deposit(), BigInteger::add);
+        }
+        return result;
     }
 
     /** Iterate all active proposals. Returns map of GovActionId -> GovActionRecord. */

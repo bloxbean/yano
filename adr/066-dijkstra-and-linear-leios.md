@@ -390,7 +390,7 @@ ledger pin update and before release qualification. Track gaps in #239.
 - [x] **A.8e.4** [Export and check direct signals](../ledger-conformance/docs/dijkstra-imp.md#direct-w49-checks) for BBODY, EB, LEIOSCERT and LEDGERS. Compare 84 signals in 40 examples separately from setup transactions and check both genesis committees.
 - [x] **A.8e.5** Compare selected fields for each payload-bearing constructor in the 560 rejected W49 transactions. Check complete missing-account and datum sets.
 - [x] **A.8e.6** [Replay 946 node boundaries](../ledger-conformance/docs/dijkstra-imp.md#node-boundary-replay) from the completed reward update. Compare mark, balances and surviving proposals through POOLREAP, SNAP, governance and spendable credits.
-- [ ] **A.8e.7** Compare SPO and DRep voting stake including active proposal deposits.
+- [x] **A.8e.7** Compare SPO and DRep voting stake, including virtual DReps, over the same 946 boundaries. Keep active deposits in voting power only. This changes SPO totals in 57 cases.
 - [ ] **A.8e.8** Independently recompute rewards and ratification, compare all resulting state and extend nested predicate payload comparisons.
 - [ ] **A.9** Recheck the Haskell and node-diversity pins during each review. Run Amaru and PRAGMA Dijkstra cases through their existing runners when available. Remove catalog gaps as the relevant dependencies ship.
 
