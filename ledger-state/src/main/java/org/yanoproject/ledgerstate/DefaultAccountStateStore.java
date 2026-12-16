@@ -327,6 +327,14 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 overlay.put(key, value);
             }
         }
+
+        public static void deleteThrough(BatchStateOverlay overlay, WriteBatch batch, ColumnFamilyHandle cf,
+                                         List<DeltaOp> deltaOps, byte[] key, byte[] prev) throws RocksDBException {
+            if (prev == null) return;
+            deltaOps.add(new DeltaOp(OP_DELETE, key, prev));
+            batch.delete(cf, key);
+            if (overlay != null) overlay.put(key, null);
+        }
     }
 
     private static final class ByteArrayKey {
@@ -3582,7 +3590,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 }
                 // Governance dual-write: track deregistration for v9 bug
                 if (governanceBlockProcessor != null) {
-                    governanceBlockProcessor.processDRepDeregistration(ud, slot, batch, deltaOps,
+                    governanceBlockProcessor.processDRepDeregistration(ud, slot, era == Era.Dijkstra, batch, deltaOps,
                             blockStateOverlay);
                 }
                 // Haskell origin/master ConwayUnRegDRep (GovCert.hs) clears delegations
@@ -6347,13 +6355,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     /** As above, with {@code prev} already read through {@link #getStateWithOverlay}. */
     void deleteStateWithDelta(byte[] key, byte[] prev, WriteBatch batch, List<DeltaOp> deltaOps,
                               BatchStateOverlay overlay) throws RocksDBException {
-        if (prev != null) {
-            deltaOps.add(new DeltaOp(OP_DELETE, key, prev));
-            batch.delete(cfState, key);
-            if (overlay != null) {
-                overlay.put(key, null);
-            }
-        }
+        BatchStateOverlay.deleteThrough(overlay, batch, cfState, deltaOps, key, prev);
     }
 
     /**

@@ -11,6 +11,7 @@ import com.bloxbean.cardano.client.transaction.spec.cert.BlsKey;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.transaction.spec.governance.ProposalProcedure;
+import com.bloxbean.cardano.client.transaction.spec.governance.Vote;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.HardForkInitiationAction;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.NewConstitution;
@@ -37,6 +38,7 @@ import org.yanoproject.ledger.rules.view.model.PoolId;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
+import org.yanoproject.ledger.rules.view.model.Voter;
 
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
@@ -102,21 +104,25 @@ public final class NewEpochStateDecoder {
      * @param populated   per decoded part, its number of entries (only non-empty parts), e.g. {@code utxo=1}
      * @param unsupported why a part could not be decoded (empty when the view was built)
      * @param keys        the keys of the decoded state (for comparing a whole state with another view)
+     * @param votes       choices by action and voter, including existing choices that a new vote may replace
      * @param notes       approximations the decoder made in parts the transaction rules do not read (a rounded
      *                    voting threshold, see {@link ConwayPParamsDecoder})
      */
     public record Decoded(InMemoryLedgerView view, ProtocolParams params, long epoch, Map<String, Integer> populated,
-                          List<String> unsupported, Keys keys, List<String> notes) {
+                          List<String> unsupported, Keys keys, List<String> notes, Map<Ballot, Vote> votes) {
         public Decoded {
             populated = Collections.unmodifiableMap(new LinkedHashMap<>(populated));
             unsupported = List.copyOf(unsupported);
             notes = List.copyOf(notes);
+            votes = Map.copyOf(votes);
         }
 
         public boolean ok() {
             return unsupported.isEmpty();
         }
     }
+
+    public record Ballot(GovActionId action, Voter voter) {}
 
     /**
      * The keys of a decoded state, in state order: what an {@link InMemoryLedgerView} can look up but not enumerate.
@@ -192,6 +198,7 @@ public final class NewEpochStateDecoder {
         private final Map<CredentialKey, Long> committeeTerms = new LinkedHashMap<>();
         /** Cold credential → authorised hot credential, or {@code null} when the member resigned. */
         private final Map<CredentialKey, CredentialKey> committeeAuth = new LinkedHashMap<>();
+        private final Map<Ballot, Vote> votes = new LinkedHashMap<>();
         private final List<ProposalCandidate> proposals = new ArrayList<>();
         private final Set<Outpoint> utxoKeys = new LinkedHashSet<>();
         private final Set<CredentialKey> accountKeys = new LinkedHashSet<>();
@@ -236,7 +243,7 @@ public final class NewEpochStateDecoder {
             }
             return new Decoded(unsupported.isEmpty() ? view.build() : null, params, epoch, populated, unsupported,
                     new Keys(utxoKeys, accountKeys, poolKeys, drepKeys,
-                            proposals.stream().map(ProposalCandidate::id).toList()), notes);
+                            proposals.stream().map(ProposalCandidate::id).toList()), notes, votes);
         }
 
         private void epochState(byte[] bytes) {
@@ -609,15 +616,31 @@ public final class NewEpochStateDecoder {
             for (long i = 0; r.hasNext(size, i); i++) {
                 r.readArray(7, "GovActionState");
                 GovActionId id = govActionId(r);
-                r.skip(); // committee votes
-                r.skip(); // DRep votes
-                r.skip(); // stake pool votes
+                votes(r, id, Voter.Role.CONSTITUTIONAL_COMMITTEE);
+                votes(r, id, Voter.Role.DREP);
+                votes(r, id, Voter.Role.STAKE_POOL);
                 byte[] procedure = r.readRaw();
                 long proposedIn = r.readUint();
                 long expiresAfter = r.readUint();
                 proposals.add(new ProposalCandidate(id, procedure, proposedIn, expiresAfter));
             }
             count("proposals", proposals.size());
+        }
+
+        private void votes(CborReader r, GovActionId id, Voter.Role role) {
+            long count = r.readMap();
+            for (long i = 0; r.hasNext(count, i); i++) {
+                var key = role == Voter.Role.STAKE_POOL
+                        ? new CredentialKey(CredentialType.KEY, r.readBytesHex()) : credential(r);
+                var ballot = new Ballot(id, new Voter(role, key));
+                var choice = switch (r.readInt()) {
+                    case 0 -> Vote.NO;
+                    case 1 -> Vote.YES;
+                    case 2 -> Vote.ABSTAIN;
+                    default -> throw new IllegalArgumentException("Unknown vote for " + ballot);
+                };
+                if (votes.put(ballot, choice) != null) throw new IllegalArgumentException("Duplicate " + ballot);
+            }
         }
 
         private void committee(CborReader r) {

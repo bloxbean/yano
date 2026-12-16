@@ -124,8 +124,11 @@ limit mismatches, and the coin delta on conservation failures. Successful
 transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
 plus fee, donation and deposit deltas. This includes UTxO, accounts, active
 and pending pool keys, DRep summaries, committee members and proposal summaries.
+For each application the replay also checks every choice by action, voter role
+and credential. Apply replacement votes and clear a retiring DRep’s choices.
+ConwayGOV/15/6 and SUBGOV/45/8 exercise deregistration in a parent and a child.
 The full results remain available in CBOR. Complete predicate payloads, exact
-vote and proposal data, script budgets, block limits and every ledger state
+proposal data, script budgets, block limits and every ledger state
 field are outside this gate.
 
 | Build | Applied | Single failure | Multiple failures | Epoch projections | Boundaries | Unexpected differences |
