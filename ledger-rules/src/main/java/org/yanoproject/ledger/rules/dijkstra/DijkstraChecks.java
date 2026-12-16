@@ -18,6 +18,7 @@ import org.yanoproject.ledger.rules.conway.ConwayParams;
 import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
 import org.yanoproject.ledger.rules.conway.gov.GovChecks;
 import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
+import org.yanoproject.ledger.rules.conway.tx.BootstrapWitness;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.conway.tx.RawOutput;
 import org.yanoproject.ledger.rules.conway.tx.RawParamUpdate;
@@ -28,6 +29,7 @@ import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.conway.tx.VKeyWitness;
 import org.yanoproject.ledger.rules.conway.utxo.UtxoSubject.Collateral;
 import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
+import org.yanoproject.ledger.rules.conway.utxow.WitnessNeeds;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
@@ -66,7 +68,8 @@ public final class DijkstraChecks {
             var scripts = new HashMap<String, RawScript>();
             var balance = new BatchBalance();
             var collateral = new LinkedHashMap<TxInRef, UtxoEntry>();
-            var failure = resolveBatch(batch, view, scripts, balance, collateral);
+            var paymentKeys = new HashMap<TxInRef, String>();
+            var failure = resolveBatch(batch, view, scripts, balance, collateral, paymentKeys);
             if (failure != null) return failure;
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
@@ -78,7 +81,7 @@ public final class DijkstraChecks {
                     failure = BatchLimits.outputs(member, true, pp, env);
                     if (failure != null) return failure;
                 }
-                failure = checkWitnesses(member, localGuards, scripts);
+                failure = checkWitnesses(member, localGuards, scripts, paymentKeys);
                 if (failure == null) failure = checkMetadata(member);
                 if (failure == null) failure = checkDeclarations(member);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
@@ -126,7 +129,8 @@ public final class DijkstraChecks {
 
     /** All inputs must exist before the batch. Only spending inputs consume the running view. */
     private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, Map<String, RawScript> scripts,
-                                              BatchBalance balance, Map<TxInRef, UtxoEntry> collateralInputs) {
+                                              BatchBalance balance, Map<TxInRef, UtxoEntry> collateralInputs,
+                                              Map<TxInRef, String> paymentKeys) {
         var ids = new HashSet<String>();
         var spent = new HashSet<TxInRef>();
         var original = new LinkedHashMap<TxInRef, Integer>();
@@ -156,6 +160,9 @@ public final class DijkstraChecks {
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
             if (collateral.contains(ref)) collateralInputs.put(ref, entry.get());
             if (spent.contains(ref)) balance.consume(entry.get().output().getValue());
+            if (spent.contains(ref) || collateral.contains(ref)) {
+                WitnessNeeds.paymentKeyHash(entry.get()).ifPresent(key -> paymentKeys.put(ref, key));
+            }
             byte[] bytes = entry.get().output().getScriptRef();
             if (bytes != null && bytes.length > 0) {
                 var script = RawScript.fromScriptRef(bytes, Era.Dijkstra);
@@ -168,6 +175,7 @@ public final class DijkstraChecks {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
             collateralInputs.put(ref, entry.get());
+            WitnessNeeds.paymentKeyHash(entry.get()).ifPresent(key -> paymentKeys.put(ref, key));
         }
         return null;
     }
@@ -201,7 +209,8 @@ public final class DijkstraChecks {
         scripts.put(script.hashHex(), script);
     }
 
-    private static LedgerFailure checkWitnesses(RawTx tx, Set<Credential> guards, Map<String, RawScript> scripts) {
+    private static LedgerFailure checkWitnesses(RawTx tx, Set<Credential> guards, Map<String, RawScript> scripts,
+                                                Map<TxInRef, String> paymentKeys) {
         byte[] id = tx.txId();
         var witnesses = tx.witnessSet(Era.Dijkstra);
         var verifiedKeys = new HashSet<String>();
@@ -212,7 +221,15 @@ public final class DijkstraChecks {
         for (var witness : witnesses.bootstrapWitnesses().orElse(List.of())) {
             if (witness.chainCode().length != 32) throw new TxDecodingException("Invalid bootstrap chain code");
             if (!StrictEd25519.verify(witness.publicKey(), witness.signature(), id)) return invalidSignature(id);
+            verifiedKeys.add(new BootstrapWitness(witness.publicKey(), witness.signature(),
+                    witness.chainCode(), witness.attributes()).keyHashHex());
         }
+        // A batch shares scripts, but spending and collateral keys must sign the member that uses them.
+        var body = tx.body(Era.Dijkstra);
+        var missing = Stream.concat(body.inputs().stream(), body.collateral().orElse(List.of()).stream())
+                .map(TxInRef::from).map(paymentKeys::get).filter(Objects::nonNull)
+                .filter(key -> !verifiedKeys.contains(key)).distinct().sorted().toList();
+        if (!missing.isEmpty()) return ConwayPredicate.MISSING_VKEY_WITNESSES.failure(missing.toString());
         for (var guard : guards) {
             var hash = HexUtil.encodeHexString(guard.getBytes());
             boolean scriptGuard = guard.getType() == CredentialType.Script;
@@ -222,7 +239,6 @@ public final class DijkstraChecks {
                         LedgerFailure.Phase.PHASE_1, hash);
             }
             if (scriptGuard && scripts.get(hash).isNative()) {
-                var body = tx.body(Era.Dijkstra);
                 var result = scripts.get(hash).evaluateDijkstra(verifiedKeys,
                         body.validityStart().isPresent() ? body.validityStart().getAsLong() : null,
                         body.ttl().isPresent() ? body.ttl().getAsLong() : null, guards);

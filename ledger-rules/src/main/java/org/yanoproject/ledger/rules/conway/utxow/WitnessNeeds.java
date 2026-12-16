@@ -209,7 +209,7 @@ public final class WitnessNeeds {
     }
 
     /** @return the payment key hash (hex) of a resolved output: a key credential or a bootstrap address root */
-    static Optional<String> paymentKeyHash(UtxoEntry entry) {
+    public static Optional<String> paymentKeyHash(UtxoEntry entry) {
         byte[] address = AddressBytes.fromCcl(entry.output().getAddress());
         if (AddressBytes.isBootstrap(address)) {
             return Optional.of(HexUtil.encodeHexString(AddressBytes.bootstrapRoot(address)));
