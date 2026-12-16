@@ -99,6 +99,7 @@ public final class ScriptCollection {
             case 3 -> "reward";
             case 4 -> "voting";
             case 5 -> "proposing";
+            case 6 -> "guarding";
             default -> throw new IllegalArgumentException("redeemer tag " + tag);
         };
     }

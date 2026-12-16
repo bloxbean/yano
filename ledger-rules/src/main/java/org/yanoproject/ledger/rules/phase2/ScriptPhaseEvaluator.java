@@ -44,6 +44,12 @@ import java.util.Map;
  */
 public interface ScriptPhaseEvaluator {
 
+    /** Evaluate an entire PV12 batch with the ledger's per-purpose scripts and declared budgets. */
+    default ScriptPhaseResult evaluateDijkstra(byte[] bytes, List<DijkstraScript> scripts, List<UtxoEntry> inputs,
+                                               ProtocolParams params, SlotConfig slots) {
+        return new ScriptPhaseResult.Rejected(List.of(LedgerFailure.eraNotSupported("PV12 evaluator unavailable")));
+    }
+
     /**
      * @param txCbor         the transaction exactly as received
      * @param tx             the decoded transaction

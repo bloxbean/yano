@@ -85,10 +85,10 @@ snapshot to Maven Local and run the following to use it throughout the app.
   :runtime:test --rerun --tests '*MusashiSyncTest' --tests '*Endorser*Test'
 ```
 
-To exercise the Java machine and the reference-script estimation path together,
+To exercise the Java machine, declared ledger budgets and reference-script estimation together,
 publish [CCL #775](https://github.com/bloxbean/cardano-client-lib/pull/775)
-at `a4b99499` and [JuLC #395](https://github.com/bloxbean/julc/pull/395) at
-`cf05186a`. These include the writer and VM changes. Run each command in its
+at `a4b99499` and [JuLC #396](https://github.com/bloxbean/julc/pull/396) at
+`4c223e5f`. These include the writer, VM and ledger argument changes. Run each command in its
 own checkout. Update the JuLC commit suffix after rebuilding another revision.
 
 ```sh
@@ -105,7 +105,7 @@ own checkout. Update the JuLC commit suffix after rebuilding another revision.
 
 # Yano
 ./gradlew -PuseMavenLocal=true -PlocalCclVersion=0.8.0-pre9-dijkstra-ref-SNAPSHOT \
-  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-cf05186a-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4c223e5f-SNAPSHOT \
   -Dyano.qualifyJulcDijkstra=true -Dyano.qualifyDijkstraWriter=true -Dyano.musashi=true \
   :runtime:test --tests '*TransactionValidationServiceTest' --tests '*MusashiSyncTest' \
   --tests '*EndorserCandidateTest' --tests '*EndorserStoreTest' \
@@ -139,7 +139,7 @@ Publish [Yaci #285](https://github.com/bloxbean/yaci/pull/285) at `e830c392` wit
 ```sh
 ./gradlew -PuseMavenLocal=true -PlocalYaciVersion=0.5.0-pre18-e830c39-SNAPSHOT \
   -PlocalCclVersion=0.8.0-pre9-dijkstra-ref-SNAPSHOT \
-  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-cf05186a-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4c223e5f-SNAPSHOT \
   -Dyano.musashi=true :runtime:test --rerun --tests '*MusashiSyncTest'
 ```
 
@@ -168,7 +168,7 @@ A hash supplied via `yano.genesis.dijkstra-genesis-hash` must match the original
 file bytes. The pin authenticates the file against a trusted configuration.
 Only the enacted fork and subsequent updates determine the parameters at a point.
 
-Build [CCL #775 and JuLC #395](#live-musashi-and-local-dependencies) with the
+Build [CCL #775 and JuLC #396](#live-musashi-and-local-dependencies) with the
 commands below that heading. Then publish [CCL #776](https://github.com/bloxbean/cardano-client-lib/pull/776)
 at `c98e21b7` with Java 17 and [Yaci #286](https://github.com/bloxbean/yaci/pull/286)
 at `f0ddc7e6` with Java 25, each in its own checkout.
@@ -187,7 +187,7 @@ skipped tests. The build also checks CCL alignment and ADR-064.
 
 ```sh
 ./gradlew -PuseMavenLocal=true -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
-  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-cf05186a-SNAPSHOT -Dyano.qualifyJulcDijkstra=true \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4c223e5f-SNAPSHOT -Dyano.qualifyJulcDijkstra=true \
   -Dyano.qualifyDijkstraWriter=true -PlocalYaciVersion=0.5.0-pre18-f0ddc7e-SNAPSHOT \
   -Dyano.qualifyLeiosResponder=true -Dyano.musashi=true \
   :ledger-rules:test \

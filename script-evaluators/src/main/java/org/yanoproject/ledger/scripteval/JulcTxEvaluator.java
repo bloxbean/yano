@@ -78,7 +78,7 @@ public class JulcTxEvaluator implements TransactionEvaluator {
                 toJulcSlotConfig(slotConfigSupplier.getSlotConfig()));
     }
 
-    static SlotConfig toJulcSlotConfig(com.bloxbean.cardano.client.common.model.SlotConfig slotConfig) {
+    public static SlotConfig toJulcSlotConfig(com.bloxbean.cardano.client.common.model.SlotConfig slotConfig) {
         return new SlotConfig(slotConfig.getZeroSlot(), slotConfig.getZeroTime(), slotConfig.getSlotLength());
     }
 }
