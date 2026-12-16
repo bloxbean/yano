@@ -396,7 +396,8 @@ ledger pin update and before release qualification. Track gaps in #239.
 - [x] **A.8e.9** Compare ordered W49 ratification decisions (151 accepted, 48 expired), treasury and reserves at all 946 boundaries. In PV12, evaluate against the post-reward treasury including enactment and donations. Carry the remaining budget, purpose roots and updated thresholds through the round. Persist enactment order and use it in snapshot reads.
 - [x] **A.8e.10** Store the Dijkstra block effect index. Use submission order for equal-slot proposals in both the ratification engine and the canonical ledger view. Keep Conway records unchanged.
 - [x] **A.8e.11** Compare payment credentials, networks, lovelace and nested assets in the applicable W49 size and collateral failures.
-- [ ] **A.8e.12** Check remaining nested payloads, including proofs, datum contents and script traces. Track whole-state equality separately from projected fields.
+- [x] **A.8e.12** Compare W49 action bytes, return accounts and parameter keys. Compare active and pending pool terms and their promotion at the boundary.
+- [ ] **A.8e.13** Track remaining proposal anchors, delegator sets, proof and datum contents, script traces and whole-state parity.
 - [ ] **A.9** Recheck the Haskell and node-diversity pins during each review. Run Amaru and PRAGMA Dijkstra cases through their existing runners when available. Remove catalog gaps as the relevant dependencies ship.
 
 **Coverage and release decision.** Count each captured transition once. An upstream Hspec pass, a formal comparison, a Java ledger match and a projection check answer different questions. Require review for new, changed and resolved exclusions. Keep the live PV12 transition closed until the independent application and activation gates pass. The [replay report](../ledger-conformance/docs/dijkstra-imp-results.md) is evidence for M4.4A.

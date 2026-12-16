@@ -133,12 +133,19 @@ script failure direction does not check interpreter traces, and credential hashe
 do not check the proof bytes. Successful
 transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
 plus fee, donation and deposit deltas. This includes UTxO, accounts, active
-and pending pool keys, DRep summaries, committee members and proposal summaries.
+and pending pool keys and terms, DRep summaries, committee members and proposals.
+Compare the exact governance action CBOR from each W49 state with the applied
+proposal along with its return address and parameter keys. The Dijkstra decoder
+uses the fixture era even in cases that deliberately vary the protocol version.
+Check pledge, fixed cost, margin, reward account, owners, relays and metadata for
+both registrations and re-registrations. Follow the pending terms through
+promotion in the 946 boundary projections. The active state retains the BLS
+key without the registration proof.
 For each application the replay also checks every choice by action, voter role
 and credential. Apply replacement votes and clear a retiring DRep’s choices.
 ConwayGOV/15/6 and SUBGOV/45/8 exercise deregistration in a parent and a child.
-The full results remain available in CBOR. Complete predicate payloads, exact
-proposal data, script budgets, block limits and every ledger state
+The full results remain available in CBOR. Complete predicate payloads, proposal
+anchors, script budgets, block limits and every ledger state
 field are outside this gate.
 
 | Build | Applied | Single failure | Multiple failures | Epoch projections | Boundaries | Unexpected differences |

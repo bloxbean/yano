@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -41,7 +42,7 @@ final class DijkstraEpochCheck {
 
     private static final Pattern KES = Pattern.compile("slotsPerKESPeriod = ([0-9]+).*maxKESEvo = ([0-9]+)");
 
-    private record Registration(PoolKeys keys, Long retirement, BigInteger deposit) {}
+    private record Registration(PoolKeys keys, Long retirement, BigInteger deposit, List<?> terms) {}
 
     static String compare(Map<String, byte[]> fields, String globals) {
         var signal = new CborReader(fields.get("signal"));
@@ -62,12 +63,14 @@ final class DijkstraEpochCheck {
             var keys = PoolKeys.from(pool, null);
             if (pool.futureParams() != null)
                 keys = new PoolKeys(keys.pendingVrf(), keys.pendingBls(), null, null);
-            expected.put(id, new Registration(keys, pool.retiringEpoch(), pool.deposit()));
+            expected.put(id, new Registration(keys, pool.retiringEpoch(), pool.deposit(),
+                    FinalStateCheck.poolTerms(pool.futureParams() == null ? pool.params() : pool.futureParams())));
         });
         var observed = new HashMap<PoolId, Registration>();
         after.pools().forEach((id, pool) -> observed.put(id,
-                new Registration(PoolKeys.from(pool, null), pool.retiringEpoch(), pool.deposit())));
-        if (!expected.equals(observed)) return "pool keys, deposit or retirement";
+                new Registration(PoolKeys.from(pool, null), pool.retiringEpoch(), pool.deposit(),
+                        FinalStateCheck.poolTerms(pool.params()))));
+        if (!expected.equals(observed)) return "pool keys, terms, deposit or retirement";
         var gov = before.governance();
         var next = after.governance();
         if (!next.current().equals(gov.next()) || !next.previous().equals(gov.current().params()))

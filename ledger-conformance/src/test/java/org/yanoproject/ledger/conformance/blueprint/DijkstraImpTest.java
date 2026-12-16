@@ -1,5 +1,6 @@
 package org.yanoproject.ledger.conformance.blueprint;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.luben.zstd.ZstdInputStream;
 import org.junit.jupiter.api.Test;
@@ -179,7 +180,7 @@ class DijkstraImpTest {
         touched.add(before.ledger().keys());
         touched.add(applied.effects());
         var actual = OverlayLedgerView.over(before.ledger().view()).apply(applied.effects());
-        var differences = FinalStateCheck.compare(after.ledger(), actual, touched);
+        var differences = FinalStateCheck.compare(after.ledger(), actual, touched, Era.Dijkstra);
         return differences.isEmpty() ? "apply" : String.join(", ", differences);
     }
 }
