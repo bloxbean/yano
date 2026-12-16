@@ -46,9 +46,10 @@ public record DijkstraBody(RawHeader header, int size, byte[] hash) {
         return new DijkstraBody(header, body.length(), block.bodyHash());
     }
 
-    public static void verify(byte[] bytes, String expectedPoint) {
+    public static RawBlock verify(byte[] bytes, String expectedPoint) {
         try {
-            var body = read(RawBlock.of(bytes, Era.Dijkstra));
+            var raw = RawBlock.of(bytes, Era.Dijkstra);
+            var body = read(raw);
             if (!HexUtil.encodeHexString(body.header.hash()).equalsIgnoreCase(expectedPoint)) {
                 throw new IllegalArgumentException("Dijkstra header hash mismatch");
             }
@@ -58,6 +59,7 @@ public record DijkstraBody(RawHeader header, int size, byte[] hash) {
             if (!Arrays.equals(body.header.bodyHash(), body.hash)) {
                 throw new IllegalArgumentException("Dijkstra body hash mismatch");
             }
+            return raw;
         } catch (TxDecodingException | CborRuntimeException | IllegalArgumentException failure) {
             throw new BodyValidationException(BodyValidationResult.rejected(
                     "dijkstra", "ranking-block", failure.getMessage()));

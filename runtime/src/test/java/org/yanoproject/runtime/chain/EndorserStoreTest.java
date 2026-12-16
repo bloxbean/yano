@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.chain;
 
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
@@ -19,6 +20,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.*;
@@ -96,7 +98,17 @@ class EndorserStoreTest {
         Collections.swap(txs, 0, 1);
         assertThat(db.getBlock(hash)).isNull();
         assertThat(db.companion(hash)).isNull();
-        db.storeCertifiedBlock(child, references, txs);
+        String expected = HexFormat.of().formatHex(hash);
+        assertThatThrownBy(() -> db.appendRankingBlock(child, expected, 31396, 655229, null, List.of()))
+                .hasMessageContaining("metadata");
+        assertThatThrownBy(() -> db.appendRankingBlock(child, expected, 31396, 655230, references, txs))
+                .hasMessageContaining("metadata");
+        db.appendRankingBlock(child, expected, 31396, 655229, references, txs);
+        assertThatThrownBy(() -> db.appendRankingBlock(child, expected, 31396, 655229, references, txs))
+                .hasMessageContaining("selected chain");
+        assertThatThrownBy(() -> db.resumeAt(new Point(655205L, expected)))
+                .hasMessageContaining("cursor");
+        db.resumeAt(new Point(655229L, expected));
         check(db);
     }
 

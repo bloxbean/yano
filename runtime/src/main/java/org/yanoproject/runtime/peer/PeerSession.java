@@ -2,23 +2,18 @@ package org.yanoproject.runtime.peer;
 
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
+import com.bloxbean.cardano.yaci.events.impl.SimpleEventBus;
 import com.bloxbean.cardano.yaci.helper.PeerClient;
 import com.bloxbean.cardano.yaci.helper.PipelineConfig;
+import lombok.extern.slf4j.Slf4j;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.config.YanoPropertyKeys;
 import org.yanoproject.api.genesis.GenesisBootstrapData;
-import org.yanoproject.runtime.apply.LedgerApplyProcessor;
-import org.yanoproject.runtime.config.ResourceProfile;
-import org.yanoproject.runtime.BodyFetchManager;
-import org.yanoproject.runtime.HeaderSyncManager;
-import org.yanoproject.runtime.PipelineDataListener;
-import org.yanoproject.runtime.SyncTipContext;
-import org.yanoproject.runtime.HeaderAppliedEventPublisher;
-import org.yanoproject.runtime.sync.validation.BodyValidator;
-import org.yanoproject.runtime.sync.validation.HeaderValidator;
 import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 import org.yanoproject.p2p.peer.PeerClientFactory;
 import org.yanoproject.p2p.peer.PeerEndpoint;
@@ -26,7 +21,17 @@ import org.yanoproject.p2p.peer.PeerHealth;
 import org.yanoproject.p2p.peer.PeerRecoveryReason;
 import org.yanoproject.p2p.peer.PeerSessionState;
 import org.yanoproject.p2p.peer.PeerSessionStatus;
-import lombok.extern.slf4j.Slf4j;
+import org.yanoproject.runtime.BodyFetchManager;
+import org.yanoproject.runtime.HeaderAppliedEventPublisher;
+import org.yanoproject.runtime.HeaderSyncManager;
+import org.yanoproject.runtime.PipelineDataListener;
+import org.yanoproject.runtime.SyncTipContext;
+import org.yanoproject.runtime.apply.LedgerApplyProcessor;
+import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.runtime.config.ResourceProfile;
+import org.yanoproject.runtime.sync.validation.BodyValidator;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
+import org.yanoproject.runtime.sync.validation.HeaderValidator;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -125,14 +130,35 @@ public class PeerSession {
         }
     }
 
+    /** Fetch-only session for an isolated Dijkstra database. Never attach a ledger or a server. */
+    public static PeerSession followLeiosData(PeerEndpoint endpoint, EndorserStore store,
+                                              PeerSessionCallbacks callbacks, PeerClientFactory factory) {
+        var tip = store.getTip();
+        if (tip == null) throw new IllegalArgumentException("Missing Dijkstra bootstrap point");
+        byte[] bytes = store.getBlock(tip.getBlockHash());
+        var start = new Point(tip.getSlot(), HexUtil.encodeHexString(tip.getBlockHash()));
+        if (bytes == null) throw new IllegalArgumentException("Missing Dijkstra bootstrap body");
+        var raw = DijkstraBody.verify(bytes, start.getHash());
+        if (raw.rawHeader().slot() != tip.getSlot() || raw.rawHeader().blockNumber() != tip.getBlockNumber())
+            throw new IllegalArgumentException("Inconsistent Dijkstra bootstrap point");
+        if (raw.leiosCertificate().isPresent()) store.readCertifiedBlock(tip.getBlockHash());
+        var session = new PeerSession(endpoint, store, new SimpleEventBus(), callbacks, null, factory);
+        session.startPipelined(start, PipelineConfig.defaultClientConfig(), store);
+        return session;
+    }
+
     public void startPipelined(Point startPoint, PipelineConfig pipelineConfig) {
+        startPipelined(startPoint, pipelineConfig, null);
+    }
+
+    private void startPipelined(Point startPoint, PipelineConfig pipelineConfig, EndorserStore availability) {
         Objects.requireNonNull(startPoint, "startPoint");
         Objects.requireNonNull(pipelineConfig, "pipelineConfig");
 
         peerHealth.markState(PeerSessionState.STARTING);
         try {
             ensurePeerClient(startPoint);
-            initializePipelineManagers(pipelineConfig);
+            initializePipelineManagers(pipelineConfig, availability != null);
 
             initializeLedgerApplyProcessor();
             pipelineDataListener = new PipelineDataListener(
@@ -141,9 +167,15 @@ public class PeerSession {
                     callbacks,
                     peerHealth,
                     ledgerApplyProcessor,
-                    ledgerGeneration);
+                    ledgerGeneration, availability);
             peerClient.connect(pipelineDataListener, null);
-            peerClient.enableTxSubmission();
+            if (availability == null) {
+                peerClient.enableTxSubmission();
+            } else if (!pipelineDataListener.completionRegistered() || peerClient.getProtocolVersion()
+                    .filter(version -> version.getVersionNumber() == N2NVersionTableConstant.PROTOCOL_V16).isEmpty()) {
+                throw new IllegalStateException("Supervised V16 Leios delivery unavailable");
+            }
+            if (availability != null) availability.resumeAt(startPoint);
             peerClient.startHeaderSync(startPoint, true);
             log.info("🔗 ==> Header sync started with pipelining enabled");
 
@@ -164,7 +196,7 @@ public class PeerSession {
         peerHealth.markState(PeerSessionState.STARTING);
         try {
             ensurePeerClient(startPoint);
-            initializePipelineManagers(pipelineConfig);
+            initializePipelineManagers(pipelineConfig, false);
 
             initializeLedgerApplyProcessor();
             pipelineDataListener = new PipelineDataListener(
@@ -320,19 +352,18 @@ public class PeerSession {
         }
     }
 
-    private void initializePipelineManagers(PipelineConfig pipelineConfig) {
+    private void initializePipelineManagers(PipelineConfig pipelineConfig, boolean availability) {
         stopExistingBodyFetchManager();
         closeHeaderAppliedEventPublisher();
 
         SyncTipContext syncTipContext = new SyncTipContext();
 
-        long gapThreshold = Math.max(pipelineConfig.getBodyBatchSize() / 10, 100);
-        int maxBatchSize = pipelineConfig.getBodyBatchSize();
+        long gapThreshold = availability ? 1 : Math.max(pipelineConfig.getBodyBatchSize() / 10, 100);
 
         // Preserve the current throughput default while allowing the explicit
         // low-memory profile to retain fewer decoded blocks per range.
         ResourceProfile resourceProfile = ResourceProfile.current();
-        maxBatchSize = configuredBodyFetchBatchSize(resourceProfile);
+        int maxBatchSize = availability ? 32 : configuredBodyFetchBatchSize(resourceProfile);
 
         bodyFetchManager = new BodyFetchManager(
                 peerClient,
@@ -351,7 +382,7 @@ public class PeerSession {
                 resourceProfile.externalName(), gapThreshold, maxBatchSize);
 
         headerAppliedEventPublisher = new HeaderAppliedEventPublisher(eventBus);
-        headerSyncManager = new HeaderSyncManager(peerClient, chainState, 50000, syncTipContext,
+        headerSyncManager = new HeaderSyncManager(peerClient, chainState, availability ? 128 : 50000, syncTipContext,
                 bodyFetchManager, headerAppliedEventPublisher, headerValidator);
         headerSyncManager.setEpochBoundaryHold(bodyFetchManager::isEpochBoundaryFenceActive);
         log.info("📋 HeaderSyncManager created");

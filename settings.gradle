@@ -11,7 +11,7 @@ rootProject.name = 'yano'
 dependencyResolutionManagement {
     versionCatalogs {
         libs {
-            [localCclVersion: 'cardano-client-lib', localJulcVersion: 'julc'].each { property, alias ->
+            [localYaciVersion: 'yaci', localCclVersion: 'cardano-client-lib', localJulcVersion: 'julc'].each { property, alias ->
                 def snapshot = providers.gradleProperty(property).orNull
                 if (snapshot != null) {
                     if (providers.gradleProperty('useMavenLocal').orNull != 'true' ||

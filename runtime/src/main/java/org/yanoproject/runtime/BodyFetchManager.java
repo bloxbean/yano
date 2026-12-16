@@ -663,6 +663,12 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
         applyBlock(era, block, transactions);
     }
 
+    void recordAvailabilityStored(long slot, long blockNumber) {
+        recordBodyApplied(slot, blockNumber);
+        bodiesReceived.incrementAndGet();
+        totalBlocksFetched.incrementAndGet();
+    }
+
     public BlockApplyResult applyBlock(Era era, Block block, List<Transaction> transactions) {
         // Store complete block and update tip
         if (block == null || block.getHeader() == null || block.getHeader().getHeaderBody() == null) {

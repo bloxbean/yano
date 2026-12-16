@@ -23,6 +23,11 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAge
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent.TxsBatch;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
 import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
+import org.yanoproject.p2p.peer.PeerEndpoint;
+import org.yanoproject.p2p.connection.DefaultRelayConnectionManager;
+import org.slf4j.LoggerFactory;
+import org.yanoproject.runtime.peer.PeerSession;
+import org.yanoproject.runtime.peer.PeerSessionCallbacks;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 
 import org.yanoproject.runtime.sync.validation.ShelleyHeaderView;
@@ -35,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -66,6 +72,62 @@ final class MusashiSyncTest {
             assertThat(db.getTip().getBlockHash()).isEqualTo(last);
             assertThat(db.companion(last)).isEqualTo(companion);
         }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
+    @EnabledIfSystemProperty(named = "yano.localYaci", matches = "true")
+    void supervisedPeerRestartAndReplay(@TempDir Path dir) throws Exception {
+        byte[] hash;
+        byte[] companion;
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            new Session().run(db, START, 2);
+            follow(db, 31432);
+            hash = RawBlock.of(db.getBlockByNumber(31399L)).rawHeader().hash();
+            companion = db.companion(hash);
+            assertThat(db.readCertifiedBlock(hash).getTransactionBodies()).hasSize(1518);
+        }
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            assertThat(db.companion(hash)).isEqualTo(companion);
+            long resumed = db.getTip().getBlockNumber() + 1;
+            follow(db, resumed);
+            db.rollbackTo(655242L);
+            assertThat(db.companion(hash)).isNull();
+            follow(db, 31401);
+            assertThat(db.companion(hash)).isEqualTo(companion);
+        }
+    }
+
+    private void follow(DirectRocksDBChainState db, long target) throws Exception {
+        var done = new CompletableFuture<Long>();
+        var point = tip(db);
+        var endpoint = new PeerEndpoint("leios-node.play.dev.cardano.org", 3001, 164);
+        var manager = new DefaultRelayConnectionManager(10, 5, LoggerFactory.getLogger(getClass()));
+        var session = PeerSession.followLeiosData(endpoint, db, new PeerSessionCallbacks() {
+            @Override public void resumeBodyFetchOnHeaderFlow() {}
+            @Override public void updateSyncProgress(long slot, long number) {
+                if (number >= target) done.complete(number);
+            }
+            @Override public void notifyServerNewBlockStored() {
+                done.completeExceptionally(new AssertionError("Unexpected server notification"));
+            }
+            @Override public void onIntersectionFound() {}
+            @Override public void maybeFastTransitionToSteadyState(Tip remoteTip) {}
+            @Override public void handleChainSyncRollback(Point to) {
+                if (!point.equals(to)) done.completeExceptionally(new AssertionError("Unexpected rollback " + to));
+            }
+            @Override public void onPeerDisconnected() {
+                done.completeExceptionally(new AssertionError("Disconnected"));
+            }
+        }, manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios()));
+        try {
+            assertThat(manager.snapshot().establishedConnectionCount()).isOne();
+            assertThat(done.get(75, TimeUnit.SECONDS)).isEqualTo(target);
+        } finally {
+            assertThat(session.stop()).isTrue();
+        }
+        assertThat(manager.snapshot().outboundConnectionCount()).isZero();
+        assertThat(db.getTip().getBlockNumber()).isGreaterThanOrEqualTo(target);
     }
 
     private static Point tip(DirectRocksDBChainState db) {

@@ -5,24 +5,30 @@ import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.BlockHeader;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.byron.ByronBlockHead;
-import com.bloxbean.cardano.yaci.core.model.byron.ByronEbHead;
 import com.bloxbean.cardano.yaci.core.model.byron.ByronEbBlock;
+import com.bloxbean.cardano.yaci.core.model.byron.ByronEbHead;
 import com.bloxbean.cardano.yaci.core.model.byron.ByronMainBlock;
+import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Tip;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.helper.listener.BlockChainDataListener;
 import com.bloxbean.cardano.yaci.helper.model.Transaction;
+import com.bloxbean.cardano.yaci.helper.model.leios.EndorserBlockUnavailableEvent;
+import lombok.extern.slf4j.Slf4j;
 import org.yanoproject.api.config.YanoPropertyKeys;
-import org.yanoproject.runtime.apply.LedgerApplyProcessor;
 import org.yanoproject.p2p.peer.PeerHealth;
 import org.yanoproject.p2p.peer.PeerRecoveryReason;
-import org.yanoproject.runtime.peer.PeerSessionCallbacks;
 import org.yanoproject.p2p.peer.PeerSessionState;
 import org.yanoproject.p2p.peer.PeerSessionStatus;
-import lombok.extern.slf4j.Slf4j;
+import org.yanoproject.runtime.apply.LedgerApplyProcessor;
+import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.runtime.peer.PeerSessionCallbacks;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Function;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -55,6 +61,8 @@ public class PipelineDataListener implements BlockChainDataListener {
     private final PeerHealth peerHealth;
     private final LedgerApplyProcessor ledgerApplyProcessor;
     private final long ledgerGeneration;
+    private final EndorserStore availability;
+    private volatile boolean completionRegistered;
     private final AtomicInteger activeRollbackCallbacks = new AtomicInteger();
     private final AtomicInteger lastAdmittedTransitionEpoch = new AtomicInteger(-1);
     private final Object rollbackCallbackDrainMonitor = new Object();
@@ -92,6 +100,17 @@ public class PipelineDataListener implements BlockChainDataListener {
                                PeerHealth peerHealth,
                                LedgerApplyProcessor ledgerApplyProcessor,
                                long ledgerGeneration) {
+        this(headerSyncManager, bodyFetchManager, callbacks, peerHealth, ledgerApplyProcessor, ledgerGeneration, null);
+    }
+
+    public PipelineDataListener(HeaderSyncManager headerSyncManager,
+                                BodyFetchManager bodyFetchManager,
+                                PeerSessionCallbacks callbacks,
+                                PeerHealth peerHealth,
+                                LedgerApplyProcessor ledgerApplyProcessor,
+                                long ledgerGeneration,
+                                EndorserStore availability) {
+        this.availability = availability;
         this.headerSyncManager = headerSyncManager;
         this.bodyFetchManager = bodyFetchManager;
         this.callbacks = callbacks;
@@ -134,11 +153,13 @@ public class PipelineDataListener implements BlockChainDataListener {
 //        log.info("Rollforward to header: {} at slot: {}", blockHeader.getHeaderBody().getBlockNumber(), blockHeader.getHeaderBody().getSlot());
 
         // Resume BodyFetchManager if paused and headers are flowing after intersection
+        if (availability != null && bodyFetchManager.isPaused()) bodyFetchManager.resume();
         callbacks.resumeBodyFetchOnHeaderFlow();
     }
 
     @Override
     public void rollforwardByronEra(Tip tip, ByronBlockHead byronBlockHead, byte[] originalHeaderBytes) {
+        if (availability != null) throw new IllegalArgumentException("Unexpected Byron data");
         if (!acceptsCurrentGeneration("Byron header rollforward")) {
             return;
         }
@@ -163,6 +184,7 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void rollforwardByronEra(Tip tip, ByronEbHead byronEbHead, byte[] originalHeaderBytes) {
+        if (availability != null) throw new IllegalArgumentException("Unexpected Byron data");
         if (!acceptsCurrentGeneration("Byron EB header rollforward")) {
             return;
         }
@@ -189,8 +211,41 @@ public class PipelineDataListener implements BlockChainDataListener {
     // BlockFetch Events - Delegate to BodyFetchManager
     // ================================================================
 
+    public boolean completionRegistered() {
+        return completionRegistered;
+    }
+
+    // Additive Yaci listener contract. Older snapshots never register the lookup.
+    public Function<String, BlockHeader> leiosParentLookup() {
+        if (availability == null) return null;
+        completionRegistered = true;
+        return hash -> {
+            byte[] bytes = availability.getBlock(HexUtil.decodeHexString(hash));
+            return bytes == null ? null : BlockSerializer.INSTANCE.deserialize(bytes).getHeader();
+        };
+    }
+
+    @Override
+    public void onEndorserBlockUnavailable(EndorserBlockUnavailableEvent event) {
+        log.warn("Endorser data unavailable for block {} at slot {}, attempt {} ({}): {}",
+                event.getCertifyingBlockNumber(), event.getCertifyingSlot(), event.getAttempt(),
+                event.getOutcome(), event.getReason());
+    }
+
+    public void onCertifiedBlock(Block block, List<Transaction> transactions, byte[] rankingBlock,
+                                 byte[] references, List<byte[]> endorsed) {
+        if (!completionRegistered || !HexUtil.encodeHexString(rankingBlock).equalsIgnoreCase(block.getCbor()))
+            throw new IllegalStateException("Unexpected certifying block");
+        enqueueBlock(block.getEra(), block, transactions, Objects.requireNonNull(references), List.copyOf(endorsed));
+    }
+
     @Override
     public void onBlock(Era era, Block block, List<Transaction> transactions) {
+        enqueueBlock(era, block, transactions, null, List.of());
+    }
+
+    private void enqueueBlock(Era era, Block block, List<Transaction> transactions,
+                              byte[] references, List<byte[]> endorsed) {
         long startedNanos = System.nanoTime();
         Long slot = block != null && block.getHeader() != null && block.getHeader().getHeaderBody() != null
                 ? block.getHeader().getHeaderBody().getSlot()
@@ -207,6 +262,15 @@ public class PipelineDataListener implements BlockChainDataListener {
 
             LedgerApplyProcessor.ApplyWork apply = () -> {
                 logDrainedEpochBoundaryQueue(boundaryHold, slot, blockNumber);
+                if (availability != null) {
+                    if (!completionRegistered || era != Era.Dijkstra)
+                        throw new IllegalStateException("Expected supervised Dijkstra delivery");
+                    availability.appendRankingBlock(HexUtil.decodeHexString(block.getCbor()),
+                            block.getHeader().getHeaderBody().getBlockHash(), blockNumber, slot, references, endorsed);
+                    bodyFetchManager.recordAvailabilityStored(slot, blockNumber);
+                    callbacks.updateSyncProgress(slot, blockNumber);
+                    return LedgerApplyProcessor.Outcome.APPLIED;
+                }
                 // Delegate block body processing to BodyFetchManager
                 BodyFetchManager.BlockApplyResult result = bodyFetchManager.applyBlock(era, block, transactions);
                 if (result == BodyFetchManager.BlockApplyResult.SKIPPED_STALE) {
@@ -225,10 +289,12 @@ public class PipelineDataListener implements BlockChainDataListener {
             };
             if (hasLedgerApplyProcessor()) {
                 String description = "Shelley block " + blockNumber;
-                CompletableFuture<LedgerApplyProcessor.Outcome> future = enqueueApply(
-                        description,
-                        estimatedCborBytes(block != null ? block.getCbor() : null),
-                        apply);
+                long size = estimatedCborBytes(block != null ? block.getCbor() : null);
+                if (references != null) {
+                    size = Math.addExact(size, references.length);
+                    for (var tx : endorsed) size = Math.addExact(size, tx.length);
+                }
+                CompletableFuture<LedgerApplyProcessor.Outcome> future = enqueueApply(description, size, apply);
                 awaitEpochBoundaryQueueHold(boundaryHold, description, future);
             } else {
                 runImmediateApply(apply);
@@ -240,6 +306,7 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void onByronBlock(ByronMainBlock byronBlock) {
+        if (availability != null) throw new IllegalArgumentException("Unexpected Byron data");
         long startedNanos = System.nanoTime();
         Long slot = byronBlock != null && byronBlock.getHeader() != null
                 && byronBlock.getHeader().getConsensusData() != null
@@ -291,6 +358,7 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void onByronEbBlock(ByronEbBlock byronEbBlock) {
+        if (availability != null) throw new IllegalArgumentException("Unexpected Byron data");
         long startedNanos = System.nanoTime();
         Long slot = byronEbBlock != null && byronEbBlock.getHeader() != null
                 && byronEbBlock.getHeader().getConsensusData() != null
@@ -433,6 +501,10 @@ public class PipelineDataListener implements BlockChainDataListener {
                     peerHealth.markBodyFetchCompleted();
                 }
                 bodyFetchManager.onRollback(point);
+                if (availability != null) {
+                    if (point.getHash() == null) throw new IllegalStateException("Lost Dijkstra bootstrap point");
+                    availability.rollbackTo(point);
+                }
                 // Delegate rollback handling for classification and coordination.
                 // The callback owner pauses/resumes BodyFetchManager and notifies downstream servers.
                 callbacks.handleChainSyncRollback(point);

@@ -192,5 +192,6 @@ tasks.named('processTestResources') {
 tasks.named('test') {
     systemProperty 'yano.qualifyJulcDijkstra', providers.systemProperty('yano.qualifyJulcDijkstra').getOrElse('false')
     systemProperty 'yano.qualifyDijkstraWriter', providers.systemProperty('yano.qualifyDijkstraWriter').getOrElse('false')
+    systemProperty 'yano.localYaci', providers.gradleProperty('localYaciVersion').isPresent().toString()
     systemProperty 'yano.musashi', providers.systemProperty('yano.musashi').getOrElse('false')
 }
