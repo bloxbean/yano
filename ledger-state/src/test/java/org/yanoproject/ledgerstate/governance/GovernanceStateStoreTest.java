@@ -12,6 +12,7 @@ import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.RocksDBException;
+import org.rocksdb.ReadOptions;
 import org.rocksdb.WriteBatch;
 import org.rocksdb.WriteOptions;
 import org.slf4j.LoggerFactory;
@@ -21,6 +22,7 @@ import java.nio.file.Path;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests for GovernanceStateStore using real RocksDB.
@@ -291,6 +293,26 @@ class GovernanceStateStoreTest {
     }
 
     // ===== Pending Enactments/Drops =====
+
+    @Test
+    void pendingOrderSurvivesSnapshotReadAndRejectsGaps() throws Exception {
+        var first = new GovActionId("ff".repeat(32), 0);
+        var second = new GovActionId("00".repeat(32), 1);
+        try (var batch = new WriteBatch()) {
+            store.storePendingEnactment(first, 0, batch, new ArrayList<>());
+            store.storePendingEnactment(second, 1, batch, new ArrayList<>());
+            commit(batch);
+        }
+        try (var reads = new ReadOptions()) {
+            var reader = new GovernanceSnapshotReader(rocks.db(), rocks.cfState(), reads);
+            assertThat(reader.pendingEnactments()).containsExactly(first, second);
+        }
+        try (var batch = new WriteBatch()) {
+            store.storePendingEnactment(second, 2, batch, new ArrayList<>());
+            commit(batch);
+        }
+        assertThatThrownBy(store::getPendingEnactments).isInstanceOf(IllegalStateException.class);
+    }
 
     @Test
     @DisplayName("Pending enactments survive store → retrieve → clear cycle")

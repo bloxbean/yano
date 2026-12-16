@@ -204,21 +204,9 @@ public final class GovernanceSnapshotReader {
     }
 
     private List<GovActionId> pendingIds(byte prefix) {
-        List<GovActionId> result = new ArrayList<>();
         try (RocksIterator it = db.newIterator(cfState, reads)) {
-            it.seek(new byte[]{prefix});
-            while (it.isValid()) {
-                byte[] key = it.key();
-                if (key.length < 35 || key[0] != prefix) {
-                    break;
-                }
-                String txHash = HexUtil.encodeHexString(Arrays.copyOfRange(key, 1, 33));
-                int index = ((key[33] & 0xFF) << 8) | (key[34] & 0xFF);
-                result.add(new GovActionId(txHash, index));
-                it.next();
-            }
+            return GovernanceStateStore.readPendingIds(it, prefix);
         }
-        return result;
     }
 
     /** @return the committee quorum threshold; empty when none is stored */

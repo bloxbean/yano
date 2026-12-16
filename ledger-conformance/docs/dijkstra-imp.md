@@ -176,8 +176,8 @@ This check does not reconstruct the pool history from raw blocks.
 
 Each node case starts with fresh RocksDB state. Apply the recomputed rewards
 to registered accounts, then resume
-at POOLREAP, takes the delegation and Leios snapshots, commits governance
-changes and credits spendable rewards. Compare nonzero stake by credential and
+at POOLREAP, take the delegation and Leios snapshots, commit governance
+changes and credit spendable rewards. Compare nonzero stake by credential and
 pool, all pool totals including zero, mark epoch, committee size, maximum key
 age, surviving proposal IDs and all account reward balances. Require that no
 spendable credits remain. These checks add no new transitions to the totals.
@@ -207,11 +207,26 @@ In Implementation-SNAP/4/10, using mark added a one-million-lovelace refund
 twice, yielding 502 million instead of 501 million. The regression exercises
 the scan path with a simulated interruption in the same process.
 
+Compare the ordered decisions of the next pulser with the node's pending
+enactments and drops. The 946 transitions include 151 ratifications at 143
+boundaries and 48 expiries at 40 boundaries. The replay also checks final
+treasury and reserves after unclaimed pool deposits, enactment and donations.
+The prior pulser supplies the actions due for enactment, never the expected
+decisions of the next round.
+
+The initial comparison found 15 differences. In Imp-ConwayENACT/8/77 the
+withdrawals share a single budget. In /13/24 each accepted action advances the
+parameter root, while /14/20 has competing siblings. Imp-ConwayRATIFY/31/20
+raises the minimum committee size before the withdrawal vote. W49 treats an
+empty electorate as a zero ratio and uses the new epoch for DRep expiry.
+Implementation-SNAP/6/16 needs the donation received at the boundary.
+Keep these rules scoped to PV12. Persist ratification order for enactment
+and for snapshot readers. Older presence markers retain their key order.
+
 The fixture supplies instantaneous UTxO stake, registered pools and accounts,
-pending decisions and proposal data. It uses PV12 parameters for the snapshot,
-a synthetic block number with archives disabled, and no AdaPot tracker.
-It checks the effects of prior decisions. Next ratification decisions, full pool registrations, serialized seats and
-whole-state equality remain separate work.
+pending decisions, parameters, votes, committee and proposal data. It uses
+a synthetic block number with archives disabled. Full pool registrations,
+serialized seats and whole-state equality remain separate work.
 
 Regenerate from the vendored suites using zstd and cbor2 5.8.0. The exporter
 checks the manifest and every uncompressed suite digest. Review changes to the

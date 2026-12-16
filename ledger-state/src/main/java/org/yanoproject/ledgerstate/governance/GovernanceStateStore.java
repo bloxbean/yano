@@ -861,11 +861,17 @@ public class GovernanceStateStore {
     /**
      * Store a GovActionId as pending enactment (ratified at this boundary, to be enacted at next).
      * Key: PREFIX_RATIFIED_IN_EPOCH(1) + txHash(32) + govIdx(2 BE)
-     * Value: empty (presence = pending)
+     * Value: legacy presence marker or the zero-based Dijkstra ratification order.
      */
     public void storePendingEnactment(GovActionId id, WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
+        storePendingEnactment(id, null, batch, deltaOps);
+    }
+
+    public void storePendingEnactment(GovActionId id, Integer order, WriteBatch batch, List<DeltaOp> deltaOps)
+            throws RocksDBException {
         byte[] key = pendingKey(PREFIX_RATIFIED_IN_EPOCH, id);
-        batch.put(cfState, key, new byte[]{1});
+        byte[] value = order == null ? new byte[]{1} : ByteBuffer.allocate(Integer.BYTES).putInt(order).array();
+        batch.put(cfState, key, value);
         deltaOps.add(new DeltaOp(OP_PUT, key, null));
     }
 
@@ -920,20 +926,32 @@ public class GovernanceStateStore {
     }
 
     private List<GovActionId> getPendingIds(byte prefix) throws RocksDBException {
-        List<GovActionId> result = new ArrayList<>();
         try (var it = db.newIterator(cfState)) {
-            it.seek(new byte[]{prefix});
-            while (it.isValid()) {
-                byte[] key = it.key();
-                if (key.length < 35 || key[0] != prefix) break;
-                String txHash = com.bloxbean.cardano.yaci.core.util.HexUtil.encodeHexString(
-                        java.util.Arrays.copyOfRange(key, 1, 33));
-                int govIdx = ((key[33] & 0xFF) << 8) | (key[34] & 0xFF);
-                result.add(new GovActionId(txHash, govIdx));
-                it.next();
+            return readPendingIds(it, prefix);
+        }
+    }
+
+    static List<GovActionId> readPendingIds(RocksIterator it, byte prefix) {
+        var legacy = new ArrayList<GovActionId>();
+        var ordered = new TreeMap<Integer, GovActionId>();
+        for (it.seek(new byte[]{prefix}); it.isValid() && it.key()[0] == prefix; it.next()) {
+            byte[] key = it.key();
+            byte[] value = it.value();
+            if (key.length != 35) throw new IllegalStateException("Invalid pending governance action key");
+            String txHash = HexUtil.encodeHexString(Arrays.copyOfRange(key, 1, 33));
+            var id = new GovActionId(txHash, Short.toUnsignedInt(ByteBuffer.wrap(key, 33, 2).getShort()));
+            if (value.length == 1 && value[0] == 1) {
+                legacy.add(id);
+            } else if (prefix != PREFIX_RATIFIED_IN_EPOCH || value.length != Integer.BYTES
+                    || ordered.put(ByteBuffer.wrap(value).getInt(), id) != null) {
+                throw new IllegalStateException("Invalid pending governance action order");
             }
         }
-        return result;
+        if (ordered.isEmpty()) return legacy;
+        if (!legacy.isEmpty() || ordered.firstKey() != 0 || ordered.lastKey() != ordered.size() - 1) {
+            throw new IllegalStateException("Incomplete pending enactment order");
+        }
+        return new ArrayList<>(ordered.values());
     }
 
     private void clearPendingByPrefix(byte prefix, WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {

@@ -42,6 +42,10 @@ def rows():
                 raise ValueError("Unexpected data in " + name)
 
 
+def ratio(x):
+    return [x.numerator, x.denominator] if x is not None else None
+
+
 def credential(key):
     return str(key[0]) + key[1].hex()
 
@@ -58,9 +62,6 @@ def reward_update(before):
         for role, pool, amount in entries:
             earned[f"{role}/{pool.hex()}/{credential(key)}"] = amount
 
-    def ratio(x):
-        return [x.numerator, x.denominator] if x is not None else None
-
     sources = []
     for pool, state in sorted(pools.items()):
         if pool not in blocks:
@@ -74,6 +75,40 @@ def reward_update(before):
                 influence=ratio(pp[9]), rho=ratio(pp[10]), tau=ratio(pp[11]), minCost=pp[13],
                 cap=ratio(pp[35]), floor=ratio(pp[36]), earned=earned, deltaTreasury=delta_t,
                 spentReserves=spent, spentFees=fees)
+
+
+def action_id(ident):
+    return ident[0].hex() + "#" + str(ident[1])
+
+
+def ratification(before, after):
+    certs, utxo, _ = before[4][1]
+    gov = utxo[3]
+    pp = gov[3]
+    auth = certs[0][1]
+    terms, quorum = gov[1][0] if gov[1] else ({}, None)
+    committee = []
+    for key in sorted(set(terms) | set(auth)):
+        state = auth.get(key)
+        hot = state[1] if state and state[0] == 0 else None
+        committee.append(dict(kind=key[0], hash=key[1].hex(), expiry=terms.get(key, 0),
+                              hotType=hot[0] if hot else -1, hot=hot[1].hex() if hot else None,
+                              resigned=bool(state and state[0] == 1)))
+    roots = [action_id(v[0]) if v else None for v in gov[0][0]]
+    votes = []
+    for ident, cc, drep, spo, *_ in gov[0][1]:
+        for offset, voters in enumerate((cc, drep, spo)):
+            for key, vote in voters.items():
+                kind, digest = (0, key) if offset == 2 else key
+                votes.append(dict(tx=ident[0].hex(), index=ident[1], role=offset * 2 + kind,
+                                  voter=digest.hex(), choice=vote))
+
+    result = after[1][1][3][-1][1]
+    return dict(treasury=after[0][0], reserves=after[0][1],
+                poolThresholds=list(map(ratio, pp[22])), drepThresholds=list(map(ratio, pp[23])),
+                minSize=pp[24], maxTerm=pp[25], quorum=ratio(quorum), committee=committee,
+                dormant=certs[0][2], donations=utxo[5], roots=roots, votes=votes,
+                ratified=[action_id(p[0]) for p in result[1]], expired=sorted(map(action_id, result[2])))
 
 
 def project(name, globals_text, before, after):
@@ -106,7 +141,7 @@ def project(name, globals_text, before, after):
         proposals.append(dict(tx=ident[0].hex(), index=ident[1], deposit=deposit, address=address.hex(),
                               prev=prev[0].hex() if prev else None, prevIndex=prev[1] if prev else None,
                               start=start, end=end, action=cbor2.dumps(action, canonical=True).hex(),
-                              enact=any(ident == p[0] for p in enacted), drop=tuple(ident) in expired))
+                              enactOrder=next((i for i, p in enumerate(enacted) if ident == p[0]), None), drop=tuple(ident) in expired))
 
     def param(key):
         return int(re.search(key + r" = (\d+)", globals_text).group(1))
@@ -120,7 +155,8 @@ def project(name, globals_text, before, after):
     remaining = sorted(p[0][0].hex() + "#" + str(p[0][1]) for p in after[1][1][3][0][1])
     stake = {str(k[0]) + k[1].hex(): [v[0], v[1].hex()] for k, v in mark[0][0].items()}
     totals = {k.hex(): v[0] for k, v in mark[0][1].items()}
-    return dict(name=name, update=reward_update(before), epoch=before[1], slot=before[0], size=gov[3][40], kes=param("slotsPerKESPeriod"),
+    return dict(name=name, update=reward_update(before), governance=ratification(before, after),
+                epoch=before[1], slot=before[0], size=gov[3][40], kes=param("slotsPerKESPeriod"),
                 periods=param("maxKESEvo"), accounts=accounts, pools=pools, proposals=proposals,
                 markEpoch=mark[1], committee=mark[2], age=mark[3], stake=stake, totals=totals,
                 balances=balances, remaining=remaining, dreps=dreps, drepVotes=drep_votes, spoVotes=spo_votes)
