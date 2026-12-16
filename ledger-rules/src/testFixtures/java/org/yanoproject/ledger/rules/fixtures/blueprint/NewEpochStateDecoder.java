@@ -105,17 +105,22 @@ public final class NewEpochStateDecoder {
      * @param populated   per decoded part, its number of entries (only non-empty parts), e.g. {@code utxo=1}
      * @param unsupported why a part could not be decoded (empty when the view was built)
      * @param keys        the keys of the decoded state (for comparing a whole state with another view)
+     * @param poolDelegations stake credentials indexed from W49 pools' delegator sets
+     * @param drepDelegations stake credentials indexed from W49 registered DReps' delegator sets
      * @param votes       choices by action and voter, including existing choices that a new vote may replace
      * @param notes       approximations the decoder made in parts the transaction rules do not read (a rounded
      *                    voting threshold, see {@link ConwayPParamsDecoder})
      */
     public record Decoded(InMemoryLedgerView view, ProtocolParams params, long epoch, Map<String, Integer> populated,
-                          List<String> unsupported, Keys keys, List<String> notes, Map<Ballot, Vote> votes) {
+                          List<String> unsupported, Keys keys, List<String> notes, Map<Ballot, Vote> votes,
+                          Map<CredentialKey, PoolId> poolDelegations, Map<CredentialKey, CredentialKey> drepDelegations) {
         public Decoded {
             populated = Collections.unmodifiableMap(new LinkedHashMap<>(populated));
             unsupported = List.copyOf(unsupported);
             notes = List.copyOf(notes);
             votes = Map.copyOf(votes);
+            poolDelegations = Map.copyOf(poolDelegations);
+            drepDelegations = Map.copyOf(drepDelegations);
         }
 
         public boolean ok() {
@@ -190,7 +195,7 @@ public final class NewEpochStateDecoder {
     /** W49 keeps the Conway account, vote, proposal and committee representations. */
     static Decoded dijkstraView(Input input, byte[] certificates, byte[] governance, byte[] utxo) {
         var run = new Run(ignored -> Optional.empty());
-        run.part("certificate state", certificates, r -> run.certState(r, run::dijkstraPools));
+        run.part("certificate state", certificates, r -> run.certState(r, Era.Dijkstra));
         run.part("governance state", governance, r -> {
             run.governanceFields(r);
             // The LEDGER environment supplies the parameters effective for this exact step.
@@ -218,6 +223,8 @@ public final class NewEpochStateDecoder {
         private final Map<CredentialKey, Long> committeeTerms = new LinkedHashMap<>();
         /** Cold credential → authorised hot credential, or {@code null} when the member resigned. */
         private final Map<CredentialKey, CredentialKey> committeeAuth = new LinkedHashMap<>();
+        private final Map<CredentialKey, PoolId> poolDelegations = new LinkedHashMap<>();
+        private final Map<CredentialKey, CredentialKey> drepDelegations = new LinkedHashMap<>();
         private final Map<Ballot, Vote> votes = new LinkedHashMap<>();
         private final List<ProposalCandidate> proposals = new ArrayList<>();
         private final Set<Outpoint> utxoKeys = new LinkedHashSet<>();
@@ -263,7 +270,7 @@ public final class NewEpochStateDecoder {
             }
             return new Decoded(unsupported.isEmpty() ? view.build() : null, params, epoch, populated, unsupported,
                     new Keys(utxoKeys, accountKeys, poolKeys, drepKeys,
-                            proposals.stream().map(ProposalCandidate::id).toList()), notes, votes);
+                            proposals.stream().map(ProposalCandidate::id).toList()), notes, votes, poolDelegations, drepDelegations);
         }
 
         private void epochState(byte[] bytes) {
@@ -273,7 +280,7 @@ public final class NewEpochStateDecoder {
             r.readArray(2, "LedgerState");
             byte[] certState = r.readRaw();
             byte[] utxoState = r.readRaw();
-            part("cert state", certState, reader -> certState(reader, this::pState));
+            part("cert state", certState, reader -> certState(reader, Era.Conway));
             part("UTxO state", utxoState, this::utxoState);
             // snapshots and non-myopic member rewards follow; the rules read neither
         }
@@ -309,14 +316,26 @@ public final class NewEpochStateDecoder {
 
         // ----------------------------------------------------------------------------------- cert state
 
-        private void certState(CborReader r, Consumer<CborReader> pools) {
+        private void certState(CborReader r, Era era) {
             r.readArray(3, "ConwayCertState");
-            part("VState", r.readRaw(), this::vState);
-            part("PState", r.readRaw(), pools);
+            part("VState", r.readRaw(), votes -> vState(votes, era));
+            part("PState", r.readRaw(), era == Era.Dijkstra ? this::dijkstraPools : this::pState);
             part("DState", r.readRaw(), this::dState);
         }
 
-        private void vState(CborReader r) {
+        // A stake credential may occur in only one set per delegation kind.
+        private static <T> void delegators(CborReader r, T target, Map<CredentialKey, T> index) {
+            long tag = r.readOptionalTag();
+            if (tag != -1 && tag != 258) throw new IllegalArgumentException("Unexpected delegator set tag " + tag);
+            long size = r.readArray();
+            for (long i = 0; r.hasNext(size, i); i++) {
+                var stake = credential(r);
+                if (index.putIfAbsent(stake, target) != null)
+                    throw new IllegalArgumentException("Duplicate delegator " + stake);
+            }
+        }
+
+        private void vState(CborReader r, Era era) {
             r.readArray(3, "VState");
             long dreps = r.readMap();
             int n = 0;
@@ -326,7 +345,8 @@ public final class NewEpochStateDecoder {
                 long expiry = r.readUint();
                 r.skip(); // anchor
                 BigInteger deposit = r.readBigInteger();
-                r.skip(); // delegators (the reverse index; the accounts carry the delegations)
+                if (era == Era.Dijkstra) delegators(r, credential, drepDelegations);
+                else r.skip();
                 view.drep(new DRepState(credential, deposit, expiry));
                 drepKeys.add(credential);
             }
@@ -388,7 +408,7 @@ public final class NewEpochStateDecoder {
                 pool.setBlsKey(key);
                 params.put(id, pool);
                 deposits.put(id, r.readBigInteger());
-                r.skip(); // delegators
+                delegators(r, id, poolDelegations);
             }
             var pending = poolParamsMap(r.readRaw(), "pending pools", true);
             var retiring = retirements(r.readRaw());
