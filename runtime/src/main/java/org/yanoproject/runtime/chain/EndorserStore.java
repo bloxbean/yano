@@ -4,12 +4,19 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockRequest;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /** Chain storage only. The validation and era gate still owns live application. */
 public interface EndorserStore extends ChainState, PointRollbackCapable, ArchiveChainStateCapabilities {
@@ -43,19 +50,51 @@ public interface EndorserStore extends ChainState, PointRollbackCapable, Archive
 
     default Block readCertifiedBlock(byte[] hash) {
         synchronized (this) {
-            long before = canonicalMutationSequence().orElseThrow();
-            var bytes = getBlock(hash);
-            if (bytes == null) throw new IllegalStateException("Missing certifying block");
-            var header = RawBlock.of(bytes).rawHeader();
-            var point = getCanonicalBlockReference(header.blockNumber());
-            if ((before & 1) != 0 || !Arrays.equals(header.hash(), hash) || point.isEmpty()
-                    || point.get().slot() != header.slot() || !Arrays.equals(point.get().blockHash(), hash))
-                throw new IllegalStateException("Certifying block is outside the selected chain");
-            var complete = EndorserData.assemble(bytes, companion(hash));
-            if (before != canonicalMutationSequence().orElseThrow())
-                throw new IllegalStateException("Chain changed during certified block read");
-            return complete;
+            return readSelected(hash, canonicalMutationSequence().orElseThrow(), EndorserData::assemble);
         }
+    }
+
+    /** W49 data source only. A runtime must separately authorize the peer and the served chain. */
+    default MsgLeiosBlock references(MsgLeiosBlockRequest request, int maxBytes) {
+        return reply(request.getPoint(), data -> data.references(request.getPoint(), maxBytes));
+    }
+
+    default MsgLeiosBlockTxs transactions(MsgLeiosBlockTxsRequest request, int maxBytes) {
+        return reply(request.getPoint(), data -> data.transactions(request, maxBytes));
+    }
+
+    /** Only a selected, retained direct successor can certify this announcement. */
+    private <T> T reply(LeiosPoint point, Function<EndorserData, T> encode) {
+        synchronized (this) {
+            long before = canonicalMutationSequence().orElseThrow();
+            var number = getBlockNumberBySlot(point.getSlot());
+            if (number == null) throw new IllegalArgumentException("Unknown endorser point");
+            var parent = getCanonicalBlockReference(number).orElseThrow(
+                    () -> new IllegalArgumentException("Missing announcing header"));
+            var child = getCanonicalBlockReference(Math.addExact(number, 1L)).orElseThrow(
+                    () -> new IllegalArgumentException("No selected certifier"));
+            if (parent.slot() != point.getSlot()) throw new IllegalArgumentException("Unknown endorser point");
+            return readSelected(child.blockHash(), before, (bytes, companion) -> {
+                var header = RawBlock.of(bytes).rawHeader();
+                if (header.blockNumber() != number + 1 || !Arrays.equals(header.prevHash().orElseThrow(), parent.blockHash()))
+                    throw new IllegalArgumentException("Wrong selected parent");
+                return encode.apply(EndorserData.decode(bytes, companion));
+            });
+        }
+    }
+
+    private <T> T readSelected(byte[] hash, long before, BiFunction<byte[], byte[], T> read) {
+        var bytes = getBlock(hash);
+        if (bytes == null) throw new IllegalStateException("Missing certifying block");
+        var header = RawBlock.of(bytes).rawHeader();
+        var point = getCanonicalBlockReference(header.blockNumber());
+        if ((before & 1) != 0 || !Arrays.equals(header.hash(), hash) || point.isEmpty()
+                || point.get().slot() != header.slot() || !Arrays.equals(point.get().blockHash(), hash))
+            throw new IllegalStateException("Certifying block is outside the selected chain");
+        var result = read.apply(bytes, companion(hash));
+        if (before != canonicalMutationSequence().orElseThrow())
+            throw new IllegalStateException("Chain changed during certified block read");
+        return result;
     }
 
     /** Append only to the selected header chain in a dedicated availability database. */
