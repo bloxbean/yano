@@ -152,7 +152,7 @@ class DijkstraImpTest {
     }
 
     private String replay(Step step, Map<String, byte[]> refs) {
-        if (step.rule().equals("NEWEPOCH")) return DijkstraEpochCheck.compare(refs);
+        if (step.rule().equals("NEWEPOCH")) return DijkstraEpochCheck.compare(refs, step.globals());
         var input = DijkstraLedgerDecoder.input(refs.get("env"));
         State before = DijkstraLedgerDecoder.state(input, refs.get("before"), refs.get("utxo-before"));
         var result = DijkstraChecks.assess(refs.get("signal"), input.env(), before.ledger().view(),
