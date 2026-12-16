@@ -66,7 +66,20 @@ public final class DijkstraChecks {
     /** Independent verification for differential replay. This does not issue a reusable admission token. */
     public sealed interface Assessment permits Applied, Rejected {}
     public record Applied(TxEffects effects, BigInteger fee, BigInteger donation) implements Assessment {}
-    public record Rejected(LedgerFailure failure) implements Assessment {}
+    public record Rejected(List<LedgerFailure> failures) implements Assessment {
+        public Rejected {
+            failures = List.copyOf(failures);
+            if (failures.isEmpty()) throw new IllegalArgumentException("Missing rejection reason");
+        }
+
+        public Rejected(LedgerFailure failure) {
+            this(List.of(failure));
+        }
+
+        public LedgerFailure failure() {
+            return failures.getFirst();
+        }
+    }
 
     public static Assessment assess(byte[] bytes, ValidationEnv env, LedgerView view, ProtocolParams params,
                                     ScriptPhaseEvaluator evaluator) {
@@ -82,8 +95,11 @@ public final class DijkstraChecks {
             var balance = new BatchBalance();
             var collateral = new LinkedHashMap<TxInRef, UtxoEntry>();
             var resolved = new HashMap<TxInRef, UtxoEntry>();
-            var failure = resolveBatch(batch, view, scripts, balance, collateral, resolved);
-            if (failure != null) return new Rejected(failure);
+            var missing = resolveBatch(batch, view, scripts, balance, collateral, resolved);
+            var failures = new ArrayList<LedgerFailure>();
+            checkInputs(batch, missing, view, pp, env, failures);
+            if (!failures.isEmpty()) return new Rejected(failures);
+            LedgerFailure failure;
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
             LedgerFailure unavailable = null;
@@ -95,10 +111,12 @@ public final class DijkstraChecks {
                 var member = batch.get(i);
                 var child = member == tx ? OptionalInt.empty() : OptionalInt.of(i);
                 var localGuards = member == tx ? guards : guards(member);
-                failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
+                failure = checkGuardDatums(member, required, scripts);
                 if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
-                failure = member == tx ? balance.checkReferenceLimit(view) : BatchLimits.outputs(member, true, pp, env);
-                if (failure != null) return new Rejected(failure);
+                if (member == tx) {
+                    failure = balance.checkReferenceLimit(view);
+                    if (failure != null) return new Rejected(failure);
+                }
                 var body = member.body(Era.Dijkstra);
                 var needs = DijkstraWitnessNeeds.resolve(body, resolved, view, tx.isValid());
                 var hashes = needs.scripts();
@@ -141,8 +159,8 @@ public final class DijkstraChecks {
             }
             failure = BatchBalance.checkConservation(batch, resolved, view, pp, legacy);
             if (failure != null) return new Rejected(failure);
-            failure = BatchLimits.outputs(tx, false, pp, env);
-            if (failure != null) return new Rejected(failure);
+            BatchLimits.outputs(tx, false, pp, env, null, failures);
+            if (!failures.isEmpty()) return new Rejected(failures);
             failure = BatchLimits.transaction(tx, pp, units, size);
             if (failure != null) return new Rejected(failure);
             if (unavailable != null) return new Rejected(unavailable);
@@ -155,7 +173,7 @@ public final class DijkstraChecks {
             var result = programs.isEmpty() ? new ScriptPhaseResult.Passed(List.of())
                     : evaluator.evaluateDijkstra(bytes, List.copyOf(programs), List.copyOf(resolved.values()),
                             params, env.slotConfig());
-            if (result instanceof ScriptPhaseResult.Rejected rejected) return new Rejected(rejected.failures().getFirst());
+            if (result instanceof ScriptPhaseResult.Rejected rejected) return new Rejected(rejected.failures());
             if (result instanceof ScriptPhaseResult.Failed failed && tx.isValid())
                 return new Rejected(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid True, FailedUnexpectedly " + failed.scripts()));
             if (result instanceof ScriptPhaseResult.Passed && !tx.isValid())
@@ -205,34 +223,21 @@ public final class DijkstraChecks {
         return guards;
     }
 
-    /** All inputs must exist before the batch. Only spending inputs consume the running view. */
-    private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, BatchScripts scripts,
+    /** Resolve the original view once. A missing reference must not mask an earlier child failure. */
+    private static Set<TxInRef> resolveBatch(List<RawTx> batch, LedgerView view, BatchScripts scripts,
                                               BatchBalance balance, Map<TxInRef, UtxoEntry> collateralInputs,
                                               Map<TxInRef, UtxoEntry> resolved) {
-        var parent = batch.getLast();
-        var outputCounts = new HashMap<String, Integer>();
-        var childSpends = new HashSet<TxInRef>();
+        var ids = new HashSet<String>();
+        var missing = new TreeSet<TxInRef>();
         var original = new LinkedHashMap<TxInRef, Integer>();
         var collateral = new LinkedHashSet<TxInRef>();
         for (var tx : batch) {
             String id = HexUtil.encodeHexString(tx.txId());
             var witnesses = tx.witnessSet(Era.Dijkstra);
             var body = tx.body(Era.Dijkstra);
-            if (outputCounts.containsKey(id)) throw new TxDecodingException("Duplicate batch id");
+            if (!ids.add(id)) throw new TxDecodingException("Duplicate batch id");
             var local = new LinkedHashSet<TxInRef>();
-            for (var input : body.inputs()) {
-                var ref = TxInRef.from(input);
-                // SUBUTXO checks each child against the threaded state. Invalid batches never advance it.
-                if (parent.isValid() && childSpends.contains(ref)) return badInput(ref, tx != parent);
-                if (tx != parent) {
-                    // An earlier child output passes the threaded check but still fails the original UTxO check.
-                    if (parent.isValid() && ref.index() < outputCounts.getOrDefault(ref.txIdHex(), 0))
-                        return badInput(ref, false);
-                    childSpends.add(ref);
-                }
-                local.add(ref);
-            }
-            outputCounts.put(id, body.outputs().size());
+            body.inputs().forEach(input -> local.add(TxInRef.from(input)));
             body.referenceInputs().orElse(List.of()).forEach(input -> local.add(TxInRef.from(input)));
             // Spending and reference inputs form a union per member. Repeated use in another body is charged again.
             local.forEach(ref -> original.merge(ref, 1, Integer::sum));
@@ -244,8 +249,10 @@ public final class DijkstraChecks {
         }
         for (var ref : original.keySet()) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
-            if (entry.isEmpty() || outputCounts.containsKey(ref.txIdHex()))
-                return badInput(ref, childSpends.contains(ref));
+            if (entry.isEmpty() || ids.contains(ref.txIdHex())) {
+                missing.add(ref);
+                continue;
+            }
             if (collateral.contains(ref)) collateralInputs.put(ref, entry.get());
             resolved.put(ref, entry.get());
             byte[] bytes = entry.get().output().getScriptRef();
@@ -258,11 +265,56 @@ public final class DijkstraChecks {
         collateral.removeAll(original.keySet());
         for (var ref : collateral) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
-            if (entry.isEmpty() || outputCounts.containsKey(ref.txIdHex())) return badInput(ref, false);
+            if (entry.isEmpty() || ids.contains(ref.txIdHex())) {
+                missing.add(ref);
+                continue;
+            }
             collateralInputs.put(ref, entry.get());
             resolved.put(ref, entry.get());
         }
-        return null;
+        return missing;
+    }
+
+    // SUBLEDGERS folds in child order. The original UTxO check belongs to the parent UTXO rule.
+    private static void checkInputs(List<RawTx> batch, Set<TxInRef> missing, LedgerView view,
+                                    ConwayParams pp, ValidationEnv env, List<LedgerFailure> failures) {
+        var parent = batch.getLast();
+        var spent = new HashSet<TxInRef>();
+        var produced = new HashMap<String, Integer>();
+        for (var member : batch) {
+            boolean child = member != parent;
+            var body = member.body(Era.Dijkstra);
+            if (body.currentTreasury().isPresent()) {
+                var declared = body.currentTreasury().get();
+                var actual = view.treasury().require("treasury");
+                if (!declared.equals(actual))
+                    failures.add(new LedgerFailure(child ? LedgerRuleName.SUBLEDGER : LedgerRuleName.LEDGER,
+                            child ? "SubTreasuryValueMismatch" : "DijkstraTreasuryValueMismatch",
+                            LedgerFailure.Phase.PHASE_1, declared + " != " + actual));
+            }
+            long slot = env.currentSlot();
+            if (body.validityStart().isPresent() && Long.compareUnsigned(slot, body.validityStart().getAsLong()) < 0
+                    || body.ttl().isPresent() && Long.compareUnsigned(slot, body.ttl().getAsLong()) >= 0)
+                failures.add(BatchLimits.failure(child, "OutsideValidityIntervalUTxO"));
+
+            var bad = new TreeSet<TxInRef>();
+            for (var input : body.inputs()) {
+                var ref = TxInRef.from(input);
+                if (parent.isValid() && !spent.add(ref)) bad.add(ref);
+                // Invalid batches never advance the threaded view. Valid children can see earlier outputs.
+                if (child && missing.contains(ref) && ref.index() >= produced.getOrDefault(ref.txIdHex(), 0))
+                    bad.add(ref);
+            }
+            if (child) {
+                BatchLimits.outputs(member, true, pp, env, bad.isEmpty() ? null : badInput(bad, true), failures);
+                if (parent.isValid() && !missing.isEmpty())
+                    produced.put(HexUtil.encodeHexString(member.txId()), body.outputs().size());
+            } else {
+                if (body.inputs().isEmpty()) failures.add(BatchLimits.failure(false, "InputSetEmptyUTxO"));
+                if (!missing.isEmpty()) failures.add(badInput(missing, false));
+                if (!bad.isEmpty()) failures.add(badInput(bad, false));
+            }
+        }
     }
 
     /** W49 validateBatchCollateral checks the top-level collateral even when only a child has redeemers. */
@@ -456,21 +508,13 @@ public final class DijkstraChecks {
                 LedgerFailure.Phase.PHASE_1, HexUtil.encodeHexString(id));
     }
 
-    private static LedgerFailure badInput(TxInRef ref, boolean child) {
+    private static LedgerFailure badInput(Set<TxInRef> refs, boolean child) {
         return new LedgerFailure(child ? LedgerRuleName.SUBUTXO : LedgerRuleName.UTXO,
-                child ? "SubBadInputsUTxO" : "BadInputsUTxO", LedgerFailure.Phase.PHASE_1, ref.toString());
+                child ? "SubBadInputsUTxO" : "BadInputsUTxO", LedgerFailure.Phase.PHASE_1, refs.toString());
     }
 
-    private static LedgerFailure checkBody(RawTx tx, boolean child, Set<Credential> required, long slot, LedgerView view,
-                                            BatchScripts scripts) {
+    private static LedgerFailure checkGuardDatums(RawTx tx, Set<Credential> required, BatchScripts scripts) {
         var body = tx.body(Era.Dijkstra);
-        if (body.currentTreasury().isPresent()) {
-            var declared = body.currentTreasury().get();
-            var actual = view.treasury().require("treasury");
-            if (!declared.equals(actual)) return new LedgerFailure(child ? LedgerRuleName.SUBLEDGER : LedgerRuleName.LEDGER,
-                    child ? "SubTreasuryValueMismatch" : "DijkstraTreasuryValueMismatch",
-                    LedgerFailure.Phase.PHASE_1, declared + " != " + actual);
-        }
         for (var entry : body.requiredTopLevelGuards()) {
             var guard = credential(entry.credential());
             required.add(guard);
@@ -481,11 +525,6 @@ public final class DijkstraChecks {
                 return new LedgerFailure(LedgerRuleName.UTXOW, "MalformedGuardDatums",
                         LedgerFailure.Phase.PHASE_1, guard.toString());
         }
-        if (body.validityStart().isPresent() && Long.compareUnsigned(slot, body.validityStart().getAsLong()) < 0
-                || body.ttl().isPresent() && Long.compareUnsigned(slot, body.ttl().getAsLong()) >= 0) {
-            return BatchLimits.failure(child, "OutsideValidityIntervalUTxO");
-        }
-        if (body.inputs().isEmpty()) return BatchLimits.failure(child, "InputSetEmptyUTxO");
         return null;
     }
 }

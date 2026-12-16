@@ -82,7 +82,7 @@ translated. No Haskell verdicts or serialized Haskell states have been captured 
 | Example | Yano assertion | Remaining comparison |
 | --- | --- | --- |
 | Declaration exceeds treasury by one | SUBLEDGER phase-1 mismatch with supplied and actual amounts | Haskell payload |
-| Two declarations exceed treasury by one and two | First mismatch in order. A separate Yano control makes only the second wrong | Haskell returns both failures together. Yano returns one |
+| Two declarations exceed treasury by one and two | Both mismatches in order, including amounts. A separate Yano control makes only the second wrong | Serialized failure payloads |
 | Exact declaration | Accept, spend both inputs and preserve treasury | Full post-state |
 | Earlier child donates 1,000 lovelace | Later child still sees the starting treasury. Check total donation, fee and rollback | Full post-state |
 | Parent marked invalid | Check treasury before phase two even with a false validity flag | Haskell adds a failing V3 script. This port only tests the flag and phase-1 ordering |
@@ -106,5 +106,5 @@ may produce an output visible to a later child, but the original-state check sti
 its use in the batch. The [invalid-parent examples](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/SubUtxoSpec.hs#L326-L355)
 keep the child state unchanged. JavaEngineFactoriesTest covers absent inputs, repeated
 spends, both producer orders, an out-of-range index and invalid-tag ordering.
-The assessment returns one failure when both checks fail. A real failing V3 transaction
-is still needed to check collateral and the complete post-state.
+When both checks fail, the assessment reports each child failure before the original-state
+failure. These controls cover phase one and leave collateral and post-state to replay.
