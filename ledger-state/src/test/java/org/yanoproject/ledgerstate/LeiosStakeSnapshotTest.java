@@ -49,6 +49,16 @@ class LeiosStakeSnapshotTest {
         return store;
     }
 
+    // W49 SnapSpec uses the public Shelley genesis values from EpochParamProvider.
+    @Test
+    void mainnetKeyAgeRoundsUpBeforeTheTwoEpochActivationDelay() {
+        var mainnet = new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return ZERO; }
+        };
+        assertThat(LeiosStakeSnapshot.maxKeyAge(mainnet)).isEqualTo(21);
+    }
+
     @Test
     void resumedBoundarySealsGovernanceChangesBeforeExposingSeats(@TempDir Path path) throws Exception {
         try (var rocks = TestRocksDBHelper.create(path)) {

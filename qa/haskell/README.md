@@ -60,3 +60,33 @@ block limits. The formal comparison checks normalized success states and accepts
 both sides rejecting. It does not establish predicate payload equality or run
 a separate phase-2 interpreter. The Java replay uses Haskell's outcome as its
 reference and runs scripts through JuLC.
+
+## W49 maxPool properties
+
+After finishing the Imp export above, apply the separate reward instrumentation
+to the same disposable checkout. It records the original generated arguments
+and the implementation result while retaining the Agda assertion. Undo this
+second patch before running the Imp exporter again.
+
+```sh
+git -C "$ledger" apply "$PWD/qa/haskell/w49-rewards.patch"
+(
+  cd "$ledger" || exit 1
+  set -e
+  set -- cardano-ledger-conformance:test:tests --disable-optimization --disable-benchmarks --ghc-options=-Wwarn
+  cabal build "$@"
+  binary=$(cabal list-bin "$@")
+  export YANO_MAXPOOL="$work/w49-max-pool.txt"
+  : > "$YANO_MAXPOOL"
+  "$binary" --ignore-dot-hspec --jobs=1 --seed 490012 --match /Conformance/Dijkstra/Spec/ --no-color
+)
+cmp "$work/w49-max-pool.txt" ledger-state/src/test/resources/dijkstra/w49-max-pool.txt
+git -C "$ledger" apply -R "$PWD/qa/haskell/w49-rewards.patch"
+./gradlew --offline :ledger-state:test --tests '*DijkstraPoolRewardsTest'
+```
+
+Each row gives the optimal pool count, pledge influence numerator and denominator,
+leverage numerator and denominator (both zero for absent), reward pot, supply,
+stake, pledge and maximum reward in lovelace. Supply is the least common multiple
+of the denominators of relative stake and pledge. This preserves both ratios
+exactly. The Java test pins the digest and exercises 100 cases per property.
