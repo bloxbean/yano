@@ -16,6 +16,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
+import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 
 import java.io.IOException;
 import java.math.BigInteger;
@@ -30,13 +31,14 @@ class EndorserCandidateTest {
         var expected = (MsgLeiosBlock) LeiosFetchStateBase.deserialize(read("musashi-w49/msg-leios-block-d0a14566"));
         var txs = ((MsgLeiosBlockTxs) LeiosFetchStateBase.deserialize(
                 read("musashi-w49/msg-leios-block-txs-d0a14566"))).getTransactions();
-        // The released configuration and this capture are distinct profiles.
+        // The enacted epoch 30 byte limit differs from the original genesis limit.
         var release = W49Release.genesis();
         assertThat(release.getMaxEndorserBlockTxsSize()).isEqualTo(260_000);
         assertThat(txs.stream().mapToLong(tx -> tx.length).sum()).isEqualTo(307_036);
         assertThatThrownBy(() -> EndorserCandidate.references(txs, release)).hasMessageContaining("transaction byte");
         var params = limits(8734, 307036, 2_160_000_000L, 600_000_000_000L);
-        var refs = EndorserCandidate.references(txs, params);
+        var refs = EndorserCandidate.references(txs, LeiosVoteFixture.enactedParameters());
+        assertThat(EndorserCandidate.references(txs, params).span().bytes()).isEqualTo(refs.span().bytes());
         assertThat(refs.span().bytes()).isEqualTo(expected.getEndorserBlock().getCbor());
         assertThat(refs.hash()).isEqualTo(RawBlock.of(read("musashi-w49/block-31395")).rawHeader()
                 .ebReferencesAnnouncement().orElseThrow().hash());

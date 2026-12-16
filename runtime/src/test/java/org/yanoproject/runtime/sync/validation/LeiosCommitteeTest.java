@@ -20,7 +20,7 @@ class LeiosCommitteeTest {
 
     @Test
     void verifiesHistoricalMusashiCertificateAgainstFrozenStakeAndRegistrationProofs() throws Exception {
-        var effective = epoch14Parameters();
+        var effective = enactedParameters();
         var snapshot = epoch14Snapshot();
         assertThat(snapshot.pools()).hasSize(109);
         assertThat(snapshot.pools()).filteredOn(p -> p.registration().blsPublicKey() != null).hasSize(106);
@@ -29,7 +29,7 @@ class LeiosCommitteeTest {
         var committee = new LeiosCommittee(snapshot);
         var parent = checkedBlock(14498, "6a1e3953e3b70080a7f3495ef1ab37ef69ed941cdb7ea338ab5b0ff5668a74ff");
         var child = checkedBlock(14499, "e610636b4431f6fbed71f8a4444365d34c62b5737cf0da4c9520f9dac28c8b02");
-        committee.verify(parent, child, effective, 1000, slot -> (int) (slot / 21600));
+        committee.verify(parent, child, effective, 1000, LeiosVoteFixture::musashiEpoch);
         var certificate = child.leiosCertificate().orElseThrow();
         var belowThreshold = certificate.signers().clone();
         belowThreshold[0] &= 0x7f;
@@ -37,6 +37,19 @@ class LeiosCommitteeTest {
                 parent.rawHeader().hash(), effective)).hasMessageContaining("quorum");
         assertThatThrownBy(() -> committee.verifySigners(certificate.signers(), certificate.signature(),
                 child.rawHeader().hash(), effective)).hasMessageContaining("signature");
+    }
+
+    @Test
+    void verifiesTheOriginalReplayPairOnlyWithItsFrozenCommittee() throws Exception {
+        var parent = checkedBlock(31395, "1d73a1bfef1098e730613e3bd7c7bf69dac4601b75819dc0a98710f1604c9541");
+        var child = checkedBlock(31396, "87e58b937624d22eaf29d48e316655f4b8ed576d17b6ce3bb7cea1a4911e28e2");
+        var effective = enactedParameters();
+        var snapshot = epoch30Snapshot();
+        var committee = new LeiosCommittee(snapshot);
+        committee.verify(parent, child, effective, 1000, LeiosVoteFixture::musashiEpoch);
+        var old = new LeiosCommittee(epoch14Snapshot());
+        assertThatThrownBy(() -> old.verify(parent, child, effective, 1000, LeiosVoteFixture::musashiEpoch))
+                .hasMessageContaining("epoch");
     }
 
     @Test

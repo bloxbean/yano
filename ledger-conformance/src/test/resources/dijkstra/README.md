@@ -106,6 +106,42 @@ epoch and key from the frozen set.
   The parent header hash is the signed message. The certificate test pins
   the four file hashes, rejects the wrong signing point and drops the largest
   signer to test quorum. This test does not apply the endorsed transactions.
+* For epoch 30 the same node supplied the committee and parameter queries
+  between blocks 31,079 and 31,083. The ledger dump between 31,100 and 31,106
+  reports epoch 30. The parameter response is byte-identical to
+  `parameters-14.json`. The original 260,000-byte genesis setting would
+  reject the 307,036 bytes certified by 31,396. The enacted 2,000,000-byte
+  limit admits the payload.
+* `committee-30.json` uses the same projection and proof checks for all 142
+  seats. The 94 signers carry 145,065,152,154,743 of 193,167,103,252,285
+  stake. Verify the certificate against the announcing header at 31,395.
+  Using the earlier committee must fail even though the limits are identical.
+
+### Reproduce the live range digest
+
+The same W49a node reopened its database, replayed the ledger and stopped
+at 31,441 (slot 656087, hash `60aa9a7f897b1f4da65c01b8a7a817d078bdbfe008f2571f9f8ac1a4f7d19bd7`).
+Follow its previous hashes back to 31,394. For W49 check each header hash as
+BLAKE2b-256 of the original body CBOR concatenated with the KES signature
+bytes. The 31,395 and 31,396 ranking blocks match the checked-in CBOR.
+
+For each ranking block 31,394 through 31,432 in ascending order, feed the
+following bytes to a single SHA-256 digest.
+
+1. If the block certifies its parent, locate the complete `ebs` row in
+   `leios.vol.db` or `leios.imm.db` by parent slot and announced hash.
+   Require all entries of `txWritten` to be set. Check the byte length and
+   BLAKE2b-256 hash of `body` against the announcement. Feed the binary
+   SHA-256 of `body` followed by the binary SHA-256 of `txs`. The latter
+   contains the concatenated full transactions in reference order.
+2. Feed the raw 32-byte ranking block hash.
+
+The expected SHA-256 is `df34fcf8f552a64ce80c82658be9ab4819db8a98cd9e8b77ca91b88eb9214306`.
+The range has 39 ranking blocks, 17 certificates and 10,485 endorsed
+transactions. The Yano test uses selected headers and the protocol 19
+response payloads from RocksDB. It does not import the reference database.
+This comparison covers chain identity and ordered data, leaving ledger
+state comparison to a separate test.
 
 ## Development dependencies observed on 2026-12-15
 
@@ -129,7 +165,7 @@ builds. Snapshots can move. Recheck both classpaths and rerun conformance when t
 - **0.2** Repeat dependency checks after snapshot changes and when #274 removes the consumer override.
 - **0.3** Extend the ordinary spend and replay reference to nested transactions, scripts and certified
   ledger effects as those capabilities land. The w49 parent serves only as an announcement and chain link.
-  Its own certified EB is absent. Committee verification and full ledger parity remain open.
+  Its own certified EB is absent from the fixture. Full ledger parity remains open.
 
 [dijkstra]: https://github.com/bloxbean/yaci/tree/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042/core/src/test/resources/block/dijkstra
 [w49]: https://github.com/bloxbean/yaci/tree/c6c1f43eb36803fb0ba80f7cb67aa741d21ac042/core/src/test/resources/leios/w49

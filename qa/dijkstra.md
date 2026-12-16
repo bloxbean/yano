@@ -28,7 +28,7 @@ are offline.
 | Yano JVM Conway devnet | The existing producer crosses two short epochs | Native, Docker, consumer and public network regressions |
 | Haskell 11.2.0 local devnet | Conway control, forced transition at epoch 1, spend and replay rejection | Enacted PV12 and identical Yano state |
 | DijkstraNet, magic 6 | Ten-field header and unified body verification | Live independent validation |
-| Musashi w49, magic 164 | Twelve-field headers, 31,395 announcement, 31,396 companion, 236 ordered IDs and exact replies | The predecessor's own EB, historical committee, continuous failover and ledger replay |
+| Musashi w49, magic 164 | Twelve-field headers, 31,395 announcement, 31,396 companion, 236 ordered IDs and exact replies | Continuous failover and ledger replay |
 
 ### Run evidence
 
@@ -52,9 +52,9 @@ investigating a discrepancy.
 
 | Role | Available evidence | Release blocker |
 |---|---|---|
-| Follower | Live V16 range with restart and rewind, complete reads, stake and reward fixtures, synthetic BLST proofs | Enacted PV12 and epoch committee at the same point, full ledger validation, live failover and independent state comparison |
+| Follower | Live V16 range with restart and rewind, complete reads, stake and reward fixtures, historical BLST proofs | Full ledger validation, live failover and independent state comparison |
 | Submission | Child conflict detection, body-aware JuLC estimates, original signed bytes, fee and collateral predicates | Admission overlays, complete purpose and context coverage, remote acceptance and rollback revalidation |
-| Relay | Public V15 ceiling, exact offline subsets and an in-process V16 protocol 19 responder | LeiosNotify, V16 transaction submission, live two-way interoperability, retention and query compatibility |
+| Relay | Public V15 ceiling, exact offline subsets and an in-process V16 protocol 19 responder, live notification client | Outbound LeiosNotify, V16 transaction submission, live two-way interoperability, retention and query compatibility |
 | Producer | Isolated ordinary and empty certifying blocks, KES, generated voters and aggregate verification | Durable vote safety, availability and deadlines, self-commit and multi-epoch acceptance by a reference peer |
 
 The production check is separate because the catalog CCL snapshot writes the wrong
@@ -69,11 +69,11 @@ block bytes to match.
 ## Live Musashi and local dependencies
 
 The opt-in test uses the public relay on magic 164 and a temporary database.
-It fetches the announcing parent and verifies the captured 31,396 block and 236
-endorsed transactions. The first stored body is the standalone block 31,397.
+It starts with the standalone 31,394, verifies 1,223 transactions at 31,395
+and 236 at 31,396, then rewinds to 31,395 and repeats the second certificate.
 It then checks a multi-batch EB at 31,399 with 1,518 transactions, reopens the
 database, reconnects through 31,401, rolls back to 31,398 and requires identical
-companion bytes after replay. It checks data availability and storage only.
+companion bytes after replay. It checks envelope validity and storage. Ledger application remains gated.
 
 [CCL #774](https://github.com/bloxbean/cardano-client-lib/pull/774) at
 `2ac804b1` passed the 97-byte writer gate and live test locally. Publish the
@@ -143,13 +143,16 @@ Publish [Yaci #285](https://github.com/bloxbean/yaci/pull/285) at `e830c392` wit
   -Dyano.musashi=true :runtime:test --rerun --tests '*MusashiSyncTest'
 ```
 
-The second test uses the raw probe only to bootstrap through 31,397.
-A connection-tracked PeerSession then follows at least 35 more bodies, stops,
+The supervised test uses the raw probe only to bootstrap through 31,396.
+A connection-tracked PeerSession then follows at least 36 more bodies, stops,
 reopens RocksDB and follows from the durable body cursor. After rewind to
 31,398 a fresh peer has to recover the announcing parent by hash for its
 first certificate. The test compares the full 31,399 companion and verifies
-that each stopped session releases its connection. This tests a bounded
-range. Stake signatures, ledger replay and sustained tip following remain open.
+that each stopped session releases its connection. It verifies all 17
+certificates with the frozen epoch 30 keys and compares the 39 ranking
+block hashes and 10,485 ordered endorsed transactions against the
+[W49a range digest](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-the-live-range-digest).
+Ledger replay and sustained tip following remain open.
 
 ## Combined W49 qualification
 
@@ -172,7 +175,7 @@ at `f0ddc7e6` with Java 25, each in its own checkout.
 ```
 
 Use Java 25 in Yano. Point `AMARU_SCENARIOS_DIR` at the matching Amaru checkout
-with the 368-scenario corpus for the loader tests. The two Musashi tests require
+with the 368-scenario corpus for the loader tests. The live Musashi tests require
 a reachable relay that retains the captured chain. Check the XML reports for
 skipped tests. The build also checks CCL alignment and ADR-064.
 

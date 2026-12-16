@@ -22,7 +22,9 @@ import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent.TxsBatch;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockRequest;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
 import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 import org.yanoproject.p2p.peer.PeerEndpoint;
 import org.yanoproject.p2p.connection.DefaultRelayConnectionManager;
@@ -38,6 +40,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -51,7 +54,48 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Opt-in wire qualification. No node, consensus state or ledger is started. */
 final class MusashiSyncTest {
-    private static final Point START = new Point(655205L, "1f246918d375e967f7a6645e8c7d9905080dfbdb8706803fb26ad1b274c32afb");
+    private static final Point START = new Point(655187L, "21283cfc088db09b1b9a66371c5b0553d5f5edd2e7c1bd67e049a3b038f54dda");
+
+    private static Block verifyStored(EndorserStore db, byte[] hash, LeiosCommittee committee) throws Exception {
+        return db.readVerifiedEnvelope(hash, committee, LeiosVoteFixture.enactedParameters(),
+                1000, LeiosVoteFixture::musashiEpoch);
+    }
+
+    private static void verifyRange(EndorserStore db, LeiosCommittee committee) throws Exception {
+        var digest = MessageDigest.getInstance("SHA-256");
+        var payload = MessageDigest.getInstance("SHA-256");
+        var parent = RawBlock.of(db.getBlockByNumber(31394L)).rawHeader();
+        digest.update(parent.hash());
+        int certificates = 0;
+        int transactions = 0;
+        for (long number = 31395; number <= 31432; number++) {
+            var block = RawBlock.of(db.getBlockByNumber(number));
+            var header = block.rawHeader();
+            assertThat(header.blockNumber()).isEqualTo(number);
+            assertThat(header.prevHash().orElseThrow()).isEqualTo(parent.hash());
+            if (block.leiosCertificate().isPresent()) {
+                var verified = verifyStored(db, header.hash(), committee);
+                int count = verified.getTransactionBodies().size();
+                var point = new LeiosPoint(parent.slot(), parent.ebReferencesAnnouncement().orElseThrow().hash());
+                var refs = db.references(new MsgLeiosBlockRequest(point), 310_000);
+                digest.update(payload.digest(refs.getEndorserBlock().getCbor()));
+                var all = new MsgLeiosBlockTxsRequest(point, LeiosTxBitmap.firstN(count),
+                        MsgLeiosBlockTxsRequest.BitmapEncoding.BYTE_STRING);
+                var txs = db.transactions(all, 2_100_000).getTransactions();
+                assertThat(txs).hasSize(count);
+                txs.forEach(payload::update);
+                digest.update(payload.digest());
+                transactions += count;
+                certificates++;
+            }
+            digest.update(header.hash());
+            parent = header;
+        }
+        assertThat(certificates).isEqualTo(17);
+        assertThat(transactions).isEqualTo(10485);
+        assertThat(HexUtil.encodeHexString(digest.digest()))
+                .isEqualTo("df34fcf8f552a64ce80c82658be9ab4819db8a98cd9e8b77ca91b88eb9214306");
+    }
 
     @Test
     @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
@@ -70,15 +114,17 @@ final class MusashiSyncTest {
     void liveRangeRestartAndReplay(@TempDir Path dir) throws Exception {
         byte[] last;
         byte[] companion;
+        var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
         try (var db = new DirectRocksDBChainState(dir.toString())) {
-            new Session().run(db, START, 4);
+            new Session().run(db, START, 5);
             assertThat(db.getTip().getBlockNumber()).isEqualTo(31399);
+            verifyOriginalPair(db, committee);
             last = db.getTip().getBlockHash();
             companion = db.companion(last);
-            assertThat(db.readCertifiedBlock(last).getTransactionBodies()).hasSize(1518);
+            assertThat(verifyStored(db, last, committee).getTransactionBodies()).hasSize(1518);
         }
         try (var db = new DirectRocksDBChainState(dir.toString())) {
-            assertThat(db.readCertifiedBlock(last).getTransactionBodies()).hasSize(1518);
+            assertThat(verifyStored(db, last, committee).getTransactionBodies()).hasSize(1518);
             new Session().run(db, tip(db), 2);
             assertThat(db.getTip().getBlockNumber()).isEqualTo(31401);
             db.rollbackTo(655242L);
@@ -86,6 +132,7 @@ final class MusashiSyncTest {
             new Session().run(db, tip(db), 1);
             assertThat(db.getTip().getBlockHash()).isEqualTo(last);
             assertThat(db.companion(last)).isEqualTo(companion);
+            assertThat(verifyStored(db, last, committee).getTransactionBodies()).hasSize(1518);
         }
     }
 
@@ -95,22 +142,40 @@ final class MusashiSyncTest {
     void supervisedPeerRestartAndReplay(@TempDir Path dir) throws Exception {
         byte[] hash;
         byte[] companion;
+        var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
         try (var db = new DirectRocksDBChainState(dir.toString())) {
             new Session().run(db, START, 2);
             follow(db, 31432);
+            verifyRange(db, committee);
             hash = RawBlock.of(db.getBlockByNumber(31399L)).rawHeader().hash();
             companion = db.companion(hash);
-            assertThat(db.readCertifiedBlock(hash).getTransactionBodies()).hasSize(1518);
+            assertThat(verifyStored(db, hash, committee).getTransactionBodies()).hasSize(1518);
         }
         try (var db = new DirectRocksDBChainState(dir.toString())) {
             assertThat(db.companion(hash)).isEqualTo(companion);
+            assertThat(verifyStored(db, hash, committee).getTransactionBodies()).hasSize(1518);
             long resumed = db.getTip().getBlockNumber() + 1;
             follow(db, resumed);
             db.rollbackTo(655242L);
             assertThat(db.companion(hash)).isNull();
             follow(db, 31401);
             assertThat(db.companion(hash)).isEqualTo(companion);
+            assertThat(verifyStored(db, hash, committee).getTransactionBodies()).hasSize(1518);
         }
+    }
+
+    private static void verifyOriginalPair(DirectRocksDBChainState db, LeiosCommittee committee) throws Exception {
+        var first = LeiosVoteFixture.read(31395).rawHeader();
+        var second = LeiosVoteFixture.read(31396).rawHeader();
+        assertThat(verifyStored(db, first.hash(), committee).getTransactionBodies()).hasSize(1223);
+        assertThat(verifyStored(db, second.hash(), committee).getTransactionBodies()).hasSize(236);
+        var retained = db.companion(second.hash());
+        db.rollbackTo(first.slot());
+        assertThat(db.companion(second.hash())).isNull();
+        assertThat(verifyStored(db, first.hash(), committee).getTransactionBodies()).hasSize(1223);
+        new Session().run(db, new Point(first.slot(), HexUtil.encodeHexString(first.hash())), 4);
+        assertThat(db.companion(second.hash())).isEqualTo(retained);
+        assertThat(verifyStored(db, second.hash(), committee).getTransactionBodies()).hasSize(236);
     }
 
     private void follow(DirectRocksDBChainState db, long target) throws Exception {
@@ -220,21 +285,30 @@ final class MusashiSyncTest {
             return batches;
         }
 
+        private static void compareReference(Endorsed eb, String references, String transactions) throws Exception {
+            var sha = MessageDigest.getInstance("SHA-256");
+            assertThat(HexUtil.encodeHexString(sha.digest(eb.refs()))).isEqualTo(references);
+            eb.txs().forEach(sha::update);
+            assertThat(HexUtil.encodeHexString(sha.digest())).isEqualTo(transactions);
+        }
+
         private void verifyEpoch14(byte[] parent, byte[] child) throws Exception {
             var eb = resolve(parent);
+            compareReference(eb, "d5203911259a976d62ac92a37aea0cbb1ef5b37937d64013d6e9afed5b9f97f8",
+                    "5567c32412d472a5f7f588d72840c77631836772d8fe22b1ad8e67f7ff233019");
             assertThat(eb.txs()).hasSize(1533);
             assertThat(eb.txs().stream().mapToLong(tx -> tx.length).sum()).isEqualTo(1_994_332L);
             assertThat(RawBlock.of(child).rawHeader().hash()).isEqualTo(LeiosVoteFixture.read(14499).rawHeader().hash());
             var data = EndorserData.prepare(parent, child, eb.refs(), eb.txs());
             var committee = new LeiosCommittee(LeiosVoteFixture.epoch14Snapshot());
-            var params = LeiosVoteFixture.epoch14Parameters();
-            EndorserData.verifyEnvelope(child, data, committee, params, 1000, slot -> (int) (slot / 21600));
+            var params = LeiosVoteFixture.enactedParameters();
+            EndorserData.verifyEnvelope(child, data, committee, params, 1000, LeiosVoteFixture::musashiEpoch);
             var shortLimit = ProtocolParamUpdate.builder().maxEndorserBlockTxsSize(1_994_331L)
                     .maxEndorserBlockReferencesSize(params.getMaxEndorserBlockReferencesSize())
                     .maxEndorserBlockExMem(params.getMaxEndorserBlockExMem())
                     .maxEndorserBlockExSteps(params.getMaxEndorserBlockExSteps()).build();
             assertThatThrownBy(() -> EndorserData.verifyEnvelope(child, data, committee, shortLimit, 1000,
-                    slot -> (int) (slot / 21600))).hasMessageContaining("transaction byte");
+                    LeiosVoteFixture::musashiEpoch)).hasMessageContaining("transaction byte");
         }
 
         private void run(DirectRocksDBChainState db, Point start, int count) throws Exception {
@@ -266,6 +340,14 @@ final class MusashiSyncTest {
                 sync.sendNextMessage();
                 if (!start.equals(next())) throw new IllegalStateException("Wrong intersection");
                 byte[] parent = db.getTip() == null ? fetch(start) : db.getBlock(db.getTip().getBlockHash());
+                if (db.getTip() == null && start.equals(START)) {
+                    var seed = RawBlock.of(parent);
+                    var header = seed.rawHeader();
+                    assertThat(header.blockNumber()).isEqualTo(31394);
+                    assertThat(seed.leiosCertificate()).isEmpty();
+                    db.forceStoreBlockHeader(header.hash(), header.blockNumber(), header.slot(), seed.header().bytes());
+                    db.forceStoreBlock(header.hash(), header.blockNumber(), header.slot(), parent);
+                }
                 sync.sendNextMessage();
                 assertThat(next()).isEqualTo(start); // initial RollBackward to the intersection
                 while (count > 0) {
@@ -282,23 +364,10 @@ final class MusashiSyncTest {
                         throw new IllegalStateException("Broken chain");
                     var view = ShelleyHeaderView.from(forward.decoded(), forward.header());
                     assertThat(view.headerArrayBytes()).isEqualTo(raw.header().bytes());
-                    // The pinned announcing parent is itself a certifier with no predecessor in
-                    // this range. Verify the first pair, then bootstrap at the first standalone RB.
                     if (header.blockNumber() == 14499) {
                         verifyEpoch14(parent, child);
-                    } else if (header.blockNumber() == 31396) {
-                        var eb = resolve(parent);
-                        var data = EndorserData.prepare(parent, child, eb.refs(), eb.txs());
-                        assertThat(EndorserData.assemble(child, data).getTransactionBodies()).hasSize(236);
-                        try (var in = getClass().getResourceAsStream("/dijkstra/musashi-w49/block-31396.cbor")) {
-                            assertThat(child).isEqualTo(in.readAllBytes());
-                        }
-                    } else if (db.getTip() == null) {
-                        assertThat(header.blockNumber()).isEqualTo(31397);
-                        assertThat(raw.txCount()).isEqualTo(68);
-                        db.forceStoreBlockHeader(header.hash(), header.blockNumber(), header.slot(), forward.header());
-                        db.forceStoreBlock(header.hash(), header.blockNumber(), header.slot(), child);
                     } else {
+                        if (header.blockNumber() == 31397) assertThat(raw.txCount()).isEqualTo(68);
                         db.storeBlockHeader(header.hash(), header.blockNumber(), header.slot(), forward.header());
                         if (raw.leiosCertificate().isPresent()) {
                             var eb = resolve(parent);

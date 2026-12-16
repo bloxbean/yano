@@ -3,6 +3,7 @@ package org.yanoproject.runtime.chain;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
@@ -12,11 +13,13 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.LongToIntFunction;
 
 /** Chain storage only. The validation and era gate still owns live application. */
 public interface EndorserStore extends ChainState, PointRollbackCapable, ArchiveChainStateCapabilities {
@@ -51,6 +54,16 @@ public interface EndorserStore extends ChainState, PointRollbackCapable, Archive
     default Block readCertifiedBlock(byte[] hash) {
         synchronized (this) {
             return readSelected(hash, canonicalMutationSequence().orElseThrow(), EndorserData::assemble);
+        }
+    }
+
+    /** Check the selected envelope against the announcement's voting set and limits before returning its contents.
+     * Transaction validity and referenced script sizes still require the ledger at that point. */
+    default Block readVerifiedEnvelope(byte[] hash, LeiosCommittee committee, ProtocolParamUpdate params,
+                                       long slotMs, LongToIntFunction epochAt) {
+        synchronized (this) {
+            return readSelected(hash, canonicalMutationSequence().orElseThrow(),
+                    (child, data) -> EndorserData.verifyEnvelope(child, data, committee, params, slotMs, epochAt));
         }
     }
 
