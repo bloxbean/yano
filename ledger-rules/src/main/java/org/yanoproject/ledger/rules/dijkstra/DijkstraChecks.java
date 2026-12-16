@@ -80,6 +80,7 @@ public final class DijkstraChecks {
             var required = new LinkedHashSet<Credential>();
             LedgerFailure unavailable = null;
             boolean legacy = false;
+            var entities = new DijkstraEntities(tx, env, view, params);
             for (var member : batch) {
                 var localGuards = member == tx ? guards : guards(member);
                 failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
@@ -102,6 +103,10 @@ public final class DijkstraChecks {
                 if (failure == null) failure = checkIntegrity(member, languages, params);
                 if (failure == null && member != tx) failure = checkRedeemers(member, needs, scripts);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
+                if (tx.isValid()) {
+                    failure = entities.apply(member.body(Era.Dijkstra), member != tx, legacy);
+                    if (failure != null) return failure;
+                }
                 failure = checkNativeScripts(member, hashes, scripts, verified, localGuards);
                 // Keep checking independent predicates when this build lacks the PV12 evaluator.
                 if (failure != null && failure.rule() == LedgerRuleName.ENGINE) unavailable = failure;

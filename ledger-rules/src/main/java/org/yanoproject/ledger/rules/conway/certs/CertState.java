@@ -42,12 +42,12 @@ public final class CertState {
     }
 
     /** @return the ledger's network id, 0 (testnet) or 1 (mainnet) */
-    public static int network(TransitionContext ctx) {
+    public static int network(CertificateContext ctx) {
         return ctx.env().networkId() == NetworkId.MAINNET ? 1 : 0;
     }
 
     /** @return the typed epoch-effective protocol parameters */
-    static ConwayParams params(TransitionContext ctx) {
+    static ConwayParams params(CertificateContext ctx) {
         return new ConwayParams(ctx.params());
     }
 
@@ -78,7 +78,7 @@ public final class CertState {
      *
      * @param changesState false when Haskell's transition returns its input state for this certificate
      */
-    static void advance(TransitionContext ctx, Certificate certificate, boolean changesState) {
+    public static void advance(CertificateContext ctx, Certificate certificate, boolean changesState) {
         IntraTxFold fold = ctx.certState();
         List<LedgerChange> changes = changesState
                 ? TxEffectsDeriver.certificateChanges(fold.current(), certificate, ctx.params(), ctx.env())

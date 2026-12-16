@@ -101,15 +101,9 @@ public final class CertsRule {
     private static void cert(RuleFrame certs, RawCertificate raw, Certificate certificate) {
         TransitionContext ctx = certs.context();
         RuleFrame cert = certs.child(LedgerRuleName.CERT);
-        LedgerView state = ctx.certState().current();
         Scope<CertSubject> scope = scopeOf(raw);
-        LedgerRuleName family = familyOf(raw);
-        RuleFrame leaf = cert.child(family);
-        CertSubject subject = switch (family) {
-            case POOL -> CertSubject.pool(ctx, raw, certificate, state);
-            case GOVCERT -> CertSubject.govCert(ctx, raw, certificate, state);
-            default -> CertSubject.deleg(ctx, raw, certificate, state);
-        };
+        RuleFrame leaf = cert.child(familyOf(raw));
+        CertSubject subject = CertSubject.of(ctx, raw, certificate);
         leaf.run(scope, subject);
         cert.subRule(leaf);
         cert.run(ConwayScopes.CERT, subject);
@@ -127,7 +121,7 @@ public final class CertsRule {
     }
 
     /** @return the scope of a certificate's kind */
-    static Scope<CertSubject> scopeOf(RawCertificate raw) {
+    public static Scope<CertSubject> scopeOf(RawCertificate raw) {
         return switch (raw.tag()) {
             case RawCertificate.STAKE_REGISTRATION, RawCertificate.REG -> ConwayScopes.DELEG_REG;
             case RawCertificate.STAKE_DEREGISTRATION, RawCertificate.UNREG -> ConwayScopes.DELEG_UNREG;
@@ -187,7 +181,7 @@ public final class CertsRule {
     }
 
     /** The credential of an account address (header bit 4: script). */
-    static CredentialKey accountCredential(byte[] accountAddress) {
+    public static CredentialKey accountCredential(byte[] accountAddress) {
         byte[] hash = new byte[28];
         System.arraycopy(accountAddress, 1, hash, 0, 28);
         return new CredentialKey((accountAddress[0] & 0x10) != 0 ? CredentialType.SCRIPT : CredentialType.KEY,

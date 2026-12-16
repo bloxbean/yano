@@ -199,8 +199,20 @@ public final class TxEffectsDeriver {
      */
     public static List<LedgerChange> preCertificateChanges(LedgerView state, TransactionBody body, ProtocolParams pp,
                                                            ValidationEnv env) {
-        List<LedgerChange> changes = new ArrayList<>();
         boolean hasProposals = !nullToEmpty(body.getProposalProcedures()).isEmpty();
+        List<LedgerChange> changes = new ArrayList<>(drepActivityChanges(state, hasProposals,
+                body.getVotingProcedures(), pp, env));
+        for (Withdrawal w : nullToEmpty(body.getWithdrawals())) {
+            // drainAccounts sets the balance to zero (cardano-ledger-core State/Account.hs:277).
+            changes.add(new RewardWithdrawn(RewardAddresses.credential(w.getRewardAddress()), w.getCoin()));
+        }
+        return changes;
+    }
+
+    /** Both eras update dormant and voting DReps before applying this body's certificates. */
+    public static List<LedgerChange> drepActivityChanges(LedgerView state, boolean hasProposals,
+                                                         VotingProcedures votes, ProtocolParams pp, ValidationEnv env) {
+        List<LedgerChange> changes = new ArrayList<>();
         long dormant = 0;
         if (hasProposals) {
             dormant = state.dormantEpochs().require("dormant epochs");
@@ -210,7 +222,6 @@ public final class TxEffectsDeriver {
                 dormant = 0;
             }
         }
-        VotingProcedures votes = body.getVotingProcedures();
         if (votes != null && votes.getVoting() != null && !votes.getVoting().isEmpty()) {
             if (!hasProposals) {
                 dormant = state.dormantEpochs().require("dormant epochs");
@@ -224,10 +235,6 @@ public final class TxEffectsDeriver {
                     changes.add(new DRepActivityUpdated(v.credential(), expiry));
                 }
             }
-        }
-        for (Withdrawal w : nullToEmpty(body.getWithdrawals())) {
-            // drainAccounts sets the balance to zero (cardano-ledger-core State/Account.hs:277).
-            changes.add(new RewardWithdrawn(RewardAddresses.credential(w.getRewardAddress()), w.getCoin()));
         }
         return changes;
     }

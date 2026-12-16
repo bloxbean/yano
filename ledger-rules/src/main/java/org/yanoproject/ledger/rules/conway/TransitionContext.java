@@ -7,6 +7,7 @@ import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.ValidationEnv;
+import org.yanoproject.ledger.rules.conway.certs.CertificateContext;
 import org.yanoproject.ledger.rules.conway.certs.CertsRule;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSet;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSets;
@@ -41,7 +42,7 @@ import java.util.TreeSet;
  * before the transaction's certificates (invariant 5); {@code CERTS} and {@code GOV} read and advance
  * {@link #certState()}, the intra-transaction state in body order.</p>
  */
-public final class TransitionContext {
+public final class TransitionContext implements CertificateContext {
 
     /** Full validation, or re-application of a validated transaction (ADR-056 §6, Haskell {@code reapplyTx}). */
     public enum Mode {

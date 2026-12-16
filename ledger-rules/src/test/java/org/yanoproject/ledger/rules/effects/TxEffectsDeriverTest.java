@@ -46,6 +46,7 @@ import org.junit.jupiter.api.Test;
 
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.TxIdentity;
+import org.yanoproject.ledger.rules.effects.LedgerChange.AccountBalanceDelta;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountRegistered;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountUnregistered;
 import org.yanoproject.ledger.rules.effects.LedgerChange.CommitteeHotAuthorized;
@@ -716,6 +717,7 @@ class TxEffectsDeriverTest {
                 case AccountUnregistered x -> t.accounts().add(x.credential());
                 case StakeDelegated x -> t.accounts().add(x.credential());
                 case VoteDelegated x -> t.accounts().add(x.credential());
+                case AccountBalanceDelta x -> t.accounts().add(x.credential());
                 case RewardWithdrawn x -> t.accounts().add(x.credential());
                 case PoolRegistered x -> {
                     t.pools().add(x.pool());

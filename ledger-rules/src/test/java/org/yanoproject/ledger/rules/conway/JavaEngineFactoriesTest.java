@@ -19,6 +19,8 @@ import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
+import org.yanoproject.ledger.rules.view.model.AccountState;
+import org.yanoproject.ledger.rules.view.model.CredentialKey;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -361,15 +363,16 @@ class JavaEngineFactoriesTest {
         assertPv12("a4" + parent + output + "01" + ONE_INPUT_FEE + mint, "ENGINE.EraNotSupported");
         assertPv12("a4" + parent + output + "02" + ONE_INPUT_FEE + mint, "UTXO.ValueNotConservedUTxO");
 
-        String credential = "8200581c" + TestKey.DEV_42.keyHash();
+        String credential = "8200581c" + TestKey.DEV_77.keyHash();
         String refund = member + "04818308" + credential + "1a001e8480";
         String reg = "a5" + parent + "80" + TWO_INPUT_FEE + "04818307" + credential + "1a001e8480178183";
         assertKeySigned(reg + refund + "a0f6", "SUBUTXOW.SubMissingVKeyWitnessesUTXOW");
-        String signed = reg + refund + witness(refund) + "f6";
+        String signed = reg + refund + witness(refund, TestKey.DEV_77) + "f6";
         assertPv12(signed, "UTXOW.MissingVKeyWitnessesUTXOW");
-        assertKeySigned(signed, "ENGINE.EraNotSupported");
+        assertSigned(signed, witness(signed, TestKey.DEV_77), "ENGINE.EraNotSupported");
         String wrong = refund.replace("1a001e8480", "01");
-        assertKeySigned(reg + wrong + witness(wrong) + "f6", "UTXO.ValueNotConservedUTxO");
+        String bad = reg + wrong + witness(wrong, TestKey.DEV_77) + "f6";
+        assertSigned(bad, witness(bad, TestKey.DEV_77), "SUBDELEG.RefundIncorrectDELEG");
     }
 
     @Test
@@ -386,6 +389,94 @@ class JavaEngineFactoriesTest {
             assertPv12(vote, tag == 1 || tag == 3 ? "ENGINE.EraNotSupported" : "UTXOW.MissingVKeyWitnessesUTXOW");
             assertKeySigned(vote, "ENGINE.EraNotSupported");
         }
+    }
+
+    @Test
+    void distinguishesStartingAndCurrentBalancesAndRejectsEmptyIntervals() {
+        String account = "581de0" + TestKey.DEV_42.keyHash();
+        String inputs = "0081825820" + PARENT_INPUT + "000180";
+        String child = "178183a30081825820" + CHILD_INPUT + "0001801819a1" + account + "01a0f6";
+        String prefix = "a6" + inputs + "021a01312cff" + child;
+        String current = "181aa1" + account;
+        String original = "181ba1" + account;
+        String exact = original + "1a00989680";
+        assertPv12(prefix + current + "1a00989681" + exact, "ENGINE.EraNotSupported");
+        assertPv12(prefix + current + "821a009896811a00989682" + exact, "ENGINE.EraNotSupported");
+        assertPv12(prefix + current + "82f61a00989681" + exact, "ENTITIES.BalancesOutsideAccountBalanceIntervals");
+        assertPv12(prefix + current + "821a00989682f6" + exact, "ENTITIES.BalancesOutsideAccountBalanceIntervals");
+        assertPv12(prefix + current + "1a00989681" + original + "1a00989681",
+                "ENTITIES.BalancesOutsideStartingAccountBalanceIntervals");
+        assertPv12(prefix + current + "82f6f6" + exact, "ENGINE.DecodingFailure");
+        String standalone = "a4" + inputs + ONE_INPUT_FEE;
+        assertPv12(standalone + original.replace("581de0", "581de1") + "00",
+                "ENTITIES.WrongNetworkInStartingAccountBalanceIntervals");
+        assertPv12(standalone + "181aa1581de0" + "55".repeat(28) + "00",
+                "ENTITIES.MissingAccountsInAccountBalanceIntervals");
+        String sub = "a4" + inputs + TWO_INPUT_FEE + "178183a30081825820" + CHILD_INPUT + "000180";
+        assertPv12(sub + current + "00a0f6", "SUBENTITIES.SubBalancesOutsideAccountBalanceIntervals");
+        assertPv12(sub + current + "00a0f6", "ENGINE.EraNotSupported", null, "a0", false);
+    }
+
+    @Test
+    void partialWithdrawalsShareTheOriginalLimitEvenAfterDeposits() {
+        String account = "581de0" + TestKey.DEV_42.keyHash();
+        String parent = "0081825820" + PARENT_INPUT + "000180";
+        String withdraw = "05a1" + account;
+        String child = "a30081825820" + CHILD_INPUT + "000180" + withdraw + "1a00989680";
+        String signed = "178183" + child + witness(child) + "f6";
+        assertKeySigned("a5" + parent + "021a01c9c381" + withdraw + "01" + signed,
+                "ENTITIES.WithdrawalAmountsExceedingOriginalBalance");
+        String deposit = "178183a30081825820" + CHILD_INPUT + "0001801819a1" + account + "01a0f6";
+        assertKeySigned("a5" + parent + "021a01c9c380" + withdraw + "1a00989681" + deposit,
+                "ENTITIES.WithdrawalAmountsExceedingOriginalBalance");
+        assertKeySigned("a4" + parent + "021a00989681" + withdraw.replace("581de0", "581de1") + "01",
+                "ENTITIES.WithdrawalAddressesWithWrongNetwork");
+        String missing = "a4" + parent + "021a0098968105a1581de0" + TestKey.DEV_AA.keyHash() + "01";
+        assertSigned(missing, witness(missing, TestKey.DEV_AA), "ENTITIES.WithdrawalAccountsMissingFromOriginal");
+        assertPv12("a4" + parent + "021a0098967f1819a1581de0" + "55".repeat(28) + "01",
+                "ENTITIES.DirectDepositAccountsMissing");
+        assertPv12("a4" + parent + "021a0098967f1819a1581de1" + "55".repeat(28) + "01",
+                "ENTITIES.DirectDepositAddressesWithWrongNetwork");
+    }
+
+    @Test
+    void legacyWithdrawalDrainsTheBalanceLeftByTheChildren() {
+        var params = EngineTestSupport.params(12);
+        params.getCostModelsRaw().put("PlutusV3", List.of(1L, -2L));
+        String prefix = "a60081825820" + "22".repeat(32) + "000180";
+        String withdraw = "05a1581de0" + TestKey.DEV_42.keyHash();
+        String fields = "0b58204000b50f449bb7fd400b2b59aeb9c21408a904d8b0d6bd1d5b9946e7fdc1dbe1" + COLLATERAL;
+        String witnesses = "a205a18200008201820000078146450101002499";
+        String partial = prefix + "021a00989681" + withdraw + "01" + fields;
+        assertPv12(partial, "ENTITIES.WithdrawalAmountsInexactInLegacyMode", null,
+                withSignature(partial, witnesses), true, params);
+        String full = prefix + TWO_INPUT_FEE + withdraw + "1a00989680" + fields;
+        assertPv12(full, "ENGINE.EraNotSupported", null, withSignature(full, witnesses), true, params);
+        String deposit = "178183a30081825820" + CHILD_INPUT + "00018182581d60" + "34".repeat(28)
+                + "1a0098967f1819a1581de0" + TestKey.DEV_42.keyHash() + "01a0f6";
+        String batch = "a7" + prefix.substring(2) + "021a01312d01" + withdraw + "1a00989681" + fields + deposit;
+        assertPv12(batch, "ENGINE.EraNotSupported", null, withSignature(batch, witnesses), true, params);
+    }
+
+    @Test
+    void appliesChildRegistrationBeforeItsDepositAndChecksDelegationAndRepRefunds() {
+        String key = TestKey.DEV_AA.keyHash();
+        String cred = "8200581c" + key;
+        String child = "a40081825820" + CHILD_INPUT + "00018004818307" + cred + "1a001e84801819a1581de0" + key + "01";
+        String prefix = "0081825820" + PARENT_INPUT + "000180";
+        String batch = "a5" + prefix + "021a0112a87f178183" + child + witness(child, TestKey.DEV_AA)
+                + "f6181aa1581de0" + key + "01";
+        assertPv12(batch, "ENGINE.EraNotSupported");
+        assertPv12(batch.replace("181aa1", "181ba1"), "ENTITIES.MissingAccountsInStartingAccountBalanceIntervals");
+        String cert = "a4" + prefix + ONE_INPUT_FEE + "0481";
+        String unknown = cert + "8302" + cred + "581c" + "64".repeat(28);
+        assertSigned(unknown, witness(unknown, TestKey.DEV_AA), "DELEG.DelegateeStakePoolNotRegisteredDELEG");
+        String refund = cert + "8311" + cred + "01";
+        assertSigned(refund, witness(refund, TestKey.DEV_AA), "GOVCERT.DijkstraDRepNotRegistered");
+        String present = cert + "83118200581c" + TestKey.DEV_77.keyHash() + "01";
+        assertSigned(present, witness(present, TestKey.DEV_77), "GOVCERT.DijkstraDRepIncorrectRefund");
+        String duplicate = cert + "83078200581c" + TestKey.DEV_42.keyHash() + "1a001e8480";
+        assertKeySigned(duplicate, "DELEG.StakeKeyRegisteredDELEG");
     }
 
     @Test
@@ -673,9 +764,12 @@ class JavaEngineFactoriesTest {
     }
 
     private static String witness(String body) {
+        return witness(body, TestKey.DEV_42);
+    }
+
+    private static String witness(String body, TestKey key) {
         var hex = HexFormat.of();
         var id = Blake2bUtil.blake2bHash256(hex.parseHex(body));
-        var key = TestKey.DEV_42;
         var signature = CryptoConfiguration.INSTANCE.getSigningProvider().sign(id, key.secretKey().getBytes());
         return "a10081825820" + hex.formatHex(key.verificationKey()) + "5840" + hex.formatHex(signature);
     }
@@ -722,6 +816,10 @@ class JavaEngineFactoriesTest {
         assertPv12(body, expected, guardrail, witnesses, valid, params, "f6");
     }
 
+    private static AccountState funded(CredentialKey key) {
+        return AccountState.registered(key, MutationWorld.KEY_DEPOSIT).withRewardBalance(BigInteger.valueOf(10_000_000));
+    }
+
     private void assertPv12(String body, String expected, String guardrail, String witnesses, boolean valid,
                             ProtocolParams params, String auxiliary) {
         params.setRefScriptCostStride(25_600);
@@ -729,6 +827,10 @@ class JavaEngineFactoriesTest {
         var bytes = HexFormat.of().parseHex("84" + body + witnesses + (valid ? "f5" : "f4") + auxiliary);
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
                 MutationWorld.builder(params).guardrailScriptHash(guardrail)
+                        .account(funded(MutationWorld.credentialKey(TestKey.DEV_42)))
+                        .account(funded(CredentialKey.script(FREE_HASH)))
+                        .account(funded(CredentialKey.script(nativeHash("820180"))))
+                        .account(funded(CredentialKey.script(nativeHash("8200581c" + TestKey.DEV_42.keyHash()))))
                         .utxo(PARENT_INPUT, 0, nativeInput(true)).utxo(CHILD_INPUT, 0, nativeInput(true))
                         .utxo(V4_INPUT, 0, v4Input()).utxo(V4_CHILD_INPUT, 0, v4Input())
                         .build(), EngineTestSupport.env(12),

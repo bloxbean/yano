@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.effects.LedgerChange;
+import org.yanoproject.ledger.rules.effects.LedgerChange.AccountBalanceDelta;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountRegistered;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountUnregistered;
 import org.yanoproject.ledger.rules.effects.LedgerChange.CommitteeHotAuthorized;
@@ -589,6 +590,8 @@ public final class OverlayLedgerView implements LedgerView {
                 case AccountUnregistered c -> accounts.put(c.credential(), Lookup.absent());
                 case StakeDelegated c -> updateAccount(c.credential(), a -> a.withDelegatedPool(c.pool()));
                 case VoteDelegated c -> updateAccount(c.credential(), a -> a.withDRepDelegation(c.drep()));
+                case AccountBalanceDelta c -> updateAccount(c.credential(),
+                        a -> a.withRewardBalance(a.rewardBalance().add(c.delta())));
                 case RewardWithdrawn c -> updateAccount(c.credential(), a -> a.withRewardBalance(BigInteger.ZERO));
                 case PoolRegistered c -> registerPool(c);
                 case PoolReregistered c -> reregisterPool(c);
