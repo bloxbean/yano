@@ -1,0 +1,307 @@
+{
+  "revision": "7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f",
+  "patch": "bcbb51e07a3e8fffed0bfb0707a3481d1c464cce7249142e6686a1c03359f240",
+  "seed": 490012,
+  "suites": [
+    {
+      "suite": "Imp/CERT",
+      "examples": 2,
+      "steps": 21,
+      "sha256": "86bee40f68278be7f334e488488dd363022137ed17ac982a8784f06badee4223"
+    },
+    {
+      "suite": "Imp/ConwayCERTS",
+      "examples": 1,
+      "steps": 19,
+      "sha256": "a1ead5c3f361fffb41c97af0da545d7c211845521396dac8cdff6e539902b502"
+    },
+    {
+      "suite": "Imp/ENTITIES",
+      "examples": 28,
+      "steps": 265,
+      "sha256": "cf79466a8f782c2405010754d541f8a3dd0642fdad7ad19da44c45c48e5f65b1"
+    },
+    {
+      "suite": "Imp/ShelleyDELEG",
+      "examples": 11,
+      "steps": 48,
+      "sha256": "53a132af4241f872ba5b0ddb341e33682184adfaa6548950ba4bc96124548045"
+    },
+    {
+      "suite": "Imp/ConwayDELEG",
+      "examples": 21,
+      "steps": 215,
+      "sha256": "667e1bce2c64b065dd5c1604392d87a75fe48501d72f7749e3ebe0f0febff5e6"
+    },
+    {
+      "suite": "Imp/SUBDELEG",
+      "examples": 9,
+      "steps": 65,
+      "sha256": "1c7378f44ab75356e49410f43b827ff5cd4b03d714db4dc60082b1dc6fdae3ef"
+    },
+    {
+      "suite": "Imp/ConwayENACT",
+      "examples": 16,
+      "steps": 387,
+      "sha256": "d324113f92948f9ccd35c490fcb58510a6b196b908da55b48a676baa4bb21a6b"
+    },
+    {
+      "suite": "Imp/ShelleyEPOCH",
+      "examples": 4,
+      "steps": 10,
+      "sha256": "4d9c395f12458448b76dc7fe1937be551dc308ff5a37961b31daf5ea629a4d58"
+    },
+    {
+      "suite": "Imp/ConwayEPOCH",
+      "examples": 12,
+      "steps": 190,
+      "sha256": "27b1ad2be76947bf65b9a7b6c82641ad1c2a6e15f1b70fc65e3a211652a35325"
+    },
+    {
+      "suite": "Imp/ConwayGOV",
+      "examples": 58,
+      "steps": 582,
+      "sha256": "80d0ddaab5b09ce7119c547f9c4a1ab2c67879994500d4e12a42b65ac59c9c82"
+    },
+    {
+      "suite": "Imp/ConwayGOVCERT",
+      "examples": 20,
+      "steps": 105,
+      "sha256": "b0ebc78cb8dded69261b0aef0a2d5bd17874d77d285cb93a166ac05ae78a0d07"
+    },
+    {
+      "suite": "Imp/SUBGOVCERT",
+      "examples": 12,
+      "steps": 70,
+      "sha256": "0ab50dc073d0e6ef7a5fa156b5a388e7b56020b72ee86744e953aaf53e46a9c6"
+    },
+    {
+      "suite": "Imp/ShelleyLEDGER",
+      "examples": 1,
+      "steps": 2,
+      "sha256": "0d369e7692580f6c2df9d84eff4179d883d094b809f30c1e0053fb4b4b3c2fe7"
+    },
+    {
+      "suite": "Imp/ConwayLEDGER",
+      "examples": 7,
+      "steps": 410,
+      "sha256": "97398947c4d826249be539e582a6baa1d71ab0d58f56483bc93a9d0f33606e00"
+    },
+    {
+      "suite": "Imp/ConwayLEDGERS",
+      "examples": 2,
+      "steps": 3546,
+      "sha256": "60e05d729302641c93cfc24b75da681fb5b1f4b21f94efe8b01c74d1b9962b96"
+    },
+    {
+      "suite": "Imp/LEDGER",
+      "examples": 14,
+      "steps": 36,
+      "sha256": "846b4dfb678ea47151b9e2c09bf2be95279c51004fa3925c3aa845ff2a4fb27d"
+    },
+    {
+      "suite": "Imp/SUBLEDGER",
+      "examples": 5,
+      "steps": 15,
+      "sha256": "e4a0237b570e434149c275721e61177c5200acd0b4c1242d18325c3e5379c7ea"
+    },
+    {
+      "suite": "Imp/ConwayMEMPOOL",
+      "examples": 2,
+      "steps": 10,
+      "sha256": "ce1a6f1609981cc7cd3925b532ee84df3db32f204a71cdc758c96f128d26488b"
+    },
+    {
+      "suite": "Imp/MEMPOOL",
+      "examples": 9,
+      "steps": 20,
+      "sha256": "00d28d05bfb1f8fbef95b08d0a9d6fe2d8eb50292b599d43c32b06af5c6cd4fd"
+    },
+    {
+      "suite": "Imp/ShelleyPOOL",
+      "examples": 26,
+      "steps": 172,
+      "sha256": "f8442d4b5dbf807234e02b22df2fbe9def7bcf624c16f02b2e1079ea0be26dfe"
+    },
+    {
+      "suite": "Imp/POOL",
+      "examples": 87,
+      "steps": 827,
+      "sha256": "7e494a738339a904cbe53fbd445d4843ed3c64ef5329165544d6e23e2cf00eec"
+    },
+    {
+      "suite": "Imp/SUBPOOL",
+      "examples": 21,
+      "steps": 195,
+      "sha256": "e902899dc35f85d63496f2e19c2ff6b1e2a4f55a025e5c09794459e4b74f4ac3"
+    },
+    {
+      "suite": "Imp/ConwayRATIFY",
+      "examples": 57,
+      "steps": 1311,
+      "sha256": "7bf751ac7a86ebb19ec2ed0d7630fda854733b49be998970ea1162d4ee8dd394"
+    },
+    {
+      "suite": "Imp/ConwaySNAP",
+      "examples": 1,
+      "steps": 7,
+      "sha256": "e893b991894af13981bc57e2be9c7cac7762b4b95396f3bda845b0caf34b8501"
+    },
+    {
+      "suite": "Imp/SUBGOV",
+      "examples": 47,
+      "steps": 216,
+      "sha256": "d247dd2d8cc08ebeaa7f8b2895048612945d6a2c8df4a9394d6d5f9d17d4fafd"
+    },
+    {
+      "suite": "Imp/ShelleyUTXO",
+      "examples": 4,
+      "steps": 5,
+      "sha256": "6e234849a56e5d39666f62929a38cfeee357eb6851738beb7d3eb7478e973278"
+    },
+    {
+      "suite": "Imp/AllegraUTXO",
+      "examples": 2,
+      "steps": 39,
+      "sha256": "d579029f412357ed3e9cfcb990789b57001568b2d25e8bff95304257ad04f79a"
+    },
+    {
+      "suite": "Imp/MaryUTXO",
+      "examples": 2,
+      "steps": 3,
+      "sha256": "81200409d1b565ecacb9949c9739a182c11ab78542a557a1b0d10482d7a9399c"
+    },
+    {
+      "suite": "Imp/AlonzoUTXO",
+      "examples": 25,
+      "steps": 71,
+      "sha256": "ac97ebcce19a275c8d4d0834d7965c65e8d519e317fdb2206bcbb615a64fdf20"
+    },
+    {
+      "suite": "Imp/BabbageUTXO",
+      "examples": 1,
+      "steps": 1,
+      "sha256": "a2ff3f67179bfe58578000b8b5943c7c044dcedea0fe8496d43fe6fd9b81b939"
+    },
+    {
+      "suite": "Imp/ConwayUTXO",
+      "examples": 7,
+      "steps": 25,
+      "sha256": "89e8e244a4e11efc5caf5c0af497423c3476211408c75aa1aaa062f754257bf9"
+    },
+    {
+      "suite": "Imp/UTXO",
+      "examples": 36,
+      "steps": 364,
+      "sha256": "d8d2691d9d823b5d4e8f3d07085e3faae20468c71263959b26b519304474e4f9"
+    },
+    {
+      "suite": "Imp/SUBUTXO",
+      "examples": 30,
+      "steps": 72,
+      "sha256": "2e8f001e4617fe7d79bca7ddb1f904004db155c952f631dc585edcbdb19fc1f8"
+    },
+    {
+      "suite": "Imp/ShelleyUTXOW",
+      "examples": 9,
+      "steps": 13,
+      "sha256": "e0826d2043a83fe3a75154464ec2dc3a002719e3ce75c037bfbd94f097d74131"
+    },
+    {
+      "suite": "Imp/AlonzoUTXOW",
+      "examples": 72,
+      "steps": 165,
+      "sha256": "365cae8acdb69ec08dfae7dbb5c45f3e3b3d56edba8ba63463871bd695883b8b"
+    },
+    {
+      "suite": "Imp/BabbageUTXOW",
+      "examples": 41,
+      "steps": 108,
+      "sha256": "230f19e7de6cf9e655b6cc3bde2babf09305be7a984b9addfeb5580099e3d0a4"
+    },
+    {
+      "suite": "Imp/ConwayUTXOW",
+      "examples": 13,
+      "steps": 30,
+      "sha256": "22a854a80a99fa177ef1d177cd58fda0c9f9c1e280dd098204760718c098d404"
+    },
+    {
+      "suite": "Imp/UTXOW",
+      "examples": 49,
+      "steps": 150,
+      "sha256": "040c2c99ec68826e0a4d330dc0fe64ed9806e6e526bf96cd059c5c5b641cacc6"
+    },
+    {
+      "suite": "Imp/SUBUTXOW",
+      "examples": 66,
+      "steps": 186,
+      "sha256": "bc54204ffc994ebec67fe9e421f88ceeda326be99a457355f44f0267cb50b577"
+    },
+    {
+      "suite": "Imp/AlonzoUTXOS",
+      "examples": 74,
+      "steps": 204,
+      "sha256": "da2f1fcc0348f7dec5d9693c9b5683e693367a18d9aadc5426682ca116ce8b09"
+    },
+    {
+      "suite": "Imp/BabbageUTXOS",
+      "examples": 8,
+      "steps": 25,
+      "sha256": "229ff1e95a95794279d5dfdaaf22e1c1bc98a10515bd61a1c2d62e55db5e0c2d"
+    },
+    {
+      "suite": "Imp/ConwayUTXOS",
+      "examples": 58,
+      "steps": 384,
+      "sha256": "5302b21f3697fa64b63e335cea367c1217fcfe5e019f2f3bea96a8fac8e48fb3"
+    },
+    {
+      "suite": "Implementation/BBODY",
+      "examples": 11,
+      "steps": 74,
+      "sha256": "aa89a8baf88b4e82f1924960c3e17f727b39cf011a2b8bd50d05a64fe8e2aadb"
+    },
+    {
+      "suite": "Implementation/EB",
+      "examples": 15,
+      "steps": 263,
+      "sha256": "f5eced84236642706d6ae2ebbe0465dfa318bb7bd099c13cc797ce48b4cec10f"
+    },
+    {
+      "suite": "Implementation/EPOCH",
+      "examples": 14,
+      "steps": 132,
+      "sha256": "ae1593d520b118960b14cc9ccdfbd637350e3800da8c70f388f21f303d1ed3c5"
+    },
+    {
+      "suite": "Implementation/LEDGERS",
+      "examples": 7,
+      "steps": 47,
+      "sha256": "38baca8b59e5176962c74b20f48124d1d31cb9aa3400955bfd923361ca9744b5"
+    },
+    {
+      "suite": "Implementation/LEIOSCERT",
+      "examples": 7,
+      "steps": 139,
+      "sha256": "dc3aa2e84960cf5b90afe108042b38f40be5ab1512e547b16ce528de9b702873"
+    },
+    {
+      "suite": "Implementation/SNAP",
+      "examples": 10,
+      "steps": 121,
+      "sha256": "aa62fad69fe27174b87e5cc6ed0cafa025a58a82895a26c0f127af11b077526e"
+    },
+    {
+      "suite": "Implementation/UTXOS",
+      "examples": 4,
+      "steps": 12,
+      "sha256": "540f9577946bb183e54d94a03a355f23dde7fdd2e0e921455fd344b06bc1835d"
+    },
+    {
+      "suite": "Implementation/POOL",
+      "examples": 2,
+      "steps": 4,
+      "sha256": "c0291a527ebbf24f354582cd84838c7a461677eb767a4a81a7a42abca1b344ee"
+    }
+  ]
+}

@@ -2,7 +2,13 @@ package org.yanoproject.ledger.rules.fixtures.blueprint;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.common.cbor.CborSerializationUtil;
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.CertKind;
+import com.bloxbean.cardano.client.transaction.raw.RawCertificate;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
+import com.bloxbean.cardano.client.transaction.spec.cert.BlsKey;
+import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.transaction.spec.governance.ProposalProcedure;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction;
@@ -32,6 +38,7 @@ import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
+import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -141,6 +148,17 @@ public final class NewEpochStateDecoder {
     /** Decodes a {@code NewEpochState}; never throws for malformed input (see {@link Decoded#unsupported()}). */
     public Decoded decode(byte[] cbor) {
         return new Run(pparamsByHash).decode(cbor);
+    }
+
+    /** The same PState projection for NEWEPOCH, which has no LedgerEnv. */
+    public static Map<PoolId, PoolState> dijkstraPoolState(byte[] encoded) {
+        var run = new Run(ignored -> Optional.empty());
+        run.part("PState", encoded, run::dijkstraPools);
+        if (!run.unsupported.isEmpty()) throw new IllegalArgumentException(String.join(", ", run.unsupported));
+        var view = run.view.build();
+        var pools = new LinkedHashMap<PoolId, PoolState>();
+        for (var id : run.poolKeys) pools.put(id, view.pool(id).orElseThrowUnavailable().orElseThrow());
+        return Map.copyOf(pools);
     }
 
     /** W49 keeps the Conway account, vote, proposal and committee representations. */
@@ -307,27 +325,48 @@ public final class NewEpochStateDecoder {
             count("dormant epochs", dormant > 0 ? 1 : 0);
         }
 
-        // W49 embeds each deposit in StakePoolState. These suites only register fresh pools.
+        // W49 StakePoolState stores a reward credential and an active key with its registration epoch.
+        // Reconstruct the registration fields for the existing CCL decoder. Only pending updates carry proofs.
         private void dijkstraPools(CborReader r) {
             r.readArray(5, "W49 PState");
-            r.skip(); // VRF index is derived from the pools by InMemoryLedgerView
+            r.skip(); // VRF index, derived from active and pending parameters by the view
+            Map<PoolId, PoolRegistration> params = new LinkedHashMap<>();
+            Map<PoolId, BigInteger> deposits = new LinkedHashMap<>();
             long size = r.readMap();
             for (long i = 0; r.hasNext(size, i); i++) {
-                var id = PoolId.of(r.readBytes());
+                var bytes = r.readBytes();
+                var id = PoolId.of(bytes);
                 r.readArray(11, "StakePoolState");
-                String vrf = r.readBytesHex();
-                r.skip(); // BLS key, checked against the key index below
-                for (int field = 2; field < 9; field++) r.skip();
-                view.pool(new PoolState(id, r.readBigInteger(), vrf, null, null, null));
-                poolKeys.add(id);
+                var fields = new ByteArrayOutputStream();
+                fields.writeBytes(new byte[]{(byte) 0x89, 0x58, 28});
+                fields.writeBytes(bytes);
+                fields.writeBytes(r.readRaw()); // VRF
+                BlsKey key = null;
+                if (r.readStrictMaybeHeader()) {
+                    r.readArray(2, "registered BLS key");
+                    key = new BlsKey(r.readBytes(), null);
+                    r.readUint(); // registration epoch
+                }
+                for (int j = 0; j < 3; j++) fields.writeBytes(r.readRaw()); // pledge, cost, margin
+                r.readArray(2, "reward credential");
+                int kind = r.readInt();
+                if (kind != 0 && kind != 1) throw new IllegalArgumentException("Unknown reward credential");
+                fields.writeBytes(new byte[]{0x58, 29, (byte) (0xe0 | (kind << 4))}); // Imp is Testnet
+                fields.writeBytes(r.readBytes());
+                fields.writeBytes(r.readRaw()); // owners
+                fields.writeBytes(r.readRaw()); // relays
+                if (r.readStrictMaybeHeader()) fields.writeBytes(r.readRaw());
+                else fields.write(0xf6);
+                var pool = poolParams(fields.toByteArray(), false);
+                pool.setBlsKey(key);
+                params.put(id, pool);
+                deposits.put(id, r.readBigInteger());
                 r.skip(); // delegators
             }
-            for (String field : List.of("pending pools", "retiring pools")) {
-                if (r.readMap() != 0) throw new IllegalArgumentException("Unprojected " + field);
-            }
-            long tag = r.readOptionalTag();
-            if ((tag != -1 && tag != 258) || r.readArray() != 0)
-                throw new IllegalArgumentException("Unprojected BLS key index");
+            var pending = poolParamsMap(r.readRaw(), "pending pools", true);
+            var retiring = retirements(r.readRaw());
+            r.skip(); // BLS index, derived from the same registrations
+            addPools(params, pending, retiring, deposits);
         }
 
         private void pState(CborReader r) {
@@ -338,20 +377,29 @@ public final class NewEpochStateDecoder {
             byte[] future = r.readRaw();
             byte[] retiring = r.readRaw();
             byte[] deposits = r.readRaw();
-            Map<PoolId, PoolRegistration> params = poolParamsMap(registered, "registered pool params");
-            Map<PoolId, PoolRegistration> futureParams = poolParamsMap(future, "future pool params");
+            Map<PoolId, PoolRegistration> params = poolParamsMap(registered, "registered pool params", false);
+            Map<PoolId, PoolRegistration> futureParams = poolParamsMap(future, "future pool params", false);
+            Map<PoolId, BigInteger> depositOf = new LinkedHashMap<>();
+            CborReader dr = new CborReader(deposits);
+            long size = dr.readMap();
+            for (long i = 0; dr.hasNext(size, i); i++) {
+                depositOf.put(PoolId.of(dr.readBytes()), dr.readBigInteger());
+            }
+            addPools(params, futureParams, retirements(retiring), depositOf);
+        }
+
+        private Map<PoolId, Long> retirements(byte[] retiring) {
             Map<PoolId, Long> retiringAt = new LinkedHashMap<>();
             CborReader rr = new CborReader(retiring);
             long size = rr.readMap();
             for (long i = 0; rr.hasNext(size, i); i++) {
                 retiringAt.put(PoolId.of(rr.readBytes()), rr.readUint());
             }
-            Map<PoolId, BigInteger> depositOf = new LinkedHashMap<>();
-            CborReader dr = new CborReader(deposits);
-            size = dr.readMap();
-            for (long i = 0; dr.hasNext(size, i); i++) {
-                depositOf.put(PoolId.of(dr.readBytes()), dr.readBigInteger());
-            }
+            return retiringAt;
+        }
+
+        private void addPools(Map<PoolId, PoolRegistration> params, Map<PoolId, PoolRegistration> futureParams,
+                              Map<PoolId, Long> retiringAt, Map<PoolId, BigInteger> depositOf) {
             for (Map.Entry<PoolId, PoolRegistration> pool : params.entrySet()) {
                 BigInteger deposit = depositOf.get(pool.getKey());
                 if (deposit == null) {
@@ -376,7 +424,7 @@ public final class NewEpochStateDecoder {
             count("retiring pools", retiringAt.size());
         }
 
-        private Map<PoolId, PoolRegistration> poolParamsMap(byte[] bytes, String what) {
+        private Map<PoolId, PoolRegistration> poolParamsMap(byte[] bytes, String what, boolean dijkstra) {
             CborReader r = new CborReader(bytes);
             long size = r.readMap();
             Map<PoolId, PoolRegistration> result = new LinkedHashMap<>();
@@ -386,7 +434,7 @@ public final class NewEpochStateDecoder {
                     throw new IllegalArgumentException(what + ": a " + key.length + "-byte key (the later PState "
                             + "layout, which starts with the VRF-key index, is not supported)");
                 }
-                result.put(PoolId.of(key), poolParams(r.readRaw()));
+                result.put(PoolId.of(key), poolParams(r.readRaw(), dijkstra));
             }
             return result;
         }
@@ -395,15 +443,19 @@ public final class NewEpochStateDecoder {
          * {@code PoolParams} is encoded as the nine fields of a {@code pool_registration} certificate
          * ({@code CBORGroup}); CCL decodes it as the certificate {@code [3, ...fields]}.
          */
-        private PoolRegistration poolParams(byte[] raw) {
+        private PoolRegistration poolParams(byte[] raw, boolean dijkstra) {
             CborReader r = new CborReader(raw);
-            r.readArray(9, "PoolParams");
+            long fields = r.readArray();
+            if (fields != 9 && !(dijkstra && fields == 10))
+                throw new IllegalArgumentException("Invalid pool parameter count " + fields);
             int fieldsStart = r.position();
             byte[] cert = new byte[2 + raw.length - fieldsStart];
-            cert[0] = (byte) 0x8a; // array(10)
+            cert[0] = (byte) (0x80 + fields + 1);
             cert[1] = 0x03;        // pool_registration
             System.arraycopy(raw, fieldsStart, cert, 2, raw.length - fieldsStart);
             try {
+                if (dijkstra) return (PoolRegistration) Certificate.from(
+                        RawCertificate.lenient(CertKind.POOL_REGISTRATION, CborSpan.of(cert), Era.Dijkstra));
                 return PoolRegistration.deserialize(CborSerializationUtil.deserialize(cert));
             } catch (Exception e) {
                 throw new IllegalArgumentException("CCL cannot decode PoolParams " + HexUtil.encodeHexString(raw), e);

@@ -1,7 +1,8 @@
 # Regenerate the W49 Dijkstra Imp corpus
 
 Run the exporter from the Yano root. Normal Java tests need only the vendored corpus.
-For regeneration use a disposable checkout, Python 3, GHC 9.6.7 and Cabal 3.12.1.0.
+For regeneration use a disposable checkout, Python 3, zstd, GHC 9.6.7 and Cabal 3.12.1.0.
+Allow at least 12 GiB for the largest suite in addition to the build tree.
 The [upstream build](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/.github/workflows/haskell.yml)
 uses the Cardano native dependencies. Ensure `pkg-config` can locate libsodium,
 libsecp256k1 and libblst 0.3.14. The first build also fetches the pinned formal
@@ -17,33 +18,34 @@ git -C "$ledger" apply "$PWD/qa/haskell/w49-imp.patch"
 # Match upstream CI with standard libsodium and the bundled VRF implementation.
 printf 'package cardano-crypto-praos\n  flags: -external-libsodium-vrf\n' > "$ledger/cabal.project.local"
 (cd "$ledger" && cabal update)
-python3 -B qa/tools/export_dijkstra_imp.py "$ledger" "$work/w49-imp.json.gz"
-gzip -dc "$work/w49-imp.json.gz" | shasum -a 256
+python3 -B qa/tools/export_dijkstra_imp.py "$ledger" "$work/w49-imp"
+cmp ledger-conformance/src/test/resources/dijkstra/w49-imp/manifest.json "$work/w49-imp/manifest.json"
 ```
 
-The pinned [corpus](../../ledger-conformance/src/test/resources/dijkstra/w49-imp.json.gz)
-contains 101 Hspec examples and 273 LEDGER steps. The decompressed JSON has SHA-256
-`212e6cd18d9af8b200db8483a49760f4bb75e192c76f5ab143c839c98f7b254b`.
-Gzip headers can
-vary across platforms. Investigate changes to paths, statuses, steps and results
-before refreshing the resource in `ledger-conformance/src/test/resources/dijkstra`.
-Run the [review procedure](../../ledger-conformance/docs/dijkstra-imp.md#review-procedure)
-before changing the revision. An exporter update must keep the upstream tests
-and formal checks enabled.
+The [manifest](../../ledger-conformance/src/test/resources/dijkstra/w49-imp/manifest.json)
+pins 50 groups, 1,040 Hspec examples and 11,381 transitions. Two independent runs
+produced the same uncompressed suite digests. Review changed paths, steps,
+outcomes and statuses before updating the corpus, digest in DijkstraImpTest,
+engine exceptions and report together. Run the
+[review procedure](../../ledger-conformance/docs/dijkstra-imp.md#review-procedure)
+before changing the revision.
 
 ## Capture
 
-The patch adds an Hspec wrapper for example paths and records transitions after
-the existing LEDGER and NEWEPOCH conformance hooks return. The driver selects
-one suite per process, runs a single worker and fixes the Hspec seed to 490012.
-Each example has an ordered list of steps including any setup work.
-Pending examples and cases with no captured transitions remain visible. A failed
-suite stops the export.
+The patch labels each inherited suite and wraps the existing LEDGER and NEWEPOCH
+hooks. All 42 formal suites retain their original checks. The implementation
+group runs the seven additional Dijkstra suites and the Dijkstra-only POOL
+examples without assigning a formal verdict. The driver also runs both maxPool
+properties separately. Each process uses one worker and seed 490012.
 
-Each transition records the rule, globals for inspection, the formal result, the
-expected exception flag, a list of Haskell failures in order, and SHA-256 references into
-the corpus's shared map of hex CBOR blobs. The hash covers the bytes, excluding
-hex encoding. The blobs contain the following fields.
+The test streams one zstd file per suite. The manifest hashes the uncompressed
+stream, so compressor versions can differ. Each record starts with a four-byte
+big-endian JSON length followed by that many UTF-8 bytes. An example header
+contains the path, status and step count. Each step header includes the rule,
+globals, formal outcome, exception flag, ordered failure strings and a map
+of CBOR field lengths. The raw fields follow in sorted key order. A missing
+step, failed suite or unexpected formal outcome stops export. A pending
+example or digest change fails replay. Examples without a hook stay visible.
 
 | Field | Encoding |
 | --- | --- |
@@ -51,7 +53,7 @@ hex encoding. The blobs contain the following fields.
 | `signal` | The upstream signal encoder, including the original fixed-up transaction and validity tag for LEDGER |
 | `before` | Original encoded rule state |
 | `after` or `failures` | Original resulting state on success or ordered predicate failures on rejection |
-| `utxo-before`, `utxo-after` | The LEDGER UTxO as ordinary CBOR alongside the MemPack form inside the state. Only successful steps have an after state |
+| `utxo-before`, `utxo-after` | The LEDGER or NEWEPOCH UTxO as ordinary CBOR alongside the MemPack form inside the state. Only successful steps have an after state |
 
 W49's own `LedgerStateWithLimits` encoder projects the ledger state without the
 block limits. The formal comparison checks normalized success states and accepts

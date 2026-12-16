@@ -10,7 +10,7 @@ import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
 
-/** The W49 Imp LEDGER environment and the state projection used by the three sub-transaction suites. */
+/** The W49 Imp LEDGER environment and the state projection used by the Dijkstra suites. */
 public final class DijkstraLedgerDecoder {
     private DijkstraLedgerDecoder() {}
 
@@ -20,7 +20,7 @@ public final class DijkstraLedgerDecoder {
     public record Input(ValidationEnv env, ProtocolParams params, BigInteger treasury,
                         ReferenceScriptParams referenceScripts) {}
 
-    public record State(NewEpochStateDecoder.Decoded ledger, BigInteger fees, BigInteger donation) {}
+    public record State(NewEpochStateDecoder.Decoded ledger, BigInteger deposits, BigInteger fees, BigInteger donation) {}
 
     public static Input input(byte[] environment) {
         var r = new CborReader(environment);
@@ -30,7 +30,6 @@ public final class DijkstraLedgerDecoder {
         r.readUint(); // transaction index
         r.readArray(54, "W49 Dijkstra PParams");
         var params = ConwayPParamsDecoder.readCommonFields(r, new ArrayList<>(), 4);
-        if (params.getProtocolMajorVer() != 12) throw new IllegalArgumentException("Expected PV12");
         r.readUint(); // block reference script limit
         long limit = r.readUint();
         int stride = Math.toIntExact(r.readUint());
@@ -43,7 +42,8 @@ public final class DijkstraLedgerDecoder {
         r.readBigInteger(); // reserves
         if (!r.atEnd()) throw new IllegalArgumentException("Trailing LedgerEnv data");
 
-        var env = new ValidationEnv(slot, epoch, 12, params.getProtocolMinorVer(), NetworkId.TESTNET, SLOTS, new byte[32]);
+        var env = new ValidationEnv(slot, epoch, params.getProtocolMajorVer(), params.getProtocolMinorVer(),
+                NetworkId.TESTNET, SLOTS, new byte[32]);
         return new Input(env, params, treasury, ReferenceScriptParams.decimal(limit, stride, multiplier));
     }
 
@@ -53,7 +53,7 @@ public final class DijkstraLedgerDecoder {
         byte[] certificates = r.readRaw();
         r.readArray(6, "UTxOState");
         r.skip(); // the exporter also supplies the same UTxO without MemPack
-        r.readBigInteger(); // deposits
+        var deposits = r.readBigInteger();
         var fees = r.readBigInteger();
         byte[] governance = r.readRaw();
         r.skip(); // instant stake
@@ -61,6 +61,6 @@ public final class DijkstraLedgerDecoder {
         r.skip(); // last EB announcement
         if (!r.atEnd()) throw new IllegalArgumentException("Trailing LedgerState data");
 
-        return new State(NewEpochStateDecoder.dijkstraView(input, certificates, governance, utxo), fees, donation);
+        return new State(NewEpochStateDecoder.dijkstraView(input, certificates, governance, utxo), deposits, fees, donation);
     }
 }

@@ -376,12 +376,17 @@ ledger pin update and before release qualification. Track gaps in #239.
 - [x] **A.1** Inventory the pinned Dijkstra and inherited Imp suites, separate implementation tests and formal properties, and compare a newer revision.
 - [x] **A.2** Export reproducible W49 LEDGER cases for SUBLEDGER, SUBUTXO and SUBUTXOW. Preserve fixed-up CBOR, pre-state, parameters, results, failures and provenance. Two runs produced identical bytes.
 - [x] **A.3** Extend the existing harness with PV12 decoding, state projection and explicit unsupported outcomes. Preserve Conway behavior.
-- [x] **A.4** Replay all 273 transitions in the 101 examples including setup. Compare ordered failure constructors and collection reasons or the projected state, fees and donations.
-- [x] **A.5** Publish [per-step results](../ledger-conformance/docs/dijkstra-imp-results.md) separately from manual ports, upstream formal outcomes, node-diversity and historical checks.
+- [x] **A.4** Replay the initial 273 transitions in 101 examples including setup. Compare ordered failure constructors and collection reasons or the projected state, fees and donations.
+- [x] **A.5** Publish [suite results and a per-step trace](../ledger-conformance/docs/dijkstra-imp-results.md) separately from manual ports, upstream formal outcomes, node-diversity and historical checks.
 - [x] **A.6** Correct the observed child input, output, treasury and script collection discrepancies. The local CCL and JuLC run matches 183 applications and 90 rejections. Keep the ten expected formal divergences visible.
-- [x] **A.7** Gate the pinned corpus offline. The catalog must match 263 steps and identify the exact ten missing evaluations. Require all 273 when qualifying both local engines.
-- [ ] **A.8** Extend coverage to the other 39 registered suites and review the seven implementation-only suites. Start with child delegation, governance and pool rules. Exercise NEWEPOCH export and replay separately. Check detailed failure payloads and remaining ledger state.
+- [x] **A.7** Gate the original three suites offline. Require 263 catalog matches and ten exact unsupported outcomes or all 273 matches with both local engines.
+- [x] **A.8a** Export every registered W49 suite and the additional implementation examples twice. Check the 50 group digests, preserve all 1,040 paths and report the 30 examples without a LEDGER or NEWEPOCH hook. Run the two maxPool properties separately.
+- [x] **A.8b** Compare the 10,435 LEDGER outcomes. Local [JuLC #399](https://github.com/bloxbean/julc/pull/399) and CCL match 9,859 applications and 560 ordered rejections. Keep 15 protocol exclusions and one wire rejection visible. Require the exact 424 additional engine exclusions on the catalog. Compare deposit, fee and donation deltas, active and pending pool keys, collection reasons, treasury and reference limit values and imbalance coin deltas.
+- [x] **A.8c** Check all 946 NEWEPOCH projections independently. Verify pool promotions and retirements, epoch, block counts, UTxO, fee and reserve deltas and donation reset.
+- [ ] **A.8d** Run the full node epoch transition against reference states. Compare snapshots, rewards, governance enactment, vote contents and the remaining predicate payloads. Preserve the direct BBODY, EB, LEIOSCERT, LEDGERS, SNAP and MEMPOOL assertions separately from their setup steps.
 - [ ] **A.9** Recheck the Haskell and node-diversity pins during each review. Run Amaru and PRAGMA Dijkstra cases through their existing runners when available. Remove catalog gaps as the relevant dependencies ship.
+
+**Coverage and release decision.** Count each captured transition once. An upstream Hspec pass, a formal comparison, a Java ledger match and a projection check answer different questions. Require review for new, changed and resolved exclusions. Keep the live PV12 transition closed until the independent application and activation gates pass. The [replay report](../ledger-conformance/docs/dijkstra-imp-results.md) is evidence for M4.4A.
 
 **Exit** — An ordinary PV12 chain crosses from Conway with matching reference verdicts and ledger state. Include negative vectors and at least one V4 guard in a nested batch. Unsupported engines cannot silently approve or fall back.
 

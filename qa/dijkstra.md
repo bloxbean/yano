@@ -175,6 +175,18 @@ qualification flags must run all 17 scripts and spend all 11 regular inputs.
 The same test checks a false validity claim and the [W49a cost vectors](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-w49a-script-costs)
 for that transaction and four isolated V1–V4 minting programs.
 
+## W49 ledger replay
+
+To reproduce the [expanded replay](../ledger-conformance/docs/dijkstra-imp.md#offline-replay)
+use the CCL guards and Yaci builds from the combined run below. For this replay
+publish [JuLC #399](https://github.com/bloxbean/julc/pull/399) at `32f5dbf8`
+using the [JuLC module list above](#live-musashi-and-local-dependencies) with
+`-PcardanoClientLibVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT`. The Gradle build
+inserts the revision into the snapshot name. Use
+`-PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-32f5dbf8-SNAPSHOT` in Yano.
+This adds unsigned PV12 slot bounds and language-specific reference input
+translation. The historical Musashi and combined results retain their original pins.
+
 ## Combined W49 qualification
 
 This opt-in run targets the W49 wire format with the committed W49a

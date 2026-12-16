@@ -75,15 +75,30 @@ index d4e80469f6..20b1325184 100644
 +        writeFile (path <> "/status") (show (H.resultStatus result))
 +        pure result
 +      }
+diff --git a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Conway.hs b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Conway.hs
+index a7db607311..f339959580 100644
+--- a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Conway.hs
++++ b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Conway.hs
+@@ -46,8 +46,8 @@ spec = do
+     withImpInit @(LedgerSpec ConwayEra) $
+       modifyImpInitProtVer @ConwayEra (natVersion @11) $
+         enableImpInitRunningInConformance $ do
+-          modifyImpInitPostSubmitTxHook submitTxConformanceHook $ do
+-            modifyImpInitPostEpochBoundaryHook epochBoundaryConformanceHook $ do
++          modifyImpInitPostSubmitTxHook (submitTxConformanceHook True) $ do
++            modifyImpInitPostEpochBoundaryHook (epochBoundaryConformanceHook True) $ do
+               AlonzoBBODY.spec
+
+               CERTS.spec
 diff --git a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Core.hs b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Core.hs
-index 3a9f8465bb..0c3170324f 100644
+index 3a9f8465bb..c741be4884 100644
 --- a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Core.hs
 +++ b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Core.hs
 @@ -14,6 +14,8 @@ module Test.Cardano.Ledger.Conformance.Imp.Core where
  import Cardano.Ledger.BaseTypes (Globals)
  import Cardano.Ledger.Conway.Rules
  import Cardano.Ledger.Core (EraRule)
-+import Cardano.Ledger.Shelley.LedgerState (lswlLedgerState, lsUTxOState, utxosUtxo)
++import Cardano.Ledger.Shelley.LedgerState (lswlLedgerState, lsUTxOState, utxosUtxo, nesEs, esLState)
 +import Control.Monad.IO.Class (liftIO)
  import Control.State.Transition
  import Data.Bifunctor (Bifunctor (..))
@@ -123,7 +138,7 @@ index 3a9f8465bb..0c3170324f 100644
            else assertFailure $ "Failed translation with: " <> show err
        Right strc -> do
          specTRC@(SpecTRC specEnv specState specSignal) <- evaluateDeep strc
-@@ -96,16 +101,45 @@ conformanceHook globals trc@(TRC (env, state, signal)) ctx impRuleResult = do
+@@ -96,36 +101,85 @@ conformanceHook globals trc@(TRC (env, state, signal)) ctx impRuleResult = do
          logDoc $ diffConformance impResponse agdaResponse
          case (impResponse, agdaResponse) of
            (Right impRes, Right agdaRes)
@@ -172,14 +187,18 @@ index 3a9f8465bb..0c3170324f 100644
  submitTxConformanceHook ::
    forall era.
    (HasCallStack, ExecSpecTopLevelRule "LEDGER" era) =>
-@@ -115,8 +149,19 @@ submitTxConformanceHook ::
++  Bool ->
+   Globals ->
+   TRC (EraRule "LEDGER" era) ->
+   Either
      (NonEmpty (PredicateFailure (EraRule "LEDGER" era)))
      (State (EraRule "LEDGER" era), [Event (EraRule "LEDGER" era)]) ->
    ImpTestM era ()
 -submitTxConformanceHook globals trc =
 -  conformanceHook globals trc (mkRuleExecContext globals trc)
-+submitTxConformanceHook globals trc@(TRC (_, prior, _)) result = do
-+  formal <- conformanceHook @"LEDGER" @era globals trc (mkRuleExecContext globals trc) result
++submitTxConformanceHook checkFormal globals trc@(TRC (_, prior, _)) result = do
++  formal <- if checkFormal then conformanceHook @"LEDGER" @era globals trc (mkRuleExecContext globals trc) result
++            else pure "implementation only"
 +  exportStep @"LEDGER" @era globals trc formal $ \path -> do
 +    -- LedgerState uses MemPack for inputs and outputs. Also write ordinary UTxO CBOR.
 +    let utxo = utxosUtxo . lsUTxOState . lswlLedgerState
@@ -194,12 +213,147 @@ index 3a9f8465bb..0c3170324f 100644
 
  epochBoundaryConformanceHook ::
    forall era.
-@@ -127,5 +172,6 @@ epochBoundaryConformanceHook ::
+   ( ExecSpecTopLevelRule "NEWEPOCH" era
+   , ToExpr (Event (EraRule "NEWEPOCH" era))
+   ) =>
++  Bool ->
+   Globals ->
    TRC (EraRule "NEWEPOCH" era) ->
    State (EraRule "NEWEPOCH" era) ->
    ImpTestM era ()
 -epochBoundaryConformanceHook globals trc implRes =
 -  conformanceHook @"NEWEPOCH" @era globals trc (mkRuleExecContext globals trc) $ Right (implRes, [])
-+epochBoundaryConformanceHook globals trc implRes = do
-+  formal <- conformanceHook @"NEWEPOCH" @era globals trc (mkRuleExecContext globals trc) $ Right (implRes, [])
-+  exportStep @"NEWEPOCH" @era globals trc formal $ \path -> dumpCbor @era path implRes "after"
++epochBoundaryConformanceHook checkFormal globals trc@(TRC (_, prior, _)) implRes = do
++  formal <- if checkFormal then conformanceHook @"NEWEPOCH" @era globals trc (mkRuleExecContext globals trc) $ Right (implRes, [])
++            else pure "implementation only"
++  exportStep @"NEWEPOCH" @era globals trc formal $ \path -> do
++    let utxo = utxosUtxo . lsUTxOState . esLState . nesEs
++    dumpCbor @era path (utxo prior) "utxo-before"
++    dumpCbor @era path (utxo implRes) "utxo-after"
++    dumpCbor @era path implRes "after"
+diff --git a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs
+index 1a7ba9c0a8..20c81c6805 100644
+--- a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs
++++ b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs
+@@ -43,6 +43,13 @@ import Test.Cardano.Ledger.Dijkstra.Imp.SubUtxoSpec qualified as SUBUTXO
+ import Test.Cardano.Ledger.Dijkstra.Imp.SubUtxowSpec qualified as SUBUTXOW
+ import Test.Cardano.Ledger.Dijkstra.Imp.UtxoSpec qualified as UTXO
+ import Test.Cardano.Ledger.Dijkstra.Imp.UtxowSpec qualified as UTXOW
++import Test.Cardano.Ledger.Dijkstra.Imp.BbodySpec qualified as ImplBbody
++import Test.Cardano.Ledger.Dijkstra.Imp.EbSpec qualified as ImplEb
++import Test.Cardano.Ledger.Dijkstra.Imp.EpochSpec qualified as ImplEpoch
++import Test.Cardano.Ledger.Dijkstra.Imp.LedgersSpec qualified as ImplLedgers
++import Test.Cardano.Ledger.Dijkstra.Imp.LeiosCertSpec qualified as ImplLeiosCert
++import Test.Cardano.Ledger.Dijkstra.Imp.SnapSpec qualified as ImplSnap
++import Test.Cardano.Ledger.Dijkstra.Imp.UtxosSpec qualified as ImplUtxos
+ import Test.Cardano.Ledger.Dijkstra.ImpTest
+ import Test.Cardano.Ledger.Imp.Common hiding (Args)
+ import Test.Cardano.Ledger.Mary.Imp.UtxoSpec qualified as MaryUTXO
+@@ -59,63 +66,77 @@ spec = do
+     withImpInit @(LedgerSpec DijkstraEra) $
+       modifyImpInitProtVer @DijkstraEra (natVersion @12) $
+         enableImpInitRunningInConformance $ do
+-          modifyImpInitPostSubmitTxHook submitTxConformanceHook $ do
+-            modifyImpInitPostEpochBoundaryHook epochBoundaryConformanceHook $ do
++          modifyImpInitPostSubmitTxHook (submitTxConformanceHook True) $ do
++            modifyImpInitPostEpochBoundaryHook (epochBoundaryConformanceHook True) $ do
+               CERT.spec
+
+-              ConwayCERTS.spec
++              describe "ConwayCERTS" ConwayCERTS.spec
+
+               ENTITIES.spec
+
+-              ShelleyDELEG.spec
+-              ConwayDELEG.spec
++              describe "ShelleyDELEG" ShelleyDELEG.spec
++              describe "ConwayDELEG" ConwayDELEG.spec
+               SUBDELEG.spec
+
+-              ConwayENACT.spec
++              describe "ConwayENACT" ConwayENACT.spec
+
+-              ShelleyEPOCH.spec
+-              ConwayEPOCH.spec
++              describe "ShelleyEPOCH" ShelleyEPOCH.spec
++              describe "ConwayEPOCH" ConwayEPOCH.spec
+
+-              ConwayGOV.spec
++              describe "ConwayGOV" ConwayGOV.spec
+
+-              ConwayGOVCERT.spec
++              describe "ConwayGOVCERT" ConwayGOVCERT.spec
+               SUBGOVCERT.spec
+
+-              ShelleyLEDGER.spec
+-              ConwayLEDGER.spec
+-              ConwayLEDGERS.spec
++              describe "ShelleyLEDGER" ShelleyLEDGER.spec
++              describe "ConwayLEDGER" ConwayLEDGER.spec
++              describe "ConwayLEDGERS" ConwayLEDGERS.spec
+               LEDGER.spec
+               SUBLEDGER.spec
+
+-              ConwayMEMPOOL.spec
++              describe "ConwayMEMPOOL" ConwayMEMPOOL.spec
+               MEMPOOL.spec
+
+-              ShelleyPOOL.spec
++              describe "ShelleyPOOL" ShelleyPOOL.spec
+               POOL.spec
+               SUBPOOL.spec
+
+-              ConwayRATIFY.spec
++              describe "ConwayRATIFY" ConwayRATIFY.spec
+
+-              ConwaySNAP.spec
++              describe "ConwaySNAP" ConwaySNAP.spec
+
+               SUBGOV.spec
+
+-              ShelleyUTXO.spec
+-              AllegraUTXO.spec
+-              MaryUTXO.spec
+-              AlonzoUTXO.spec
+-              BabbageUTXO.spec
+-              ConwayUTXO.spec
++              describe "ShelleyUTXO" ShelleyUTXO.spec
++              describe "AllegraUTXO" AllegraUTXO.spec
++              describe "MaryUTXO" MaryUTXO.spec
++              describe "AlonzoUTXO" AlonzoUTXO.spec
++              describe "BabbageUTXO" BabbageUTXO.spec
++              describe "ConwayUTXO" ConwayUTXO.spec
+               UTXO.spec
+               SUBUTXO.spec
+
+-              ShelleyUTXOW.spec
+-              AlonzoUTXOW.spec
+-              BabbageUTXOW.spec
+-              ConwayUTXOW.spec
++              describe "ShelleyUTXOW" ShelleyUTXOW.spec
++              describe "AlonzoUTXOW" AlonzoUTXOW.spec
++              describe "BabbageUTXOW" BabbageUTXOW.spec
++              describe "ConwayUTXOW" ConwayUTXOW.spec
+               UTXOW.spec
+               SUBUTXOW.spec
+
+-              AlonzoUTXOS.spec
+-              BabbageUTXOS.spec
+-              ConwayUTXOS.spec
++              describe "AlonzoUTXOS" AlonzoUTXOS.spec
++              describe "BabbageUTXOS" BabbageUTXOS.spec
++              describe "ConwayUTXOS" ConwayUTXOS.spec
++
++  describe "Implementation" $
++    withImpInit @(LedgerSpec DijkstraEra) $
++      modifyImpInitProtVer @DijkstraEra (natVersion @12) $
++        modifyImpInitPostSubmitTxHook (submitTxConformanceHook False) $
++          modifyImpInitPostEpochBoundaryHook (epochBoundaryConformanceHook False) $ do
++            ImplBbody.spec
++            ImplEb.spec
++            ImplEpoch.spec
++            ImplLedgers.spec
++            ImplLeiosCert.spec
++            ImplSnap.spec
++            ImplUtxos.spec
++            POOL.dijkstraOnlySpec
