@@ -3,9 +3,9 @@ package org.yanoproject.app.api.blocks;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.HeaderBody;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
-import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
+import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.api.ChainQuery;
 import org.yanoproject.api.LedgerQuery;
 import org.yanoproject.api.NodeLifecycle;
@@ -71,7 +71,7 @@ public class BlockResource {
         }
 
         try {
-            Block block = BlockSerializer.INSTANCE.deserialize(blockCbor);
+            Block block = StoredBlockUtil.decodeCompleteBlock(blockCbor, chainQuery::readCertifiedBlock);
             ChainTip tip = chainQuery.getLocalTip();
             int confirmations = 0;
             if (tip != null) {
@@ -110,7 +110,7 @@ public class BlockResource {
         }
 
         try {
-            Block block = BlockSerializer.INSTANCE.deserialize(blockCbor);
+            Block block = StoredBlockUtil.decodeCompleteBlock(blockCbor, chainQuery::readCertifiedBlock);
             BlockDto dto = toBlockDto(block, 0);
             return Response.ok(dto).build();
         } catch (Exception e) {

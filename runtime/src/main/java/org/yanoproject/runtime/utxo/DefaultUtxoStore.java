@@ -1,5 +1,7 @@
 package org.yanoproject.runtime.utxo;
 
+import org.yanoproject.api.util.StoredBlockUtil;
+import org.yanoproject.runtime.chain.EndorserStore;
 import org.yanoproject.api.chain.BlockTransactions;
 import co.nstant.in.cbor.model.Map;
 import org.yanoproject.api.utxo.UtxoReadView;
@@ -9,7 +11,6 @@ import com.bloxbean.cardano.client.address.AddressType;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.yaci.core.common.Constants;
 import com.bloxbean.cardano.yaci.core.model.*;
-import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.model.serializers.ByronBlockSerializer;
 import com.bloxbean.cardano.yaci.core.model.serializers.ByronEbBlockSerializer;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
@@ -41,7 +42,6 @@ import org.yanoproject.api.utxo.model.AssetAmount;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
 import org.yanoproject.api.plugin.UtxoFilterContext;
-import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.api.archive.CanonicalProjectionContributor;
 import org.yanoproject.api.archive.ProjectionStagingWriter;
 import org.yanoproject.runtime.db.RocksDbSupplier;
@@ -2781,7 +2781,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
             }
             Block block;
             try {
-                block = BlockSerializer.INSTANCE.deserialize(blockBytes);
+                block = EndorserStore.decodeCompleteBlock(chainState, blockBytes);
             } catch (RuntimeException t) {
                 throw new RuntimeException("UTXO reconcile failed to deserialize block " + bn, t);
             }

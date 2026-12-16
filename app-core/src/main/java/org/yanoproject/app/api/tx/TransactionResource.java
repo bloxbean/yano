@@ -5,6 +5,7 @@ import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.TransactionInput;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.api.ChainQuery;
 import org.yanoproject.api.LedgerQuery;
 import org.yanoproject.api.TxGateway;
@@ -165,7 +166,7 @@ public class TransactionResource {
                             .build();
                 }
 
-            Block block = BlockSerializer.INSTANCE.deserialize(blockCbor);
+            Block block = StoredBlockUtil.decodeCompleteBlock(blockCbor, chainQuery::readCertifiedBlock);
             if (block == null || block.getTransactionBodies() == null) {
                 return Response.status(Response.Status.NOT_FOUND)
                         .entity(Map.of("error", "Block deserialization failed"))
@@ -268,9 +269,13 @@ public class TransactionResource {
         List<TxUtxoDto> outputDtos = outputs.stream().map(this::toTxUtxoDto).toList();
 
         // Resolve inputs: get blockNumber from first output, load block, find tx, extract inputs
-        List<TxUtxoDto> inputDtos = resolveInputs(txHash, outputs.get(0).blockNumber(), utxoState);
-
-        return Response.ok(new TxInputsOutputsDto(txHash, inputDtos, outputDtos)).build();
+        try {
+            var inputDtos = resolveInputs(txHash, outputs.get(0).blockNumber(), utxoState);
+            return Response.ok(new TxInputsOutputsDto(txHash, inputDtos, outputDtos)).build();
+        } catch (StoredBlockUtil.IncompleteBlockException failure) {
+            return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+                    .entity(Map.of("error", "Incomplete certified block")).build();
+        }
     }
 
     private List<TxUtxoDto> resolveInputs(String txHash, long blockNumber, UtxoState utxoState) {
@@ -281,7 +286,7 @@ public class TransactionResource {
             byte[] blockCbor = chainQuery.getBlockByNumber(blockNumber);
             if (blockCbor == null) return inputDtos;
 
-            Block block = BlockSerializer.INSTANCE.deserialize(blockCbor);
+            Block block = StoredBlockUtil.decodeCompleteBlock(blockCbor, chainQuery::readCertifiedBlock);
             if (block == null || block.getTransactionBodies() == null) return inputDtos;
 
             // Find the transaction in the block
@@ -300,6 +305,8 @@ public class TransactionResource {
                 utxoState.getUtxoSpentOrUnspent(outpoint)
                         .ifPresent(utxo -> inputDtos.add(toTxUtxoDto(utxo)));
             }
+        } catch (StoredBlockUtil.IncompleteBlockException failure) {
+            throw failure;
         } catch (Exception e) {
             log.warn("Failed to resolve inputs for tx {}: {}", txHash, e.getMessage());
         }

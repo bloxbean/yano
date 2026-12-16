@@ -7,6 +7,7 @@ import com.bloxbean.cardano.yaci.core.model.certs.*;
 import com.bloxbean.cardano.yaci.core.model.governance.Drep;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.CanonicalBlockReference;
+import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.archive.api.ArchiveStoreException;
 import org.yanoproject.archive.core.dataset.*;
 
@@ -62,6 +63,7 @@ public final class YaciBlockArchiveDecoder implements CanonicalBlockDecoder<Arch
             if (block == null || block.getHeader() == null || block.getHeader().getHeaderBody() == null) {
                 throw new ArchiveStoreException("canonical block body has no header");
             }
+            StoredBlockUtil.requireComplete(block);
             long slot = block.getHeader().getHeaderBody().getSlot();
             byte[] parent = decodeNullable(block.getHeader().getHeaderBody().getPrevHash());
             Set<Integer> invalid = block.getInvalidTransactions() == null

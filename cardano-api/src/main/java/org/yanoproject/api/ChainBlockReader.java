@@ -1,5 +1,6 @@
 package org.yanoproject.api;
 
+import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 
@@ -16,6 +17,11 @@ public interface ChainBlockReader {
     byte[] getBlockByNumber(long blockNumber);
 
     Era getBlockEra(long blockNumber);
+
+    /** Resolve a certifying ranking block by its exact canonical hash, including the verified EB. */
+    default Block readCertifiedBlock(byte[] hash) {
+        throw new IllegalStateException("Certified block data unavailable");
+    }
 
     /**
      * Returns the canonical coordinate for a block number without decoding the

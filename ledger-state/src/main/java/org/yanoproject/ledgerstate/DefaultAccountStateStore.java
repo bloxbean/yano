@@ -6123,8 +6123,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
 
             try {
-                Block block = com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer.INSTANCE
-                        .deserialize(blockBytes);
+                Block block = StoredBlockUtil.decodeCompleteBlock(blockBytes, chainBlocks::readCertifiedBlock);
                 long blockSlot = block.getHeader().getHeaderBody().getSlot();
                 String blockHash = block.getHeader().getHeaderBody().getBlockHash();
                 Era era = block.getEra() != null ? block.getEra() : storedEra;

@@ -11,6 +11,7 @@ import com.bloxbean.cardano.yaci.core.model.certs.StakeDeregistration;
 import com.bloxbean.cardano.yaci.core.model.certs.UnregCert;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.CanonicalBlockReference;
+import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.api.util.AddressKeyUtil;
 import org.yanoproject.archive.api.ArchiveStoreException;
 import org.yanoproject.archive.core.address.AddressKeyCodec;
@@ -104,6 +105,7 @@ public final class YaciUtxoHistoryDecoder implements CanonicalBlockDecoder<UtxoH
     }
 
     private UtxoHistoryFact derive(Block block, long slot, boolean includeGenesis, long blockNumber) {
+        StoredBlockUtil.requireComplete(block);
         int era = block.getEra() == null ? Era.Conway.getValue() : block.getEra().getValue();
         List<UtxoHistoryFact.PointerRegistration> pointerRegistrations = new ArrayList<>();
         List<UtxoHistoryFact.PointerDeregistration> pointerDeregistrations = new ArrayList<>();
