@@ -19,7 +19,7 @@ public record LeiosStakeSnapshot(int votingEpoch, int maxKeyAge, int committeeSi
     public record Candidate(String poolId, BigInteger stake, PoolRegistrationData registration) {}
 
     public LeiosStakeSnapshot {
-        if (votingEpoch < 2 || maxKeyAge < 2 || committeeSize < 0 || committeeSize > 65535)
+        if (votingEpoch < 0 || maxKeyAge < 2 || committeeSize < 0 || committeeSize > 65535)
             throw new IllegalArgumentException("Invalid Leios snapshot parameters");
         pools = List.copyOf(pools);
     }
