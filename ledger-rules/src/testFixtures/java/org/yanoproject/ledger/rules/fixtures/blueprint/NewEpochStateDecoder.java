@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.CertKind;
 import com.bloxbean.cardano.client.transaction.raw.RawCertificate;
+import com.bloxbean.cardano.client.transaction.raw.RawProposal;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.client.transaction.spec.cert.BlsKey;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
@@ -199,7 +200,7 @@ public final class NewEpochStateDecoder {
         run.params = input.params();
         run.epoch = input.env().currentEpoch();
         run.view.treasury(input.treasury()).referenceScripts(input.referenceScripts());
-        var result = run.finish();
+        var result = run.finish(Era.Dijkstra);
         if (!result.ok()) throw new IllegalArgumentException(String.join(", ", result.unsupported()));
         return result;
     }
@@ -246,10 +247,10 @@ public final class NewEpochStateDecoder {
             } catch (RuntimeException e) {
                 unsupported.add("NewEpochState: " + e.getMessage());
             }
-            return finish();
+            return finish(Era.Conway);
         }
 
-        private Decoded finish() {
+        private Decoded finish(Era era) {
             if (params == null && unsupported.isEmpty()) {
                 unsupported.add("protocol parameters: missing");
             }
@@ -258,7 +259,7 @@ public final class NewEpochStateDecoder {
             }
             if (unsupported.isEmpty()) {
                 joinCommittee();
-                joinProposals();
+                joinProposals(era);
             }
             return new Decoded(unsupported.isEmpty() ? view.build() : null, params, epoch, populated, unsupported,
                     new Keys(utxoKeys, accountKeys, poolKeys, drepKeys,
@@ -697,10 +698,10 @@ public final class NewEpochStateDecoder {
             members.values().forEach(view::committeeMember);
         }
 
-        private void joinProposals() {
+        private void joinProposals(Era era) {
             for (ProposalCandidate p : proposals) {
                 try {
-                    view.proposal(p.toState());
+                    view.proposal(p.toState(era));
                 } catch (RuntimeException e) {
                     unsupported.add("proposal " + p.id() + ": " + e.getMessage());
                 }
@@ -711,7 +712,7 @@ public final class NewEpochStateDecoder {
     /** A proposal read from the state; its procedure is decoded with CCL once the whole state has been read. */
     private record ProposalCandidate(GovActionId id, byte[] procedure, long proposedIn, long expiresAfter) {
 
-        ProposalState toState() {
+        ProposalState toState(Era era) {
             CborReader r = new CborReader(procedure);
             r.readArray(4, "ProposalProcedure");
             r.skip(); // deposit
@@ -719,14 +720,17 @@ public final class NewEpochStateDecoder {
             byte[] actionBytes = r.readRaw();
             ProposalProcedure decoded;
             try {
-                decoded = ProposalProcedure.deserialize(CborSerializationUtil.deserialize(procedure));
+                decoded = era == Era.Dijkstra
+                        ? ProposalProcedure.from(RawProposal.of(CborSpan.of(procedure), era))
+                        : ProposalProcedure.deserialize(CborSerializationUtil.deserialize(procedure));
             } catch (Exception e) {
                 throw new IllegalArgumentException("CCL cannot decode the proposal procedure", e);
             }
             GovAction action = Objects.requireNonNull(decoded.getGovAction(), "gov action");
-            Set<Integer> keys = ProposalParamUpdateKeys.fromGovAction(actionBytes);
+            Set<Integer> keys = ProposalParamUpdateKeys.fromGovAction(actionBytes, era);
             return new ProposalState(id, action.getType(), action, prevActionId(action), proposedIn, expiresAfter,
-                    decoded.getDeposit(), decoded.getRewardAccount(), keys);
+                    decoded.getDeposit(), decoded.getRewardAccount(), keys, era,
+                    era == Era.Dijkstra ? HexUtil.encodeHexString(actionBytes) : null);
         }
     }
 

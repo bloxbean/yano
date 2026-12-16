@@ -1,5 +1,7 @@
 package org.yanoproject.ledger.conformance.blueprint;
 
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.effects.LedgerChange;
 import org.yanoproject.ledger.rules.effects.TxEffects;
@@ -18,9 +20,11 @@ import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -36,9 +40,9 @@ import java.util.function.Function;
  * committee state (hot keys, resignations, terms) and the proposals (ids in order, epochs, deposit, type, parent).
  * Keys come from both sides: the final state's, the initial state's and every key an applied transaction touched.</p>
  *
- * <p><b>Not compared</b>, so a match is not full-state equality: the votes on proposals, proposal payloads beyond
- * type and parent (and their return addresses and anchors), DRep anchors and delegator sets, pool parameter bodies
- * beyond {@link #poolSummary} (pledge, cost, margin, owners, relays, metadata, reward account), the committee threshold,
+ * <p>The Dijkstra replay also checks proposal action bytes, return accounts, changed parameter keys
+ * and active and pending pool terms. Its caller checks votes and pot deltas separately.
+ * <p>Outside this comparison are proposal anchors, DRep anchors and delegator sets, the committee threshold,
  * the constitution anchor, the deposit, fee and donation totals, the stake distribution and snapshots (the Java rules
  * do not read these, and the view model does not hold them), and the treasury, the enacted roots and the dormant-epoch
  * count (the rules read them, but only an epoch boundary changes them, and a compared vector crosses none).</p>
@@ -90,7 +94,7 @@ final class FinalStateCheck {
     }
 
     /** @return the differences between Haskell's final state and the harness's (empty when they agree) */
-    static List<String> compare(NewEpochStateDecoder.Decoded expected, LedgerView actual, Touched touched) {
+    static List<String> compare(NewEpochStateDecoder.Decoded expected, LedgerView actual, Touched touched, Era era) {
         LedgerView haskell = expected.view();
         List<String> diffs = new ArrayList<>();
         Set<Outpoint> utxo = union(expected.keys().utxo(), touched.utxo);
@@ -102,7 +106,7 @@ final class FinalStateCheck {
             compare(diffs, "account " + c, haskell.account(c), actual.account(c), Function.identity());
         }
         for (PoolId p : union(expected.keys().pools(), touched.pools)) {
-            compare(diffs, "pool " + p, haskell.pool(p), actual.pool(p), FinalStateCheck::poolSummary);
+            compare(diffs, "pool " + p, haskell.pool(p), actual.pool(p), pool -> poolSummary(pool, era == Era.Dijkstra));
         }
         for (CredentialKey d : union(expected.keys().dreps(), touched.dreps)) {
             compare(diffs, "drep " + d, haskell.drep(d), actual.drep(d), Function.identity());
@@ -136,14 +140,26 @@ final class FinalStateCheck {
         }
     }
 
-    private static Object poolSummary(PoolState p) {
-        return List.of(p.deposit(), PoolKeys.from(p, null), String.valueOf(p.retiringEpoch()),
+    // W49 retains the active BLS key but discards its registration proof. PoolKeys covers
+    // the VRF and BLS keys. The remaining fields should survive registration and promotion.
+    static List<?> poolTerms(PoolRegistration params) {
+        if (params == null) return List.of();
+        return Arrays.asList(params.getPledge(), params.getCost(), params.getMargin(), params.getRewardAccount(),
+                params.getPoolOwners(), params.getRelays(), params.getPoolMetadataUrl(), params.getPoolMetadataHash());
+    }
+
+    private static Object poolSummary(PoolState p, boolean dijkstra) {
+        var summary = List.of(p.deposit(), PoolKeys.from(p, null), String.valueOf(p.retiringEpoch()),
                 p.futureParams() != null ? "future params" : "no future params");
+        return dijkstra ? List.of(summary, poolTerms(p.params()), poolTerms(p.futureParams())) : summary;
     }
 
     private static Object proposalSummary(ProposalState p) {
-        return List.of(p.type(), p.proposedEpoch(), p.expiresAfterEpoch(), p.deposit(),
+        var summary = List.of(p.type(), p.proposedEpoch(), p.expiresAfterEpoch(), p.deposit(),
                 String.valueOf(p.prevActionId()));
+        return p.sourceEra() == Era.Dijkstra
+                ? List.of(summary, p.returnAddress(), Optional.ofNullable(p.paramUpdateKeys()), p.originalActionHex())
+                : summary;
     }
 
     private static <T> Set<T> union(Set<T> a, Set<T> b) {
