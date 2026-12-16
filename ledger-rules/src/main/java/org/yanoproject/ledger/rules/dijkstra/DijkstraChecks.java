@@ -81,7 +81,7 @@ public final class DijkstraChecks {
                     failure = BatchLimits.outputs(member, true, pp, env);
                     if (failure != null) return failure;
                 }
-                failure = checkWitnesses(member, localGuards, scripts, paymentKeys);
+                failure = checkWitnesses(member, localGuards, scripts, paymentKeys, view, tx.isValid());
                 if (failure == null) failure = checkMetadata(member);
                 if (failure == null) failure = checkDeclarations(member);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
@@ -210,7 +210,7 @@ public final class DijkstraChecks {
     }
 
     private static LedgerFailure checkWitnesses(RawTx tx, Set<Credential> guards, Map<String, RawScript> scripts,
-                                                Map<TxInRef, String> paymentKeys) {
+                                                Map<TxInRef, String> paymentKeys, LedgerView view, boolean valid) {
         byte[] id = tx.txId();
         var witnesses = tx.witnessSet(Era.Dijkstra);
         var verifiedKeys = new HashSet<String>();
@@ -226,9 +226,8 @@ public final class DijkstraChecks {
         }
         // A batch shares scripts, but spending and collateral keys must sign the member that uses them.
         var body = tx.body(Era.Dijkstra);
-        var missing = Stream.concat(body.inputs().stream(), body.collateral().orElse(List.of()).stream())
-                .map(TxInRef::from).map(paymentKeys::get).filter(Objects::nonNull)
-                .filter(key -> !verifiedKeys.contains(key)).distinct().sorted().toList();
+        var missing = DijkstraWitnessNeeds.keys(body, paymentKeys, view, valid);
+        missing.removeAll(verifiedKeys);
         if (!missing.isEmpty()) return ConwayPredicate.MISSING_VKEY_WITNESSES.failure(missing.toString());
         for (var guard : guards) {
             var hash = HexUtil.encodeHexString(guard.getBytes());
