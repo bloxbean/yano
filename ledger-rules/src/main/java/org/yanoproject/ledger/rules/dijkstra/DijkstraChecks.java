@@ -209,21 +209,30 @@ public final class DijkstraChecks {
     private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, BatchScripts scripts,
                                               BatchBalance balance, Map<TxInRef, UtxoEntry> collateralInputs,
                                               Map<TxInRef, UtxoEntry> resolved) {
-        var ids = new HashSet<String>();
-        var spent = new HashSet<TxInRef>();
+        var parent = batch.getLast();
+        var outputCounts = new HashMap<String, Integer>();
+        var childSpends = new HashSet<TxInRef>();
         var original = new LinkedHashMap<TxInRef, Integer>();
         var collateral = new LinkedHashSet<TxInRef>();
         for (var tx : batch) {
-            byte[] id = tx.txId();
-            if (!ids.add(HexUtil.encodeHexString(id))) throw new TxDecodingException("Duplicate batch id");
+            String id = HexUtil.encodeHexString(tx.txId());
             var witnesses = tx.witnessSet(Era.Dijkstra);
             var body = tx.body(Era.Dijkstra);
+            if (outputCounts.containsKey(id)) throw new TxDecodingException("Duplicate batch id");
             var local = new LinkedHashSet<TxInRef>();
             for (var input : body.inputs()) {
                 var ref = TxInRef.from(input);
-                if (!spent.add(ref)) return badInput(ref);
+                // SUBUTXO checks each child against the threaded state. Invalid batches never advance it.
+                if (parent.isValid() && childSpends.contains(ref)) return badInput(ref, tx != parent);
+                if (tx != parent) {
+                    // An earlier child output passes the threaded check but still fails the original UTxO check.
+                    if (parent.isValid() && ref.index() < outputCounts.getOrDefault(ref.txIdHex(), 0))
+                        return badInput(ref, false);
+                    childSpends.add(ref);
+                }
                 local.add(ref);
             }
+            outputCounts.put(id, body.outputs().size());
             body.referenceInputs().orElse(List.of()).forEach(input -> local.add(TxInRef.from(input)));
             // Spending and reference inputs form a union per member. Repeated use in another body is charged again.
             local.forEach(ref -> original.merge(ref, 1, Integer::sum));
@@ -235,7 +244,8 @@ public final class DijkstraChecks {
         }
         for (var ref : original.keySet()) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
-            if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
+            if (entry.isEmpty() || outputCounts.containsKey(ref.txIdHex()))
+                return badInput(ref, childSpends.contains(ref));
             if (collateral.contains(ref)) collateralInputs.put(ref, entry.get());
             resolved.put(ref, entry.get());
             byte[] bytes = entry.get().output().getScriptRef();
@@ -248,7 +258,7 @@ public final class DijkstraChecks {
         collateral.removeAll(original.keySet());
         for (var ref : collateral) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
-            if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
+            if (entry.isEmpty() || outputCounts.containsKey(ref.txIdHex())) return badInput(ref, false);
             collateralInputs.put(ref, entry.get());
             resolved.put(ref, entry.get());
         }
@@ -446,8 +456,9 @@ public final class DijkstraChecks {
                 LedgerFailure.Phase.PHASE_1, HexUtil.encodeHexString(id));
     }
 
-    private static LedgerFailure badInput(TxInRef ref) {
-        return new LedgerFailure(LedgerRuleName.UTXO, "BadInputsUTxO", LedgerFailure.Phase.PHASE_1, ref.toString());
+    private static LedgerFailure badInput(TxInRef ref, boolean child) {
+        return new LedgerFailure(child ? LedgerRuleName.SUBUTXO : LedgerRuleName.UTXO,
+                child ? "SubBadInputsUTxO" : "BadInputsUTxO", LedgerFailure.Phase.PHASE_1, ref.toString());
     }
 
     private static LedgerFailure checkBody(RawTx tx, boolean child, Set<Credential> required, long slot, LedgerView view,
