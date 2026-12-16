@@ -36,6 +36,7 @@ final class DijkstraEntities implements CertificateContext {
     private final int network;
     private final Map<CredentialKey, BigInteger> withdrawn = new HashMap<>();
     private IntraTxFold fold;
+    private LedgerFailure aggregateFailure;
 
     DijkstraEntities(RawTx parent, ValidationEnv env, LedgerView view, ProtocolParams params) {
         this.env = env;
@@ -50,39 +51,55 @@ final class DijkstraEntities implements CertificateContext {
     @Override public IntraTxFold certState() { return fold; }
     @Override public void certState(IntraTxFold advanced) { fold = advanced; }
 
-    LedgerFailure apply(RawTxBody body, boolean child, boolean legacy) {
+    void apply(RawTxBody body, boolean child, boolean legacy, List<LedgerFailure> failures) {
         for (var item : body.withdrawals()) {
-            if (wrongNetwork(item.rewardAccount()))
-                return failure(child, "WithdrawalAddressesWithWrongNetwork", item.rewardAccount());
+            if (wrongNetwork(item.rewardAccount())) {
+                failures.add(failure(child, "WithdrawalAddressesWithWrongNetwork", item.rewardAccount()));
+                break;
+            }
         }
         for (var item : body.directDeposits()) {
-            if (wrongNetwork(item.rewardAccount()))
-                return failure(child, "DirectDepositAddressesWithWrongNetwork", item.rewardAccount());
+            if (wrongNetwork(item.rewardAccount())) {
+                failures.add(failure(child, "DirectDepositAddressesWithWrongNetwork", item.rewardAccount()));
+                break;
+            }
         }
-        var problem = intervals(body.accountBalanceIntervals(), fold.current(), child, false);
-        if (problem == null && !child)
-            problem = intervals(body.startingAccountBalanceIntervals(), fold.preState(), false, true);
-        if (problem != null) return problem;
+        intervals(body.accountBalanceIntervals(), fold.current(), child, false, failures);
+        if (!child) intervals(body.startingAccountBalanceIntervals(), fold.preState(), false, true, failures);
         if (body.proposalProcedures().isPresent() || body.votingProcedures().isPresent()) {
             fold = fold.step(TxEffectsDeriver.drepActivityChanges(fold.current(), body.proposalProcedures().isPresent(),
                     body.votingProcedures().map(VotingProcedures::from).orElse(null), params, env));
         }
+        LedgerFailure originalMissing = null;
+        LedgerFailure currentMissing = null;
+        LedgerFailure amountMismatch = null;
         for (var item : body.withdrawals()) {
             byte[] address = item.rewardAccount();
             var key = CertsRule.accountCredential(address);
+            var current = fold.current().account(key).orElseThrowUnavailable();
             if (child || !legacy) {
                 var original = fold.preState().account(key).orElseThrowUnavailable();
-                if (original.isEmpty()) return failure(child, "WithdrawalAccountsMissingFromOriginal", address);
-                var total = withdrawn.merge(key, item.coin(), BigInteger::add);
-                // The aggregate belongs to ENTITIES even when the offending member is a child.
-                if (total.compareTo(original.get().rewardBalance()) > 0)
-                    return failure(false, "WithdrawalAmountsExceedingOriginalBalance", address);
+                if (wrongNetwork(address) || original.isEmpty()) {
+                    originalMissing = failure(child, "WithdrawalAccountsMissingFromOriginal", address);
+                } else if (withdrawn.merge(key, item.coin(), BigInteger::add).compareTo(original.get().rewardBalance()) > 0) {
+                    aggregateFailure = failure(false, "WithdrawalAmountsExceedingOriginalBalance", address);
+                    continue;
+                }
             }
-            var current = fold.current().account(key).orElseThrowUnavailable();
-            if (current.isEmpty()) return failure(child, "WithdrawalAccountsMissing", address);
-            if (legacy && !child && !item.coin().equals(current.get().rewardBalance()))
-                return failure(false, "WithdrawalAmountsInexactInLegacyMode", address);
-            fold = fold.step(List.of(new AccountBalanceDelta(key, item.coin().negate())));
+            if (wrongNetwork(address) || current.isEmpty()) {
+                currentMissing = failure(child, "WithdrawalAccountsMissing", address);
+            } else if (legacy && !child && !item.coin().equals(current.get().rewardBalance())) {
+                amountMismatch = failure(false, "WithdrawalAmountsInexactInLegacyMode", address);
+            } else {
+                fold = fold.step(List.of(new AccountBalanceDelta(key, item.coin().negate())));
+            }
+        }
+        if (originalMissing != null) failures.add(originalMissing);
+        // ENTITIES aggregates all child withdrawals once, then checks current balances only on success.
+        if (!child && aggregateFailure != null) failures.add(aggregateFailure);
+        if (child || failures.isEmpty()) {
+            if (currentMissing != null) failures.add(currentMissing);
+            if (amountMismatch != null) failures.add(amountMismatch);
         }
 
         var certs = body.certificates();
@@ -91,40 +108,49 @@ final class DijkstraEntities implements CertificateContext {
             try {
                 var certificate = Certificate.from(certs.get(i));
                 var subject = CertSubject.of(this, raw, certificate);
-                problem = DijkstraCertificates.check(subject, child);
-                if (problem != null) return problem;
-                CertState.advance(this, certificate, true);
+                int prior = failures.size();
+                DijkstraCertificates.check(subject, child, failures);
+                if (failures.size() == prior) CertState.advance(this, certificate, true);
             } catch (CborDeserializationException e) {
                 throw new TxDecodingException("Invalid Dijkstra certificate " + i, e);
             }
         }
         for (var deposit : body.directDeposits()) {
             var key = CertsRule.accountCredential(deposit.rewardAccount());
-            if (fold.current().account(key).orElseThrowUnavailable().isEmpty())
-                return failure(child, "DirectDepositAccountsMissing", deposit.rewardAccount());
+            if (wrongNetwork(deposit.rewardAccount()) || fold.current().account(key).orElseThrowUnavailable().isEmpty()) {
+                failures.add(failure(child, "DirectDepositAccountsMissing", deposit.rewardAccount()));
+                break;
+            }
             fold = fold.step(List.of(new AccountBalanceDelta(key, deposit.coin())));
         }
-        return null;
     }
 
-    private LedgerFailure intervals(List<RawAccountBalanceInterval> intervals, LedgerView state,
-                                    boolean child, boolean starting) {
+    private void intervals(List<RawAccountBalanceInterval> intervals, LedgerView state,
+                                    boolean child, boolean starting, List<LedgerFailure> failures) {
         String suffix = starting ? "StartingAccountBalanceIntervals" : "AccountBalanceIntervals";
         for (var interval : intervals) {
-            if (wrongNetwork(interval.rewardAccount()))
-                return failure(child, "WrongNetworkIn" + suffix, interval.rewardAccount());
+            if (wrongNetwork(interval.rewardAccount())) {
+                failures.add(failure(child, "WrongNetworkIn" + suffix, interval.rewardAccount()));
+                break;
+            }
         }
+        LedgerFailure missing = null;
         LedgerFailure outside = null;
         for (var interval : intervals) {
+            if (wrongNetwork(interval.rewardAccount())) continue;
             var account = state.account(CertsRule.accountCredential(interval.rewardAccount())).orElseThrowUnavailable();
-            if (account.isEmpty()) return failure(child, "MissingAccountsIn" + suffix, interval.rewardAccount());
+            if (account.isEmpty()) {
+                missing = failure(child, "MissingAccountsIn" + suffix, interval.rewardAccount());
+                continue;
+            }
             var balance = account.get().rewardBalance();
             if ((interval.exact() != null && !interval.exact().equals(balance))
                     || (interval.lower() != null && interval.lower().compareTo(balance) > 0)
                     || (interval.upper() != null && interval.upper().compareTo(balance) <= 0))
                 outside = failure(child, "BalancesOutside" + suffix, interval.rewardAccount());
         }
-        return outside;
+        if (missing != null) failures.add(missing);
+        if (outside != null) failures.add(outside);
     }
 
     private boolean wrongNetwork(byte[] address) {
