@@ -79,6 +79,7 @@ class ShadowDumpBundleTest {
         recording.account(keyCred(0x20));
         recording.account(keyCred(0x2f));
         recording.pool(pool.id());
+        recording.poolRegistrationKeys();
         recording.poolByVrfKeyHash(hash32(0x11));
         recording.drep(keyCred(0x21));
         recording.committeeMemberByCold(keyCred(0x22));
@@ -123,6 +124,7 @@ class ShadowDumpBundleTest {
         PoolState replayedPool = replay.pool(pool.id()).orElseThrowUnavailable().orElseThrow();
         assertThat(replayedPool.retiringEpoch()).isEqualTo(120L);
         assertThat(replayedPool.params().getCost()).isEqualTo(pool.params().getCost());
+        assertThat(replay.poolRegistrationKeys()).isEqualTo(base.poolRegistrationKeys());
         assertThat(replay.poolByVrfKeyHash(hash32(0x11))).isEqualTo(base.poolByVrfKeyHash(hash32(0x11)));
         assertThat(replay.drep(keyCred(0x21))).isEqualTo(base.drep(keyCred(0x21)));
         assertThat(replay.committeeMemberByCold(keyCred(0x22))).isEqualTo(base.committeeMemberByCold(keyCred(0x22)));

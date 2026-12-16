@@ -366,6 +366,9 @@ class CanonicalLedgerViewLookupTest {
         // Re-registration in the ledger epoch: VRF_1 stays active, VRF_2 is the future VRF.
         apply(slot(11), poolRegistration(VRF_2));
         assertThat(read(v -> v.poolByVrfKeyHash(VRF_1))).isEqualTo(Lookup.present(new PoolId(POOL)));
+        var keys = read(v -> v.poolRegistrationKeys()).require("pool keys").get(new PoolId(POOL));
+        assertThat(keys.activeVrf()).isEqualTo(VRF_1);
+        assertThat(keys.pendingVrf()).isEqualTo(VRF_2);
         assertThat(read(v -> v.poolByVrfKeyHash(VRF_2.toUpperCase(Locale.ROOT))))
                 .isEqualTo(Lookup.present(new PoolId(POOL)));
     }

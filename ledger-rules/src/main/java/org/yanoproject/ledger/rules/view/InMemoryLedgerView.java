@@ -16,6 +16,7 @@ import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.HexStrings;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -139,6 +140,15 @@ public final class InMemoryLedgerView implements LedgerView {
     @Override
     public Lookup<PoolState> pool(PoolId poolId) {
         return read(Area.POOLS, poolId, () -> pools.get(poolId));
+    }
+
+    @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        return read(Area.POOLS, null, () -> {
+            Map<PoolId, PoolKeys> keys = new HashMap<>();
+            pools.forEach((id, pool) -> keys.put(id, PoolKeys.from(pool, null)));
+            return Map.copyOf(keys);
+        });
     }
 
     @Override

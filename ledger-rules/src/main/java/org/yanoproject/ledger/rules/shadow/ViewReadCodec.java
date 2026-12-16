@@ -29,6 +29,7 @@ import org.yanoproject.ledger.rules.view.model.DRepTarget;
 import org.yanoproject.ledger.rules.view.model.EnactedRoots;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -36,8 +37,10 @@ import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -86,6 +89,13 @@ public final class ViewReadCodec {
             case RecordingLedgerView.UTXO -> utxo((UtxoEntry) value);
             case RecordingLedgerView.ACCOUNT -> account((AccountState) value);
             case RecordingLedgerView.POOL -> pool((PoolState) value);
+            case RecordingLedgerView.POOL_KEYS -> {
+                ObjectNode pools = JSON.objectNode();
+                ((Map<PoolId, PoolKeys>) value).entrySet().stream()
+                        .sorted(Comparator.comparing(e -> e.getKey().hashHex()))
+                        .forEach(e -> pools.set(e.getKey().hashHex(), MAPPER.valueToTree(e.getValue())));
+                yield pools;
+            }
             case RecordingLedgerView.POOL_BY_VRF -> JSON.textNode(((PoolId) value).hashHex());
             case RecordingLedgerView.DREP -> drep((DRepState) value);
             case RecordingLedgerView.COMMITTEE_BY_COLD -> member((CommitteeMemberState) value);
@@ -263,6 +273,11 @@ public final class ViewReadCodec {
             case RecordingLedgerView.UTXO -> decodeUtxo(value);
             case RecordingLedgerView.ACCOUNT -> decodeAccount(value);
             case RecordingLedgerView.POOL -> decodePool(value);
+            case RecordingLedgerView.POOL_KEYS -> {
+                Map<PoolId, PoolKeys> pools = new HashMap<>();
+                value.properties().forEach(e -> pools.put(new PoolId(e.getKey()), MAPPER.convertValue(e.getValue(), PoolKeys.class)));
+                yield Map.copyOf(pools);
+            }
             case RecordingLedgerView.POOL_BY_VRF -> new PoolId(value.asText());
             case RecordingLedgerView.DREP -> new DRepState(credential(value.get("credential").asText()),
                     new BigInteger(value.get("deposit").asText()), value.get("expiryEpoch").asLong());

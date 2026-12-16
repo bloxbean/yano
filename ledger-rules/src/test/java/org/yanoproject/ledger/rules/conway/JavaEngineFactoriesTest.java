@@ -24,6 +24,10 @@ import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
 import org.yanoproject.ledger.rules.view.model.DRepState;
 
+import supranational.blst.P1;
+import supranational.blst.P2;
+import supranational.blst.SecretKey;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.HexFormat;
@@ -535,6 +539,54 @@ class JavaEngineFactoriesTest {
         assertKeySigned(registration, "UTXOW.MissingVKeyWitnessesUTXOW");
         assertPv12(registration, "UTXOW.MissingVKeyWitnessesUTXOW", null, "a0", false);
         assertPv12(registration, "ENGINE.EraNotSupported", null, witness(registration), false);
+    }
+
+    private static String registration(TestKey operator, String vrf, int keyId, int signerId) {
+        var key = new P2(blsSecret(keyId));
+        var proof = new P1().hash_to(key.compress(), "BLS_POP_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_")
+                .sign_with(blsSecret(signerId));
+        var hex = HexFormat.of();
+        return "8b03581c" + operator.keyHash() + "5820" + vrf.repeat(32)
+                + "8258c0" + hex.formatHex(key.serialize()) + "5860" + hex.formatHex(proof.serialize())
+                + "0000d81e820001581de0" + "56".repeat(28) + "8080f6";
+    }
+
+    private static SecretKey blsSecret(int keyId) {
+        var key = new SecretKey();
+        byte[] seed = new byte[32];
+        seed[0] = (byte) keyId;
+        key.keygen(seed);
+        return key;
+    }
+
+    @Test
+    void poolProofMustCoverTheRegisteredKeyAndBeValidInItsOwnMember() {
+        String prefix = "a40081825820" + "11".repeat(32) + "070180021a59682f000481";
+        String valid = registration(TestKey.DEV_42, "46", 1, 1);
+        String invalid = registration(TestKey.DEV_42, "46", 1, 2);
+        assertKeySigned(prefix + valid, "ENGINE.EraNotSupported");
+        assertKeySigned(prefix + invalid, "POOL.BlsKeyInvalidProofOfPossession");
+        String offCurve = valid.substring(0, valid.indexOf("8258c0") + 6) + "00".repeat(192)
+                + valid.substring(valid.indexOf("8258c0") + 6 + 384);
+        assertKeySigned(prefix + offCurve, "POOL.BlsKeyInvalidProofOfPossession");
+        String child = "a40081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE
+                + "178183a30081825820" + CHILD_INPUT + "0001800481" + invalid + "a0f6";
+        assertPv12(child, "SUBPOOL.BlsKeyInvalidProofOfPossession");
+    }
+
+    @Test
+    void replacingPendingKeysReleasesOnlyTheSupersededPair() {
+        String prefix = "a40081825820" + PARENT_INPUT + "000180" + ONE_INPUT_FEE + "04";
+        String active = registration(TestKey.DEV_42, "46", 1, 1);
+        String pending = registration(TestKey.DEV_42, "47", 2, 2);
+        String next = registration(TestKey.DEV_42, "48", 3, 3);
+        String other = registration(TestKey.DEV_AA, "49", 2, 2);
+        assertPv12(prefix + "83" + active + pending + other, "POOL.BlsKeyAlreadyRegistered");
+        assertPv12(prefix + "84" + active + pending + next + other, "UTXOW.MissingVKeyWitnessesUTXOW");
+        assertPv12(prefix + "84" + active + pending + next + registration(TestKey.DEV_AA, "49", 1, 1),
+                "POOL.BlsKeyAlreadyRegistered");
+        assertPv12(prefix + "83" + active + pending + registration(TestKey.DEV_AA, "46", 2, 2),
+                "POOL.VRFKeyHashAlreadyRegistered");
     }
 
     @Test
