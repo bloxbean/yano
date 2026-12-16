@@ -15,6 +15,7 @@ import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import org.yanoproject.ledger.rules.conway.tx.RawRedeemer;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
 import org.yanoproject.ledger.rules.conway.utxow.ScriptIntegrity;
+import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.fixtures.tx.TestKey;
 import org.yanoproject.ledger.rules.phase2.DijkstraScript;
@@ -96,6 +97,18 @@ class JulcBatchPhaseTest {
         String witnesses = "a20081825820" + HexUtil.encodeHexString(key.verificationKey()) + "5840"
                 + HexUtil.encodeHexString(signature) + "05" + redeemers;
         var bytes = HexUtil.decodeHexString("84" + body + witnesses + (valid ? "f5" : "f4") + "f6");
+        var assessment = DijkstraChecks.assess(bytes, MutationWorld.env(12), view, params, evaluator);
+        if (valid == (memory >= 5 && steps >= 5)) {
+            assertThat(assessment).isInstanceOf(DijkstraChecks.Applied.class);
+            var applied = (DijkstraChecks.Applied) assessment;
+            assertThat(applied.effects().phase2Valid()).isEqualTo(valid);
+            assertThat(applied.effects().consumed()).singleElement().satisfies(
+                    ref -> assertThat(ref.txHash()).isEqualTo(valid ? input : "11".repeat(32)));
+            assertThat(applied.fee()).isEqualTo(valid ? 10_000_000 : 100_000_000);
+            assertThat(applied.effects().changes()).isEmpty();
+        } else {
+            assertThat(assessment).isInstanceOf(DijkstraChecks.Rejected.class);
+        }
         var result = new JavaLedgerValidationEngine(evaluator).validate(new TxValidationRequest(bytes, view,
                 MutationWorld.env(12), TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
         assertThat(result).isInstanceOf(TxValidationOutcome.Invalid.class);

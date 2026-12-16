@@ -15,6 +15,7 @@ import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSets;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayScopes;
 import org.yanoproject.ledger.rules.conway.ruleset.Scope;
 import org.yanoproject.ledger.rules.conway.tx.RawGovernance;
+import org.yanoproject.ledger.rules.effects.TxEffectsDeriver;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 
 import java.util.List;
@@ -42,7 +43,13 @@ final class DijkstraGovernance {
             failure = check(ConwayScopes.GOV_PROPOSAL, subject, child);
             if (failure != null) return failure;
         }
-        return raw.votes().isEmpty() ? null : check(ConwayScopes.GOV_VOTES, GovRule.votes(gov, raw.votes()), child);
+        if (!raw.votes().isEmpty()) {
+            failure = check(ConwayScopes.GOV_VOTES, GovRule.votes(gov, raw.votes()), child);
+            if (failure != null) return failure;
+        }
+        entities.certState(entities.certState().step(TxEffectsDeriver.governanceChanges(
+                id, body, raw, entities.params(), entities.env())));
+        return null;
     }
 
     private static <S> LedgerFailure check(Scope<S> scope, S subject, boolean child) {

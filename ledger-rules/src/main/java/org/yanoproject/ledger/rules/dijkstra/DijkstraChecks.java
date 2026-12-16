@@ -29,6 +29,7 @@ import org.yanoproject.ledger.rules.conway.utxo.UtxoSubject.Collateral;
 import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
 import org.yanoproject.ledger.rules.conway.utxow.ScriptIntegrity;
 import org.yanoproject.ledger.rules.conway.utxow.UtxowSubject;
+import org.yanoproject.ledger.rules.effects.TxEffects;
 import org.yanoproject.ledger.rules.phase2.DijkstraScript;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseResult;
@@ -60,8 +61,15 @@ public final class DijkstraChecks {
         return raw.isScript() ? Credential.fromScript(raw.hash()) : Credential.fromKey(raw.hash());
     }
 
-    public static LedgerFailure check(byte[] bytes, ValidationEnv env, LedgerView view, ProtocolParams params,
-                                      ScriptPhaseEvaluator evaluator) {
+    /** Independent verification for differential replay. This does not issue a reusable admission token. */
+    public sealed interface Assessment permits Applied, Rejected {}
+    public record Applied(TxEffects effects, BigInteger fee, BigInteger donation) implements Assessment {}
+    public record Rejected(LedgerFailure failure) implements Assessment {}
+
+    public static Assessment assess(byte[] bytes, ValidationEnv env, LedgerView view, ProtocolParams params,
+                                    ScriptPhaseEvaluator evaluator) {
+        if (env.ledgerProtocolMajor(params) != 12)
+            return new Rejected(LedgerFailure.eraNotSupported("PV12 required"));
         var pp = new ConwayParams(params);
         try {
             var tx = RawTx.of(bytes);
@@ -73,7 +81,7 @@ public final class DijkstraChecks {
             var collateral = new LinkedHashMap<TxInRef, UtxoEntry>();
             var resolved = new HashMap<TxInRef, UtxoEntry>();
             var failure = resolveBatch(batch, view, scripts, balance, collateral, resolved);
-            if (failure != null) return failure;
+            if (failure != null) return new Rejected(failure);
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
             LedgerFailure unavailable = null;
@@ -86,10 +94,10 @@ public final class DijkstraChecks {
                 var child = member == tx ? OptionalInt.empty() : OptionalInt.of(i);
                 var localGuards = member == tx ? guards : guards(member);
                 failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
-                if (failure != null) return member == tx ? failure : childFailure(failure);
+                if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
                 if (member != tx) {
                     failure = BatchLimits.outputs(member, true, pp, env);
-                    if (failure != null) return failure;
+                    if (failure != null) return new Rejected(failure);
                 }
                 var body = member.body(Era.Dijkstra);
                 var needs = DijkstraWitnessNeeds.resolve(body, resolved, view, tx.isValid());
@@ -100,9 +108,9 @@ public final class DijkstraChecks {
                 legacy = member == tx && languages.stream().anyMatch(language -> language <= RawScript.PLUTUS_V3);
                 if (tx.isValid()) {
                     failure = entities.apply(body, member != tx, legacy);
-                    if (failure != null) return failure;
+                    if (failure != null) return new Rejected(failure);
                     failure = DijkstraGovernance.apply(member, member != tx, entities, proposals);
-                    if (failure != null) return failure;
+                    if (failure != null) return new Rejected(failure);
                 }
                 failure = checkWitnesses(member, needs, verified);
                 if (failure == null) failure = checkDatums(member, resolved, scripts, legacy);
@@ -111,44 +119,44 @@ public final class DijkstraChecks {
                 if (failure == null) failure = checkDeclarations(member);
                 if (failure == null) failure = checkIntegrity(member, languages, params);
                 if (failure == null && member != tx) failure = checkRedeemers(member, needs, scripts, child, programs);
-                if (failure != null) return member == tx ? failure : childFailure(failure);
+                if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
                 failure = checkNativeScripts(member, hashes, scripts, verified, localGuards);
                 // Keep checking independent predicates when this build lacks the PV12 evaluator.
                 if (failure != null && failure.rule() == LedgerRuleName.ENGINE) unavailable = failure;
-                else if (failure != null) return member == tx ? failure : childFailure(failure);
+                else if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
             }
             failure = scripts.checkCoverage();
-            if (failure != null) return failure;
+            if (failure != null) return new Rejected(failure);
             required.removeAll(guards);
-            if (!required.isEmpty()) return new LedgerFailure(LedgerRuleName.UTXOW,
-                    "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString());
+            if (!required.isEmpty()) return new Rejected(new LedgerFailure(LedgerRuleName.UTXOW,
+                    "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString()));
             var units = ExecutionUnitTotal.dijkstra(tx);
             int size = RawTransaction.sizeForFee(tx);
             failure = balance.checkFee(tx, size, units, pp, params);
-            if (failure != null) return failure;
+            if (failure != null) return new Rejected(failure);
             if (batch.stream().anyMatch(member -> member.witnessSet(Era.Dijkstra).redeemers()
                     .filter(redeemers -> !redeemers.isEmpty()).isPresent())) {
                 failure = checkCollateral(tx, collateral, pp);
-                if (failure != null) return failure;
+                if (failure != null) return new Rejected(failure);
             }
             failure = BatchBalance.checkConservation(batch, resolved, view, pp, legacy);
-            if (failure != null) return failure;
+            if (failure != null) return new Rejected(failure);
             failure = BatchLimits.outputs(tx, false, pp, env);
-            if (failure != null) return failure;
+            if (failure != null) return new Rejected(failure);
             failure = BatchLimits.transaction(tx, pp, units, size);
-            if (failure != null) return failure;
-            if (unavailable != null) return unavailable;
+            if (failure != null) return new Rejected(failure);
+            if (unavailable != null) return new Rejected(unavailable);
             if (!programs.isEmpty() && evaluator == null)
-                return LedgerFailure.eraNotSupported("PV12 evaluator unavailable");
+                return new Rejected(LedgerFailure.eraNotSupported("PV12 evaluator unavailable"));
             var result = programs.isEmpty() ? new ScriptPhaseResult.Passed(List.of())
                     : evaluator.evaluateDijkstra(bytes, List.copyOf(programs), List.copyOf(resolved.values()),
                             params, env.slotConfig());
-            if (result instanceof ScriptPhaseResult.Rejected rejected) return rejected.failures().getFirst();
+            if (result instanceof ScriptPhaseResult.Rejected rejected) return new Rejected(rejected.failures().getFirst());
             if (result instanceof ScriptPhaseResult.Failed failed && tx.isValid())
-                return ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid True, FailedUnexpectedly " + failed.scripts());
+                return new Rejected(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid True, FailedUnexpectedly " + failed.scripts()));
             if (result instanceof ScriptPhaseResult.Passed && !tx.isValid())
-                return ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid False, PassedUnexpectedly");
-            return LedgerFailure.eraNotSupported("PV12 state transition is unavailable");
+                return new Rejected(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid False, PassedUnexpectedly"));
+            return DijkstraEffects.derive(tx, batch, entities.certState(), collateral);
         } catch (CborRuntimeException | IllegalArgumentException e) {
             throw new TxDecodingException("Invalid Dijkstra transaction: " + e.getMessage(), e);
         }
@@ -220,11 +228,16 @@ public final class DijkstraChecks {
     }
 
     /** W49 validateBatchCollateral checks the top-level collateral even when only a child has redeemers. */
-    private static LedgerFailure checkCollateral(RawTx parent, Map<TxInRef, UtxoEntry> inputs, ConwayParams pp) {
+    static Collateral collateral(RawTx parent, Map<TxInRef, UtxoEntry> inputs) {
         var body = parent.body(Era.Dijkstra);
         var returned = body.collateralReturn().map(output ->
                 RawOutput.accepted(output, body.outputs().size(), true, Era.Dijkstra)).orElse(null);
-        var collateral = Collateral.of(inputs, returned);
+        return Collateral.of(inputs, returned);
+    }
+
+    private static LedgerFailure checkCollateral(RawTx parent, Map<TxInRef, UtxoEntry> inputs, ConwayParams pp) {
+        var body = parent.body(Era.Dijkstra);
+        var collateral = collateral(parent, inputs);
         for (var input : inputs.entrySet()) {
             if (!AddressBytes.isVKeyLocked(AddressBytes.fromCcl(input.getValue().output().getAddress()))) {
                 return ConwayPredicate.SCRIPTS_NOT_PAID.failure(input.getKey().toString());

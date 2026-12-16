@@ -140,7 +140,12 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         ValidationEnv env = request.env();
         ProtocolParams params = view.protocolParams().require("protocol parameters");
         int major = env.ledgerProtocolMajor(params);
-        if (major == 12) return TxValidationOutcome.Invalid.of(DijkstraChecks.check(txCbor, env, view, params, evaluator));
+        if (major == 12) {
+            var result = DijkstraChecks.assess(txCbor, env, view, params, evaluator);
+            if (result instanceof DijkstraChecks.Rejected rejected) return TxValidationOutcome.Invalid.of(rejected.failure());
+            // ADR-066 keeps independent replay separate from live admission and application.
+            return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported("PV12 state transition is not activated"));
+        }
         Optional<ConwayRuleSet> rules = ConwayRuleSets.forProtocol(major);
         if (rules.isEmpty()) {
             return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported(

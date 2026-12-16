@@ -18,7 +18,11 @@ import org.yanoproject.ledger.rules.SlotConfigSupplier;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
+import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
+import org.yanoproject.ledger.rules.view.OverlayLedgerView;
+import org.yanoproject.ledger.rules.view.model.GovActionId;
+import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
@@ -69,6 +73,69 @@ class JavaEngineFactoriesTest {
             ? "UTXOS.ValidationTagMismatch" : "ENGINE.EraNotSupported";
     private static final String ONE_INPUT_FEE = "021a00989680";
     private static final String TWO_INPUT_FEE = "021a01312d00";
+
+    @Test
+    void batchEffectsUseMemberIdsPreserveDatumBytesAndRollbackTogether() {
+        var hex = HexFormat.of();
+        var params = replayParams();
+        var key = TestKey.DEV_42;
+        var address = key.enterpriseAddress(MutationWorld.NETWORK);
+        var account = MutationWorld.credentialKey(key);
+        var base = MutationWorld.builder(params).account(funded(account))
+                .utxo(PARENT_INPUT, 0, MutationWorld.output(address, BigInteger.valueOf(10_000_000)))
+                .utxo(CHILD_INPUT, 0, MutationWorld.output(address, BigInteger.valueOf(10_000_000))).build();
+        String dest = "581d60" + key.keyHash();
+        String child = "a30081825820" + CHILD_INPUT + "000181a300" + dest + "011a004c4b40028201d818439f01ff"
+                + "1819a1581de0" + key.keyHash() + "1a000f4240";
+        String parent = "a50081825820" + PARENT_INPUT + "00018182" + dest + "1a00b71b00021a000f4240161a000f4240"
+                + "178183" + child + witness(child) + "f6";
+        var bytes = hex.parseHex("84" + parent + witness(parent) + "f5f6");
+        var assessment = DijkstraChecks.assess(bytes, MutationWorld.env(12), base, params, null);
+        assertThat(assessment).isInstanceOf(DijkstraChecks.Applied.class);
+        var applied = (DijkstraChecks.Applied) assessment;
+        assertThat(applied.fee()).isEqualTo(1_000_000);
+        assertThat(applied.donation()).isEqualTo(1_000_000);
+        var effects = applied.effects();
+        var parentId = hex.formatHex(Blake2bUtil.blake2bHash256(hex.parseHex(parent)));
+        var childId = hex.formatHex(Blake2bUtil.blake2bHash256(hex.parseHex(child)));
+        assertThat(effects.txId()).isEqualTo(parentId);
+        assertThat(effects.consumed()).containsExactly(Outpoints.of(CHILD_INPUT, 0), Outpoints.of(PARENT_INPUT, 0));
+        var after = OverlayLedgerView.over(base).apply(effects);
+        assertThat(after.account(account).require("account").rewardBalance()).isEqualTo(11_000_000);
+        assertThat(after.utxo(Outpoints.of(childId, 0)).require("child").inlineDatumCbor())
+                .containsExactly(hex.parseHex("9f01ff"));
+        assertThat(after.utxo(Outpoints.of(parentId, 0)).require("parent").output().getValue().getCoin()).isEqualTo(12_000_000);
+        var before = after.truncateTo(0);
+        assertThat(before.account(account).require("account").rewardBalance()).isEqualTo(10_000_000);
+        assertThat(before.utxo(Outpoints.of(childId, 0)).isAbsent()).isTrue();
+        assertThat(before.utxo(Outpoints.of(parentId, 0)).isAbsent()).isTrue();
+        assertThat(before.utxo(Outpoints.of(CHILD_INPUT, 0))).isEqualTo(base.utxo(Outpoints.of(CHILD_INPUT, 0)));
+    }
+
+    @Test
+    void proposalEffectPreservesDijkstraActionAndVotingGroup() {
+        var params = replayParams();
+        var base = MutationWorld.builder(params).account(funded(CredentialKey.key("00".repeat(28)))).build();
+        String action = "8400f6a1182401f6";
+        String body = proposal(action);
+        var bytes = HexFormat.of().parseHex("84" + body + witness(body) + "f5f6");
+        var result = DijkstraChecks.assess(bytes, MutationWorld.env(12), base, params, null);
+        assertThat(result).isInstanceOf(DijkstraChecks.Applied.class);
+        var effects = ((DijkstraChecks.Applied) result).effects();
+        var state = OverlayLedgerView.over(base).apply(effects);
+        var proposal = state.proposal(new GovActionId(effects.txId(), 0)).require("proposal");
+        assertThat(proposal.sourceEra()).isEqualTo(Era.Dijkstra);
+        assertThat(proposal.originalActionHex()).isEqualTo(action);
+        assertThat(proposal.anyInSecurityGroup()).isTrue();
+    }
+
+    private static ProtocolParams replayParams() {
+        var params = MutationWorld.protocolParams(12);
+        params.setProtocolMinorVer(0);
+        params.setRefScriptCostStride(25_600);
+        params.setRefScriptCostMultiplier(new BigDecimal("1.2"));
+        return params;
+    }
 
     @Test
     void eachDijkstraBodyCommitsToItsOwnOriginalAuxiliaryBytes() {
