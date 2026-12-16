@@ -1,5 +1,7 @@
 package org.yanoproject.ledger.rules.conway.tx;
 
+import com.bloxbean.cardano.client.transaction.raw.RawMultiAsset;
+import com.bloxbean.cardano.client.transaction.raw.RawValue;
 import com.bloxbean.cardano.client.transaction.spec.Asset;
 import com.bloxbean.cardano.client.transaction.spec.MultiAsset;
 import com.bloxbean.cardano.client.transaction.spec.Value;
@@ -7,6 +9,7 @@ import com.bloxbean.cardano.client.util.HexUtil;
 
 import java.math.BigInteger;
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -46,6 +49,14 @@ public record LedgerValue(BigInteger coin, Map<String, Map<String, BigInteger>> 
 
     public static LedgerValue ofCoin(BigInteger coin) {
         return new LedgerValue(coin, Map.of());
+    }
+
+    public static LedgerValue fromRaw(RawValue value) {
+        return new LedgerValue(value.coin(), MultiAssets.of(value.multiAssets()));
+    }
+
+    public static LedgerValue signedMint(List<RawMultiAsset> mint) {
+        return new LedgerValue(BigInteger.ZERO, MultiAssets.of(mint));
     }
 
     /** Converts a CCL value (a resolved UTxO's output). */
