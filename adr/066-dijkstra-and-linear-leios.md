@@ -94,6 +94,8 @@ Keep `ChainState.getBlock` and `ChainBlockReader.getBlockByNumber` byte-compatib
 
 The complete-read API resolves the exact RB hash, checks the canonical point and rejects an overlapping index mutation. The archive decoder accepts a chain reader for this purpose. Raw decoding remains available for header inspection, while both fact projections require completed data. RocksDB checkpoints include the companion. A retained child still replays after pruning its parent because it carries the announcing header. The block pruner deletes a certifier and its companion in one batch. An older database with missing companions requires refetch or a verified checkpoint before replay.
 
+For retained W49 replies, resolve the announcement slot in the selected header index. Only its direct certifying successor can supply the companion. Check the parent link, point, ordered bytes, reply size and canonical mutation sequence before returning data. A pruned announcing body is recoverable while its header and the certifier with its companion remain. A missing certifier, rollback, stale point or corrupt companion ends availability. Unconfirmed announcements need separate retention and cannot be served by this path.
+
 ### D4. Apply one ordered batch of effects per top-level transaction
 
 Put the shared traversal of the Yaci block in `cardano-api`, already used by `ledger-state`, `ledger-rules`, `runtime` and archive. Keep the validation fold in `ledger-rules`. Preserve the dependency direction. The traversal identifies RB or EB source, top-level index and ID, optional sub-index and ID, original body and witness slices, and the top-level verdict. Never flatten children into independent mempool entries or renumber top-level invalid indexes.

@@ -1,27 +1,44 @@
 package org.yanoproject.runtime.chain;
 
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.yaci.core.network.server.NodeServerSession;
+import com.bloxbean.cardano.yaci.core.protocol.Segment;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.ProposedVersions;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.AcceptVersion;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.N2NVersionData;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgClientDone;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockRequest;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.embedded.EmbeddedChannel;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.runtime.server.LeiosFetchResponder;
 import org.yanoproject.api.util.StoredBlockUtil;
 import org.rocksdb.ColumnFamilyHandle;
 import org.rocksdb.RocksDB;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.*;
@@ -30,6 +47,9 @@ class EndorserStoreTest {
     private final byte[] parent = fixture("block-31395");
     private final byte[] child = fixture("block-31396");
     private final byte[] parentHash = RawBlock.of(parent).rawHeader().hash();
+    private final LeiosPoint point = new LeiosPoint(655205,
+            RawBlock.of(parent).rawHeader().ebReferencesAnnouncement().orElseThrow().hash());
+    private final MsgLeiosBlockRequest request = new MsgLeiosBlockRequest(point);
     private final byte[] hash = RawBlock.of(child).rawHeader().hash();
     private final byte[] references = ((MsgLeiosBlock) LeiosFetchStateBase.deserialize(
             fixture("msg-leios-block-d0a14566"))).getEndorserBlock().getCbor();
@@ -41,7 +61,6 @@ class EndorserStoreTest {
     @Test
     void exactV16RepliesAndSparseWindows() throws Exception {
         var data = EndorserData.decode(child, EndorserData.prepare(parent, child, references, txs));
-        var point = new LeiosPoint(655205, RawBlock.of(parent).rawHeader().ebReferencesAnnouncement().orElseThrow().hash());
         var encoding = MsgLeiosBlockTxsRequest.BitmapEncoding.BYTE_STRING;
         assertThat(data.references(point, 9000).serialize()).isEqualTo(fixture("msg-leios-block-d0a14566"));
         var all = new MsgLeiosBlockTxsRequest(point, LeiosTxBitmap.firstN(236), encoding);
@@ -58,6 +77,127 @@ class EndorserStoreTest {
                 .hasMessageContaining("V16");
     }
 
+    private static LeiosFetchResponder responder(EndorserStore store, EmbeddedChannel channel,
+                                                  ArrayDeque<Runnable> work, int version) {
+        var agent = new LeiosFetchResponder(store, work::add, 9000, 310000);
+        agent.setChannel(channel);
+        agent.setProtocolVersion(new AcceptVersion(version, new N2NVersionData(164, false, 0, false)));
+        return agent;
+    }
+
+    private static byte[] response(EmbeddedChannel channel) {
+        var out = new ByteArrayOutputStream();
+        Segment segment;
+        while ((segment = channel.readOutbound()) != null) {
+            assertThat(segment.getProtocol()).isEqualTo(0x8000 | 19);
+            assertThat(segment.getPayload()).hasSizeLessThanOrEqualTo(65535);
+            out.writeBytes(segment.getPayload());
+        }
+        return out.toByteArray();
+    }
+
+    private static ByteBuf frame(int protocol, byte[] bytes) {
+        return Unpooled.buffer(8 + bytes.length).writeInt(0).writeShort(protocol)
+                .writeShort(bytes.length).writeBytes(bytes);
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyLeiosResponder", matches = "true")
+    void serverSessionNegotiatesBeforeDispatchingProtocol19(@TempDir Path dir) throws Exception {
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            seedParent(db);
+            apply(db);
+            var channel = new EmbeddedChannel();
+            try {
+                var work = new ArrayDeque<Runnable>();
+                var agent = new LeiosFetchResponder(db, work::add, 9000, 310000);
+                var versions = N2NVersionTableConstant.forLeiosFetch(164);
+                new NodeServerSession(channel, versions, db, null, null, List.of(() -> agent));
+                channel.pipeline().fireChannelActive();
+                channel.writeInbound(frame(0, new ProposedVersions(versions).serialize()));
+                assertThat(agent.getProtocolVersion().getVersionNumber()).isEqualTo(16);
+                ByteBuf handshake = channel.readOutbound();
+                handshake.release();
+                channel.writeInbound(frame(19, request.serialize()));
+                assertThat(work).hasSize(1);
+                work.remove().run();
+                ByteBuf reply = channel.readOutbound();
+                try {
+                    reply.skipBytes(4);
+                    assertThat(reply.readUnsignedShort()).isEqualTo(0x8000 | 19);
+                    var payload = new byte[reply.readUnsignedShort()];
+                    reply.readBytes(payload);
+                    assertThat(payload).isEqualTo(fixture("msg-leios-block-d0a14566"));
+                    assertThat(reply.readableBytes()).isZero();
+                } finally {
+                    reply.release();
+                }
+            } finally {
+                channel.finishAndReleaseAll();
+            }
+        }
+    }
+
+    @Test
+    void pipelinedRepliesRunOffLoopInOrderAndUseTheResponderMuxFlag(@TempDir Path dir) throws Exception {
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            seedParent(db);
+            apply(db);
+            var channel = new EmbeddedChannel();
+            var work = new ArrayDeque<Runnable>();
+            var agent = responder(db, channel, work, 16);
+            var all = new MsgLeiosBlockTxsRequest(point, LeiosTxBitmap.firstN(236),
+                    MsgLeiosBlockTxsRequest.BitmapEncoding.BYTE_STRING);
+            agent.receiveResponse(channel, agent.deserializeResponse(request.serialize()));
+            agent.receiveResponse(channel, agent.deserializeResponse(all.serialize()));
+            assertThat(work).hasSize(1);
+            assertThat(response(channel)).isEmpty();
+            work.remove().run();
+            assertThat(response(channel)).isEqualTo(fixture("msg-leios-block-d0a14566"));
+            assertThat(work).hasSize(1);
+            work.remove().run();
+            assertThat(response(channel)).isEqualTo(fixture("msg-leios-block-txs-d0a14566"));
+            agent.receiveResponse(new MsgClientDone());
+            assertThat(agent.isDone()).isTrue();
+            assertThat(channel.isActive()).isTrue();
+            channel.finishAndReleaseAll();
+
+            channel = new EmbeddedChannel();
+            var stale = responder(db, channel, work, 16);
+            stale.receiveResponse(request);
+            db.rollbackTo(655205L);
+            work.remove().run();
+            assertThat(channel.isActive()).isFalse();
+            assertThat(response(channel)).isEmpty();
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void responderRejectsLegacyPeersBitmapsQueueOverflowAndLateCompletions() {
+        var store = new InMemoryChainState();
+        var work = new ArrayDeque<Runnable>();
+        for (int version : List.of(15, 16)) {
+            var channel = new EmbeddedChannel();
+            var agent = responder(store, channel, work, version);
+            if (version == 15) agent.receiveResponse(request);
+            else agent.receiveResponse(new MsgLeiosBlockTxsRequest(point, LeiosTxBitmap.firstN(1)));
+            assertThat(work).isEmpty();
+            assertThat(channel.isActive()).isFalse();
+            channel.finishAndReleaseAll();
+        }
+        var channel = new EmbeddedChannel();
+        var agent = responder(store, channel, work, 16);
+        for (int i = 0; i < PipelinedLeiosFetchAgent.DEFAULT_MAX_IN_FLIGHT; i++) agent.receiveResponse(request);
+        assertThat(work).hasSize(1);
+        assertThat(channel.isActive()).isTrue();
+        agent.receiveResponse(request);
+        assertThat(channel.isActive()).isFalse();
+        work.remove().run();
+        assertThat(response(channel)).isEmpty();
+        channel.finishAndReleaseAll();
+    }
+
     @Test
     void rocksRestartAndRollback(@TempDir Path dir) throws Exception {
         try (var db = new DirectRocksDBChainState(dir.toString())) {
@@ -72,11 +212,13 @@ class EndorserStoreTest {
             byte[] key = EndorserData.key(hash);
             byte[] saved = rocks.get(metadata, key);
             rocks.delete(metadata, key);
+            assertThatThrownBy(() -> db.references(request, 9000)).hasMessageContaining("Missing");
             assertThatThrownBy(() -> EndorserStore.decodeCompleteBlock(db, child))
                     .isInstanceOf(StoredBlockUtil.IncompleteBlockException.class).hasRootCauseMessage("Missing certified block or companion");
             byte[] broken = saved.clone();
             broken[broken.length - 1] ^= 1;
             rocks.put(metadata, key, broken);
+            assertThatThrownBy(() -> db.references(request, 9000)).hasMessageContaining("transaction");
             assertThatThrownBy(() -> EndorserStore.decodeCompleteBlock(db, child))
                     .isInstanceOf(StoredBlockUtil.IncompleteBlockException.class);
             rocks.put(metadata, key, saved);
@@ -103,6 +245,7 @@ class EndorserStoreTest {
             assertThat(db.getBlock(hash)).isNull();
             assertThat(db.companion(hash)).isNull();
             assertThat(db.getBlockHeader(hash)).isNotNull();
+            assertThatThrownBy(() -> db.references(request, 9000)).hasMessageContaining("Missing certifying block");
             db.restoreFromSnapshot(snapshot);
             assertThat(db.getTip().getBlockHash()).isEqualTo(hash);
             assertThat(db.getBlock(parentHash)).isNull();
@@ -120,12 +263,39 @@ class EndorserStoreTest {
     }
 
     @Test
+    void aCanonicalMutationDuringPointResolutionInvalidatesTheReply() throws Exception {
+        var db = new InMemoryChainState() {
+            boolean changing;
+
+            @Override public OptionalLong canonicalMutationSequence() {
+                return OptionalLong.of(changing ? 2 : 0);
+            }
+
+            @Override public Long getBlockNumberBySlot(Long slot) {
+                changing = true;
+                return super.getBlockNumberBySlot(slot);
+            }
+
+            @Override public byte[] getBlockByNumber(Long number) {
+                return number == 31395L ? parent : super.getBlockByNumber(number);
+            }
+        };
+        db.storeBlockHeader(parentHash, 31395L, 655205L, RawBlock.of(parent).header().bytes());
+        db.storeBlock(parentHash, 31395L, 655205L, new byte[]{0});
+        db.storeBlockHeader(hash, 31396L, 655229L, RawBlock.of(child).header().bytes());
+        db.storeCertifiedBlock(child, references, txs);
+        db.changing = false;
+        assertThatThrownBy(() -> db.references(request, 9000)).hasMessageContaining("Chain changed");
+    }
+
+    @Test
     void memoryRollback() throws Exception {
         var db = new InMemoryChainState() {
             @Override public byte[] getBlockByNumber(Long number) {
                 return number == 31395L ? parent : super.getBlockByNumber(number);
             }
         };
+        db.storeBlockHeader(parentHash, 31395L, 655205L, RawBlock.of(parent).header().bytes());
         db.storeBlock(parentHash, 31395L, 655205L, new byte[]{0});
         apply(db);
         rewind(db);
@@ -173,11 +343,18 @@ class EndorserStoreTest {
         assertThat(db.companion(hash)).isNull();
         assertThat(db.getBlock(hash)).isNull();
         assertThat(db.getBlockByNumber(31395L)).isEqualTo(parent);
+        assertThatThrownBy(() -> db.references(request, 9000)).hasMessageContaining("No selected certifier");
         apply(db);
     }
 
     private void check(EndorserStore db) throws Exception {
         assertThat(db.getBlock(hash)).isEqualTo(child);
+        assertThat(db.references(request, 9000).serialize()).isEqualTo(fixture("msg-leios-block-d0a14566"));
+        var all = new MsgLeiosBlockTxsRequest(point, LeiosTxBitmap.firstN(236),
+                MsgLeiosBlockTxsRequest.BitmapEncoding.BYTE_STRING);
+        assertThat(db.transactions(all, 310000).serialize()).isEqualTo(fixture("msg-leios-block-txs-d0a14566"));
+        var wrong = new MsgLeiosBlockRequest(new LeiosPoint(point.getSlot(), new byte[32]));
+        assertThatThrownBy(() -> db.references(wrong, 9000)).hasMessageContaining("Unknown endorser point");
         var complete = EndorserStore.decodeCompleteBlock(db, db.getBlockByNumber(31396L));
         assertThat(complete.getLeiosEndorserBlock().getTxCount()).isEqualTo(236);
         assertThatThrownBy(() -> StoredBlockUtil.decodeCompleteBlock(child, ignored -> null))
