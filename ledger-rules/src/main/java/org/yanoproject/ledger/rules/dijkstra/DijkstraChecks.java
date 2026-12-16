@@ -49,7 +49,8 @@ public final class DijkstraChecks {
             var batch = new ArrayList<>(tx.body(Era.Dijkstra).subTransactions());
             batch.add(tx);
             var scripts = new HashMap<String, RawScript>();
-            var failure = resolveBatch(batch, view, scripts);
+            var balance = new BatchBalance();
+            var failure = resolveBatch(batch, view, scripts, balance);
             if (failure != null) return failure;
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
@@ -63,6 +64,10 @@ public final class DijkstraChecks {
             required.removeAll(guards);
             if (!required.isEmpty()) return new LedgerFailure(LedgerRuleName.UTXOW,
                     "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString());
+            if (tx.isValid() && !balance.conserved(batch, view)) {
+                return new LedgerFailure(LedgerRuleName.UTXO, "ValueNotConservedUTxO",
+                        LedgerFailure.Phase.PHASE_1, "Dijkstra batch");
+            }
             return LedgerFailure.eraNotSupported("PV12 state transition and script contexts are unavailable");
         } catch (CborRuntimeException | IllegalArgumentException e) {
             throw new TxDecodingException("Invalid Dijkstra transaction: " + e.getMessage(), e);
@@ -85,7 +90,8 @@ public final class DijkstraChecks {
     }
 
     /** All inputs must exist before the batch. Only spending inputs consume the running view. */
-    private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, Map<String, RawScript> scripts) {
+    private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, Map<String, RawScript> scripts,
+                                              BatchBalance balance) {
         var ids = new HashSet<String>();
         var spent = new HashSet<TxInRef>();
         var original = new LinkedHashSet<TxInRef>();
@@ -113,6 +119,7 @@ public final class DijkstraChecks {
         for (var ref : original) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
+            if (spent.contains(ref)) balance.consume(entry.get().output().getValue());
             byte[] bytes = entry.get().output().getScriptRef();
             if (bytes != null && bytes.length > 0) {
                 var script = RawScript.fromScriptRef(bytes, Era.Dijkstra);

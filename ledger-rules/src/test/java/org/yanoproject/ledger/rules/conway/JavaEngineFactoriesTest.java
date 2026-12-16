@@ -25,15 +25,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JavaEngineFactoriesTest {
+    // MutationWorld's aa and bb inputs each fund 10 ADA. No outputs in the guard-only cases.
+    private static final String ONE_INPUT_FEE = "021a00989680";
+    private static final String TWO_INPUT_FEE = "021a01312d00";
 
     @Test
     void dijkstraChecksOriginalGuardsWithoutApprovingOrRunningConway() {
         String credential = "8200581c" + TestKey.DEV_42.keyHash();
-        String body = "0081825820" + "aa".repeat(32) + "0001800200";
+        String prefix = "0081825820" + "aa".repeat(32) + "000180";
+        String body = prefix + ONE_INPUT_FEE;
         String required = "1818a1" + credential;
         String child = "178183a30081825820" + "bb".repeat(32) + "000180" + required + "f6a0f6";
         assertPv12("a4" + body + child, "UTXOW.MissingRequiredGuards");
-        String guarded = "a5" + body + "0e81" + credential + child;
+        String guarded = "a5" + prefix + TWO_INPUT_FEE + "0e81" + credential + child;
         assertPv12(guarded, "UTXOW.MissingVKeyWitnessesUTXOW");
         assertSigned(guarded, witness(guarded), "ENGINE.EraNotSupported");
         assertPv12("a4" + body + required + "f6", "UTXOW.MissingRequiredGuards");
@@ -67,14 +71,14 @@ class JavaEngineFactoriesTest {
     }
 
     private static String proposal(String action) {
-        return "a40081825820" + "aa".repeat(32) + "000180020014d90102818401581de0" + "00".repeat(28)
+        return "a40081825820" + "11".repeat(32) + "080180021b00000022ecb25c0014d9010281841b000000174876e800581de0" + "00".repeat(28)
                 + action + "82605820" + "00".repeat(32);
     }
 
     @Test
     void childSchemaForbidsParentOnlyKeysBeforeTypedAccessorsCanDropThem() {
         String input = "81825820" + "bb".repeat(32) + "00";
-        String body = "a40081825820" + "aa".repeat(32) + "000180020017";
+        String body = "a40081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + "17";
         String child = "83a200" + input + "0180a0f6";
         for (String field : new String[]{"0200", "0d" + input, "1000", "1100", "1780", "181ba0", "181c00"}) {
             assertPv12(body + "8183a300" + input + "0180" + field + "a0f6", "ENGINE.DecodingFailure");
@@ -91,7 +95,7 @@ class JavaEngineFactoriesTest {
         String missing = "81825820" + "00".repeat(32) + "00";
         String child = "178183a200" + childInput + "0180a0f6";
         assertPv12("a400" + childInput + "01800200" + child, "UTXO.BadInputsUTxO");
-        assertPv12("a500" + parentInput + "0180020012" + childInput + child, "ENGINE.EraNotSupported");
+        assertPv12("a500" + parentInput + "0180" + TWO_INPUT_FEE + "12" + childInput + child, "ENGINE.EraNotSupported");
         assertPv12("a500" + parentInput + "0180020012" + missing + child, "UTXO.BadInputsUTxO");
         assertPv12("a400" + parentInput + "018002000d" + missing, "UTXO.BadInputsUTxO");
         assertPv12("a300" + missing + "01800200", "UTXO.BadInputsUTxO");
@@ -99,7 +103,8 @@ class JavaEngineFactoriesTest {
 
     @Test
     void guardsHaveOneRepresentationAndUseScriptsProvidedByTheBatch() {
-        String parent = "0081825820" + "aa".repeat(32) + "0001800200";
+        String prefix = "0081825820" + "aa".repeat(32) + "000180";
+        String parent = prefix + ONE_INPUT_FEE;
         String bare = "581c" + TestKey.DEV_42.keyHash();
         assertPv12("a4" + parent + "0e80", "ENGINE.DecodingFailure");
         assertPv12("a4" + parent + "0e82" + bare + "8200581c" + "13".repeat(28), "ENGINE.DecodingFailure");
@@ -112,7 +117,7 @@ class JavaEngineFactoriesTest {
         String script = "8201581c" + v4.hashHex();
         assertPv12("a4" + parent + "0e81" + script, "UTXOW.MissingScriptWitnessesUTXOW");
         String child = "178183a20081825820" + "bb".repeat(32) + "000180a108814101f6";
-        String batch = "a6" + parent + "0e81" + script + child + "1818a1" + script;
+        String batch = "a6" + prefix + TWO_INPUT_FEE + "0e81" + script + child + "1818a1" + script;
         assertPv12(batch + "f6", "UTXOW.MalformedGuardDatums");
         assertPv12(batch + "01", "ENGINE.EraNotSupported");
         String collateral = "10a300581d60" + "00".repeat(28) + "010103d8184482044101";
@@ -127,7 +132,7 @@ class JavaEngineFactoriesTest {
         String target = nativeCredential(always);
         String requires = "8206" + target;
         String requiring = nativeCredential(requires);
-        String parent = "a50081825820" + "aa".repeat(32) + "00018002000e81" + target + "178183";
+        String parent = "a50081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + "0e81" + target + "178183";
         String child = "a30081825820" + "bb".repeat(32) + "0001800e";
         String scripts = "a10182" + always + requires;
         String missing = parent + child + "81" + requiring + "a0f6";
@@ -147,12 +152,53 @@ class JavaEngineFactoriesTest {
     @Test
     void verifiesEachSignatureOverItsOwnOriginalBody() {
         String child = "a20081825820" + "bb".repeat(32) + "000180";
-        String parent = "a40081825820" + "aa".repeat(32) + "0001800200178183";
+        String parent = "a40081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + "178183";
         String signed = parent + child + witness(child) + "f6";
         assertSigned(signed, witness(signed), "ENGINE.EraNotSupported");
         assertSigned(signed, witness(child), "UTXOW.InvalidWitnessesUTXOW");
         String substituted = parent + child + witness(signed) + "f6";
         assertSigned(substituted, witness(substituted), "UTXOW.InvalidWitnessesUTXOW");
+    }
+
+    @Test
+    void balancesTheWholeBatchIncludingDirectDepositsMintAndExplicitRefunds() {
+        String parent = "0081825820" + "aa".repeat(32) + "0001";
+        String child = "178183a30081825820" + "bb".repeat(32) + "000180";
+        String account = "581de0" + "42".repeat(28);
+        String deposit = child + "1819a1" + account + "1a00989680a0f6";
+        String balanced = "a4" + parent + "80" + ONE_INPUT_FEE + deposit;
+        assertPv12(balanced, "ENGINE.EraNotSupported");
+        assertPv12("a4" + parent + "80" + TWO_INPUT_FEE + deposit, "UTXO.ValueNotConservedUTxO");
+        assertPv12("a5" + parent + "80" + TWO_INPUT_FEE + "05a1" + account + "1a00989680" + deposit,
+                "ENGINE.EraNotSupported");
+
+        String policy = "a1581c" + "12".repeat(28) + "a140";
+        String mint = child + "09" + policy + "01a0f6";
+        assertPv12("a4" + parent + "80" + TWO_INPUT_FEE + mint, "UTXO.ValueNotConservedUTxO");
+        assertPv12("a5" + parent + "80" + TWO_INPUT_FEE + "09" + policy + "20" + mint, "ENGINE.EraNotSupported");
+        String destination = "8182581d60" + "34".repeat(28);
+        String output = destination + "821a00989680" + policy;
+        assertPv12("a4" + parent + output + "01" + ONE_INPUT_FEE + mint, "ENGINE.EraNotSupported");
+        assertPv12("a4" + parent + output + "02" + ONE_INPUT_FEE + mint, "UTXO.ValueNotConservedUTxO");
+
+        String credential = "8200581c" + TestKey.DEV_42.keyHash();
+        String refund = child + "04818308" + credential + "1a001e8480a0f6";
+        String reg = "a5" + parent + "80" + TWO_INPUT_FEE + "04818307" + credential + "1a001e8480";
+        assertPv12(reg + refund, "ENGINE.EraNotSupported");
+        assertPv12(reg + refund.replace("1a001e8480", "01"), "UTXO.ValueNotConservedUTxO");
+    }
+
+    @Test
+    void chargesOneNewPoolDepositAcrossMembersAndSkipsBalanceForAnInvalidBatch() {
+        String pool = "04818a03581c" + "36".repeat(28) + "5820" + "46".repeat(32)
+                + "0000d81e820001581de0" + "56".repeat(28) + "8080f6";
+        String child = "178183a30081825820" + "bb".repeat(32) + "000180" + pool + "a0f6";
+        String prefix = "a50081825820" + "11".repeat(32) + "070180021a";
+        String once = prefix + "5a00c580" + pool + child;
+        String twice = prefix + "3c336080" + pool + child;
+        assertPv12(once, "ENGINE.EraNotSupported");
+        assertPv12(twice, "UTXO.ValueNotConservedUTxO");
+        assertPv12(twice, "ENGINE.EraNotSupported", null, "a0", false);
     }
 
     private static String witness(String body) {
@@ -176,7 +222,11 @@ class JavaEngineFactoriesTest {
     }
 
     private void assertPv12(String body, String expected, String guardrail, String witnesses) {
-        var bytes = HexFormat.of().parseHex("84" + body + witnesses + "f5f6");
+        assertPv12(body, expected, guardrail, witnesses, true);
+    }
+
+    private void assertPv12(String body, String expected, String guardrail, String witnesses, boolean valid) {
+        var bytes = HexFormat.of().parseHex("84" + body + witnesses + (valid ? "f5f6" : "f4f6"));
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
                 MutationWorld.builder(EngineTestSupport.params(12)).guardrailScriptHash(guardrail).build(), EngineTestSupport.env(12),
                 TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));

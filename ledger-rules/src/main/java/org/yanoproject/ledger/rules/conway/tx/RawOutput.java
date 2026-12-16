@@ -67,12 +67,8 @@ public record RawOutput(int index, CborSpan span, byte[] address, LedgerValue va
     static RawOutput accepted(com.bloxbean.cardano.client.transaction.raw.RawOutput output, int index,
                               boolean collateralReturn) {
         return new RawOutput(index, output.span(), output.addressBytes().orElseThrow(),
-                value(RawValue.of(output.value())), collateralReturn, output.datumHash().orElse(null),
+                LedgerValue.fromRaw(RawValue.of(output.value())), collateralReturn, output.datumHash().orElse(null),
                 output.inlineDatumBytes().orElse(null),
                 output.scriptRefBytes().map(script -> RawScript.readScript(StrictCbor.span(script))).orElse(null));
-    }
-
-    private static LedgerValue value(RawValue value) {
-        return new LedgerValue(value.coin(), MultiAssets.of(value.multiAssets()));
     }
 }
