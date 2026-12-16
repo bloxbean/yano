@@ -192,12 +192,12 @@ public final class HaskellPolicy implements FormatPolicy {
      * transactions are segregated, so this form is a submitted transaction's alone.
      *
      * <p>No unknown field, none outside its era, none repeated ({@code invalidField}, {@code decodeRecordSum},
-     * {@code decodeMapByKey}), but a redeemer's key: the map of redeemers keeps its last value ({@code Map.fromList},
+     * {@code decodeMapByKey}), except a pre-PV12 redeemer key, whose map keeps its last value ({@code Map.fromList},
      * Alonzo/TxWits.hs:566-573). A hard fork's major version is at most {@code succVersion (ProtVerHigh ConwayEra)}
      * ({@code decodeProtVer @ConwayEra}, BaseTypes.hs:253-263, Procedures.hs:938-940); a header's may be one more.
      * The form a value takes, where it may take more than one (a record by major type, such as a value, an output,
      * auxiliary data or redeemers), is checked for its era only: its items are checked where its parent's entry is,
-     * and a map of redeemers keeps a repeated key. An output or the redeemers, though, is a map only by a head that
+     * and before PV12 a map of redeemers keeps a repeated key. An output or the redeemers, though, is a map only by a head that
      * cborg reports as {@code TypeMapLen} or {@code TypeMapLenIndef}: the 8-byte head, {@code TypeMapLen64}, takes the
      * list form's decoder, which fails (Babbage/TxOut.hs:554-556, Alonzo/TxWits.hs:556-562).
      */
@@ -217,7 +217,7 @@ public final class HaskellPolicy implements FormatPolicy {
             checkField(field.type(), value, record, null);
             return;
         }
-        if (occurrence > 0 && field.type() != FieldType.REDEEMER_VALUE) {
+        if (occurrence > 0 && (era == Era.Dijkstra || field.type() != FieldType.REDEEMER_VALUE)) {
             throw new TxDecodingException("repeated " + at(record, key, value));
         }
         checkField(field.type(), value, record, key);
@@ -365,8 +365,19 @@ public final class HaskellPolicy implements FormatPolicy {
             }
             case BOOL -> value.asBoolean();
             case REDEEMERS -> {
-                if (era == Era.Dijkstra && StrictCbor.major(value) != MAJOR_MAP) {
-                    throw new TxDecodingException("Dijkstra redeemers must be a map");
+                if (era == Era.Dijkstra) {
+                    if (StrictCbor.major(value) != MAJOR_MAP || value.size() == 0)
+                        throw new TxDecodingException("Dijkstra redeemers must be a non-empty map");
+                    // Alonzo/TxWits.hs at PV12 compares decoded pointers, including non-minimal integers.
+                    var seen = new HashSet<Long>();
+                    for (var entry : StrictCbor.map(value)) {
+                        var pointer = entry.getKey().items();
+                        if (pointer.size() != 2) throw new TxDecodingException("Malformed redeemer pointer");
+                        long tag = StrictCbor.unsignedLong(pointer.getFirst());
+                        long index = StrictCbor.unsignedLong(pointer.getLast());
+                        if (tag > 6 || index > MAX_WORD32 || !seen.add(RawRedeemer.key((int) tag, index)))
+                            throw new TxDecodingException("Invalid or repeated Dijkstra redeemer pointer");
+                    }
                 }
                 if (value.isTagged()) {
                     throw new TxDecodingException("redeemers at " + value.offset() + " are in a tag");

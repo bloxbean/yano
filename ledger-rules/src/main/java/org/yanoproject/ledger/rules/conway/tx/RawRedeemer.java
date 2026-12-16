@@ -9,7 +9,7 @@ import java.util.Objects;
  * One redeemer of the witness set, as Haskell keys it: purpose tag and index, with its declared execution
  * units.
  *
- * @param tag   0 spend, 1 mint, 2 cert, 3 reward, 4 voting, 5 proposing
+ * @param tag   0 spend, 1 mint, 2 cert, 3 reward, 4 voting, 5 proposing, 6 guarding (Dijkstra)
  * @param index the index within its purpose
  * @param mem   declared memory units
  * @param steps declared CPU steps
@@ -21,6 +21,12 @@ public record RawRedeemer(int tag, long index, BigInteger mem, BigInteger steps,
         Objects.requireNonNull(mem, "mem");
         Objects.requireNonNull(steps, "steps");
         Objects.requireNonNull(data, "data");
+    }
+
+    /** The CCL view shares this class name. Keep the original data and both budget dimensions. */
+    public static RawRedeemer from(com.bloxbean.cardano.client.transaction.raw.RawRedeemer view) {
+        var units = view.units();
+        return new RawRedeemer(view.tag(), view.index(), units.mem(), units.steps(), view.data());
     }
 
     /** @return the redeemer key, {@link #key(int, long)} */

@@ -31,7 +31,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JavaEngineFactoriesTest {
-    // MutationWorld's aa and bb inputs each fund 10 ADA. No outputs in the guard-only cases.
     // These inputs carry their own zero-of-zero native reference so unrelated checks can run unsigned.
     private static final String PARENT_INPUT = "a1".repeat(32);
     private static final String CHILD_INPUT = "b1".repeat(32);
@@ -42,6 +41,18 @@ class JavaEngineFactoriesTest {
         var address = new Address(HexFormat.of().parseHex("70" + FREE_HASH));
         var output = MutationWorld.output(address.toBech32(), BigInteger.valueOf(10_000_000));
         if (reference) output.setScriptRef(HexFormat.of().parseHex("8200" + FREE_SCRIPT));
+        return output;
+    }
+
+    private static final String V4_INPUT = "a2".repeat(32);
+    private static final String V4_CHILD_INPUT = "b2".repeat(32);
+    private static final String COLLATERAL = "0d81825820" + "11".repeat(32) + "00";
+
+    private static TransactionOutput v4Input() {
+        byte[] script = HexFormat.of().parseHex("820446450102002499");
+        var address = new Address(HexFormat.of().parseHex("70" + RawScript.fromScriptRef(script, Era.Dijkstra).hashHex()));
+        var output = MutationWorld.output(address.toBech32(), BigInteger.valueOf(10_000_000));
+        output.setScriptRef(script);
         return output;
     }
 
@@ -194,23 +205,25 @@ class JavaEngineFactoriesTest {
         String child = "178183a20081825820" + CHILD_INPUT + "000180a10881" + program + "f6";
         String batch = "a6" + prefix + TWO_INPUT_FEE + "0e81" + script + child + "1818a1" + script;
         assertPv12(batch + "f6", "UTXOW.MalformedGuardDatums");
-        assertPv12(batch + "01", "UTXOW.ScriptIntegrityHashMismatch");
-        // blake2b256(a0 a103f6). The child supplies V4 but the parent alone uses it.
-        String integrity = "0b582037aafb87c0e9daa979f1314a2692fb12d206fbc59c336a5c271dde1c0fa459ae";
-        String guarded = "a7" + prefix + TWO_INPUT_FEE + integrity + "0e81" + script + child + "1818a1" + script + "01";
-        assertPv12(guarded, "ENGINE.EraNotSupported");
+        assertPv12(batch + "01", "UTXOW.MissingRedeemers");
+        String redeemer = "a105a18206008201820000";
+        assertSigned(batch + "01", redeemer, "UTXOW.ScriptIntegrityHashMismatch");
+        // blake2b256(a18206008201820000 a103f6). Only the parent uses the child's V4 program.
+        String integrity = "0b5820a4151b313ceb7173251c24fae7da1a6664d1841c0639b21656d701e8ac6ac82c";
+        String guarded = "a8" + prefix + TWO_INPUT_FEE + integrity + COLLATERAL + "0e81" + script + child
+                + "1818a1" + script + "01";
+        assertSignedWithRedeemer(guarded, redeemer, "ENGINE.EraNotSupported");
         var params = EngineTestSupport.params(12);
         params.getCostModelsRaw().put("PlutusV4", List.of(1L, -2L));
-        assertPv12(guarded, "UTXOW.ScriptIntegrityHashMismatch", null, "a0", true, params);
-        // blake2b256(a0 a103820121) after repricing.
-        assertPv12(guarded.replace(integrity, "0b5820d7b9b638e0b191a600a68ef126f91889cde73227a32db12e43225d3886969a21"),
-                "ENGINE.EraNotSupported", null, "a0", true, params);
+        assertPv12(guarded, "UTXOW.ScriptIntegrityHashMismatch", null, withSignature(guarded, redeemer), true, params);
+        String repriced = guarded.replace(integrity, "0b582037d72b1c0fc1ed9e530b31d276c9922f16537d3b23b282ee4704ca3cc298932b");
+        assertPv12(repriced, "ENGINE.EraNotSupported", null, withSignature(repriced, redeemer), true, params);
         String collateral = "10a300581d60" + "00".repeat(28) + "011a001e848003d818498204" + program;
         String withReference = "a6" + parent + "0e81" + script + collateral + "1818a1" + script;
         assertPv12(withReference + "f6", "UTXOW.MalformedGuardDatums");
-        assertPv12(withReference + "01", "UTXOW.ScriptIntegrityHashMismatch");
-        assertPv12("a7" + parent + integrity + "0e81" + script + collateral + "1818a1" + script + "01",
-                "ENGINE.EraNotSupported");
+        assertSigned(withReference + "01", redeemer, "UTXOW.ScriptIntegrityHashMismatch");
+        assertSignedWithRedeemer("a8" + parent + integrity + COLLATERAL + "0e81" + script + collateral
+                + "1818a1" + script + "01", redeemer, "ENGINE.EraNotSupported");
     }
 
     @Test
@@ -450,7 +463,7 @@ class JavaEngineFactoriesTest {
         String v3Spend = prefix + "bb".repeat(32) + "000180";
         assertSigned("a3" + v2Spend + ONE_INPUT_FEE, v2, "UTXOW.UnspendableUTxONoDatumHash");
         assertSigned("a3" + v3Spend + ONE_INPUT_FEE, v3, "UTXOW.MissingRequiredDatums");
-        assertSigned("a3" + v3Spend + ONE_INPUT_FEE, v3WithDatum, "UTXOW.ScriptIntegrityHashMismatch");
+        assertSigned("a3" + v3Spend + ONE_INPUT_FEE, v3WithDatum, "UTXOW.MissingRedeemers");
         String parent = prefix + PARENT_INPUT + "000180";
         String child = prefix + CHILD_INPUT + "000180";
         String reference = "1281825820" + "bb".repeat(32) + "00";
@@ -472,19 +485,59 @@ class JavaEngineFactoriesTest {
         var params = EngineTestSupport.params(12);
         params.getCostModelsRaw().put("PlutusV3", List.of(1L, -2L));
         // The child runs V3 and references a datum. The parent supplies both that program and the datum.
-        String parent = "a50081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE
-                + "0b582046b7a61a02a263786a6caa08ba28f512939dbd24f705663f693e4ee0d24818ac";
+        String parent = "a60081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE
+                + "0b582046b7a61a02a263786a6caa08ba28f512939dbd24f705663f693e4ee0d24818ac" + COLLATERAL;
         String child = "178183a40081825820" + "22".repeat(32) + "000180"
-                + "0b58200525d2097c8eea51fb77f4c5343ffc0540cd84202b6fb2bffea112d518e7ba5b"
-                + "1281825820" + "bb".repeat(32) + "00a0f6";
+                + "0b58204000b50f449bb7fd400b2b59aeb9c21408a904d8b0d6bd1d5b9946e7fdc1dbe1"
+                + "1281825820" + "bb".repeat(32) + "00a105a18200008201820000f6";
         String witnesses = "a204d9010281182a078146450101002499";
-        assertPv12(parent + child, "ENGINE.EraNotSupported", null, witnesses, true, params);
-        // Changing just the referenced input removes the parent's permission to publish the datum.
-        assertPv12(parent + child.replace("bb".repeat(32), "11".repeat(32)),
-                "UTXOW.NotAllowedSupplementalDatums", null, witnesses, true, params);
-        String spend = "a40081825820" + "bb".repeat(32) + "000180" + ONE_INPUT_FEE
-                + "0b58205fdc58289dcc236b3e2b1735f28e75dad9dc8b50a68206a51c1964c3fe81e80a";
-        assertPv12(spend, "ENGINE.EraNotSupported", null, witnesses, true, params);
+        String batch = parent + child;
+        assertPv12(batch, "ENGINE.EraNotSupported", null, withSignature(batch, witnesses), true, params);
+        String changed = batch.replace("bb".repeat(32), "11".repeat(32));
+        assertPv12(changed, "UTXOW.NotAllowedSupplementalDatums", null, withSignature(changed, witnesses), true, params);
+        String spend = "a50081825820" + "bb".repeat(32) + "000180" + ONE_INPUT_FEE
+                + "0b5820c8fe4dc248c082232f78b10153a8685eb31f0ea6bfe4db9ae7ebbf6c242a5566" + COLLATERAL;
+        String spendWitness = "a304d9010281182a05a18200008201820000078146450101002499";
+        assertPv12(spend, "ENGINE.EraNotSupported", null, withSignature(spend, spendWitness), true, params);
+    }
+
+    @Test
+    void validatesEachRedeemerMapBeforeLookingUpPurposes() {
+        String parent = "0081825820" + PARENT_INPUT + "000180";
+        String item = "8206008201820000";
+        String child = "178183a20081825820" + CHILD_INPUT + "000180";
+        for (String map : List.of("a0", "a2" + item + item, "a2" + item + "82180618008202820000",
+                "a18207008201820000", "a182061b00000001000000008201820000")) {
+            assertSigned("a3" + parent + ONE_INPUT_FEE, "a105" + map, "ENGINE.DecodingFailure");
+            assertPv12("a4" + parent + TWO_INPUT_FEE + child + "a105" + map + "f6", "ENGINE.DecodingFailure");
+        }
+        assertSigned("a3" + parent + ONE_INPUT_FEE, "a105a1" + item, "UTXOW.ExtraRedeemers");
+    }
+
+    @Test
+    void oneV4ScriptNeedsSeparateSpendingAndGuardingPointersIncludingKeyPositions() {
+        var hash = RawScript.fromScriptRef(v4Input().getScriptRef(), Era.Dijkstra).hashHex();
+        String guard = "0e828200581c" + TestKey.DEV_42.keyHash() + "8201581c" + hash;
+        String base = "0081825820" + V4_INPUT + "000180" + ONE_INPUT_FEE;
+        String spending = "8200008201820000";
+        String guarding = "8206018201820000";
+        String onlySpend = "a105a1" + spending;
+        String both = "a105a2" + spending + guarding;
+        String body = "a6" + base + redeemerHash(both) + COLLATERAL + guard;
+        assertSignedWithRedeemer(body, both, "ENGINE.EraNotSupported");
+        assertSignedWithRedeemer(body, onlySpend, "UTXOW.MissingRedeemers");
+        assertSignedWithRedeemer(body, "a105a1" + guarding, "UTXOW.MissingRedeemers");
+        assertSignedWithRedeemer(body, both.replace("820601", "820600"), "UTXOW.ExtraRedeemers");
+    }
+
+    @Test
+    void childCannotUseParentRedeemersAndNativeScriptsNeedNone() {
+        String parent = "a40081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + "178183a30081825820";
+        String spend = "a105a18200008201820000";
+        String missing = parent + V4_CHILD_INPUT + "0001800b582037aafb87c0e9daa979f1314a2692fb12d206fbc59c336a5c271dde1c0fa459aea0f6";
+        assertSigned(missing, spend, "SUBUTXOW.SubMissingRedeemers");
+        String extra = parent + CHILD_INPUT + "0001800b5820294e39c8fe9bd80046e8ad6a1b0bb58fe53b3ae8557b995acb2cd5ecc2052348";
+        assertPv12(extra + spend + "f6", "SUBUTXOW.SubExtraRedeemers");
     }
 
     @Test
@@ -497,14 +550,14 @@ class JavaEngineFactoriesTest {
     }
 
     private void checkBatchLimits(String top, String child, String expected) {
-        String parent = "a60081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + redeemerHash(top)
-                + "0d81825820" + "11".repeat(32) + "00178183a30081825820" + CHILD_INPUT + "000180";
+        String parent = "a60081825820" + V4_INPUT + "000180" + TWO_INPUT_FEE + redeemerHash(top)
+                + "0d81825820" + "11".repeat(32) + "00178183a30081825820" + V4_CHILD_INPUT + "000180";
         assertSignedWithRedeemer(parent + redeemerHash(child) + child + "f6", top, expected);
     }
 
     private static String redeemerHash(String witnesses) {
         var hex = HexFormat.of();
-        byte[] preimage = hex.parseHex(witnesses.substring(4) + "a0");
+        byte[] preimage = hex.parseHex(witnesses.substring(4) + "a103f6");
         return "0b5820" + hex.formatHex(Blake2bUtil.blake2bHash256(preimage));
     }
 
@@ -530,7 +583,7 @@ class JavaEngineFactoriesTest {
     @Test
     void childRedeemersRequireTheParentsOriginalCollateralEvenInInvalidBatches() {
         String prefix = "0081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE;
-        String inputs = "0081825820" + CHILD_INPUT + "000180";
+        String inputs = "0081825820" + V4_CHILD_INPUT + "000180";
         String redeemer = "a105a18200008201820000";
         String child = "178183a3" + inputs + redeemerHash(redeemer) + redeemer + "f6";
         String collateral = "0d81825820" + "11".repeat(32) + "00";
@@ -548,7 +601,7 @@ class JavaEngineFactoriesTest {
                 + "001082581d60" + "32".repeat(28) + "821a047868c0a1581c" + MutationWorld.TOKEN_POLICY + "a143410000";
         assertKeySigned(withToken + "01111a01c9c380" + child, "ENGINE.EraNotSupported");
         assertKeySigned(withToken + "02111a01c9c380" + child, "UTXO.CollateralContainsNonADA");
-        String noRedeemer = "178183a2" + inputs + "a0f6";
+        String noRedeemer = "178183a20081825820" + CHILD_INPUT + "000180a0f6";
         assertKeySigned("a6" + prefix + collateral + "1101" + noRedeemer, "ENGINE.EraNotSupported");
     }
 
@@ -594,8 +647,12 @@ class JavaEngineFactoriesTest {
     }
 
     private void assertSignedWithRedeemer(String body, String redeemerMap, String expected) {
-        String combined = "a2" + witness(body).substring(2) + redeemerMap.substring(2);
-        assertSigned(body, combined, expected);
+        assertSigned(body, withSignature(body, redeemerMap), expected);
+    }
+
+    private static String withSignature(String body, String witnesses) {
+        int fields = Integer.parseInt(witnesses.substring(1, 2), 16);
+        return "a" + (fields + 1) + witness(body).substring(2) + witnesses.substring(2);
     }
 
     private void assertKeySigned(String body, String expected) {
@@ -639,6 +696,7 @@ class JavaEngineFactoriesTest {
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
                 MutationWorld.builder(params).guardrailScriptHash(guardrail)
                         .utxo(PARENT_INPUT, 0, nativeInput(true)).utxo(CHILD_INPUT, 0, nativeInput(true))
+                        .utxo(V4_INPUT, 0, v4Input()).utxo(V4_CHILD_INPUT, 0, v4Input())
                         .build(), EngineTestSupport.env(12),
                 TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
         assertThat(EngineTestSupport.names(result)).as("%s", result).containsExactly(expected);

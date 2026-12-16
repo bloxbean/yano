@@ -32,12 +32,13 @@ import java.util.function.Function;
 public final class WitnessNeeds {
 
     /** Redeemer tags ({@code ConwayPlutusPurpose} constructor order). */
-    static final int SPEND = 0;
-    static final int MINT = 1;
-    static final int CERT = 2;
-    static final int REWARD = 3;
-    static final int VOTING = 4;
-    static final int PROPOSING = 5;
+    public static final int SPEND = 0;
+    public static final int MINT = 1;
+    public static final int CERT = 2;
+    public static final int REWARD = 3;
+    public static final int VOTING = 4;
+    public static final int PROPOSING = 5;
+    public static final int GUARDING = 6;
 
     /**
      * One needed script: the purpose as a redeemer pointer and item, and the script hash.
@@ -75,6 +76,7 @@ public final class WitnessNeeds {
             case REWARD -> "ConwayRewarding";
             case VOTING -> "ConwayVoting";
             case PROPOSING -> "ConwayProposing";
+            case GUARDING -> "DijkstraGuarding";
             default -> "purpose " + tag;
         };
     }
@@ -196,10 +198,16 @@ public final class WitnessNeeds {
     /** @return the withdrawals in Haskell's {@code Map AccountAddress} order */
     static List<RawTransaction.Withdrawal> sortedWithdrawals(RawTransaction raw) {
         List<RawTransaction.Withdrawal> sorted = new ArrayList<>(raw.withdrawals());
-        sorted.sort(Comparator.comparingInt((RawTransaction.Withdrawal w) -> w.rewardAccount()[0] & 0x01)
-                .thenComparingInt(w -> (w.rewardAccount()[0] & 0x10) != 0 ? 0 : 1)
-                .thenComparing(w -> Arrays.copyOfRange(w.rewardAccount(), 1, 29), Arrays::compareUnsigned));
+        sorted.sort(Comparator.comparing(RawTransaction.Withdrawal::rewardAccount, WitnessNeeds::compareAccounts));
         return sorted;
+    }
+
+    /** Ord AccountAddress compares network, credential constructor (script before key), then the hash. */
+    public static int compareAccounts(byte[] a, byte[] b) {
+        int network = Integer.compare(a[0] & 1, b[0] & 1);
+        if (network != 0) return network;
+        int kind = Integer.compare(b[0] & 0x10, a[0] & 0x10);
+        return kind != 0 ? kind : Arrays.compareUnsigned(a, 1, 29, b, 1, 29);
     }
 
     /** @return the payment script hash (hex) of a resolved output's Shelley address */
