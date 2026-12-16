@@ -119,8 +119,14 @@ New or resolved exclusions fail the gate.
 ```
 
 The gate checks the patch, manifest and all suite digests. It compares ordered
-rule names, constructors, collection reasons, treasury and reference-script
-limit mismatches, and the coin delta on conservation failures. Successful
+rule names and constructors for all 560 rejected transactions with local builds.
+Every observed constructor with a payload has a field comparison. These include
+account addresses and coin lists, input references, separate datum sets,
+redeemer purposes, collection reasons, voting credentials, malformed parameter
+keys, validity bounds, output sizes, budget limits and the conservation coin delta.
+Unknown constructors fail the gate. A match covers those fields only. For example,
+script failure direction does not check interpreter traces, and credential hashes
+do not check the proof bytes. Successful
 transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
 plus fee, donation and deposit deltas. This includes UTxO, accounts, active
 and pending pool keys, DRep summaries, committee members and proposal summaries.

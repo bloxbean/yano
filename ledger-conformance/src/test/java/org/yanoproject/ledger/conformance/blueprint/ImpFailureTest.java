@@ -1,0 +1,44 @@
+package org.yanoproject.ledger.conformance.blueprint;
+
+import org.junit.jupiter.api.Test;
+import org.yanoproject.ledger.rules.LedgerFailure;
+import org.yanoproject.ledger.rules.LedgerRuleName;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class ImpFailureTest {
+    @Test
+    void compareSuppliedAndExpectedInOrder() {
+        var expected = ImpFailure.expected("DijkstraUtxowFailure (UtxoFailure (TooManyCollateralInputs "
+                + "Mismatch (RelLTEQ) {supplied: 4, expected: 3}))");
+        assertThat(expected).isEqualTo(observed(LedgerRuleName.UTXO, "TooManyCollateralInputs", "4 > 3"))
+                .isNotEqualTo(observed(LedgerRuleName.UTXO, "TooManyCollateralInputs", "3 > 4"));
+        assertThatThrownBy(() -> ImpFailure.expected("FutureFailure")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void keepDatumSetsSeparate() {
+        String a = "ab".repeat(32);
+        String b = "cd".repeat(32);
+        var expected = ImpFailure.expected("DijkstraUtxowFailure (MissingRequiredDatums [" + a + "] [" + b + "])");
+        assertThat(expected).isEqualTo(observed(LedgerRuleName.UTXOW, "MissingRequiredDatums", "[" + a + "] [" + b + "]"))
+                .isNotEqualTo(observed(LedgerRuleName.UTXOW, "MissingRequiredDatums", "[" + b + "] [" + a + "]"));
+    }
+
+    @Test
+    void keepCoinsAttachedToTheirAccounts() {
+        String a = "e0" + "11".repeat(28);
+        String b = "e0" + "22".repeat(28);
+        var expected = ImpFailure.expected("DijkstraEntitiesFailure (WithdrawalAccountsMissing "
+                + a + " Coin 8, " + b + " Coin 9)");
+        assertThat(expected).isEqualTo(observed(LedgerRuleName.ENTITIES, "WithdrawalAccountsMissing",
+                b + "=Coin 9, " + a + "=Coin 8"))
+                .isNotEqualTo(observed(LedgerRuleName.ENTITIES, "WithdrawalAccountsMissing",
+                        b + "=Coin 8, " + a + "=Coin 9"));
+    }
+
+    private static String observed(LedgerRuleName rule, String name, String detail) {
+        return ImpFailure.observed(new LedgerFailure(rule, name, LedgerFailure.Phase.PHASE_1, detail));
+    }
+}

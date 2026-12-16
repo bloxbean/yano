@@ -168,7 +168,8 @@ public final class DijkstraChecks {
             if (failure != null) return new Rejected(failure);
             required.removeAll(guards);
             if (!required.isEmpty()) return new Rejected(new LedgerFailure(LedgerRuleName.UTXOW,
-                    "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString()));
+                    "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1,
+                    required.stream().map(DijkstraChecks::guardDetail).sorted().toList().toString()));
             var units = ExecutionUnitTotal.dijkstra(tx);
             int size = RawTransaction.sizeForFee(tx);
             failure = balance.checkFee(tx, size, units, pp);
@@ -315,7 +316,10 @@ public final class DijkstraChecks {
             long slot = env.currentSlot();
             if (body.validityStart().isPresent() && Long.compareUnsigned(slot, body.validityStart().getAsLong()) < 0
                     || body.ttl().isPresent() && Long.compareUnsigned(slot, body.ttl().getAsLong()) >= 0)
-                failures.add(BatchLimits.failure(child, "OutsideValidityIntervalUTxO"));
+                failures.add(BatchLimits.failure(child, "OutsideValidityIntervalUTxO",
+                        "From " + (body.validityStart().isPresent() ? Long.toUnsignedString(body.validityStart().getAsLong()) : "absent")
+                                + ", until " + (body.ttl().isPresent() ? Long.toUnsignedString(body.ttl().getAsLong()) : "absent")
+                                + ", slot " + Long.toUnsignedString(slot)));
 
             var bad = new TreeSet<TxInRef>();
             for (var input : body.inputs()) {
@@ -361,10 +365,12 @@ public final class DijkstraChecks {
         var balance = collateral.adaBalance();
         var required = pp.collateralPercent().multiply(body.fee().orElseThrow());
         if (balance.multiply(BigInteger.valueOf(100)).compareTo(required) < 0) {
-            failures.add(ConwayPredicate.INSUFFICIENT_COLLATERAL.failure(balance.toString()));
+            failures.add(ConwayPredicate.INSUFFICIENT_COLLATERAL.failure("Balance " + balance + ", required "
+                    + required.add(BigInteger.valueOf(99)).divide(BigInteger.valueOf(100))));
         }
         if (body.totalCollateral().filter(declared -> !balance.equals(declared)).isPresent()) {
-            failures.add(ConwayPredicate.INCORRECT_TOTAL_COLLATERAL_FIELD.failure(balance.toString()));
+            failures.add(ConwayPredicate.INCORRECT_TOTAL_COLLATERAL_FIELD.failure(
+                    "Balance " + balance + ", declared " + body.totalCollateral().orElseThrow()));
         }
         if (inputs.isEmpty()) failures.add(ConwayPredicate.NO_COLLATERAL_INPUTS.failure(""));
     }
@@ -373,12 +379,12 @@ public final class DijkstraChecks {
         byte[] id = tx.txId();
         var witnesses = tx.witnessSet(Era.Dijkstra);
         for (var witness : witnesses.vkeyWitnesses().orElse(List.of())) {
-            if (!StrictEd25519.verify(witness.vkey(), witness.signature(), id)) return invalidSignature(id);
+            if (!StrictEd25519.verify(witness.vkey(), witness.signature(), id)) return invalidSignature(witness.vkey());
             verifiedKeys.add(new VKeyWitness(witness.vkey(), witness.signature()).keyHashHex());
         }
         for (var witness : witnesses.bootstrapWitnesses().orElse(List.of())) {
             if (witness.chainCode().length != 32) throw new TxDecodingException("Invalid bootstrap chain code");
-            if (!StrictEd25519.verify(witness.publicKey(), witness.signature(), id)) return invalidSignature(id);
+            if (!StrictEd25519.verify(witness.publicKey(), witness.signature(), id)) return invalidSignature(witness.publicKey());
             verifiedKeys.add(new BootstrapWitness(witness.publicKey(), witness.signature(),
                     witness.chainCode(), witness.attributes()).keyHashHex());
         }
@@ -501,9 +507,9 @@ public final class DijkstraChecks {
         if (!datums.noDataHash().isEmpty())
             return ConwayPredicate.UNSPENDABLE_UTXO_NO_DATUM_HASH.failure(datums.noDataHash().toString());
         var missing = UtxowSubject.difference(datums.inputHashes(), datums.txHashes());
-        if (!missing.isEmpty()) return ConwayPredicate.MISSING_REQUIRED_DATUMS.failure(missing.toString());
+        if (!missing.isEmpty()) return ConwayPredicate.MISSING_REQUIRED_DATUMS.failure(missing + " " + datums.txHashes());
         if (!datums.notAllowed().isEmpty())
-            return ConwayPredicate.NOT_ALLOWED_SUPPLEMENTAL_DATUMS.failure(datums.notAllowed().toString());
+            return ConwayPredicate.NOT_ALLOWED_SUPPLEMENTAL_DATUMS.failure(datums.notAllowed() + " " + datums.allowed());
         return null;
     }
 
@@ -523,7 +529,9 @@ public final class DijkstraChecks {
         var computed = member.scriptDataHash(Era.Dijkstra, views).orElse(null);
         var declared = member.body(Era.Dijkstra).scriptDataHash().orElse(null);
         if (Arrays.equals(declared, computed)) return null;
-        return ConwayPredicate.SCRIPT_INTEGRITY_HASH_MISMATCH.failure("body " + HexUtil.encodeHexString(member.txId()));
+        return ConwayPredicate.SCRIPT_INTEGRITY_HASH_MISMATCH.failure(
+                "Declared " + (declared == null ? "absent" : HexUtil.encodeHexString(declared))
+                        + ", computed " + (computed == null ? "absent" : HexUtil.encodeHexString(computed)));
     }
 
     // W49 SUBUTXOW injects local witness failures. Missing scripts are checked across the whole batch.
@@ -580,14 +588,18 @@ public final class DijkstraChecks {
                 .map(reason -> predicate.failure(script.hashHex() + " " + reason)).orElse(null);
     }
 
-    private static LedgerFailure invalidSignature(byte[] id) {
+    private static LedgerFailure invalidSignature(byte[] publicKey) {
         return new LedgerFailure(LedgerRuleName.UTXOW, "InvalidWitnessesUTXOW",
-                LedgerFailure.Phase.PHASE_1, HexUtil.encodeHexString(id));
+                LedgerFailure.Phase.PHASE_1, HexUtil.encodeHexString(publicKey));
     }
 
     private static LedgerFailure badInput(Set<TxInRef> refs, boolean child) {
         return new LedgerFailure(child ? LedgerRuleName.SUBUTXO : LedgerRuleName.UTXO,
                 child ? "SubBadInputsUTxO" : "BadInputsUTxO", LedgerFailure.Phase.PHASE_1, refs.toString());
+    }
+
+    private static String guardDetail(Credential guard) {
+        return guard.getType() + " " + HexUtil.encodeHexString(guard.getBytes());
     }
 
     private static LedgerFailure checkGuardDatums(RawTx tx, Set<Credential> required, BatchScripts scripts) {
@@ -600,7 +612,7 @@ public final class DijkstraChecks {
             if (guard.getType() == CredentialType.Script && script == null) continue;
             if ((script != null && script.isPlutus()) != (entry.data() != null))
                 return new LedgerFailure(LedgerRuleName.UTXOW, "MalformedGuardDatums",
-                        LedgerFailure.Phase.PHASE_1, guard.toString());
+                        LedgerFailure.Phase.PHASE_1, guardDetail(guard));
         }
         return null;
     }
