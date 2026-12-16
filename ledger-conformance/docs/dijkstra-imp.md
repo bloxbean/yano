@@ -145,9 +145,24 @@ These 16 checks are excluded from LEDGER matches. The catalog also lacks
 
 Each NEWEPOCH check compares the signal, epoch and slot, block counts, unchanged
 UTxO, cleared donations, fee and reserve changes against the completed reward
-update, pending pool key promotion, deposits and retirements. These are
-independent fixture invariants. Running the node's full epoch transition
-and comparing governance enactment, rewards and stake snapshots remains open.
+update, pending pool key promotion, deposits and retirements. For all 946 boundaries,
+reconstruct rewards by credential, treasury and deposits from the completed reward
+update, withdrawals and refunds. Include unclaimed amounts and retiring pools with
+pending parameters. Check the resulting committee, constitution, parameters and
+proposal roots against the prior ratification result. Rebuild mark stake from
+instant stake and balances. Check pool membership, epoch, KES lifetime, committee
+size, fees and byte-for-byte rotation of stake into set and go.
+
+These are projections. The test consumes Haskell's reward and ratification results
+and uses the set of removed proposals for refunds. It does not recompute those
+decisions, run the full node boundary processor or compare the serialized seats.
+
+On 17 December 2026 the drift check found changes at
+[cardano-ledger b6e86de](https://github.com/IntersectMBO/cardano-ledger/commit/b6e86de5a7867fac3c99c867551f1409dec0358a)
+including the Dijkstra Imp registration path and BBODY tests. Keep W49 pinned.
+The transaction schemas at [Amaru 27a0f80](https://github.com/pragma-org/amaru/blob/27a0f805051e06a3460f9d9746abf09c718fc1b6/crates/amaru-ledger/tests/data/transaction/schema.json)
+and [node-diversity 3b43c2a](https://github.com/pragma-org/node-diversity-conformance/blob/3b43c2a9da842b44c60ba6981c621cabb06a0286/scenarios/ledger-rules/fixtures/schema.json)
+still end at Conway. Recheck both at each pin review.
 
 The CI report directory contains `dijkstra-imp.md` and `dijkstra-imp.tsv`.
 The trace identifies the suite and one-based example and step ordinals.

@@ -156,6 +156,17 @@ public final class NewEpochStateDecoder {
         return new Run(pparamsByHash).decode(cbor);
     }
 
+    /** Reuse the account decoder for NEWEPOCH without constructing a synthetic LedgerEnv. */
+    public static Map<CredentialKey, AccountState> dijkstraAccounts(byte[] encoded) {
+        var run = new Run(ignored -> Optional.empty());
+        run.part("DState", encoded, run::dState);
+        if (!run.unsupported.isEmpty()) throw new IllegalArgumentException(String.join(", ", run.unsupported));
+        var view = run.view.build();
+        var accounts = new LinkedHashMap<CredentialKey, AccountState>();
+        for (var key : run.accountKeys) accounts.put(key, view.account(key).orElseThrowUnavailable().orElseThrow());
+        return Map.copyOf(accounts);
+    }
+
     /** The same PState projection for NEWEPOCH, which has no LedgerEnv. */
     public static Map<PoolId, PoolState> dijkstraPoolState(byte[] encoded) {
         var run = new Run(ignored -> Optional.empty());
@@ -726,7 +737,7 @@ public final class NewEpochStateDecoder {
     // ------------------------------------------------------------------------------------ small items
 
     /** {@code credential = [0, hash28] / [1, hash28]}. */
-    static CredentialKey credential(CborReader r) {
+    public static CredentialKey credential(CborReader r) {
         r.readArray(2, "credential");
         CredentialType type = CredentialType.fromTag(r.readInt());
         byte[] hash = r.readBytes();
@@ -756,7 +767,7 @@ public final class NewEpochStateDecoder {
     }
 
     /** {@code gov_action_id = [transaction_id, index]}. */
-    static GovActionId govActionId(CborReader r) {
+    public static GovActionId govActionId(CborReader r) {
         r.readArray(2, "GovActionId");
         return new GovActionId(r.readBytesHex(), r.readInt());
     }
