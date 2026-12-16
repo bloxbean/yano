@@ -4,24 +4,26 @@ import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.raw.RawValue;
-import com.bloxbean.cardano.client.transaction.spec.Value;
 import org.yanoproject.ledger.rules.LedgerFailure;
+import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.conway.ConwayParams;
 import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
 import org.yanoproject.ledger.rules.conway.tx.LedgerValue;
+import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.conway.utxo.MinFee;
 import org.yanoproject.ledger.rules.conway.utxo.ValueBalance;
 import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.math.BigInteger;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 
 /** W49 Dijkstra/UTxO.hs. Resolve spending inputs once against the original view, then balance all bodies together. */
 final class BatchBalance {
-    private LedgerValue inputs = LedgerValue.ZERO;
     private long referenceBytes;
 
     void chargeReference(int size, int count) {
@@ -45,42 +47,55 @@ final class BatchBalance {
                 "Supplied " + actual + ", required " + minimum) : null;
     }
 
-    void consume(Value value) {
-        inputs = inputs.add(LedgerValue.of(value));
-    }
-
-    boolean conserved(List<RawTx> batch, LedgerView view, ConwayParams pp) {
-        var net = inputs;
-        var coin = batch.getLast().body(Era.Dijkstra).fee().orElseThrow().negate();
+    // Process children first. New pools cost a single deposit and are already registered for the parent.
+    static LedgerFailure checkConservation(List<RawTx> batch, Map<TxInRef, UtxoEntry> resolved,
+                                           LedgerView view, ConwayParams pp, boolean legacy) {
+        if (!batch.getLast().isValid()) return null;
+        var total = LedgerValue.ZERO;
         var pools = new HashSet<PoolId>();
-        int stake = 0;
-        int dreps = 0;
-        int proposals = 0;
         for (var member : batch) {
             var body = member.body(Era.Dijkstra);
-            net = net.add(LedgerValue.signedMint(body.mint()));
+            var net = LedgerValue.signedMint(body.mint());
+            for (var input : body.inputs()) {
+                var output = resolved.get(TxInRef.from(input)).output();
+                net = net.add(LedgerValue.of(output.getValue()));
+            }
+            var coin = body.fee().orElse(BigInteger.ZERO).negate();
+            int stake = 0;
+            int dreps = 0;
+            int newPools = 0;
             for (var output : body.outputs()) {
                 net = net.subtract(LedgerValue.fromRaw(RawValue.of(output.value())));
             }
             for (var withdrawal : body.withdrawals()) coin = coin.add(withdrawal.coin());
             for (var deposit : body.directDeposits()) coin = coin.subtract(deposit.coin());
             coin = coin.subtract(body.donation().orElse(BigInteger.ZERO));
-            proposals += body.proposalProcedures().orElse(List.of()).size();
+            int proposals = body.proposalProcedures().orElse(List.of()).size();
             for (var cert : body.certificates()) {
                 switch (cert.kind()) {
                     case REG_CERT, STAKE_REG_DELEG_CERT, VOTE_REG_DELEG_CERT, STAKE_VOTE_REG_DELEG_CERT -> stake++;
                     case REG_DREP_CERT -> dreps++;
                     case POOL_REGISTRATION -> {
                         var id = PoolId.of(cert.poolKeyHash());
-                        if (view.pool(id).orElseThrowUnavailable().isEmpty()) pools.add(id);
+                        if (pools.add(id) && view.pool(id).orElseThrowUnavailable().isEmpty()) newPools++;
                     }
                     // Both refunds are explicit in PV12. Certificate rules separately check entitlement.
                     case UNREG_CERT, UNREG_DREP_CERT -> coin = coin.add(cert.coin());
                     default -> { }
                 }
             }
+            var deposits = ValueBalance.registrationDeposits(pp, stake, dreps, newPools, proposals);
+            net = net.add(LedgerValue.ofCoin(coin.subtract(deposits)));
+            total = total.add(net);
+            if (member == batch.getLast()) {
+                if (!total.equals(LedgerValue.ZERO)) return imbalance("ValueNotConservedUTxO", total);
+                if (legacy && !net.equals(LedgerValue.ZERO)) return imbalance("ValueNotConservedInLegacyMode", net);
+            }
         }
-        var deposits = ValueBalance.registrationDeposits(pp, stake, dreps, pools.size(), proposals);
-        return net.assets().isEmpty() && net.coin().add(coin).equals(deposits);
+        return null;
+    }
+
+    private static LedgerFailure imbalance(String constructor, LedgerValue net) {
+        return new LedgerFailure(LedgerRuleName.UTXO, constructor, LedgerFailure.Phase.PHASE_1, net.toString());
     }
 }
