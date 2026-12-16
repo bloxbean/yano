@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 
 import java.io.IOException;
+import java.math.BigInteger;
 import java.util.List;
 
 import static java.math.BigInteger.*;
@@ -16,6 +17,28 @@ class LeiosCommitteeTest {
     private final ProtocolParamUpdate params = ProtocolParamUpdate.builder()
             .leiosAnnouncementPeriodLength(300L).leiosVotePeriodLength(99L).leiosDiffusionPeriodLength(2L)
             .leiosQuorumStakeThreshold(new UnitInterval(TWO, valueOf(3))).build();
+
+    @Test
+    void verifiesHistoricalMusashiCertificateAgainstFrozenStakeAndRegistrationProofs() throws Exception {
+        var effective = leiosParameters(14, "beaba8502b35adc9431e7181f8c3ac2883aea33a5543818256096a33403093c2");
+        var snapshot = snapshot(14, effective.getLeiosCommitteeSize(),
+                "83838253b17ec56584343f495a53c2698332a2f86b9ee9fb40bda46c692ebcad");
+        assertThat(snapshot.pools()).hasSize(109);
+        assertThat(snapshot.pools()).filteredOn(p -> p.registration().blsPublicKey() != null).hasSize(106);
+        assertThat(snapshot.pools().stream().map(pool -> pool.stake()).reduce(ZERO, BigInteger::add))
+                .isEqualTo(valueOf(345_255_629_213_869L));
+        var committee = new LeiosCommittee(snapshot);
+        var parent = checkedBlock(14498, "6a1e3953e3b70080a7f3495ef1ab37ef69ed941cdb7ea338ab5b0ff5668a74ff");
+        var child = checkedBlock(14499, "e610636b4431f6fbed71f8a4444365d34c62b5737cf0da4c9520f9dac28c8b02");
+        committee.verify(parent, child, effective, 1000, slot -> (int) (slot / 21600));
+        var certificate = child.leiosCertificate().orElseThrow();
+        var belowThreshold = certificate.signers().clone();
+        belowThreshold[0] &= 0x7f;
+        assertThatThrownBy(() -> committee.verifySigners(belowThreshold, certificate.signature(),
+                parent.rawHeader().hash(), effective)).hasMessageContaining("quorum");
+        assertThatThrownBy(() -> committee.verifySigners(certificate.signers(), certificate.signature(),
+                child.rawHeader().hash(), effective)).hasMessageContaining("signature");
+    }
 
     @Test
     void exactQuorumAndSigningPoint() {

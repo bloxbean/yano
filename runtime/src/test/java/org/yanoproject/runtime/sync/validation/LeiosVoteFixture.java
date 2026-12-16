@@ -2,16 +2,26 @@ package org.yanoproject.runtime.sync.validation;
 
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot.Candidate;
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
 import supranational.blst.P1;
 import supranational.blst.P2;
 import supranational.blst.SecretKey;
 
 import java.io.IOException;
+import java.math.BigInteger;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.Set;
 
 import static java.math.BigInteger.*;
+import static org.assertj.core.api.Assertions.assertThat;
 
 public final class LeiosVoteFixture {
     private LeiosVoteFixture() {}
@@ -20,6 +30,37 @@ public final class LeiosVoteFixture {
         try (var stream = LeiosVoteFixture.class.getResourceAsStream("/dijkstra/musashi-w49/block-" + n + ".cbor")) {
             return RawBlock.of(stream.readAllBytes());
         }
+    }
+
+    private record Pool(String poolId, BigInteger stake, String key, Integer registered, String proof) {
+        Candidate candidate() {
+            // Only key material and its registration epoch participate in voting.
+            return new Candidate(poolId, stake, new PoolRegistrationData(ZERO, ZERO, ONE, ZERO, ZERO, "",
+                    Set.of(), null, key, proof, registered));
+        }
+    }
+
+    static LeiosStakeSnapshot snapshot(int epoch, int size, String digest) throws Exception {
+        var path = checked("committee-" + epoch + ".json", digest);
+        var pools = new ObjectMapper().readValue(path.toFile(), Pool[].class);
+        // Musashi Shelley genesis gives ceil(62 KES evolutions * 129600 slots / 21600) + 2.
+        return new LeiosStakeSnapshot(epoch, 374, size, Arrays.stream(pools).map(Pool::candidate).toList());
+    }
+
+    public static ProtocolParamUpdate leiosParameters(int epoch, String digest) throws Exception {
+        // The CLI exports the same Leios parameter names as the upgrade file.
+        return DijkstraGenesis.load(checked("parameters-" + epoch + ".json", digest).toString());
+    }
+
+    static RawBlock checkedBlock(int number, String digest) throws Exception {
+        return RawBlock.of(Files.readAllBytes(checked("block-" + number + ".cbor", digest)));
+    }
+
+    private static Path checked(String name, String digest) throws Exception {
+        var file = Path.of(LeiosVoteFixture.class.getResource("/dijkstra/musashi-w49/" + name).toURI());
+        assertThat(HexUtil.encodeHexString(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))))
+                .isEqualTo(digest);
+        return file;
     }
 
     public static SecretKey secret(int id) {
