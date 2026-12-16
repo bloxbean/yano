@@ -11,6 +11,7 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCom
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.util.ProposalParamUpdateKeys;
 import org.yanoproject.ledger.rules.view.LedgerView;
@@ -796,6 +797,15 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
             }
             return treasury.<Lookup<BigInteger>>map(Lookup::present)
                     .orElseGet(() -> Lookup.unavailable("no AdaPot is stored for epoch " + epoch));
+        });
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return read("reference script parameters", state -> {
+            var params = state.protocolParams();
+            return params == null || params.referenceScripts() == null
+                    ? LedgerView.super.referenceScripts() : Lookup.present(params.referenceScripts());
         });
     }
 

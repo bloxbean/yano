@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.validation;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.Lookup;
@@ -109,6 +110,11 @@ abstract class ForwardingLedgerView implements LedgerView {
     @Override
     public Lookup<BigInteger> treasury() {
         return base.treasury();
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return base.referenceScripts();
     }
 
     @Override

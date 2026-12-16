@@ -3,6 +3,7 @@ package org.yanoproject.runtime.ledger.canonical;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.Lookup;
@@ -544,6 +545,13 @@ public final class TickedLedgerView implements LedgerView, AutoCloseable {
         return answer("treasury", CanonicalLedgerView::treasury,
                 boundary -> Lookup.unavailable("treasury: the treasury of epoch " + targetEpoch
                         + " depends on the rewards of epoch " + (targetEpoch - 1) + ", which are not dry-run" + RETRY));
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return answer("reference script parameters", CanonicalLedgerView::referenceScripts,
+                boundary -> boundary.protocolParams().map(ProtocolParamsSnapshot::referenceScripts)
+                        .map(Lookup::present).orElseGet(() -> LedgerView.super.referenceScripts()));
     }
 
     @Override

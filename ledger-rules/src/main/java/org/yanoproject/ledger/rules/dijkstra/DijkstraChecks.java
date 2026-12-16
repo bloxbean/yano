@@ -95,10 +95,8 @@ public final class DijkstraChecks {
                 var localGuards = member == tx ? guards : guards(member);
                 failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
                 if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
-                if (member != tx) {
-                    failure = BatchLimits.outputs(member, true, pp, env);
-                    if (failure != null) return new Rejected(failure);
-                }
+                failure = member == tx ? balance.checkReferenceLimit(view) : BatchLimits.outputs(member, true, pp, env);
+                if (failure != null) return new Rejected(failure);
                 var body = member.body(Era.Dijkstra);
                 var needs = DijkstraWitnessNeeds.resolve(body, resolved, view, tx.isValid());
                 var hashes = needs.scripts();
@@ -132,7 +130,7 @@ public final class DijkstraChecks {
                     "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString()));
             var units = ExecutionUnitTotal.dijkstra(tx);
             int size = RawTransaction.sizeForFee(tx);
-            failure = balance.checkFee(tx, size, units, pp, params);
+            failure = balance.checkFee(tx, size, units, pp);
             if (failure != null) return new Rejected(failure);
             if (batch.stream().anyMatch(member -> member.witnessSet(Era.Dijkstra).redeemers()
                     .filter(redeemers -> !redeemers.isEmpty()).isPresent())) {

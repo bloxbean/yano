@@ -73,6 +73,8 @@ public interface EpochParamProvider {
 
     default BigDecimal getMinFeeRefScriptCostPerByte(long epoch) { return null; }
 
+    default Long getMaxRefScriptSizePerTx(long epoch) { return null; }
+
     /** Enacted Dijkstra fee tiers. Earlier eras use fixed protocol constants. */
     default Long getRefScriptCostStride(long epoch) { return null; }
 
