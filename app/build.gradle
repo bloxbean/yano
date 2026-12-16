@@ -13,6 +13,12 @@ plugins {
 
 apply from: rootProject.file('gradle/native-target.gradle')
 
+tasks.named('processTestResources') {
+    from(rootProject.file('ledger-conformance/src/test/resources')) {
+        include 'dijkstra/devnet-11.2.0/spend.cbor'
+    }
+}
+
 def duckDbJdbcVersion = libs.duckdb.jdbc.get().version.toString()
 def duckDbNativeSidecarDir = layout.buildDirectory.dir('generated/duckdb-native-sidecar')
 def nativeBuildTarget = providers.provider { yanoNativeTarget() }

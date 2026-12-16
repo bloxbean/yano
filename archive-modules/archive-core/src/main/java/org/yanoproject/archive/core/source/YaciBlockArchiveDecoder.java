@@ -6,6 +6,7 @@ import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.certs.*;
 import com.bloxbean.cardano.yaci.core.model.governance.Drep;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.CanonicalBlockReference;
 import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.archive.api.ArchiveStoreException;
@@ -66,18 +67,15 @@ public final class YaciBlockArchiveDecoder implements CanonicalBlockDecoder<Arch
             StoredBlockUtil.requireComplete(block);
             long slot = block.getHeader().getHeaderBody().getSlot();
             byte[] parent = decodeNullable(block.getHeader().getHeaderBody().getPrevHash());
-            Set<Integer> invalid = block.getInvalidTransactions() == null
-                    ? Set.of() : Set.copyOf(block.getInvalidTransactions());
             List<TransactionFact> transactions = new ArrayList<>();
             List<AccountEventFact> accountEvents = new ArrayList<>();
-            List<TransactionBody> bodies = block.getTransactionBodies() == null
-                    ? List.of() : block.getTransactionBodies();
             long epoch = slotToEpoch.applyAsLong(slot);
-            for (int txIndex = 0; txIndex < bodies.size(); txIndex++) {
-                TransactionBody tx = bodies.get(txIndex);
+            for (var effect : BlockTransactions.effects(block, block.getEra())) {
+                int txIndex = effect.effectIndex();
+                TransactionBody tx = effect.body();
                 byte[] txHash = requiredHash(tx.getTxHash(), "transaction hash");
-                boolean valid = !invalid.contains(txIndex);
-                BigInteger archivedFee = valid ? tx.getFee() : tx.getTotalCollateral();
+                boolean valid = !effect.invalid();
+                BigInteger archivedFee = effect.fee();
                 transactions.add(new TransactionFact(txHash, txIndex, valid,
                         exactLongNullable(archivedFee, valid ? "fee" : "total collateral")));
                 if (valid) deriveAccountEvents(tx, txHash, txIndex, epoch, accountEvents);
@@ -92,19 +90,25 @@ public final class YaciBlockArchiveDecoder implements CanonicalBlockDecoder<Arch
         }
     }
 
-    private static void deriveAccountEvents(TransactionBody tx, byte[] txHash, int txIndex, long epoch,
-                                            List<AccountEventFact> sink) {
-        int eventIndex = 0;
-        if (tx.getWithdrawals() != null) {
-            for (var withdrawal : tx.getWithdrawals().entrySet()) {
-                Credential credential = rewardCredential(withdrawal.getKey());
-                if (credential != null && withdrawal.getValue() != null) {
-                    sink.add(event(credential, "withdrawal", txHash, txIndex, eventIndex,
-                            null, null, null, exactLong(withdrawal.getValue(), "withdrawal")));
+    private static int balanceEvents(Map<String, BigInteger> amounts, String type, byte[] txHash, int txIndex,
+                                     int eventIndex, List<AccountEventFact> sink) {
+        if (amounts != null) {
+            for (var entry : amounts.entrySet()) {
+                Credential credential = rewardCredential(entry.getKey());
+                if (credential != null && entry.getValue() != null) {
+                    sink.add(event(credential, type, txHash, txIndex, eventIndex,
+                            null, null, null, exactLong(entry.getValue(), type)));
                 }
                 eventIndex++;
             }
         }
+        return eventIndex;
+    }
+
+    private static void deriveAccountEvents(TransactionBody tx, byte[] txHash, int txIndex, long epoch,
+                                            List<AccountEventFact> sink) {
+        int eventIndex = balanceEvents(tx.getWithdrawals(), "withdrawal", txHash, txIndex, 0, sink);
+        balanceEvents(tx.getDirectDeposits(), "direct_deposit", txHash, txIndex, eventIndex, sink);
         if (tx.getCertificates() == null) return;
         for (int certificateIndex = 0; certificateIndex < tx.getCertificates().size(); certificateIndex++) {
             Certificate certificate = tx.getCertificates().get(certificateIndex);

@@ -10,6 +10,7 @@ import com.bloxbean.cardano.yaci.core.model.certs.StakeRegistration;
 import com.bloxbean.cardano.yaci.core.model.certs.StakeDeregistration;
 import com.bloxbean.cardano.yaci.core.model.certs.UnregCert;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.CanonicalBlockReference;
 import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.api.util.AddressKeyUtil;
@@ -125,9 +126,6 @@ public final class YaciUtxoHistoryDecoder implements CanonicalBlockDecoder<UtxoH
         // it is inherently bounded and needs no eviction policy; passed as a parameter rather
         // than held as a field because one decoder instance may serve two worker threads.
         BoundedDecodeCache<AddressInfo> addressCache = new BoundedDecodeCache<>(addressCacheMaxEntries);
-        Set<Integer> invalid = block.getInvalidTransactions() == null ? Set.of() : Set.copyOf(block.getInvalidTransactions());
-        List<TransactionBody> bodies = block.getTransactionBodies() == null ? List.of() : block.getTransactionBodies();
-
         boolean includeOutputs = projection.includes(UtxoHistoryProjection.Table.TRANSACTION_OUTPUTS, blockNumber);
         boolean includeAssets = projection.includes(UtxoHistoryProjection.Table.TRANSACTION_OUTPUT_ASSETS, blockNumber);
         boolean includeInputs = projection.includes(UtxoHistoryProjection.Table.TRANSACTION_INPUTS, blockNumber);
@@ -158,10 +156,11 @@ public final class YaciUtxoHistoryDecoder implements CanonicalBlockDecoder<UtxoH
             }
         }
 
-        for (int txIndex = 0; txIndex < bodies.size(); txIndex++) {
-            TransactionBody tx = bodies.get(txIndex);
+        for (var effect : BlockTransactions.effects(block, block.getEra())) {
+            int txIndex = effect.effectIndex();
+            TransactionBody tx = effect.body();
             byte[] txHash = hex(tx.getTxHash(), "transaction hash");
-            boolean valid = !invalid.contains(txIndex);
+            boolean valid = !effect.invalid();
             // Keep the small sequential pointer projection current even while
             // address/output rows are disabled, so enabling them later does
             // not require replaying old certificates.
@@ -206,7 +205,7 @@ public final class YaciUtxoHistoryDecoder implements CanonicalBlockDecoder<UtxoH
                         includeOutputs, includeAssets);
             }
             if (includeDatums || includeRedeemers) {
-                addWitnessData(block, txHash, txIndex, transactionDatums, transactionRedeemers,
+                addWitnessData(effect.witnesses(), txHash, txIndex, transactionDatums, transactionRedeemers,
                         includeDatums, includeRedeemers);
             }
         }
@@ -274,12 +273,10 @@ public final class YaciUtxoHistoryDecoder implements CanonicalBlockDecoder<UtxoH
         }
     }
 
-    private static void addWitnessData(Block block, byte[] txHash, int txIndex,
+    private static void addWitnessData(Witnesses witnesses, byte[] txHash, int txIndex,
                                        List<UtxoHistoryFact.TransactionDatum> datums,
                                        List<UtxoHistoryFact.TransactionRedeemer> redeemers,
                                        boolean includeDatums, boolean includeRedeemers) {
-        if (block.getTransactionWitness() == null || txIndex >= block.getTransactionWitness().size()) return;
-        Witnesses witnesses = block.getTransactionWitness().get(txIndex);
         if (witnesses == null) return;
         if (includeDatums && witnesses.getDatums() != null) {
             Set<String> seen = new HashSet<>();

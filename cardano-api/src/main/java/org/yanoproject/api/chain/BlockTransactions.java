@@ -5,24 +5,45 @@ import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.TransactionInput;
+import com.bloxbean.cardano.yaci.core.model.TransactionOutput;
 import com.bloxbean.cardano.yaci.core.model.Witnesses;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /** Ledger effects in application order. Invalid indexes always refer to enclosing transactions. */
 public final class BlockTransactions {
     private BlockTransactions() {}
 
-    public record Entry(int parentIndex, TransactionBody parent, int subIndex, TransactionBody body,
+    /** effectIndex orders state changes within the block. parentIndex addresses the wire arrays. */
+    public record Entry(int effectIndex, int parentIndex, TransactionBody parent, int subIndex, TransactionBody body,
                         Witnesses witnesses, AuxData auxiliary, boolean invalid, boolean endorser) {
         public boolean topLevel() { return subIndex < 0; }
+        public Set<TransactionInput> spentInputs() {
+            var inputs = invalid ? body.getCollateralInputs() : body.getInputs();
+            return inputs == null ? Set.of() : inputs;
+        }
+        public List<TransactionOutput> createdOutputs() {
+            if (invalid) return body.getCollateralReturn() == null ? List.of() : List.of(body.getCollateralReturn());
+            return body.getOutputs() == null ? List.of() : body.getOutputs();
+        }
+        public BigInteger fee() {
+            if (!topLevel()) return null;
+            return invalid ? body.getTotalCollateral() : body.getFee();
+        }
         public boolean first() {
             return subIndex == 0 || (topLevel() && (invalid || parent.getSubTransactions() == null
                     || parent.getSubTransactions().isEmpty()));
         }
+    }
+
+    public static Optional<Entry> find(Block block, String hash) {
+        return effects(block, block.getEra()).stream()
+                .filter(entry -> hash.equalsIgnoreCase(entry.body().getTxHash())).findFirst();
     }
 
     public static List<Entry> effects(Block block, Era era) {
@@ -49,12 +70,12 @@ public final class BlockTransactions {
                 for (int j = 0; j < children.size(); j++) {
                     var child = children.get(j);
                     checkInputs(child.getBody(), produced, spent);
-                    result.add(new Entry(i, parent, j, child.getBody(), child.getWitnesses(), child.getAuxData(), false, eb));
+                    result.add(new Entry(result.size(), i, parent, j, child.getBody(), child.getWitnesses(), child.getAuxData(), false, eb));
                 }
                 checkInputs(parent, produced, spent);
             }
             var witnesses = block.getTransactionWitness();
-            result.add(new Entry(i, parent, -1, parent,
+            result.add(new Entry(result.size(), i, parent, -1, parent,
                     witnesses != null && i < witnesses.size() ? witnesses.get(i) : null,
                     block.getAuxiliaryDataMap() == null ? null : block.getAuxiliaryDataMap().get(i),
                     invalid.contains(i), eb));

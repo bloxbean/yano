@@ -114,13 +114,10 @@ public final class WalletScanner implements WalletScan {
             boolean valid = !effect.invalid();
             boolean matched = false;
             List<Outpoint> inputs = new ArrayList<>();
-            var effectiveInputs = valid ? tx.getInputs() : tx.getCollateralInputs();
-            if (effectiveInputs != null) {
-                for (var input : effectiveInputs) {
-                    Outpoint outpoint = new Outpoint(input.getTransactionId(), input.getIndex());
-                    inputs.add(outpoint);
-                    if (tracked.remove(outpoint) != null) matched = true;
-                }
+            for (var input : effect.spentInputs()) {
+                Outpoint outpoint = new Outpoint(input.getTransactionId(), input.getIndex());
+                inputs.add(outpoint);
+                if (tracked.remove(outpoint) != null) matched = true;
             }
             List<Utxo> outputs = new ArrayList<>();
             if (valid && tx.getOutputs() != null) {
