@@ -3,7 +3,12 @@ package org.yanoproject.runtime.blockproducer;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.plutus.spec.PlutusV4Script;
+import com.bloxbean.cardano.yaci.core.model.Era;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.yanoproject.api.EpochParamProvider;
+import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.ledgerstate.EpochParamTracker;
 import org.yanoproject.api.utxo.UtxoState;
 import org.yanoproject.api.utxo.model.Utxo;
 import org.yanoproject.ledger.rules.TransactionEvaluator;
@@ -212,6 +217,39 @@ class TransactionValidationServiceTest {
             assertThat(estimate.steps()).isEqualTo(5);
         });
         assertThatThrownBy(() -> service.evaluate(batch("f6"))).hasMessageContaining("parent");
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
+    void releasePricesReachEachGuardOnlyAfterTheEraTransition() throws Exception {
+        var base = new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public int getProtocolMajor(long epoch) { return 11; }
+            @Override public BigInteger getMaxTxExMem(long epoch) { return BigInteger.valueOf(1_000_000); }
+            @Override public BigInteger getMaxTxExSteps(long epoch) { return BigInteger.valueOf(10_000_000); }
+        };
+        var tracker = new EpochParamTracker(base, true);
+        tracker.setEraProvider(new EraProvider() {
+            @Override public Integer resolveFirstEpochOrNull(int era) {
+                return era == Era.Dijkstra.value ? 5 : 0;
+            }
+        });
+        tracker.setDijkstraUpgrade(W49Release.genesis());
+        tracker.finalizeEpoch(4);
+        assertThat(tracker.getCostModelsRaw(4)).isNullOrEmpty();
+        tracker.finalizeEpoch(5);
+        tracker.applyEnactedParamChange(5, ProtocolParamUpdate.builder().protocolMajorVer(12).build());
+        var params = ProtocolParamsMapper.fromEpochParamProvider(tracker, 5);
+        assertThat(params.getProtocolMajorVer()).isEqualTo(12);
+        assertThat(params.getCostModelsRaw().get("PlutusV4")).hasSize(369);
+        var evaluator = new JulcTxEvaluator(() -> params, new YaciScriptSupplier(utxoState), new SlotConfig(1000, 0, 0));
+        var service = new TransactionEvaluationService(evaluator, utxoState);
+        // Startup plus apply, lambda, data constant and unit constant at W49 CEK prices.
+        assertThat(service.evaluate(batch("08"))).hasSize(3).allSatisfy(estimate -> {
+            assertThat(estimate.memory()).isEqualTo(500);
+            assertThat(estimate.steps()).isEqualTo(64_100);
+        });
     }
 
     @Test

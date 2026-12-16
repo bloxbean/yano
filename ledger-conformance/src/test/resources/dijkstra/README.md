@@ -52,7 +52,10 @@ Its [cabal.project][node] pins ledger `7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f`
 consensus `d6856cd1ef9bf303cd73798f5aff6032f555c5d6` and network `7732e7ec55aebe14248b4958fd58050a7d723d71`.
 The [CDDL][cddl] specifies 192/96-byte BLS keys/proofs. The [Dijkstra genesis][config] has 369 V4
 parameters. These are SHA-256 checksums of Git file contents, distinct from node genesis hashes.
-The release configuration alone cannot attest to a live relay's configuration.
+The [local W49 release fixture](w49-release-genesis.json) preserves the bytes from [the release repository][config].
+The release configuration alone cannot attest to a live relay's configuration. It caps EB transaction
+bytes at 260,000, below the captured 307,036. Runtime tests separately check rejection at that limit
+and the 369-element price vector through the era transition and JuLC batch estimator.
 
 | Source | SHA-256 |
 |---|---|

@@ -1,6 +1,7 @@
 package org.yanoproject.ledger.scripteval.phase2;
 
 import com.bloxbean.cardano.client.util.HexUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.julclang.core.Constant;
 import org.julclang.core.PlutusData;
 import org.julclang.core.Program;
@@ -10,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
 
+import java.io.IOException;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -21,6 +24,29 @@ class JulcDijkstraTest {
     @Test
     void v4BeforeActivationIsRejected() {
         assertThat(machine.isWellFormed(4, HexUtil.decodeHexString("450101002499"), 11)).isFalse();
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
+    void releasePricesMatchGuardEstimationAndEnforceBothBudgetDimensions() throws IOException {
+        var mapper = new ObjectMapper();
+        List<Long> costs;
+        try (var stream = getClass().getResourceAsStream("/dijkstra/w49-release-genesis.json")) {
+            var vector = mapper.readTree(stream).required("plutusV4CostModel");
+            costs = Arrays.asList(mapper.treeToValue(vector, Long[].class));
+        }
+        assertThat(costs).hasSize(369);
+        var unit = HexUtil.decodeHexString("450102002499");
+        var args = List.of(PlutusData.constr(0));
+        var result = machine.run("guard", 4, unit, 12, 0, costs, args, 500, 64_100);
+        assertThat(result.success()).as(result.error()).isTrue();
+        assertThat(result.steps()).isEqualTo(64_100);
+        assertThat(result.mem()).isEqualTo(500);
+        assertThat(machine.run("guard", 4, unit, 12, 0, costs, args, 499, 64_100).success()).isFalse();
+        assertThat(machine.run("guard", 4, unit, 12, 0, costs, args, 500, 64_099).success()).isFalse();
+        var repriced = machine.run("guard", 4, unit, 12, 0, Collections.nCopies(369, 1L), args, 5, 5);
+        assertThat(repriced.success()).as(repriced.error()).isTrue();
+        assertThat(machine.run("guard", 4, unit, 12, 0, costs, args, 5, 5).success()).isFalse();
     }
 
     @Test

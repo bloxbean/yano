@@ -26,10 +26,15 @@ import static org.assertj.core.api.Assertions.*;
 
 class EndorserCandidateTest {
     @Test
-    void reproduceAnnouncementInExecutionOrder() throws IOException {
+    void reproduceAnnouncementInExecutionOrder() throws Exception {
         var expected = (MsgLeiosBlock) LeiosFetchStateBase.deserialize(read("musashi-w49/msg-leios-block-d0a14566"));
         var txs = ((MsgLeiosBlockTxs) LeiosFetchStateBase.deserialize(
                 read("musashi-w49/msg-leios-block-txs-d0a14566"))).getTransactions();
+        // The released configuration and this capture are distinct profiles.
+        var release = W49Release.genesis();
+        assertThat(release.getMaxEndorserBlockTxsSize()).isEqualTo(260_000);
+        assertThat(txs.stream().mapToLong(tx -> tx.length).sum()).isEqualTo(307_036);
+        assertThatThrownBy(() -> EndorserCandidate.references(txs, release)).hasMessageContaining("transaction byte");
         var params = ProtocolParamUpdate.builder().maxEndorserBlockReferencesSize(8734L)
                 .maxEndorserBlockTxsSize(307036L).build();
         var refs = EndorserCandidate.references(txs, params);
