@@ -3,7 +3,6 @@ package org.yanoproject.ledger.conformance.blueprint;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.luben.zstd.ZstdInputStream;
 import org.junit.jupiter.api.Test;
-import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.effects.LedgerChange;
@@ -27,7 +26,6 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,14 +33,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Differential replay of the W49 Haskell LEDGER steps. Each step gets its actual pre-state. */
 class DijkstraImpTest {
     private static final HexFormat HEX = HexFormat.of();
-    private static final Pattern AMOUNT = Pattern.compile("-?[0-9]+");
-    private static final Pattern COIN = Pattern.compile("Coin (-?[0-9]+)");
-    private static final Pattern COLLECTION_REASON = Pattern.compile(
-            "NoRedeemer|UnsupportedScriptInSubTx PlutusV[123]|RedeemerPointerPointsToNothing"
-                    + "|ScriptHashNotFoundForPurpose|ReferenceInputsNotDisjointFromInputs"
-                    + "|NoCostModel PlutusV[1234]|ByronTxOutInContext|InlineDatumsNotSupported|CertificateNotSupported"
-                    + "|CurrentTreasuryFieldNotSupported|VotingProceduresFieldNotSupported"
-                    + "|ProposalProceduresFieldNotSupported|TreasuryDonationFieldNotSupported");
     private static final String NATIVE = "ENGINE.EraNotSupported Dijkstra native evaluator unavailable";
     private static final String JULC = "ENGINE.EraNotSupported JuLC lacks PV12 arguments";
     private final JulcScriptPhaseEvaluator evaluator = new JulcScriptPhaseEvaluator();
@@ -60,7 +50,7 @@ class DijkstraImpTest {
             return switch (rule) {
                 case "NEWEPOCH" -> "epoch projection";
                 case "LEDGER" -> failures.isEmpty() ? "apply" : failures.stream()
-                        .map(DijkstraImpTest::constructor).collect(Collectors.joining(", "));
+                        .map(ImpFailure::expected).collect(Collectors.joining(", "));
                 default -> throw new IllegalArgumentException("Unexpected rule " + rule);
             };
         }
@@ -158,7 +148,7 @@ class DijkstraImpTest {
         var result = DijkstraChecks.assess(refs.get("signal"), input.env(), before.ledger().view(),
                 input.params(), evaluator);
         if (result instanceof DijkstraChecks.Rejected rejected)
-            return rejected.failures().stream().map(DijkstraImpTest::observed).collect(Collectors.joining(", "));
+            return rejected.failures().stream().map(ImpFailure::observed).collect(Collectors.joining(", "));
         if (!step.failures().isEmpty()) return "apply";
         var applied = (DijkstraChecks.Applied) result;
         var after = DijkstraLedgerDecoder.state(input, refs.get("after"), refs.get("utxo-after"));
@@ -191,62 +181,5 @@ class DijkstraImpTest {
         var actual = OverlayLedgerView.over(before.ledger().view()).apply(applied.effects());
         var differences = FinalStateCheck.compare(after.ledger(), actual, touched);
         return differences.isEmpty() ? "apply" : String.join(", ", differences);
-    }
-
-    private static String observed(LedgerFailure failure) {
-        String name = failure.qualifiedName();
-        if (name.equals("ENGINE.EraNotSupported")) return name + " " + failure.detail();
-        return withDetail(name, failure.detail());
-    }
-
-    private static String withDetail(String name, String detail) {
-        if (name.endsWith("TreasuryValueMismatch") || name.equals("LEDGER.DijkstraTxRefScriptsSizeTooBig")) {
-            var pair = AMOUNT.matcher(detail).results().map(match -> match.group()).toList();
-            if (pair.size() != 2) throw new IllegalArgumentException("Unexpected mismatch " + detail);
-            return name + " " + pair;
-        }
-        if (name.equals("UTXO.ValueNotConservedUTxO") || name.equals("UTXO.ValueNotConservedInLegacyMode")) {
-            // W49 reports consumed and produced values. The Java rule reports their difference.
-            var coins = COIN.matcher(detail).results().map(match -> new BigInteger(match.group(1))).toList();
-            if (coins.size() != (detail.contains("Mismatch") ? 2 : 1))
-                throw new IllegalArgumentException("Unexpected value mismatch " + detail);
-            return name + " delta " + (coins.size() == 1 ? coins.getFirst() : coins.getFirst().subtract(coins.getLast()));
-        }
-        if (!name.equals("UTXOS.CollectErrors")) return name;
-        String reasons = COLLECTION_REASON.matcher(detail).results().map(match -> match.group())
-                .collect(Collectors.joining(", "));
-        if (reasons.isEmpty()) throw new IllegalArgumentException("Unrecognized collection error " + detail);
-        return name + " (" + reasons + ")";
-    }
-
-    // Follow the W49 injection path to the reporting rule. Inspect nested script collection reasons separately.
-    private static String constructor(String failure) {
-        String rule = "LEDGER";
-        for (String token : failure.split("[() ]+")) {
-            switch (token) {
-                case "DijkstraEntitiesFailure" -> rule = "ENTITIES";
-                case "SubEntitiesFailure" -> rule = "SUBENTITIES";
-                case "CertsFailure", "CertFailure", "SubCertsFailure", "SubCertFailure",
-                     "DijkstraSubDelegPredFailure", "DijkstraSubPoolPredFailure", "DijkstraSubGovCertPredFailure",
-                     "DijkstraSubGovPredFailure" -> { }
-                case "DelegFailure" -> rule = "DELEG";
-                case "SubDelegFailure" -> rule = "SUBDELEG";
-                case "PoolFailure" -> rule = "POOL";
-                case "SubPoolFailure" -> rule = "SUBPOOL";
-                case "GovCertFailure" -> rule = "GOVCERT";
-                case "SubGovCertFailure" -> rule = "SUBGOVCERT";
-                case "DijkstraGovFailure" -> rule = "GOV";
-                case "SubGovFailure" -> rule = "SUBGOV";
-                case "DijkstraSubLedgersFailure" -> rule = "SUBLEDGERS";
-                case "SubLedgerFailure" -> rule = "SUBLEDGER";
-                case "SubUtxowFailure" -> rule = "SUBUTXOW";
-                case "SubUtxoFailure" -> rule = "SUBUTXO";
-                case "DijkstraUtxowFailure" -> rule = "UTXOW";
-                case "UtxoFailure" -> rule = "UTXO";
-                case "UtxosFailure" -> rule = "UTXOS";
-                default -> { return withDetail(rule + "." + token, failure); }
-            }
-        }
-        throw new IllegalArgumentException("Unrecognized failure " + failure);
     }
 }

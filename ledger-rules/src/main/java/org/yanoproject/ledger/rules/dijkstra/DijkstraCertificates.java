@@ -53,7 +53,7 @@ final class DijkstraCertificates {
             duplicateVrf |= entry.getValue().holdsVrf(vrf);
             duplicateBls |= entry.getValue().holdsBls(publicKey);
         }
-        if (duplicateVrf) failures.add(failure(ConwayPredicate.VRF_KEY_HASH_ALREADY_REGISTERED.failure(vrf), child));
+        if (duplicateVrf) failures.add(failure(ConwayPredicate.VRF_KEY_HASH_ALREADY_REGISTERED.failure(subject.poolId() + " VRF " + vrf), child));
         if (duplicateBls) failures.add(failure(new LedgerFailure(LedgerRuleName.POOL, "BlsKeyAlreadyRegistered",
                 LedgerFailure.Phase.PHASE_1, subject.poolId().toString()), child));
     }

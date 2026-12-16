@@ -28,6 +28,7 @@ import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /** Original accounts cap withdrawals. Current accounts reflect all earlier members in ledger order. */
 final class DijkstraEntities implements CertificateContext {
@@ -36,7 +37,7 @@ final class DijkstraEntities implements CertificateContext {
     private final int network;
     private final Map<CredentialKey, BigInteger> withdrawn = new HashMap<>();
     private IntraTxFold fold;
-    private LedgerFailure aggregateFailure;
+    private final Map<String, String> excess = new TreeMap<>();
 
     DijkstraEntities(RawTx parent, ValidationEnv env, LedgerView view, ProtocolParams params) {
         this.env = env;
@@ -52,17 +53,8 @@ final class DijkstraEntities implements CertificateContext {
     @Override public void certState(IntraTxFold advanced) { fold = advanced; }
 
     void apply(RawTxBody body, boolean child, boolean legacy, List<LedgerFailure> failures) {
-        for (var item : body.withdrawals()) {
-            if (wrongNetwork(item.rewardAccount())) {
-                failures.add(failure(child, "WithdrawalAddressesWithWrongNetwork", item.rewardAccount()));
-                break;
-            }
-        }
-        for (var item : body.directDeposits()) {
-            if (wrongNetwork(item.rewardAccount())) {
-                failures.add(failure(child, "DirectDepositAddressesWithWrongNetwork", item.rewardAccount()));
-                break;
-            }
+        if (!body.withdrawals().isEmpty() || !body.directDeposits().isEmpty()) {
+            checkNetworks(body, child, failures);
         }
         intervals(body.accountBalanceIntervals(), fold.current(), child, false, failures);
         if (!child) intervals(body.startingAccountBalanceIntervals(), fold.preState(), false, true, failures);
@@ -70,36 +62,8 @@ final class DijkstraEntities implements CertificateContext {
             fold = fold.step(TxEffectsDeriver.drepActivityChanges(fold.current(), body.proposalProcedures().isPresent(),
                     body.votingProcedures().map(VotingProcedures::from).orElse(null), params, env));
         }
-        LedgerFailure originalMissing = null;
-        LedgerFailure currentMissing = null;
-        LedgerFailure amountMismatch = null;
-        for (var item : body.withdrawals()) {
-            byte[] address = item.rewardAccount();
-            var key = CertsRule.accountCredential(address);
-            var current = fold.current().account(key).orElseThrowUnavailable();
-            if (child || !legacy) {
-                var original = fold.preState().account(key).orElseThrowUnavailable();
-                if (wrongNetwork(address) || original.isEmpty()) {
-                    originalMissing = failure(child, "WithdrawalAccountsMissingFromOriginal", address);
-                } else if (withdrawn.merge(key, item.coin(), BigInteger::add).compareTo(original.get().rewardBalance()) > 0) {
-                    aggregateFailure = failure(false, "WithdrawalAmountsExceedingOriginalBalance", address);
-                    continue;
-                }
-            }
-            if (wrongNetwork(address) || current.isEmpty()) {
-                currentMissing = failure(child, "WithdrawalAccountsMissing", address);
-            } else if (legacy && !child && !item.coin().equals(current.get().rewardBalance())) {
-                amountMismatch = failure(false, "WithdrawalAmountsInexactInLegacyMode", address);
-            } else {
-                fold = fold.step(List.of(new AccountBalanceDelta(key, item.coin().negate())));
-            }
-        }
-        if (originalMissing != null) failures.add(originalMissing);
-        // ENTITIES aggregates all child withdrawals once, then checks current balances only on success.
-        if (!child && aggregateFailure != null) failures.add(aggregateFailure);
-        if (child || failures.isEmpty()) {
-            if (currentMissing != null) failures.add(currentMissing);
-            if (amountMismatch != null) failures.add(amountMismatch);
+        if (!body.withdrawals().isEmpty() || (!child && !excess.isEmpty())) {
+            withdrawals(body, child, legacy, failures);
         }
 
         var certs = body.certificates();
@@ -115,50 +79,110 @@ final class DijkstraEntities implements CertificateContext {
                 throw new TxDecodingException("Invalid Dijkstra certificate " + i, e);
             }
         }
+        if (body.directDeposits().isEmpty()) return;
+        var depositsMissing = new TreeMap<String, String>();
         for (var deposit : body.directDeposits()) {
             var key = CertsRule.accountCredential(deposit.rewardAccount());
             if (wrongNetwork(deposit.rewardAccount()) || fold.current().account(key).orElseThrowUnavailable().isEmpty()) {
-                failures.add(failure(child, "DirectDepositAccountsMissing", deposit.rewardAccount()));
-                break;
+                depositsMissing.put(HexUtil.encodeHexString(deposit.rewardAccount()), "Coin " + deposit.coin());
+                continue;
             }
             fold = fold.step(List.of(new AccountBalanceDelta(key, deposit.coin())));
+        }
+        report(child, "DirectDepositAccountsMissing", depositsMissing, failures);
+    }
+
+    private void checkNetworks(RawTxBody body, boolean child, List<LedgerFailure> failures) {
+        var wrong = new TreeMap<String, String>();
+        for (var item : body.withdrawals()) {
+            if (wrongNetwork(item.rewardAccount())) wrong.put(HexUtil.encodeHexString(item.rewardAccount()), "");
+        }
+        report(child, "WithdrawalAddressesWithWrongNetwork", wrong, failures);
+        wrong.clear();
+        for (var item : body.directDeposits()) {
+            if (wrongNetwork(item.rewardAccount())) wrong.put(HexUtil.encodeHexString(item.rewardAccount()), "");
+        }
+        report(child, "DirectDepositAddressesWithWrongNetwork", wrong, failures);
+    }
+
+    private void withdrawals(RawTxBody body, boolean child, boolean legacy, List<LedgerFailure> failures) {
+        var originalMissing = new TreeMap<String, String>();
+        var currentMissing = new TreeMap<String, String>();
+        var amountMismatch = new TreeMap<String, String>();
+        for (var item : body.withdrawals()) {
+            byte[] address = item.rewardAccount();
+            var key = CertsRule.accountCredential(address);
+            var current = fold.current().account(key).orElseThrowUnavailable();
+            if (child || !legacy) {
+                var original = fold.preState().account(key).orElseThrowUnavailable();
+                if (wrongNetwork(address) || original.isEmpty()) {
+                    originalMissing.put(HexUtil.encodeHexString(address), "Coin " + item.coin());
+                } else if (withdrawn.merge(key, item.coin(), BigInteger::add).compareTo(original.get().rewardBalance()) > 0) {
+                    excess.put(HexUtil.encodeHexString(address),
+                            "Coin " + withdrawn.get(key) + " exceeds Coin " + original.get().rewardBalance());
+                    continue;
+                }
+            }
+            if (wrongNetwork(address) || current.isEmpty()) {
+                currentMissing.put(HexUtil.encodeHexString(address), "Coin " + item.coin());
+            } else if (legacy && !child && !item.coin().equals(current.get().rewardBalance())) {
+                amountMismatch.put(HexUtil.encodeHexString(address),
+                        "Coin " + item.coin() + " expected Coin " + current.get().rewardBalance());
+            } else {
+                fold = fold.step(List.of(new AccountBalanceDelta(key, item.coin().negate())));
+            }
+        }
+        report(child, "WithdrawalAccountsMissingFromOriginal", originalMissing, failures);
+        // ENTITIES aggregates all child withdrawals once, then checks current balances only on success.
+        if (!child) report(false, "WithdrawalAmountsExceedingOriginalBalance", excess, failures);
+        if (child || failures.isEmpty()) {
+            report(child, "WithdrawalAccountsMissing", currentMissing, failures);
+            report(child, "WithdrawalAmountsInexactInLegacyMode", amountMismatch, failures);
         }
     }
 
     private void intervals(List<RawAccountBalanceInterval> intervals, LedgerView state,
                                     boolean child, boolean starting, List<LedgerFailure> failures) {
+        if (intervals.isEmpty()) return;
         String suffix = starting ? "StartingAccountBalanceIntervals" : "AccountBalanceIntervals";
+        var wrong = new TreeMap<String, String>();
+        var missing = new TreeMap<String, String>();
+        var outside = new TreeMap<String, String>();
         for (var interval : intervals) {
+            var address = HexUtil.encodeHexString(interval.rewardAccount());
             if (wrongNetwork(interval.rewardAccount())) {
-                failures.add(failure(child, "WrongNetworkIn" + suffix, interval.rewardAccount()));
-                break;
+                wrong.put(address, "");
+                continue;
             }
-        }
-        LedgerFailure missing = null;
-        LedgerFailure outside = null;
-        for (var interval : intervals) {
-            if (wrongNetwork(interval.rewardAccount())) continue;
             var account = state.account(CertsRule.accountCredential(interval.rewardAccount())).orElseThrowUnavailable();
             if (account.isEmpty()) {
-                missing = failure(child, "MissingAccountsIn" + suffix, interval.rewardAccount());
+                missing.put(address, bounds(interval));
                 continue;
             }
             var balance = account.get().rewardBalance();
             if ((interval.exact() != null && !interval.exact().equals(balance))
                     || (interval.lower() != null && interval.lower().compareTo(balance) > 0)
                     || (interval.upper() != null && interval.upper().compareTo(balance) <= 0))
-                outside = failure(child, "BalancesOutside" + suffix, interval.rewardAccount());
+                outside.put(address, "Coin " + balance + " outside " + bounds(interval));
         }
-        if (missing != null) failures.add(missing);
-        if (outside != null) failures.add(outside);
+        report(child, "WrongNetworkIn" + suffix, wrong, failures);
+        report(child, "MissingAccountsIn" + suffix, missing, failures);
+        report(child, "BalancesOutside" + suffix, outside, failures);
+    }
+
+    private static String bounds(RawAccountBalanceInterval interval) {
+        if (interval.exact() != null) return "exact Coin " + interval.exact();
+        return (interval.lower() == null ? "" : "from Coin " + interval.lower())
+                + (interval.upper() == null ? "" : " until Coin " + interval.upper());
     }
 
     private boolean wrongNetwork(byte[] address) {
         return (address[0] & 15) != network;
     }
 
-    private static LedgerFailure failure(boolean child, String name, byte[] address) {
-        return new LedgerFailure(child ? LedgerRuleName.SUBENTITIES : LedgerRuleName.ENTITIES,
-                child ? "Sub" + name : name, LedgerFailure.Phase.PHASE_1, HexUtil.encodeHexString(address));
+    private static void report(boolean child, String name, Map<String, String> accounts, List<LedgerFailure> failures) {
+        if (accounts.isEmpty()) return;
+        failures.add(new LedgerFailure(child ? LedgerRuleName.SUBENTITIES : LedgerRuleName.ENTITIES,
+                child ? "Sub" + name : name, LedgerFailure.Phase.PHASE_1, accounts.toString()));
     }
 }
