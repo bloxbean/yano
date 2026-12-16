@@ -37,10 +37,40 @@ class JavaEngineFactoriesTest {
         assertPv12("a380", "ENGINE.DecodingFailure");
     }
 
+    @Test
+    void pv12ProposalChecksApplyNewParameterTableAndConstitutionWithoutApprovingTransactions() {
+        String script = "23".repeat(28);
+        String policy = "581c" + script;
+        for (String update : new String[]{"a0", "a10700", "a10800", "a11100", "a11826d81e820102"}) {
+            assertPv12(proposal("8400f6" + update + "f6"), "GOV.MalformedProposal");
+        }
+        for (String update : new String[]{"a11826d81e820100", "a1182400", "a11825d81e820001",
+                "a11826d81e82010100", "a118351b0000000100000000", "a21826f61826f6"}) {
+            assertPv12(proposal("8400f6" + update + "f6"), "ENGINE.DecodingFailure");
+        }
+        for (String update : new String[]{"a11826f6", "a11826d81e820101", "a21826d81e8203021835f6"}) {
+            assertPv12(proposal("8400f6" + update + "f6"), "ENGINE.EraNotSupported");
+            assertPv12(proposal("8400f6" + update + policy), "GOV.InvalidGuardrailsScriptHash");
+            assertPv12(proposal("8400f6" + update + policy), "ENGINE.EraNotSupported", script);
+        }
+        String withdrawal = "8302a1581de0" + "42".repeat(28) + "01";
+        assertPv12(proposal(withdrawal + "f6"), "GOV.InvalidGuardrailsScriptHash", script);
+        assertPv12(proposal(withdrawal + policy), "ENGINE.EraNotSupported", script);
+    }
+
+    private static String proposal(String action) {
+        return "a40081825820" + "aa".repeat(32) + "000180020014d90102818401581de0" + "00".repeat(28)
+                + action + "82605820" + "00".repeat(32);
+    }
+
     private void assertPv12(String body, String expected) {
+        assertPv12(body, expected, null);
+    }
+
+    private void assertPv12(String body, String expected, String guardrail) {
         var bytes = HexFormat.of().parseHex("84" + body + "a0f5f6");
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
-                MutationWorld.builder(EngineTestSupport.params(12)).build(), EngineTestSupport.env(12),
+                MutationWorld.builder(EngineTestSupport.params(12)).guardrailScriptHash(guardrail).build(), EngineTestSupport.env(12),
                 TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
         assertThat(EngineTestSupport.names(result)).containsExactly(expected);
     }

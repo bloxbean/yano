@@ -102,6 +102,18 @@ public final class RawParamUpdate {
         return bad;
     }
 
+    /** PV12 ppuWellFormed after the Dijkstra proposal walk. An explicit nil clears the cap. */
+    public static SortedSet<Integer> malformedDijkstraKeys(RawProtocolParamUpdate update,
+                                                           Collection<Integer> nonZeroKeys) {
+        var bad = accepted(update).malformedKeys(nonZeroKeys);
+        var leverage = update.span().field(38);
+        if (leverage.isPresent() && !leverage.get().isNull()) {
+            var ratio = BoundedFields.ratio(leverage.get(), "maximum pledge leverage");
+            if (ratio[0].compareTo(ratio[1]) < 0) bad.add(38);
+        }
+        return bad;
+    }
+
     private void zero(int key, SortedSet<Integer> bad) {
         BigInteger value = integers.get(key);
         if (value != null && value.signum() == 0) {

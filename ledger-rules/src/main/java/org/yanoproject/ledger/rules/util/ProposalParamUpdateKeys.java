@@ -14,7 +14,7 @@ import java.util.TreeSet;
 
 /**
  * Reads which protocol parameters a {@code ParameterChange} proposal changes: the key set of its
- * {@code protocol_param_update} map (Conway CDDL numbering, 0–33), read with CCL's {@link RawGovAction}.
+ * {@code protocol_param_update} map, read with CCL's {@link RawGovAction}.
  *
  * <p>CCL's {@code ProtocolParamUpdate} model has no fields for the Conway keys 25–33 (voting thresholds,
  * committee, governance deposits and lifetimes, {@code minFeeRefScriptCostPerByte}), so a decoded action
@@ -34,6 +34,10 @@ public final class ProposalParamUpdateKeys {
      * @throws IllegalArgumentException when the bytes are not well-formed
      */
     public static Set<Integer> fromGovAction(byte[] govActionCbor) {
+        return fromGovAction(govActionCbor, Era.Conway);
+    }
+
+    public static Set<Integer> fromGovAction(byte[] govActionCbor, Era era) {
         Objects.requireNonNull(govActionCbor, "govActionCbor");
         try {
             CborSpan action = CborSpan.of(govActionCbor);
@@ -41,7 +45,7 @@ public final class ProposalParamUpdateKeys {
                 return null;
             }
             Set<Integer> keys = new TreeSet<>();
-            CborSpan update = RawGovAction.of(action, Era.Conway).protocolParamUpdate().span();
+            CborSpan update = RawGovAction.of(action, era).protocolParamUpdate().span();
             for (Map.Entry<CborSpan, CborSpan> entry : update.entries()) {
                 CborSpan key = entry.getKey();
                 if (key.tag() != -1 || key.majorType() != 0 || key.asBigInteger().bitLength() > 31

@@ -59,6 +59,8 @@ class DijkstraPoolRewardsTest {
             assertThat(rewards.maximum(quantity, quantity, quantity, quantity))
                     .isEqualTo(quantity.divide(BigInteger.TWO));
         }
+        assertThatThrownBy(() -> new DijkstraPoolRewards(2, INFLUENCE, INFLUENCE, NONE, pool -> THIRD))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("below one");
         assertThatThrownBy(() -> new DijkstraPoolRewards(2, INFLUENCE,
                 new NonNegativeInterval(ONE, ZERO), NONE, pool -> THIRD))
                 .isInstanceOf(IllegalArgumentException.class);
