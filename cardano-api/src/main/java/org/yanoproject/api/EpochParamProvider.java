@@ -73,6 +73,11 @@ public interface EpochParamProvider {
 
     default BigDecimal getMinFeeRefScriptCostPerByte(long epoch) { return null; }
 
+    /** Enacted Dijkstra fee tiers. Earlier eras use fixed protocol constants. */
+    default Long getRefScriptCostStride(long epoch) { return null; }
+
+    default NonNegativeInterval getRefScriptCostMultiplier(long epoch) { return null; }
+
     /** Shelley epoch length in slots. Default: 432000 (5 days at 1s slots). */
     default long getEpochLength() { return 432000; }
 

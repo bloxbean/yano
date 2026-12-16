@@ -6,6 +6,7 @@ import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
 import org.yanoproject.api.util.CostModelUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -154,6 +155,15 @@ public class ProtocolParamsMapper {
         setInt(root, pp::setDrepActivity, "dRepActivity", "drepActivity", "drep_activity");
         setBigDecimal(root, pp::setMinFeeRefScriptCostPerByte, "minFeeRefScriptCostPerByte", "min_fee_ref_script_cost_per_byte");
 
+        if (Integer.valueOf(12).equals(pp.getProtocolMajorVer())) {
+            // The default node mapper reads floating point tokens as doubles. Preserve the PV12 prices exactly.
+            JsonNode exact = MAPPER.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(json);
+            var stride = bigDecimalValue(exact, "refScriptCostStride", "ref_script_cost_stride");
+            if (stride != null) pp.setRefScriptCostStride(stride.intValueExact());
+            pp.setRefScriptCostMultiplier(bigDecimalValue(exact, "refScriptCostMultiplier", "ref_script_cost_multiplier"));
+            pp.setMinFeeRefScriptCostPerByte(bigDecimalValue(exact, "minFeeRefScriptCostPerByte",
+                    "min_fee_ref_script_cost_per_byte"));
+        }
         return pp;
     }
 
@@ -389,7 +399,7 @@ public class ProtocolParamsMapper {
 
         var poolThresholds = provider.getPoolVotingThresholds(epoch);
         var drepThresholds = provider.getDrepVotingThresholds(epoch);
-        return fromSnapshot(new ProtocolParamsSnapshot(
+        var params = fromSnapshot(new ProtocolParamsSnapshot(
                 epoch,
                 provider.getMinFeeA(epoch),
                 provider.getMinFeeB(epoch),
@@ -446,6 +456,17 @@ public class ProtocolParamsMapper {
                 provider.getDRepActivity(epoch),
                 provider.getMinFeeRefScriptCostPerByte(epoch)
         ));
+        if (Integer.valueOf(12).equals(params.getProtocolMajorVer())) {
+            var stride = provider.getRefScriptCostStride(epoch);
+            var factor = provider.getRefScriptCostMultiplier(epoch);
+            if (stride != null) params.setRefScriptCostStride(Math.toIntExact(stride));
+            if (factor != null) {
+                // CCL accepts decimals. Reject repeating ratios instead of rounding the ledger price.
+                params.setRefScriptCostMultiplier(new BigDecimal(factor.getNumerator())
+                        .divide(new BigDecimal(factor.getDenominator())));
+            }
+        }
+        return params;
     }
 
     private static LinkedHashMap<String, LinkedHashMap<String, Long>> toCostModels(Map<String, ?> costModels) {

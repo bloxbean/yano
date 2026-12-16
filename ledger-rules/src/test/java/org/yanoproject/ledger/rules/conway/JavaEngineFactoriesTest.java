@@ -18,6 +18,8 @@ import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.HexFormat;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -275,6 +277,38 @@ class JavaEngineFactoriesTest {
         assertPv12(withToken + "02111a01c9c380" + child, "UTXO.CollateralContainsNonADA");
         String noRedeemer = child.replace("a105a18200008201820000", "a0");
         assertPv12("a6" + prefix + collateral + "1101" + noRedeemer, "ENGINE.EraNotSupported");
+    }
+
+    @Test
+    void chargesTheSameV4ReferenceOncePerBodyAndFloorsTheCombinedTierPrice() {
+        var params = EngineTestSupport.params(12);
+        params.setMinFeeA(0);
+        String ref = "1281825820" + "11".repeat(32) + "09";
+        String child = "178183a30081825820" + "bb".repeat(32) + "000180" + ref + "a0f6";
+        String single = "a40081825820" + "aa".repeat(32) + "000180" + ONE_INPUT_FEE + ref;
+        String batch = "a50081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + ref + child;
+        assertReferenceFee(batch, params, "ENGINE.LedgerStateUnavailable");
+        params.setRefScriptCostStride(3);
+        params.setRefScriptCostMultiplier(new BigDecimal("1.2"));
+        // Four script bytes cost 3 * 15 + 18. Eight bytes cost floor(45 + 54 + 43.2).
+        params.setMinFeeB(10_000_000 - 63);
+        assertReferenceFee(single, params, "ENGINE.EraNotSupported");
+        params.setMinFeeB(10_000_000 - 62);
+        assertReferenceFee(single, params, "UTXO.FeeTooSmallUTxO");
+        params.setMinFeeB(20_000_000 - 142);
+        assertReferenceFee(batch, params, "ENGINE.EraNotSupported");
+        params.setMinFeeB(20_000_000 - 141);
+        assertReferenceFee(batch, params, "UTXO.FeeTooSmallUTxO");
+    }
+
+    private void assertReferenceFee(String body, ProtocolParams params, String expected) {
+        var output = MutationWorld.output(MutationWorld.scriptAddress(), BigInteger.TEN);
+        output.setScriptRef(HexFormat.of().parseHex("82044401020304"));
+        var view = MutationWorld.builder(params).utxo("11".repeat(32), 9, output).build();
+        var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(
+                HexFormat.of().parseHex("84" + body + "a0f5f6"), view, EngineTestSupport.env(12),
+                TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
+        assertThat(EngineTestSupport.names(result)).containsExactly(expected);
     }
 
     private static String witness(String body) {

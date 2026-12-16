@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.dijkstra;
 
 import com.bloxbean.cardano.client.address.Credential;
 import com.bloxbean.cardano.client.address.CredentialType;
+import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.GovActionKind;
@@ -21,6 +22,7 @@ import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.conway.tx.RawOutput;
 import org.yanoproject.ledger.rules.conway.tx.RawParamUpdate;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
+import org.yanoproject.ledger.rules.conway.tx.RawTransaction;
 import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.conway.tx.VKeyWitness;
@@ -51,7 +53,8 @@ public final class DijkstraChecks {
         return raw.isScript() ? Credential.fromScript(raw.hash()) : Credential.fromKey(raw.hash());
     }
 
-    public static LedgerFailure check(byte[] bytes, ValidationEnv env, LedgerView view, ConwayParams pp) {
+    public static LedgerFailure check(byte[] bytes, ValidationEnv env, LedgerView view, ProtocolParams params) {
+        var pp = new ConwayParams(params);
         try {
             var tx = RawTx.of(bytes);
             HaskellPolicy.checkDijkstraTransaction(tx);
@@ -78,6 +81,10 @@ public final class DijkstraChecks {
             required.removeAll(guards);
             if (!required.isEmpty()) return new LedgerFailure(LedgerRuleName.UTXOW,
                     "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString());
+            var units = ExecutionUnitTotal.dijkstra(tx);
+            int size = RawTransaction.sizeForFee(tx);
+            failure = balance.checkFee(tx, size, units, pp, params);
+            if (failure != null) return failure;
             if (batch.stream().anyMatch(member -> member.witnessSet(Era.Dijkstra).redeemers()
                     .filter(redeemers -> !redeemers.isEmpty()).isPresent())) {
                 failure = checkCollateral(tx, collateral, pp);
@@ -89,7 +96,7 @@ public final class DijkstraChecks {
             }
             failure = BatchLimits.outputs(tx, false, pp, env);
             if (failure != null) return failure;
-            failure = BatchLimits.transaction(tx, pp);
+            failure = BatchLimits.transaction(tx, pp, units, size);
             if (failure != null) return failure;
             return LedgerFailure.eraNotSupported("PV12 state transition and script contexts are unavailable");
         } catch (CborRuntimeException | IllegalArgumentException e) {
@@ -117,19 +124,22 @@ public final class DijkstraChecks {
                                               BatchBalance balance, Map<TxInRef, UtxoEntry> collateralInputs) {
         var ids = new HashSet<String>();
         var spent = new HashSet<TxInRef>();
-        var original = new LinkedHashSet<TxInRef>();
+        var original = new LinkedHashMap<TxInRef, Integer>();
         var collateral = new LinkedHashSet<TxInRef>();
         for (var tx : batch) {
             byte[] id = tx.txId();
             if (!ids.add(HexUtil.encodeHexString(id))) throw new TxDecodingException("Duplicate batch id");
             var witnesses = tx.witnessSet(Era.Dijkstra);
             var body = tx.body(Era.Dijkstra);
+            var local = new LinkedHashSet<TxInRef>();
             for (var input : body.inputs()) {
                 var ref = TxInRef.from(input);
                 if (!spent.add(ref)) return badInput(ref);
-                original.add(ref);
+                local.add(ref);
             }
-            body.referenceInputs().orElse(List.of()).forEach(input -> original.add(TxInRef.from(input)));
+            body.referenceInputs().orElse(List.of()).forEach(input -> local.add(TxInRef.from(input)));
+            // Spending and reference inputs form a union per member. Repeated use in another body is charged again.
+            local.forEach(ref -> original.merge(ref, 1, Integer::sum));
             body.collateral().orElse(List.of()).forEach(input -> collateral.add(TxInRef.from(input)));
             for (var script : witnesses.scripts()) {
                 register(scripts, RawScript.accepted(script));
@@ -139,7 +149,7 @@ public final class DijkstraChecks {
                     .flatMap(output -> output.scriptRef().stream())
                     .forEach(script -> register(scripts, RawScript.accepted(script)));
         }
-        for (var ref : original) {
+        for (var ref : original.keySet()) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
             if (collateral.contains(ref)) collateralInputs.put(ref, entry.get());
@@ -147,10 +157,11 @@ public final class DijkstraChecks {
             byte[] bytes = entry.get().output().getScriptRef();
             if (bytes != null && bytes.length > 0) {
                 var script = RawScript.fromScriptRef(bytes, Era.Dijkstra);
+                balance.chargeReference(script.bytes().length, original.get(ref));
                 register(scripts, script);
             }
         }
-        collateral.removeAll(original);
+        collateral.removeAll(original.keySet());
         for (var ref : collateral) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);

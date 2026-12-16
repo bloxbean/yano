@@ -71,7 +71,15 @@ public final class MinFee {
     public static BigInteger tierRefScriptFee(ConwayLedgerConstants constants, BigDecimal baseFee, long size) {
         Fraction multiplier = new Fraction(constants.refScriptCostMultiplierNumerator(),
                 constants.refScriptCostMultiplierDenominator());
-        long stride = constants.refScriptCostStride();
+        return tierRefScriptFee(constants.refScriptCostStride(), multiplier, baseFee, size);
+    }
+
+    public static BigInteger tierRefScriptFee(long stride, BigDecimal multiplier, BigDecimal baseFee, long size) {
+        if (stride <= 0 || multiplier.signum() <= 0) throw new IllegalArgumentException("Invalid fee tier");
+        return tierRefScriptFee(stride, Fraction.of(multiplier), baseFee, size);
+    }
+
+    private static BigInteger tierRefScriptFee(long stride, Fraction multiplier, BigDecimal baseFee, long size) {
         Fraction acc = Fraction.ZERO;
         Fraction price = Fraction.of(baseFee);
         long n = size;

@@ -238,11 +238,14 @@ class TransactionValidationServiceTest {
         tracker.setDijkstraUpgrade(W49Release.genesis());
         tracker.finalizeEpoch(4);
         assertThat(tracker.getCostModelsRaw(4)).isNullOrEmpty();
+        assertThat(ProtocolParamsMapper.fromEpochParamProvider(tracker, 4).getRefScriptCostStride()).isNull();
         tracker.finalizeEpoch(5);
         tracker.applyEnactedParamChange(5, ProtocolParamUpdate.builder().protocolMajorVer(12).build());
         var params = ProtocolParamsMapper.fromEpochParamProvider(tracker, 5);
         assertThat(params.getProtocolMajorVer()).isEqualTo(12);
         assertThat(params.getCostModelsRaw().get("PlutusV4")).hasSize(369);
+        assertThat(params.getRefScriptCostStride()).isEqualTo(25_600);
+        assertThat(params.getRefScriptCostMultiplier()).isEqualByComparingTo("1.2");
         var evaluator = new JulcTxEvaluator(() -> params, new YaciScriptSupplier(utxoState), new SlotConfig(1000, 0, 0));
         var service = new TransactionEvaluationService(evaluator, utxoState);
         // Startup plus apply, lambda, data constant and unit constant at W49 CEK prices.

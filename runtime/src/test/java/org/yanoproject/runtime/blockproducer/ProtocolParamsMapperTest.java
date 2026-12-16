@@ -3,11 +3,13 @@ package org.yanoproject.runtime.blockproducer;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;
 import com.bloxbean.cardano.yaci.core.model.PoolVotingThresholds;
+import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -16,8 +18,41 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ProtocolParamsMapperTest {
+
+    @Test
+    void feeTiersAreScopedToDijkstraAndPreserveTheSuppliedDecimal() throws IOException {
+        String json = """
+                {"protocolMajorVer":12,"refScriptCostStride":25600,
+                 "refScriptCostMultiplier":1.200000000000000001,"minFeeRefScriptCostPerByte":"15"}
+                """;
+        var pv12 = ProtocolParamsMapper.fromNodeProtocolParam(json);
+        assertEquals(25600, pv12.getRefScriptCostStride());
+        assertEquals(new BigDecimal("1.200000000000000001"), pv12.getRefScriptCostMultiplier());
+        assertEquals(new BigDecimal("15"), pv12.getMinFeeRefScriptCostPerByte());
+        var conway = ProtocolParamsMapper.fromNodeProtocolParam(json.replace(":12,", ":11,"));
+        assertNull(conway.getRefScriptCostStride());
+        assertNull(conway.getRefScriptCostMultiplier());
+        assertThrows(ArithmeticException.class, () ->
+                ProtocolParamsMapper.fromNodeProtocolParam(json.replace("25600", "4294967295")));
+    }
+
+    @Test
+    void refusesToRoundAnEnactedRatioThatCclCannotRepresent() {
+        var provider = new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public int getProtocolMajor(long epoch) { return 12; }
+            @Override public Long getRefScriptCostStride(long epoch) { return 25_600L; }
+            @Override public NonNegativeInterval getRefScriptCostMultiplier(long epoch) {
+                return new NonNegativeInterval(BigInteger.valueOf(4), BigInteger.valueOf(3));
+            }
+        };
+        assertThrows(ArithmeticException.class, () -> ProtocolParamsMapper.fromEpochParamProvider(provider, 5));
+    }
 
     @Test
     void nodeProtocolParamJsonUsesCardanoNodeFieldNames() throws Exception {
