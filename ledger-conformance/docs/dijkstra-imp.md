@@ -96,3 +96,15 @@ with cached dependencies. Only regeneration needs a local W49 checkout, Python w
 ./gradlew --offline :ledger-conformance:test --tests '*DijkstraSubLedgerTest'
 python3 -B qa/tools/dijkstra_subledger.py "$ledger" | cmp - ledger-conformance/src/test/resources/dijkstra/subledger-source.json
 ```
+
+## SUBUTXO input checks
+
+The [W49 input scenarios](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/SubUtxoSpec.hs#L89-L164)
+exercise two views. SUBUTXO checks spending against the state left by earlier children.
+UTXO checks every input, including references, against the original state. A valid child
+may produce an output visible to a later child, but the original-state check still rejects
+its use in the batch. The [invalid-parent examples](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/SubUtxoSpec.hs#L326-L355)
+keep the child state unchanged. JavaEngineFactoriesTest covers absent inputs, repeated
+spends, both producer orders, an out-of-range index and invalid-tag ordering.
+The assessment returns one failure when both checks fail. A real failing V3 transaction
+is still needed to check collateral and the complete post-state.

@@ -282,6 +282,36 @@ class JavaEngineFactoriesTest {
         assertPv12("a300" + missing + "01800200", "UTXO.BadInputsUTxO");
     }
 
+    // W49 SubUtxoSpec: original vs threaded UTxO and the phase-2 invalid branch.
+    @Test
+    void childSpendFailuresBelongToTheMemberThatCannotSpend() {
+        String top = "a40081825820" + PARENT_INPUT + "000180021a01c9c38017";
+        String input = "81825820" + CHILD_INPUT + "00";
+        String absent = "81825820" + "00".repeat(32) + "00";
+        String first = "83a200" + input + "0180a0f6";
+        String second = "83a300" + input + "01800f00a0f6";
+        assertPv12(top + "82" + first + second, "SUBUTXO.SubBadInputsUTxO");
+        assertPv12(top + "8183a200" + absent + "0180a0f6", "SUBUTXO.SubBadInputsUTxO");
+        assertPv12(top + "8183a300" + input + "018012" + absent + "a0f6", "UTXO.BadInputsUTxO");
+        // With a false tag neither child consumes the input. A later tag check still rejects this native batch.
+        assertPv12(top + "82" + first + second, INVALID_FLAG_AFTER_NATIVE, null, "a0", false);
+    }
+
+    @Test
+    void onlyEarlierValidChildrenProduceOutputsForTheThreadedCheck() {
+        String top = "a40081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + "1782";
+        String body = "a20081825820" + CHILD_INPUT + "00018182581d60" + TestKey.DEV_42.keyHash() + "1a001e8480";
+        String producing = "83" + body + "a0f6";
+        var hex = HexFormat.of();
+        String hash = hex.formatHex(Blake2bUtil.blake2bHash256(hex.parseHex(body)));
+        String spending = "83a20081825820" + hash + "000180a0f6";
+        assertPv12(top + producing + spending, "UTXO.BadInputsUTxO");
+        assertPv12(top + spending + producing, "SUBUTXO.SubBadInputsUTxO");
+        assertPv12(top + producing + spending, "SUBUTXO.SubBadInputsUTxO", null, "a0", false);
+        String missingIndex = "83a20081825820" + hash + "010180a0f6";
+        assertPv12(top + producing + missingIndex, "SUBUTXO.SubBadInputsUTxO");
+    }
+
     @Test
     void inspectsNewPlutusProgramsUnderTheirDeclaringBody() {
         String prefix = "0081825820" + PARENT_INPUT + "000180";
