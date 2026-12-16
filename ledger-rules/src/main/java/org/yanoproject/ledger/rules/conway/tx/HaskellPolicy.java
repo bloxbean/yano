@@ -75,7 +75,7 @@ public final class HaskellPolicy implements FormatPolicy {
     /** A cost model's language is a {@code Word8} ({@code Map Word8 [Int64]}, Plutus/CostModels.hs:302-304). */
     private static final long MAX_LANGUAGE = 0xFF;
     /** {@code succVersion (ProtVerHigh ConwayEra)}, Conway's highest major version being 11 (Era.hs:133). */
-    private static final long MAX_HARD_FORK_MAJOR = 12;
+    private static final long CONWAY_MAX_HARD_FORK_MAJOR = 12;
     /** A proposal procedure, an item of the body's set of them. */
     private static final RecordSpec PROPOSAL = TxBodyField.PROPOSAL_PROCEDURES.spec().record();
     /** A hard fork initiation, the member of the governance action union. */
@@ -105,6 +105,11 @@ public final class HaskellPolicy implements FormatPolicy {
         } catch (CborRuntimeException e) {
             throw new TxDecodingException(e.getMessage(), e);
         }
+    }
+
+    /** Run the shared GOV record checks using the PV12 parameter table. */
+    public static void checkDijkstraProposal(CborSpan proposal) {
+        PROPOSAL.walk(proposal, Era.Dijkstra, CONWAY);
     }
 
     /**
@@ -224,9 +229,10 @@ public final class HaskellPolicy implements FormatPolicy {
         }
         if (record == HARD_FORK && field.type() == FieldType.PROTOCOL_VERSION) {
             int major = RawProtocolVersion.of(value).major();
-            if (major > MAX_HARD_FORK_MAJOR) {
+            long maximum = era == Era.Dijkstra ? MAX_VERSION : CONWAY_MAX_HARD_FORK_MAJOR;
+            if (major > maximum) {
                 throw new TxDecodingException("Protocol version " + major + " exceeds the maximum expected version of "
-                        + MAX_HARD_FORK_MAJOR);
+                        + maximum);
             }
         }
     }
@@ -284,6 +290,22 @@ public final class HaskellPolicy implements FormatPolicy {
     public void check(FieldType type, CborSpan value, Era era) {
         switch (type) {
             case UINT, COIN, SEQUENCE_NUMBER, KES_PERIOD -> StrictCbor.word64(value);
+            case OPTIONAL_UINT32 -> {
+                if (!value.isNull()) atMost(value, MAX_WORD32);
+            }
+            case POSITIVE_UINT32 -> {
+                atMost(value, MAX_WORD32);
+                if (StrictCbor.word64(value) == 0) throw new TxDecodingException("zero positive Word32");
+            }
+            case OPTIONAL_NONNEGATIVE_INTERVAL -> {
+                if (!value.isNull()) rational(value, false);
+            }
+            case POSITIVE_INTERVAL -> {
+                rational(value, false);
+                if (BoundedFields.ratio(value, "positive interval")[0].signum() == 0) {
+                    throw new TxDecodingException("zero positive interval");
+                }
+            }
             case UINT16 -> atMost(value, MAX_WORD16);
             case UINT32, MINOR_PROTOCOL_VERSION -> atMost(value, MAX_WORD32);
             case MAJOR_PROTOCOL_VERSION -> atMost(value, MAX_VERSION);

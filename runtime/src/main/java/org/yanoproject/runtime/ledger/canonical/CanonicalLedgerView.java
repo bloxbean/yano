@@ -1,8 +1,5 @@
 package org.yanoproject.runtime.ledger.canonical;
 
-import co.nstant.in.cbor.CborDecoder;
-import co.nstant.in.cbor.model.Array;
-import co.nstant.in.cbor.model.DataItem;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.plutus.spec.PlutusData;
 import com.bloxbean.cardano.client.transaction.spec.Asset;
@@ -50,7 +47,6 @@ import org.yanoproject.runtime.utxo.UtxoSnapshotReader;
 import org.yanoproject.runtime.utxo.UtxoSnapshotReader.StoredAsset;
 import org.yanoproject.runtime.utxo.UtxoSnapshotReader.StoredOutput;
 
-import java.io.ByteArrayInputStream;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -665,17 +661,13 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
                 .valueOf(record.actionType().name());
         return new ProposalState(new GovActionId(stored.txHash(), stored.index()), type, decodeAction(stored), prev,
                 record.proposedInEpoch(), record.expiresAfterEpoch(), record.deposit(), record.returnAddress(),
-                paramUpdateKeys(stored));
+                paramUpdateKeys(stored), record.sourceEra(), record.originalActionHex());
     }
 
     /**
      * The {@code protocol_param_update} keys of a stored ParameterChange (ADR-057 Phase B deviation 4), read
-     * straight from the stored action CBOR with {@link ProposalParamUpdateKeys}, not from a decoded CCL
-     * action (CCL has no fields for the Conway keys 25-33). The stored bytes are yaci's re-serialisation of
-     * its parsed action; yaci's {@code ProtocolParamUpdate} carries every Conway key and its serializer
-     * writes each set field under its CDDL key, so the key set survives the round trip
-     * ({@code CanonicalParamUpdateKeysTest}). A stored proposal without a payload keeps {@code null}, so
-     * engines that need the keys fail closed.
+     * straight from the stored action CBOR in its submission era. Older rows store Yaci's
+     * re-serialization and default to Conway. A missing payload keeps the keys unknown.
      *
      * @return the keys for a ParameterChange with a stored payload, otherwise {@code null}
      */
@@ -684,7 +676,7 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
             return null;
         }
         byte[] cbor = stored.govActionCbor();
-        return cbor == null ? null : ProposalParamUpdateKeys.fromGovAction(cbor);
+        return cbor == null ? null : ProposalParamUpdateKeys.fromGovAction(cbor, stored.record().sourceEra());
     }
 
     @Override
@@ -802,11 +794,6 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
         if (cbor == null) {
             return null;
         }
-        List<DataItem> items = new CborDecoder(new ByteArrayInputStream(cbor)).decode();
-        if (items.size() != 1 || !(items.getFirst() instanceof Array array)) {
-            throw new IllegalStateException("Stored governance action of " + proposal.txHash() + "#"
-                    + proposal.index() + " is not a CBOR array");
-        }
-        return GovAction.deserialize(array);
+        return ProposalState.decodeAction(cbor, proposal.record().sourceEra());
     }
 }

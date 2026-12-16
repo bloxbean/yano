@@ -25,7 +25,12 @@ record DijkstraPoolRewards(int optimalPools, NonNegativeInterval influence,
         if (optimalPools <= 0) throw new IllegalArgumentException("Invalid optimal pool count");
         checkRatio(influence, false);
         checkRatio(minimumMargin, true);
-        if (leverage != null) checkRatio(leverage, false);
+        if (leverage != null) {
+            checkRatio(leverage, false);
+            if (leverage.getNumerator().compareTo(leverage.getDenominator()) < 0) {
+                throw new IllegalArgumentException("Pledge leverage below one");
+            }
+        }
     }
 
     private static void checkRatio(UnitInterval ratio, boolean unit) {

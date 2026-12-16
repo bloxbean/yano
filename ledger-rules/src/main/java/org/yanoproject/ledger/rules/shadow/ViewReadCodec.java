@@ -16,7 +16,6 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
-import co.nstant.in.cbor.model.Array;
 
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.Lookup;
@@ -199,10 +198,15 @@ public final class ViewReadCodec {
         ObjectNode node = JSON.objectNode();
         node.put("id", proposal.id().toString());
         node.put("type", proposal.type().name());
-        if (proposal.action() != null) {
+        if (proposal.sourceEra() != Era.Conway || proposal.originalActionHex() != null) {
+            node.put("sourceEra", proposal.sourceEra().name());
+        }
+        if (proposal.originalActionHex() != null) {
+            node.put("action", proposal.originalActionHex());
+        } else if (proposal.action() != null) {
             try {
                 node.put("action", HexUtil.encodeHexString(CborSerializationUtil.serialize(
-                        proposal.action().serialize())));
+                        proposal.action().serialize(proposal.sourceEra()))));
             } catch (Exception e) {
                 throw new IllegalStateException("cannot encode the action of " + proposal.id() + ": "
                         + e.getMessage(), e);
@@ -343,11 +347,9 @@ public final class ViewReadCodec {
     }
 
     private static ProposalState decodeProposal(JsonNode value) {
-        GovAction action = null;
-        if (value.hasNonNull("action")) {
-            action = GovAction.deserialize((Array) CborSerializationUtil.deserialize(
-                    HexUtil.decodeHexString(value.get("action").asText())));
-        }
+        Era era = value.has("sourceEra") ? Era.valueOf(value.get("sourceEra").asText()) : Era.Conway;
+        String hex = value.hasNonNull("action") ? value.get("action").asText() : null;
+        GovAction action = hex == null ? null : ProposalState.decodeAction(HexUtil.decodeHexString(hex), era);
         Set<Integer> keys = null;
         if (value.has("paramUpdateKeys")) {
             keys = new TreeSet<>(Comparator.naturalOrder());
@@ -359,7 +361,8 @@ public final class ViewReadCodec {
                 GovActionType.valueOf(value.get("type").asText()), action, actionId(value, "prev"),
                 value.get("proposedEpoch").asLong(), value.get("expiresAfterEpoch").asLong(),
                 new BigInteger(value.get("deposit").asText()),
-                value.hasNonNull("returnAddress") ? value.get("returnAddress").asText() : null, keys);
+                value.hasNonNull("returnAddress") ? value.get("returnAddress").asText() : null, keys,
+                era, value.has("sourceEra") ? hex : null);
     }
 
     private static GovActionId actionId(JsonNode node, String field) {

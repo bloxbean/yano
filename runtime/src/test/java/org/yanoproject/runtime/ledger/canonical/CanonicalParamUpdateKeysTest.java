@@ -1,5 +1,7 @@
 package org.yanoproject.runtime.ledger.canonical;
 
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.model.governance.actions.GovAction;
@@ -8,6 +10,9 @@ import com.bloxbean.cardano.yaci.core.model.governance.actions.ParameterChangeAc
 import com.bloxbean.cardano.yaci.core.model.serializers.governance.GovActionSerializer;
 import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.ledger.rules.shadow.ViewReadCodec;
+import org.yanoproject.ledger.rules.view.Lookup;
+import org.yanoproject.ledger.rules.view.RecordingLedgerView;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledgerstate.governance.GovernanceSnapshotReader.StoredProposal;
 import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
@@ -25,6 +30,34 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CanonicalParamUpdateKeysTest {
 
     private static final String TX = "aa".repeat(32);
+
+    @Test
+    void dijkstraProposalRetainsItsSubmissionEraAndOriginalBytesThroughShadowReplay() throws Exception {
+        String hex = "8400f6a3182218011826f6183503f6";
+        byte[] bytes = HexUtil.decodeHexString(hex);
+        var record = new GovActionRecord(BigInteger.ONE, "e0" + "11".repeat(28), 10, 16,
+                GovActionType.PARAMETER_CHANGE_ACTION, null, null,
+                GovActionSerializer.INSTANCE.deserialize(bytes, Era.Dijkstra), 1234L, Era.Dijkstra, hex);
+        var state = CanonicalLedgerView.toProposalState(new StoredProposal(TX, 0, record, bytes));
+        var read = new RecordingLedgerView.Read(RecordingLedgerView.PROPOSAL, TX + "#0", Lookup.present(state));
+        var encoded = ViewReadCodec.encode(read);
+        var replay = ViewReadCodec.decode(encoded);
+        var decoded = (ProposalState) replay.result().require("proposal");
+        assertThat(decoded.originalActionHex()).isEqualTo(hex);
+        assertThat(decoded.sourceEra()).isEqualTo(Era.Dijkstra);
+        assertThat(decoded.paramUpdateKeys()).containsExactlyInAnyOrder(34, 38, 53);
+        assertThat(decoded.anyInSecurityGroup()).isTrue();
+        assertThat(decoded.withParamUpdateKeys(Set.of(38, 39)).anyInSecurityGroup()).isFalse();
+        for (int key = 34; key <= 56; key++) {
+            assertThat(decoded.withParamUpdateKeys(Set.of(key)).anyInSecurityGroup())
+                    .as("parameter %s", key).isEqualTo(key != 38 && key != 39);
+        }
+        var update = ((com.bloxbean.cardano.client.transaction.spec.governance.actions.ParameterChangeAction)
+                decoded.action()).getProtocolParamUpdate();
+        assertThat(update.getMaxRefScriptSizePerBlock()).isEqualTo(1L);
+        assertThat(update.getMaxPledgeLeverage()).isEmpty();
+        assertThat(ViewReadCodec.encode(replay)).isEqualTo(encoded);
+    }
 
     @Test
     void conwaySecurityGroupKeysSurviveYacisReserialisation() throws Exception {
