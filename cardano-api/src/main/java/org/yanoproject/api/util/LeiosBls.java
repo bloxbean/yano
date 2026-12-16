@@ -1,4 +1,4 @@
-package org.yanoproject.ledgerstate;
+package org.yanoproject.api.util;
 
 import com.bloxbean.cardano.client.util.HexUtil;
 import supranational.blst.BLST_ERROR;
@@ -18,8 +18,16 @@ public final class LeiosBls {
         if (vk.length != 192 || possession == null) throw new IllegalArgumentException("Missing w49 key or proof");
         byte[] proof = HexUtil.decodeHexString(possession);
         if (proof.length != 96) throw new IllegalArgumentException("Wrong proof length");
-        var key = new P2_Affine(vk);
-        var pop = new P1_Affine(proof);
+        P2_Affine key;
+        P1_Affine pop;
+        try {
+            key = new P2_Affine(vk);
+            pop = new P1_Affine(proof);
+        } catch (RuntimeException e) {
+            // blst-java reports point decoding errors as plain RuntimeException.
+            if (e.getMessage() == null || !e.getMessage().startsWith("BLST_ERROR:")) throw e;
+            throw new IllegalArgumentException("Invalid BLS point encoding", e);
+        }
         if (!Arrays.equals(key.serialize(), vk) || !Arrays.equals(pop.serialize(), proof)
                 || key.is_inf() || !key.in_group() || pop.is_inf() || !pop.in_group()
                 || pop.core_verify(key, true, key.compress(), PROOF) != BLST_ERROR.BLST_SUCCESS)

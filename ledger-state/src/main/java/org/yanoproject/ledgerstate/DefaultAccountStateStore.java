@@ -2,6 +2,7 @@ package org.yanoproject.ledgerstate;
 
 import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.util.LeiosBls;
 import org.yanoproject.api.util.StoredBlockUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;

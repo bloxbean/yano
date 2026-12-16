@@ -14,6 +14,7 @@ import org.yanoproject.ledger.rules.view.model.EnactedRoots;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.HexStrings;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -336,6 +337,18 @@ public final class TickedLedgerView implements LedgerView, AutoCloseable {
                 }
                 return CanonicalLedgerView.readPool(ledger, poolId, targetEpoch);
             });
+        });
+    }
+
+    @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        String what = "pool registration keys";
+        return answer(what, LedgerView::poolRegistrationKeys, boundary -> {
+            if (boundary.poolsUnavailableReason() != null) {
+                return Lookup.unavailable(what + ": " + boundary.poolsUnavailableReason() + RETRY);
+            }
+            return snapshot.memoized("ticked-pool-keys:" + targetEpoch, what,
+                    state -> CanonicalLedgerView.poolKeys(state, targetEpoch, boundary.retiredPools()));
         });
     }
 

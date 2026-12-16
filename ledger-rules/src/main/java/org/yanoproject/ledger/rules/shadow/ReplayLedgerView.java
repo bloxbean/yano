@@ -15,6 +15,7 @@ import org.yanoproject.ledger.rules.view.model.EnactedRoots;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -61,6 +62,11 @@ public final class ReplayLedgerView implements LedgerView {
     @Override
     public Lookup<PoolState> pool(PoolId poolId) {
         return answer(RecordingLedgerView.POOL, poolId.hashHex());
+    }
+
+    @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        return answer(RecordingLedgerView.POOL_KEYS, "");
     }
 
     @Override

@@ -6,7 +6,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawLeiosCertificate;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
-import org.yanoproject.ledgerstate.LeiosBls;
+import org.yanoproject.api.util.LeiosBls;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot.Candidate;
 import supranational.blst.BLST_ERROR;

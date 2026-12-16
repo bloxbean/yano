@@ -26,6 +26,7 @@ import org.yanoproject.ledger.rules.view.model.HexStrings;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -255,6 +256,11 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
     /** The VRF key hash of the parameters active at ledger epoch {@code epoch} (see the class doc). */
     private static Lookup<String> activeVrf(LedgerStateSnapshotReader ledger, String poolHash,
                                             PoolRegistrationData live, int epoch) {
+        return activeParams(ledger, poolHash, live, epoch).map(PoolRegistrationData::vrfKeyHash);
+    }
+
+    private static Lookup<PoolRegistrationData> activeParams(LedgerStateSnapshotReader ledger, String poolHash,
+                                                              PoolRegistrationData live, int epoch) {
         if (epoch < 0) {
             return Lookup.unavailable("ledger epoch is unknown; cannot tell active from future pool parameters");
         }
@@ -269,7 +275,34 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
         if (vrf == null || vrf.isBlank()) {
             return Lookup.unavailable("pool " + poolHash + " has no stored VRF key hash");
         }
-        return Lookup.present(vrf);
+        return Lookup.present(active.get());
+    }
+
+    @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        if (closed.get()) return Lookup.unavailable("pool keys: canonical ledger view closed");
+        int epoch = snapshot.tip().ledgerEpoch();
+        return snapshot.memoized("pool-registration-keys", "pool registration keys",
+                state -> poolKeys(state, epoch, Set.of()));
+    }
+
+    static Lookup<Map<PoolId, PoolKeys>> poolKeys(CanonicalSnapshotSource.Captured state, int epoch, Set<String> excluded) {
+        var ledger = state.ledger();
+        if (ledger == null) return Lookup.unavailable("account state is disabled");
+        Map<PoolId, PoolKeys> keys = new HashMap<>();
+        for (var entry : ledger.pools().entrySet()) {
+            var id = entry.getKey();
+            if (excluded.contains(id)) continue;
+            var live = entry.getValue();
+            var result = activeParams(ledger, id, live, epoch);
+            if (result instanceof Lookup.Unavailable<PoolRegistrationData> u) return Lookup.unavailable(u.reason());
+            var active = result.require("active pool parameters");
+            if (live.vrfKeyHash() == null || live.vrfKeyHash().isBlank())
+                return Lookup.unavailable("missing VRF key hash for " + id);
+            keys.put(new PoolId(id), new PoolKeys(active.vrfKeyHash(), active.blsPublicKey(),
+                    live.vrfKeyHash(), live.blsPublicKey()));
+        }
+        return Lookup.present(Map.copyOf(keys));
     }
 
     /**
