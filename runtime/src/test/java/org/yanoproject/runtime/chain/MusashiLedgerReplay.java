@@ -16,10 +16,12 @@ import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
+import org.yanoproject.api.util.EpochSlotCalc;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.phase2.DijkstraScript;
+import org.yanoproject.ledger.rules.phase2.ForecastHorizon;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseResult;
 import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
@@ -110,20 +112,20 @@ final class MusashiLedgerReplay {
         blocks.merge(HexFormat.of().formatHex(issuer), 1, Integer::sum);
         if (block.leiosCertificate().isPresent()) {
             var point = new LeiosPoint(parent.slot(), parent.ebReferencesAnnouncement().orElseThrow().hash());
-            for (var tx : endorsed(db, point, endorsedCount)) apply(tx, parent.slot());
+            for (var tx : endorsed(db, point, endorsedCount)) apply(tx, parent.slot(), parent.slot() + 1);
         }
-        for (int i = 0; i < block.txCount(); i++) apply(block.transaction(i).bytes(), block.rawHeader().slot());
+        for (int i = 0; i < block.txCount(); i++) apply(block.transaction(i).bytes(), block.rawHeader().slot(), parent.slot() + 1);
     }
 
-    DijkstraChecks.Assessment assess(byte[] bytes, long slot) {
+    DijkstraChecks.Assessment assess(byte[] bytes, long slot, long basis) {
         int epoch = LeiosVoteFixture.musashiEpoch(slot);
         assertThat(epoch).isEqualTo(30);
-        var env = new ValidationEnv(slot, epoch, 12, 0, NetworkId.TESTNET, SLOTS, new byte[32]);
+        var env = new ValidationEnv(slot, epoch, 12, 0, NetworkId.TESTNET, SLOTS, new byte[32], basis);
         return DijkstraChecks.assess(bytes, env, view, params, evaluator);
     }
 
-    private void apply(byte[] bytes, long slot) {
-        var result = assess(bytes, slot);
+    private void apply(byte[] bytes, long slot, long basis) {
+        var result = assess(bytes, slot, basis);
         assertThat(result).as("transaction %s at slot %s", count, slot).isInstanceOf(DijkstraChecks.Applied.class);
         var applied = (DijkstraChecks.Applied) result;
         var effects = applied.effects();
@@ -174,9 +176,16 @@ final class MusashiLedgerReplay {
     }
 
     private static final class ExecutionCounter implements ScriptPhaseEvaluator {
-        private final JulcScriptPhaseEvaluator julc = new JulcScriptPhaseEvaluator();
+        // W49a Shelley genesis has k=108, f=0.05 and 21,600 slots per epoch.
+        private final JulcScriptPhaseEvaluator julc = new JulcScriptPhaseEvaluator(
+                ForecastHorizon.of(() -> 6_480, new EpochSlotCalc(21_600, 21_600, 0)));
         private int transactions;
         private int executions;
+
+        @Override
+        public long forecastHorizonSlot(long basisSlot) {
+            return julc.forecastHorizonSlot(basisSlot);
+        }
 
         @Override
         public ScriptPhaseResult evaluateDijkstra(byte[] bytes, List<DijkstraScript> scripts, List<UtxoEntry> inputs,

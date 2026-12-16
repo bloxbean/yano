@@ -29,7 +29,7 @@ final class MusashiDijkstraTest {
             var point = MusashiUtxoReplay.START;
             store.injectBootstrapUtxos(MusashiUtxoReplay.inputs(), MusashiUtxoReplay.FIRST, point.getSlot(), point.getHash());
             var ledger = new MusashiLedgerReplay(store);
-            var result = ledger.assess(bytes, point.getSlot());
+            var result = ledger.assess(bytes, point.getSlot(), point.getSlot() + 1);
             if (Boolean.getBoolean("yano.qualifyJulcDijkstra")) {
                 assertThat(result).isInstanceOf(DijkstraChecks.Applied.class);
                 var applied = (DijkstraChecks.Applied) result;

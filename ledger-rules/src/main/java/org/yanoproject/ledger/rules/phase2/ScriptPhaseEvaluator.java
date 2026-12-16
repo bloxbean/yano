@@ -44,6 +44,11 @@ import java.util.Map;
  */
 public interface ScriptPhaseEvaluator {
 
+    /** First untranslatable slot for the supplied ledger tip basis, or -1 for an unbounded fixture. */
+    default long forecastHorizonSlot(long basisSlot) {
+        return -1;
+    }
+
     /** Evaluate an entire PV12 batch with the ledger's per-purpose scripts and declared budgets. */
     default ScriptPhaseResult evaluateDijkstra(byte[] bytes, List<DijkstraScript> scripts, List<UtxoEntry> inputs,
                                                ProtocolParams params, SlotConfig slots) {

@@ -29,8 +29,10 @@ import org.yanoproject.ledger.rules.conway.utxo.UtxoSubject.Collateral;
 import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
 import org.yanoproject.ledger.rules.conway.utxow.ScriptIntegrity;
 import org.yanoproject.ledger.rules.conway.utxow.UtxowSubject;
+import org.yanoproject.ledger.rules.conway.utxow.WitnessNeeds;
 import org.yanoproject.ledger.rules.effects.TxEffects;
 import org.yanoproject.ledger.rules.phase2.DijkstraScript;
+import org.yanoproject.ledger.rules.phase2.ScriptCollection;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseResult;
 import org.yanoproject.ledger.rules.view.LedgerView;
@@ -146,6 +148,10 @@ public final class DijkstraChecks {
             if (unavailable != null) return new Rejected(unavailable);
             if (!programs.isEmpty() && evaluator == null)
                 return new Rejected(LedgerFailure.eraNotSupported("PV12 evaluator unavailable"));
+            if (!programs.isEmpty()) {
+                failure = checkForecast(batch, programs, evaluator.forecastHorizonSlot(env.forecastBasisSlot()));
+                if (failure != null) return new Rejected(failure);
+            }
             var result = programs.isEmpty() ? new ScriptPhaseResult.Passed(List.of())
                     : evaluator.evaluateDijkstra(bytes, List.copyOf(programs), List.copyOf(resolved.values()),
                             params, env.slotConfig());
@@ -158,6 +164,30 @@ public final class DijkstraChecks {
         } catch (CborRuntimeException | IllegalArgumentException e) {
             throw new TxDecodingException("Invalid Dijkstra transaction: " + e.getMessage(), e);
         }
+    }
+
+    // W49 TxInfo.transGuardingTopTxInfo translates every sub-transaction for a top-level guard.
+    // Ordinary purposes translate only the member whose script context is being collected.
+    static LedgerFailure checkForecast(List<RawTx> batch, List<DijkstraScript> programs, long horizon) {
+        if (horizon < 0) return null;
+        int parent = batch.size() - 1;
+        var translated = new LinkedHashSet<Integer>();
+        for (var task : programs) {
+            translated.add(task.child().orElse(parent));
+            if (task.child().isEmpty() && task.redeemer().tag() == WitnessNeeds.GUARDING) {
+                for (int child = 0; child < parent; child++) translated.add(child);
+                break;
+            }
+        }
+        for (int index : translated) {
+            var body = batch.get(index).body(Era.Dijkstra);
+            var error = ScriptCollection.horizonError(body.validityStart().orElse(0), body.ttl().orElse(0), horizon);
+            if (error.isPresent()) {
+                var scope = index == parent ? "" : "SubTxContextError " + HexUtil.encodeHexString(batch.get(index).txId()) + " ";
+                return ConwayPredicate.COLLECT_ERRORS.failure("BadTranslation " + scope + error.get());
+            }
+        }
+        return null;
     }
 
     private static Set<Credential> guards(RawTx tx) {

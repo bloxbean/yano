@@ -236,7 +236,9 @@ import xml.etree.ElementTree as ET
 
 modules = ["cardano-api", "ledger-conformance", "testkit-ccl", "app", "runtime", "p2p",
            "ledger-state", "archive-modules/archive-core", "node-api", "ledger-rules", "script-evaluators"]
-required = {"checksTheEnactedReferenceLimitAcrossTheBatchBeforeChargingFees",
+required = {"forecastUsesTheLedgerBasisAndRejectsBeforeExecutionEvenForInvalidClaims",
+            "parentGuardTranslatesEveryChildButOrdinaryPurposesStayLocal",
+            "checksTheEnactedReferenceLimitAcrossTheBatchBeforeChargingFees",
             "snapshotRetainsTheEnactedLimitAndExactTierAtTheSelectedEpoch",
             "checksHistoricalSpendAndRewardScriptsAgainstImmutableInputs",
             "signedReferenceSpendChecksDeclaredBudgetAndTheBatchFlag",
