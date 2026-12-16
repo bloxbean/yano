@@ -1,9 +1,6 @@
 package org.yanoproject.runtime.server;
 
-import com.bloxbean.cardano.yaci.core.protocol.Agent;
 import com.bloxbean.cardano.yaci.core.protocol.Message;
-import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.N2NVersionData;
-import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosProtocolConstants;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchAgentListener;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchState;
@@ -22,7 +19,7 @@ import java.util.concurrent.Executor;
  * One W49 LeiosFetch responder per connection. The caller owns the off-loop executor.
  * Registration stays disabled until the other V16 protocols and role gates are ready.
  */
-public final class LeiosFetchResponder extends Agent<LeiosFetchAgentListener> {
+public final class LeiosFetchResponder extends LeiosResponder<LeiosFetchAgentListener> {
     private final EndorserStore store;
     private final Executor worker;
     private final int referenceBytes;
@@ -31,7 +28,6 @@ public final class LeiosFetchResponder extends Agent<LeiosFetchAgentListener> {
     private boolean writing;
 
     public LeiosFetchResponder(EndorserStore store, Executor worker, int referenceBytes, int transactionBytes) {
-        super(false);
         this.store = Objects.requireNonNull(store);
         this.worker = Objects.requireNonNull(worker);
         if (referenceBytes <= 0 || transactionBytes <= 0) throw new IllegalArgumentException("Invalid reply limits");
@@ -42,37 +38,11 @@ public final class LeiosFetchResponder extends Agent<LeiosFetchAgentListener> {
 
     @Override public int getProtocolId() { return LeiosProtocolConstants.LEIOS_FETCH_PROTOCOL_ID; }
     @Override public boolean isDone() { return currentState == LeiosFetchState.StDone; }
-    @Override protected Message buildNextMessage() { return null; }
-
-    @Override
-    public synchronized void setChannel(Channel channel) {
-        if (getChannel() != null && channel != getChannel()) {
-            throw new IllegalStateException("LeiosFetch responders are connection-scoped");
-        }
-        super.setChannel(channel);
-    }
-
-    @Override
-    public synchronized void receiveResponse(Channel source, Message message) {
-        if (source == getChannel()) processResponse(message);
-    }
-
-    @Override
-    public synchronized void receiveResponse(Message message) {
-        processResponse(message);
-    }
 
     // Yaci's default receiveResponse transitions immediately. A pipelined request must
     // instead wait for the preceding reply's last mux segment before taking agency.
     @Override
     protected void processResponse(Message message) {
-        var accepted = getProtocolVersion();
-        if (isDone() || accepted == null || accepted.getVersionNumber() != N2NVersionTableConstant.PROTOCOL_V16
-                || !(accepted.getVersionData() instanceof N2NVersionData version)
-                || Boolean.TRUE.equals(version.getQuery())) {
-            abort();
-            return;
-        }
         if (message instanceof MsgClientDone && pending.isEmpty()) {
             shutdown();
             return;
@@ -127,20 +97,9 @@ public final class LeiosFetchResponder extends Agent<LeiosFetchAgentListener> {
         dispatch();
     }
 
-    private synchronized void abort() {
-        shutdown();
-        if (getChannel() != null) getChannel().close();
-    }
-
     @Override
     public synchronized void shutdown() {
         currentState = LeiosFetchState.StDone;
         pending.clear();
-    }
-
-    @Override
-    public void disconnected() {
-        shutdown();
-        super.disconnected();
     }
 }

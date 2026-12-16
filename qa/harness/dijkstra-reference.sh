@@ -11,6 +11,8 @@ store_cases=(
     exactV16RepliesAndSparseWindows
     pipelinedRepliesRunOffLoopInOrderAndUseTheResponderMuxFlag
     responderRejectsLegacyPeersBitmapsQueueOverflowAndLateCompletions
+    offersOnlyRetainedPairsAndRechecksRollback
+    quietNotifyQuitCancelsOnceAndDropsLateCompletions
     rocksRestartAndRollback
     pruneAndRestoreKeepCompanionWithItsCertifier
     ordinaryBodyNeedsNoResolver
