@@ -46,7 +46,7 @@ public record DijkstraBody(RawHeader header, int size, byte[] hash) {
         return new DijkstraBody(header, body.length(), block.bodyHash());
     }
 
-    RawHeader verifiedHeader() {
+    public RawHeader verifiedHeader() {
         if (header.bodySize() != size) {
             throw new IllegalArgumentException("Dijkstra body size mismatch");
         }

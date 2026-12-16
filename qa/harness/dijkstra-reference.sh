@@ -28,7 +28,7 @@ if ! ./gradlew --console=plain :ledger-state:test --tests '*DijkstraAccountsTest
     --tests '*DijkstraPoolRewardsTest' --tests '*LeiosStakeSnapshotTest' \
     :ledger-rules:test --tests '*JavaEngineFactoriesTest' --tests '*ConwayRuleSetManifestTest' \
     :runtime:test --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest' \
-    --tests '*ProtocolParamsMapperTest' "${store_filters[@]}" --tests '*LeiosCommitteeTest' \
+    --tests '*LeiosVoteSignerTest' --tests '*ProtocolParamsMapperTest' "${store_filters[@]}" --tests '*LeiosCommitteeTest' \
     --tests '*EndorserCandidateTest.reproduceAnnouncementInExecutionOrder' \
     --tests '*EndorserCandidateTest.checksTheWholeEndorserExecutionBudgetBeforeCommittingReferences' \
     --tests '*EndorserCandidateTest.unsupportedProductionCannotSelectOrStoreHeaders' \
@@ -50,7 +50,7 @@ for module, task, suites in [
     ("ledger-state", "test", ["DijkstraAccountsTest", "DijkstraPoolRewardsTest", "LeiosStakeSnapshotTest"]),
     ("ledger-rules", "test", ["JavaEngineFactoriesTest", "ConwayRuleSetManifestTest"]),
     ("runtime", "test", ["DijkstraBlockTest", "EraBoundaryTest", "ProtocolParamsMapperTest", "EndorserStoreTest",
-                        "LeiosCommitteeTest", "EndorserCandidateTest", "ServeSubsystemTest", "DefaultUtxoStoreTest"]),
+                        "LeiosCommitteeTest", "LeiosVoteSignerTest", "EndorserCandidateTest", "ServeSubsystemTest", "DefaultUtxoStoreTest"]),
     ("testkit", "dijkstraDevnetTest", ["DijkstraDevnetTest"]),
 ]:
     root = Path(module, "build/test-results", task)

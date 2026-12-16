@@ -26,7 +26,7 @@ import java.util.function.LongToIntFunction;
 /** Musashi w49. Ledger 7e72138b and cardano-base 3446787a, Cardano.Crypto.Leios.
  * Stake includes all active pools, even if they cannot sign or fall outside the committee. */
 public final class LeiosCommittee {
-    private static final String SIGN = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
+    public static final String SIGNATURE_DOMAIN = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
 
     private record Seat(String poolId, BigInteger stake, P2_Affine key) {}
 
@@ -65,6 +65,16 @@ public final class LeiosCommittee {
         if (since == null || since < 0 || since > epoch) throw new IllegalArgumentException("Invalid key epoch");
         if (epoch - since >= maxAge) return null;
         return LeiosBls.verifyPossession(pool.blsPublicKey(), pool.blsProof());
+    }
+
+    /** Match a local voting key to its eligible seat, including registration age and proof checks. */
+    public void requireVoter(int votingEpoch, String poolId, byte[] publicKey) {
+        if (votingEpoch != epoch) throw new IllegalArgumentException("Wrong voting epoch");
+        for (var seat : seats) {
+            if (seat.poolId().equals(poolId) && seat.key() != null && Arrays.equals(seat.key().serialize(), publicKey))
+                return;
+        }
+        throw new IllegalArgumentException("Ineligible voting key");
     }
 
     public void verify(RawBlock parent, RawBlock child, ProtocolParamUpdate params,
@@ -165,7 +175,7 @@ public final class LeiosCommittee {
     private static P1_Affine verifySignature(byte[] signature, byte[] message, P2_Affine key) {
         var sig = new P1_Affine(signature);
         if (sig.is_inf() || !sig.in_group() || !Arrays.equals(sig.compress(), signature)
-                || sig.core_verify(key, true, message, SIGN) != BLST_ERROR.BLST_SUCCESS)
+                || sig.core_verify(key, true, message, SIGNATURE_DOMAIN) != BLST_ERROR.BLST_SUCCESS)
             throw new IllegalArgumentException("Invalid Leios signature");
         return sig;
     }

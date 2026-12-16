@@ -179,6 +179,22 @@ The isolated ordinary-block writer uses the selected era for both prefix sizing 
 
 For isolated certificate construction, bind each vote to a single eligible pool and the announcing header hash. Verify individual signatures before aggregation. Swapping two valid signatures between pools can preserve the aggregate while misattributing both votes. Construct the bitmap in frozen seat order, then run the follower's quorum and aggregate checks. A certifier uses its parent to derive height and previous hash and carries zero inline transactions. KES covers the certificate flag and the commitment to the unified body. No local vote or production role follows from this writer test.
 
+**Vote safety.** Keep the local voting journal outside chain checkpoints.
+Initialize it once with the network genesis hash. Reopen it exclusively and
+stop on missing or malformed history. Before signing, match the pool and
+key to the frozen committee, reconstruct the ordered EB commitment and
+check the supplied voting window. Synchronously persist the highest
+announcing slot and header hash for the pool before using the key.
+Never lower that slot on rollback, restart, key rotation or a missed
+deadline. Check the deadline again after storage and before returning
+the signature. A crash can lose a vote. It must never allow a second vote.
+
+The isolated signer uses generated keys and a supplied window. Enabling
+voting still requires verified ledger eligibility, selected chain checks,
+network-derived timing, operational key custody and exclusive ownership
+across failover hosts. Copying a signing key to a second journal or
+restoring an older journal defeats the single-writer guarantee.
+
 ### D7. Treat JuLC support as a prerequisite for PV12 script validation
 
 JuLC [`0.1.0-pre22` and the inspected `main` branch][julc] resolve to `b782bf4c`. A direct probe of the published `julc-vm` JAR resolved V1, V2 and V3 at PV11. All three threw `UnsupportedLedgerTargetException` at PV12. [`ProtocolFeatureRegistry`][registry] caps the major at 11 and `PlutusLanguage` ends at V3. **A PV12 block containing only existing scripts already needs a JuLC upgrade.** An era-aware CCL reader cannot supply that capability.
@@ -269,7 +285,7 @@ The [qualification record](../qa/dijkstra.md#combined-w49-qualification) identif
 | M5–M6 | Bounded fetch, storage, rewind, index reads and [historical BLST verification](../ledger-conformance/src/test/resources/dijkstra/README.md#historical-musashi-committee-evidence) at 14,499 and 31,396, including a pruned parent | Match the committee and ledger effects derived by Yano to the same reference point. Exercise failure during fetch, commit, subscriber replay and live peer replacement |
 | M7 | Body-aware evaluation, child conflicts and original submission bytes | Prove admission and eviction across forks, remote acceptance and revalidation against the selected state |
 | M8 | Four-field negotiation, live protocol 18 client and isolated retained protocol 18/19 replies | Complete unconfirmed offers and V16 submission, retention and query behavior, then prove two-way interoperability before changing the public ceiling |
-| M9 | Isolated ordinary and certifying block construction, KES and generated votes | Persist vote decisions, enforce availability, deadlines and rotation, and exercise self-commit and failover on an isolated multi-epoch network |
+| M9 | Isolated ordinary and certifying block construction, KES and durable isolated votes | Confirm ledger eligibility and timing, secure provisioning and rotation, and exercise self-commit and failover on an isolated multi-epoch network |
 | M10 | JVM transition and regression jobs plus reproducible local integration | Qualify the selected role on release dependencies, native and container builds, consumer paths and sustained performance and recovery workloads |
 
 ### M0 — Freeze a reproducible target

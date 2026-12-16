@@ -55,7 +55,7 @@ investigating a discrepancy.
 | Follower | Live V16 range with restart and rewind, complete reads, stake and reward fixtures, historical BLST proofs | Full ledger validation, live failover and independent state comparison |
 | Submission | Child conflict detection, body-aware JuLC estimates, original signed bytes, fee and collateral predicates | Admission overlays, complete purpose and context coverage, remote acceptance and rollback revalidation |
 | Relay | Public V15 ceiling, exact offline subsets and in-process V16 protocol 18 and 19 responders, live notification client | Unconfirmed offers, V16 transaction submission, live two-way interoperability, retention and query compatibility |
-| Producer | Isolated ordinary and empty certifying blocks, KES, generated voters and aggregate verification | Durable vote safety, availability and deadlines, self-commit and multi-epoch acceptance by a reference peer |
+| Producer | Isolated ordinary and empty certifying blocks, KES, generated voters, single-writer journal and aggregate verification | Operational vote safety, ledger availability and network timing, self-commit and multi-epoch acceptance by a reference peer |
 
 The production check is separate because the catalog CCL snapshot writes the wrong
 body. It emitted 93 bytes for the reference spend whose header commits to 97.

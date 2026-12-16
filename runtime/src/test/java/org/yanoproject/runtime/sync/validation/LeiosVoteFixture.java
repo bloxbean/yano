@@ -3,6 +3,8 @@ package org.yanoproject.runtime.sync.validation;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
@@ -18,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 
 import static java.math.BigInteger.*;
@@ -29,6 +32,12 @@ public final class LeiosVoteFixture {
     public static RawBlock read(int n) throws IOException {
         try (var stream = LeiosVoteFixture.class.getResourceAsStream("/dijkstra/musashi-w49/block-" + n + ".cbor")) {
             return RawBlock.of(stream.readAllBytes());
+        }
+    }
+
+    public static List<byte[]> transactions31396() throws IOException {
+        try (var in = LeiosVoteFixture.class.getResourceAsStream("/dijkstra/musashi-w49/msg-leios-block-txs-d0a14566.cbor")) {
+            return ((MsgLeiosBlockTxs) LeiosFetchStateBase.deserialize(in.readAllBytes())).getTransactions();
         }
     }
 
