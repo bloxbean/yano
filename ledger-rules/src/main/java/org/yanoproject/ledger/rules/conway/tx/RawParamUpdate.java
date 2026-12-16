@@ -1,6 +1,7 @@
 package org.yanoproject.ledger.rules.conway.tx;
 
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.ProtocolParamField;
 import com.bloxbean.cardano.client.transaction.raw.RawProtocolParamUpdate;
 
@@ -36,10 +37,12 @@ public final class RawParamUpdate {
      */
     public static final Set<Integer> SECURITY_GROUP_KEYS = ProposalState.SECURITY_GROUP_KEYS;
 
+    private final Era era;
     private final SortedSet<Integer> keys;
     private final SortedMap<Integer, BigInteger> integers;
 
-    private RawParamUpdate(SortedSet<Integer> keys, SortedMap<Integer, BigInteger> integers) {
+    private RawParamUpdate(Era era, SortedSet<Integer> keys, SortedMap<Integer, BigInteger> integers) {
+        this.era = era;
         this.keys = Collections.unmodifiableSortedSet(keys);
         this.integers = Collections.unmodifiableSortedMap(integers);
     }
@@ -60,7 +63,7 @@ public final class RawParamUpdate {
                 }
             }
         }
-        return new RawParamUpdate(keys, integers);
+        return new RawParamUpdate(update.era(), keys, integers);
     }
 
     /** @return the keys present, ascending */
@@ -80,7 +83,7 @@ public final class RawParamUpdate {
 
     /** @return whether any modified parameter is in the stake-pool {@code SecurityGroup} ({@code modifiedPPGroups}) */
     public boolean anyInSecurityGroup() {
-        return keys.stream().anyMatch(SECURITY_GROUP_KEYS::contains);
+        return ProposalState.anyInSecurityGroup(era, keys);
     }
 
     /**
@@ -103,10 +106,9 @@ public final class RawParamUpdate {
     }
 
     /** PV12 ppuWellFormed after the Dijkstra proposal walk. An explicit nil clears the cap. */
-    public static SortedSet<Integer> malformedDijkstraKeys(RawProtocolParamUpdate update,
-                                                           Collection<Integer> nonZeroKeys) {
-        var bad = accepted(update).malformedKeys(nonZeroKeys);
-        var leverage = update.span().field(38);
+    public SortedSet<Integer> malformedDijkstraKeys(CborSpan span, Collection<Integer> nonZeroKeys) {
+        var bad = malformedKeys(nonZeroKeys);
+        var leverage = span.field(38);
         if (leverage.isPresent() && !leverage.get().isNull()) {
             var ratio = BoundedFields.ratio(leverage.get(), "maximum pledge leverage");
             if (ratio[0].compareTo(ratio[1]) < 0) bad.add(38);
