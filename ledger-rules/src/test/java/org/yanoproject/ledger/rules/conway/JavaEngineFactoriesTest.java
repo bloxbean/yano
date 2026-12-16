@@ -778,8 +778,16 @@ class JavaEngineFactoriesTest {
         String legacy = "a4" + prefix + "22".repeat(32) + "000180" + TWO_INPUT_FEE
                 + "178183a3" + child + reference + "a0f6";
         assertSigned(legacy, v3WithDatum, "UTXOW.NotAllowedSupplementalDatums");
-        String subSpend = "a4" + parent + TWO_INPUT_FEE + "178183a2" + v3Spend + "a0f6";
-        assertSigned(subSpend, v3, "SUBUTXOW.SubMissingRequiredDatums");
+        String noWitnesses = "a4" + parent + TWO_INPUT_FEE + "178183a2" + v3Spend + "a0f6";
+        assertPv12Failures(noWitnesses, null, v3, true, EngineTestSupport.params(12), "f6",
+                "SUBUTXOW.SubMissingRequiredDatums", "UTXOS.CollectErrors");
+        // Isolate the missing datum with a present spending redeemer. V3 cannot translate child contexts.
+        var params = EngineTestSupport.params(12);
+        params.getCostModelsRaw().put("PlutusV3", List.of(1L, -2L));
+        String subSpend = "a4" + parent + TWO_INPUT_FEE + "178183a3" + v3Spend
+                + "0b58204000b50f449bb7fd400b2b59aeb9c21408a904d8b0d6bd1d5b9946e7fdc1dbe1a105a18200008201820000f6";
+        assertPv12Failures(subSpend, null, v3, true, params, "f6",
+                "SUBUTXOW.SubMissingRequiredDatums", "UTXOS.CollectErrors");
     }
 
     @Test
@@ -837,7 +845,11 @@ class JavaEngineFactoriesTest {
         String parent = "a40081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + "178183a30081825820";
         String spend = "a105a18200008201820000";
         String missing = parent + V4_CHILD_INPUT + "0001800b582037aafb87c0e9daa979f1314a2692fb12d206fbc59c336a5c271dde1c0fa459aea0f6";
-        assertSigned(missing, spend, "SUBUTXOW.SubMissingRedeemers");
+        assertPv12Failures(missing, null, spend, true, EngineTestSupport.params(12), "f6",
+                "SUBUTXOW.SubMissingRedeemers", "UTXOS.CollectErrors");
+        String strayMint = "a105a282000082018200008201028201820000";
+        String mixed = parent + V4_CHILD_INPUT + "000180" + redeemerHash(strayMint) + strayMint + "f6";
+        assertPv12Failures(mixed, true, "SUBUTXOW.SubExtraRedeemers", "UTXOS.CollectErrors");
         String extra = parent + CHILD_INPUT + "0001800b5820294e39c8fe9bd80046e8ad6a1b0bb58fe53b3ae8557b995acb2cd5ecc2052348";
         assertPv12(extra + spend + "f6", "SUBUTXOW.SubExtraRedeemers");
     }
