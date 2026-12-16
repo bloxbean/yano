@@ -126,6 +126,8 @@ Keys 38 and 53 have three states in an update — absent keeps the old value, ex
 
 Translate existing accounts, UTxOs, governance state, snapshots and pool indexes, including rebuilding active and pending VRF/BLS ownership. Reconcile genesis pools. Follow the pinned `EPOCH` order in both `EpochBoundaryPreview` and `EpochBoundaryProcessor`. Test retirement, future pool parameters, snapshot timing, committee delay, reward rounding, fees, refunds and AdaPot conservation across fork, rewind and re-entry.
 
+Use the closing era to interpret durable boundary steps. Conway retains snapshot then retirement. Under the [w49 EPOCH rule][w49-epoch], reap before the delegation scan, then seal the committee size with the enacted parameters and completion marker. Recovery must use the same ordering for both partial pool cleanup and committed refund evidence. Yano currently stages delegation rows for governance before sealing the voting set. Full governance, reward-rest and hard-fork order parity still require reference-state comparisons.
+
 ### D6. Separate completeness, validation and participation
 
 - **Following.** Require a complete point and correct state effects even where existing validation settings trust the upstream. `BodyValidatorFactory` currently supports only `none`. [`ShadowSyncValidator`](../runtime/src/main/java/org/yanoproject/runtime/validation/shadowsync/ShadowSyncValidator.java) counts every non-Conway era as pre-Conway and captures only RB CBOR. Make readiness and diagnostic coverage explicit. A trusted-source follower must say which checks it omits. It cannot claim independent validation, serve as a validating relay or forge.
@@ -328,6 +330,7 @@ Pin the Plutus reference in M0. Defer JuLC implementation until the independent 
 [cddl]: https://github.com/IntersectMBO/cardano-ledger/blob/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/eras/dijkstra/impl/cddl/data/dijkstra.cddl
 [rules]: https://github.com/IntersectMBO/cardano-ledger/tree/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules
 [cert]: https://github.com/IntersectMBO/cardano-ledger/blob/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules/LeiosCert.hs
+[w49-epoch]: https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules/Epoch.hs
 [w49-snap]: https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules/Snap.hs
 [w49-set]: https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs
 [committee]: https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/libs/cardano-ledger-core/src/Cardano/Ledger/State/Leios.hs

@@ -50,6 +50,20 @@ class LeiosStakeSnapshotTest {
     }
 
     @Test
+    void resumedBoundarySealsGovernanceChangesBeforeExposingSeats(@TempDir Path path) throws Exception {
+        try (var rocks = TestRocksDBHelper.create(path)) {
+            var store = open(rocks);
+            store.createAndCommitDelegationSnapshot(9, Map.of());
+            store.setBoundaryStep(10, EpochBoundaryProcessor.STEP_GOVERNANCE);
+            store.getParamTracker().applyEnactedParamChange(10, ProtocolParamUpdate.builder().leiosCommitteeSize(3).build());
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(11)).hasMessageContaining("Incomplete Leios boundary");
+            store.completeDijkstraBoundary(10);
+            assertThat(store.leiosStakeForVotingEpoch(11).committeeSize()).isEqualTo(3);
+            assertThat(store.getBoundaryStep(10)).isEqualTo(EpochBoundaryProcessor.STEP_COMPLETE);
+        }
+    }
+
+    @Test
     void frozenSetUsesItsOwnParametersStakeAndActiveKeys(@TempDir Path path) throws Exception {
         try (var rocks = TestRocksDBHelper.create(path)) {
             var store = open(rocks);
