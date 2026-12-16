@@ -32,6 +32,7 @@ import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -70,13 +71,14 @@ public final class DijkstraChecks {
             for (var member : batch) {
                 var localGuards = member == tx ? guards : guards(member);
                 failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
-                if (failure != null) return failure;
+                if (failure != null) return member == tx ? failure : childFailure(failure);
                 if (member != tx) {
                     failure = BatchLimits.outputs(member, true, pp, env);
                     if (failure != null) return failure;
                 }
                 failure = checkWitnesses(member, localGuards, scripts);
-                if (failure != null) return failure;
+                if (failure == null) failure = checkMetadata(member);
+                if (failure != null) return member == tx ? failure : childFailure(failure);
             }
             required.removeAll(guards);
             if (!required.isEmpty()) return new LedgerFailure(LedgerRuleName.UTXOW,
@@ -230,6 +232,27 @@ public final class DijkstraChecks {
             }
         }
         return null;
+    }
+
+    // W49 SUBUTXOW injects local witness failures. Missing scripts are checked across the whole batch.
+    private static LedgerFailure childFailure(LedgerFailure failure) {
+        if (failure.rule() != LedgerRuleName.UTXOW || failure.constructor().equals("MissingScriptWitnessesUTXOW"))
+            return failure;
+        return new LedgerFailure(LedgerRuleName.SUBUTXOW, "Sub" + failure.constructor(),
+                failure.phase(), failure.detail());
+    }
+
+    // Both W49 UTXOW and SUBUTXOW call Shelley.validateMetadata on their own original bytes.
+    private static LedgerFailure checkMetadata(RawTx member) {
+        var declared = member.body(Era.Dijkstra).auxDataHash().orElse(null);
+        var computed = member.auxDataHash().orElse(null);
+        if (Arrays.equals(declared, computed)) return null;
+        if (declared == null)
+            return ConwayPredicate.MISSING_TX_BODY_METADATA_HASH.failure(HexUtil.encodeHexString(computed));
+        if (computed == null)
+            return ConwayPredicate.MISSING_TX_METADATA.failure(HexUtil.encodeHexString(declared));
+        return ConwayPredicate.CONFLICTING_METADATA_HASH.failure("declared " + HexUtil.encodeHexString(declared)
+                + ", computed " + HexUtil.encodeHexString(computed));
     }
 
     private static LedgerFailure invalidSignature(byte[] id) {
