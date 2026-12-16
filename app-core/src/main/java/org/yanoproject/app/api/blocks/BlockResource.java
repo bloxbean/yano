@@ -2,22 +2,23 @@ package org.yanoproject.app.api.blocks;
 
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.HeaderBody;
-import com.bloxbean.cardano.yaci.core.model.TransactionBody;
-import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
-import org.yanoproject.api.util.StoredBlockUtil;
-import org.yanoproject.api.ChainQuery;
-import org.yanoproject.api.LedgerQuery;
-import org.yanoproject.api.NodeLifecycle;
-import org.yanoproject.app.api.ApiGroup;
-import org.yanoproject.app.spi.RequiresCardano;
-import org.yanoproject.app.api.EpochUtil;
-import org.yanoproject.app.api.blocks.dto.BlockDto;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import org.eclipse.microprofile.openapi.annotations.extensions.Extension;
+import org.yanoproject.api.ChainQuery;
+import org.yanoproject.api.LedgerQuery;
+import org.yanoproject.api.NodeLifecycle;
+import org.yanoproject.api.chain.BlockTransactions;
+import org.yanoproject.api.util.StoredBlockUtil;
+import org.yanoproject.app.api.ApiGroup;
+import org.yanoproject.app.api.EpochUtil;
+import org.yanoproject.app.api.blocks.dto.BlockDto;
+import org.yanoproject.app.api.tx.TransactionAmounts;
+import org.yanoproject.app.spi.RequiresCardano;
 
 import java.math.BigInteger;
 import java.util.Map;
@@ -126,28 +127,14 @@ public class BlockResource {
         int epoch = EpochUtil.slotToEpoch(slot, nodeLifecycle.getConfig());
         int epochSlot = EpochUtil.slotToEpochSlot(slot, nodeLifecycle.getConfig());
 
-        int txCount = block.getTransactionBodies() != null ? block.getTransactionBodies().size() : 0;
-
-        // Sum fees and outputs from transaction bodies
+        var effects = BlockTransactions.effects(block, block.getEra());
+        int txCount = effects.size();
         BigInteger totalFees = BigInteger.ZERO;
         BigInteger totalOutput = BigInteger.ZERO;
-        if (block.getTransactionBodies() != null) {
-            for (TransactionBody tx : block.getTransactionBodies()) {
-                if (tx.getFee() != null) {
-                    totalFees = totalFees.add(tx.getFee());
-                }
-                if (tx.getOutputs() != null) {
-                    for (var out : tx.getOutputs()) {
-                        if (out.getAmounts() != null) {
-                            for (var amt : out.getAmounts()) {
-                                if ("lovelace".equals(amt.getUnit()) && amt.getQuantity() != null) {
-                                    totalOutput = totalOutput.add(amt.getQuantity());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        for (var effect : effects) {
+            var amounts = TransactionAmounts.of(block.getEra(), effect);
+            totalFees = totalFees.add(amounts.fee());
+            totalOutput = totalOutput.add(amounts.outputLovelace());
         }
 
         int eraNum = block.getEra() != null ? block.getEra().getValue() : 0;

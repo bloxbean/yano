@@ -3283,7 +3283,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 int network = networkMagic == SharedPoolRewardAddresses.MAINNET_MAGIC ? 1 : 0;
                 for (var effect : BlockTransactions.effects(block, event.era())) {
                     if (effect.invalid()) continue;
-                    int txIdx = effect.parentIndex();
+                    int txIdx = effect.effectIndex();
+                    if (txIdx > 0xffff) throw new IllegalArgumentException("Account history index exceeds Word16");
                     TransactionBody tx = effect.body();
                     if (dijkstra) {
                         DijkstraAccounts.check(effect, network, account -> {

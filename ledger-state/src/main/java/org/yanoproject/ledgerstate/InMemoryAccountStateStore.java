@@ -268,7 +268,7 @@ public class InMemoryAccountStateStore implements AccountStateStore {
         try {
             for (var effect : BlockTransactions.effects(block, event.era())) {
                 if (effect.invalid()) continue;
-                int txIdx = effect.parentIndex();
+                int txIdx = effect.effectIndex();
                 TransactionBody tx = effect.body();
                 if (dijkstra) {
                     DijkstraAccounts.check(effect, 0, account ->
