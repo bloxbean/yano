@@ -7,10 +7,12 @@ import com.bloxbean.cardano.client.common.cbor.CborSerializationUtil;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.spec.NetworkId;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawOutput;
+import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
@@ -19,6 +21,9 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock
 import org.yanoproject.api.util.EpochSlotCalc;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.ValidationEnv;
+import org.yanoproject.ledger.rules.conway.tx.RawRedeemer;
+import org.yanoproject.ledger.rules.conway.tx.RawScript;
+import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.phase2.DijkstraScript;
 import org.yanoproject.ledger.rules.phase2.ForecastHorizon;
@@ -40,11 +45,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -175,12 +182,35 @@ final class MusashiLedgerReplay {
         assertThat(live).isEmpty();
     }
 
+    record Cost(String scriptHash, long memory, long steps) {}
+
+    List<Cost> lastCosts() {
+        return evaluator.lastCosts;
+    }
+
+    // Deliberately unbalanced mint examples are phase-two vectors only. Never apply their effects.
+    Cost mintCost(int language, byte[] bytes) {
+        var tx = RawTx.of(bytes);
+        var input = TxInRef.from(tx.body(Era.Dijkstra).inputs().getFirst());
+        var entry = view.utxo(input.outpoint()).require("mint vector input");
+        var witness = tx.witnessSet(Era.Dijkstra);
+        var script = RawScript.accepted(witness.scripts().getFirst());
+        assertThat(script.language()).isEqualTo(language);
+        var redeemer = RawRedeemer.from(witness.redeemers().orElseThrow().getFirst());
+        var task = new DijkstraScript(HexFormat.of().formatHex(tx.txId()), OptionalInt.empty(), redeemer, script);
+        var result = evaluator.julc.evaluateDijkstra(bytes, List.of(task), List.of(entry), params, SLOTS);
+        assertThat(result).as("mint V%s", language).isInstanceOf(ScriptPhaseResult.Passed.class);
+        var outcome = ((ScriptPhaseResult.Passed) result).scripts().getFirst();
+        return new Cost(script.hashHex(), outcome.mem(), outcome.steps());
+    }
+
     private static final class ExecutionCounter implements ScriptPhaseEvaluator {
         // W49a Shelley genesis has k=108, f=0.05 and 21,600 slots per epoch.
         private final JulcScriptPhaseEvaluator julc = new JulcScriptPhaseEvaluator(
                 ForecastHorizon.of(() -> 6_480, new EpochSlotCalc(21_600, 21_600, 0)));
         private int transactions;
         private int executions;
+        private final List<Cost> lastCosts = new ArrayList<>();
 
         @Override
         public long forecastHorizonSlot(long basisSlot) {
@@ -190,11 +220,16 @@ final class MusashiLedgerReplay {
         @Override
         public ScriptPhaseResult evaluateDijkstra(byte[] bytes, List<DijkstraScript> scripts, List<UtxoEntry> inputs,
                                                    ProtocolParams params, SlotConfig slots) {
+            lastCosts.clear();
             var result = julc.evaluateDijkstra(bytes, scripts, inputs, params, slots);
             if (result instanceof ScriptPhaseResult.Passed passed) {
                 assertThat(scripts).allMatch(task -> task.script().language() == 3);
                 assertThat(passed.scripts()).hasSize(scripts.size())
                         .allMatch(outcome -> outcome.success() && outcome.mem() > 0 && outcome.steps() > 0);
+                for (int i = 0; i < scripts.size(); i++) {
+                    var outcome = passed.scripts().get(i);
+                    lastCosts.add(new Cost(scripts.get(i).script().hashHex(), outcome.mem(), outcome.steps()));
+                }
                 executions += passed.scripts().size();
                 transactions++;
             }

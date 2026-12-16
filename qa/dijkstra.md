@@ -172,6 +172,8 @@ For an offline check, select `:runtime:test --tests '*MusashiDijkstraTest'`.
 It exercises the original 17-purpose transaction at slot 654650. Catalog
 builds must return `EraNotSupported`. The combined local dependencies and
 qualification flags must run all 17 scripts and spend all 11 regular inputs.
+The same test checks a false validity claim and the [W49a cost vectors](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-w49a-script-costs)
+for that transaction and four isolated V1–V4 minting programs.
 
 ## Combined W49 qualification
 
@@ -270,12 +272,11 @@ print(f"{total} passed, no skips")
 PY
 ```
 
-On 2026-12-16 the combined JVM run at `2c57bc2bc` passed 1,525 tests
-across 11 modules with zero skips. Both dependency checks passed. The
-catalog run `20261216-144415` passed Conway epoch crossing and 90 cases in
-the Dijkstra reference job. The catalog job requires every selected case
-including ten store tests. The combined run additionally requires the
-negotiated V16 responder. The combined run included the 108-block UTxO comparison, restart and rollback. The catalog run targeted the same commit with live cases disabled.
+On 2026-12-16 the combined JVM run at `9f7428bac` passed 1,551 tests
+across 11 modules with zero skips and both dependency checks. It included
+the negotiated V16 responder, live Musashi replay with independent checks,
+restart and rollback. The W49a cost comparisons were added subsequently.
+The catalog job runs separately with live cases disabled.
 
 The Haskell 11.2.0 transition uses a forced fork. It does not establish
 enacted PV12 or Yano parity. Archive the generated QA report and XML
