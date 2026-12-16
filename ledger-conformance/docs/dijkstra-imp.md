@@ -191,6 +191,14 @@ stake. After expiry the same amount becomes ordinary stake in /5/37.
 The SPO lookup reads the frozen delegation at the boundary and the proposals
 remaining after enactment. It does not change the mark used by Leios.
 
+Repeat all 30 Implementation-SNAP transitions with an interruption immediately
+after the persisted snapshot step. Run the node recovery method and compare the
+same outcomes. A recovered DRep calculation needs raw UTxO stake, since mark
+already contains rewards and governance credits and only covers pool delegates.
+In Implementation-SNAP/4/10, using mark added a one-million-lovelace refund
+twice, yielding 502 million instead of 501 million. The regression exercises
+the scan path with a simulated interruption in the same process.
+
 The fixture supplies instantaneous UTxO stake, registered pools and accounts,
 pending decisions and proposal data. It uses PV12 parameters for the snapshot,
 a synthetic block number with archives disabled, and no AdaPot tracker.
