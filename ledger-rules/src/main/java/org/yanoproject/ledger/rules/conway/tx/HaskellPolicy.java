@@ -397,6 +397,10 @@ public final class HaskellPolicy implements FormatPolicy {
             }
             // ExUnits' decNat: at most maxBound :: Int64
             case EX_UNIT -> StrictCbor.unsignedLong(value);
+            case ACCOUNT_BALANCE_INTERVAL -> {
+                if (StrictCbor.major(value) == 4 && value.items().stream().allMatch(CborSpan::isNull))
+                    throw new TxDecodingException("Account balance interval requires at least one bound");
+            }
             case REWARD_ACCOUNT -> rewardAccount(value);
             case DNS_NAME -> BoundedFields.dnsName(value);
             case UNIT_INTERVAL -> rational(value, true);

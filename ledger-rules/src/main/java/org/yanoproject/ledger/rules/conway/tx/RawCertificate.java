@@ -194,7 +194,7 @@ public record RawCertificate(int index, int tag, RawCredential credential, byte[
     }
 
     /** The certificate at {@code index}, which {@link HaskellPolicy} has accepted. */
-    static RawCertificate accepted(com.bloxbean.cardano.client.transaction.raw.RawCertificate cert, int index) {
+    public static RawCertificate accepted(com.bloxbean.cardano.client.transaction.raw.RawCertificate cert, int index) {
         CertKind kind = cert.kind();
         RawCredential credential = switch (kind) {
             case POOL_REGISTRATION, POOL_RETIREMENT -> null;

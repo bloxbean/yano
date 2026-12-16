@@ -61,6 +61,14 @@ public sealed interface LedgerChange {
         }
     }
 
+    /** Signed PV12 change applied to a registered account after checking the original and running balances. */
+    record AccountBalanceDelta(CredentialKey credential, BigInteger delta) implements LedgerChange {
+        public AccountBalanceDelta {
+            Objects.requireNonNull(credential, "credential");
+            Objects.requireNonNull(delta, "delta");
+        }
+    }
+
     /** First registration of a pool, charged the pool deposit (Shelley/Rules/Pool.hs:263-275). */
     record PoolRegistered(PoolId pool, PoolRegistration params, BigInteger deposit) implements LedgerChange {
         public PoolRegistered {
