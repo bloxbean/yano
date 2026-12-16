@@ -226,8 +226,8 @@ class JavaEngineFactoriesTest {
 
     @Test
     void aggregatesExecutionLimitsAcrossParentAndChild() {
-        String parent = "a40081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + "178183a20081825820"
-                + "bb".repeat(32) + "000180";
+        String parent = "a50081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE
+                + "0d81825820" + "11".repeat(32) + "00178183a20081825820" + "bb".repeat(32) + "000180";
         String redeemer = "a105a18200008201821a%08x1b%016x";
         String half = redeemer.formatted(7_000_000, 5_000_000_000L);
         assertSigned(parent + half + "f6", half, "ENGINE.EraNotSupported");
@@ -252,6 +252,29 @@ class JavaEngineFactoriesTest {
                 + "0d84825820" + "11".repeat(32) + "00825820" + "11".repeat(32)
                 + "07825820" + "11".repeat(32) + "08825820" + "bb".repeat(32) + "00";
         assertPv12(collateral, "UTXO.TooManyCollateralInputs");
+    }
+
+    @Test
+    void childRedeemersRequireTheParentsOriginalCollateralEvenInInvalidBatches() {
+        String prefix = "0081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE;
+        String child = "178183a20081825820" + "bb".repeat(32) + "000180a105a18200008201820000f6";
+        String collateral = "0d81825820" + "11".repeat(32) + "00";
+        assertPv12("a4" + prefix + child, "UTXO.InsufficientCollateral");
+        assertPv12("a4" + prefix + child, "UTXO.InsufficientCollateral", null, "a0", false);
+        assertPv12("a5" + prefix + collateral + child, "ENGINE.EraNotSupported");
+        assertPv12("a5" + prefix + "0d81825820" + "44".repeat(32) + "00" + child, "UTXO.ScriptsNotPaidUTxO");
+        assertPv12("a5" + prefix + "0d81825820" + "55".repeat(32) + "00" + child, "UTXO.CollateralContainsNonADA");
+        String returned = "a7" + prefix + collateral + "1082581d60" + "32".repeat(28);
+        // 100 ADA input, 70 ADA return, 150 percent of 20 ADA is exactly 30 ADA.
+        assertPv12(returned + "1a042c1d80111a01c9c380" + child, "ENGINE.EraNotSupported");
+        assertPv12(returned + "1a042c1d81111a01c9c37f" + child, "UTXO.InsufficientCollateral");
+        assertPv12(returned + "1a042c1d80111a01c9c381" + child, "UTXO.IncorrectTotalCollateralField");
+        String withToken = "a7" + prefix + "0d82825820" + "11".repeat(32) + "00825820" + "55".repeat(32)
+                + "001082581d60" + "32".repeat(28) + "821a047868c0a1581c" + MutationWorld.TOKEN_POLICY + "a143410000";
+        assertPv12(withToken + "01111a01c9c380" + child, "ENGINE.EraNotSupported");
+        assertPv12(withToken + "02111a01c9c380" + child, "UTXO.CollateralContainsNonADA");
+        String noRedeemer = child.replace("a105a18200008201820000", "a0");
+        assertPv12("a6" + prefix + collateral + "1101" + noRedeemer, "ENGINE.EraNotSupported");
     }
 
     private static String witness(String body) {

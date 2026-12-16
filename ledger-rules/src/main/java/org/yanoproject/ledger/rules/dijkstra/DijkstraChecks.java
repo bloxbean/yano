@@ -14,18 +14,25 @@ import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.ConwayParams;
+import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
 import org.yanoproject.ledger.rules.conway.gov.GovChecks;
+import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
+import org.yanoproject.ledger.rules.conway.tx.RawOutput;
 import org.yanoproject.ledger.rules.conway.tx.RawParamUpdate;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
 import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.conway.tx.VKeyWitness;
+import org.yanoproject.ledger.rules.conway.utxo.UtxoSubject.Collateral;
 import org.yanoproject.ledger.rules.view.LedgerView;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -52,7 +59,8 @@ public final class DijkstraChecks {
             batch.add(tx);
             var scripts = new HashMap<String, RawScript>();
             var balance = new BatchBalance();
-            var failure = resolveBatch(batch, view, scripts, balance);
+            var collateral = new LinkedHashMap<TxInRef, UtxoEntry>();
+            var failure = resolveBatch(batch, view, scripts, balance, collateral);
             if (failure != null) return failure;
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
@@ -70,6 +78,11 @@ public final class DijkstraChecks {
             required.removeAll(guards);
             if (!required.isEmpty()) return new LedgerFailure(LedgerRuleName.UTXOW,
                     "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString());
+            if (batch.stream().anyMatch(member -> member.witnessSet(Era.Dijkstra).redeemers()
+                    .filter(redeemers -> !redeemers.isEmpty()).isPresent())) {
+                failure = checkCollateral(tx, collateral, pp);
+                if (failure != null) return failure;
+            }
             if (tx.isValid() && !balance.conserved(batch, view, pp)) {
                 return new LedgerFailure(LedgerRuleName.UTXO, "ValueNotConservedUTxO",
                         LedgerFailure.Phase.PHASE_1, "Dijkstra batch");
@@ -101,7 +114,7 @@ public final class DijkstraChecks {
 
     /** All inputs must exist before the batch. Only spending inputs consume the running view. */
     private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, Map<String, RawScript> scripts,
-                                              BatchBalance balance) {
+                                              BatchBalance balance, Map<TxInRef, UtxoEntry> collateralInputs) {
         var ids = new HashSet<String>();
         var spent = new HashSet<TxInRef>();
         var original = new LinkedHashSet<TxInRef>();
@@ -129,6 +142,7 @@ public final class DijkstraChecks {
         for (var ref : original) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
+            if (collateral.contains(ref)) collateralInputs.put(ref, entry.get());
             if (spent.contains(ref)) balance.consume(entry.get().output().getValue());
             byte[] bytes = entry.get().output().getScriptRef();
             if (bytes != null && bytes.length > 0) {
@@ -138,11 +152,36 @@ public final class DijkstraChecks {
         }
         collateral.removeAll(original);
         for (var ref : collateral) {
-            if (view.utxo(ref.outpoint()).orElseThrowUnavailable().isEmpty() || ids.contains(ref.txIdHex())) {
-                return badInput(ref);
-            }
+            var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
+            if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
+            collateralInputs.put(ref, entry.get());
         }
         return null;
+    }
+
+    /** W49 validateBatchCollateral checks the top-level collateral even when only a child has redeemers. */
+    private static LedgerFailure checkCollateral(RawTx parent, Map<TxInRef, UtxoEntry> inputs, ConwayParams pp) {
+        var body = parent.body(Era.Dijkstra);
+        var returned = body.collateralReturn().map(output ->
+                RawOutput.accepted(output, body.outputs().size(), true, Era.Dijkstra)).orElse(null);
+        var collateral = Collateral.of(inputs, returned);
+        for (var input : inputs.entrySet()) {
+            if (!AddressBytes.isVKeyLocked(AddressBytes.fromCcl(input.getValue().output().getAddress()))) {
+                return ConwayPredicate.SCRIPTS_NOT_PAID.failure(input.getKey().toString());
+            }
+        }
+        if (!collateral.total().isAdaOnly()) {
+            return ConwayPredicate.COLLATERAL_CONTAINS_NON_ADA.failure(collateral.total().toString());
+        }
+        var balance = collateral.adaBalance();
+        var required = pp.collateralPercent().multiply(body.fee().orElseThrow());
+        if (balance.multiply(BigInteger.valueOf(100)).compareTo(required) < 0) {
+            return ConwayPredicate.INSUFFICIENT_COLLATERAL.failure(balance.toString());
+        }
+        if (body.totalCollateral().filter(declared -> !balance.equals(declared)).isPresent()) {
+            return ConwayPredicate.INCORRECT_TOTAL_COLLATERAL_FIELD.failure(balance.toString());
+        }
+        return inputs.isEmpty() ? ConwayPredicate.NO_COLLATERAL_INPUTS.failure("") : null;
     }
 
     private static void register(Map<String, RawScript> scripts, RawScript script) {
