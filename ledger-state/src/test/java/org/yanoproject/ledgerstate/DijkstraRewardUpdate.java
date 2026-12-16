@@ -8,6 +8,7 @@ import org.cardanofoundation.rewards.calculation.domain.Delegator;
 import org.cardanofoundation.rewards.calculation.domain.Epoch;
 import org.cardanofoundation.rewards.calculation.domain.PoolState;
 import org.cardanofoundation.rewards.calculation.domain.ProtocolParameters;
+import org.cardanofoundation.rewards.calculation.domain.RetiredPool;
 import org.yanoproject.ledgerstate.StreamingEpochRewardOrchestrator.PoolRewardInput;
 
 import java.math.BigDecimal;
@@ -57,7 +58,9 @@ record DijkstraRewardUpdate(BigInteger treasury, BigInteger reserves, BigInteger
         }
     }
 
-    Map<String, BigInteger> calculate(int previousEpoch) {
+    record Calculated(Map<String, BigInteger> credits, BigInteger treasury, BigInteger reserves) {}
+
+    Calculated calculate(int previousEpoch, Set<RetiredPool> retiring, HashSet<String> registered) {
         int stakeEpoch = previousEpoch - 1;
         var parameters = ProtocolParameters.builder().decentralisation(BigDecimal.ZERO)
                 .monetaryExpandRate(rho.decimal()).treasuryGrowRate(tau.decimal())
@@ -66,7 +69,6 @@ record DijkstraRewardUpdate(BigInteger treasury, BigInteger reserves, BigInteger
                 .nonOBFTBlockCount(totalBlocks).activeStake(active).build();
         var inputs = new ArrayList<PoolRewardInput>();
         var margins = new HashMap<String, UnitInterval>();
-        var registered = new HashSet<String>();
         for (var pool : pools) {
             inputs.add(PoolRewardInput.fromLegacy(pool.state(stakeEpoch, minCost)));
             margins.put(pool.id(), pool.margin().unit());
@@ -77,9 +79,9 @@ record DijkstraRewardUpdate(BigInteger treasury, BigInteger reserves, BigInteger
         var empty = new HashSet<String>();
         var credits = new HashMap<String, BigInteger>();
         var payouts = new HashMap<String, BigInteger>();
-        // Registration is checked when applying the update. No pool reaping or donations yet.
+        // The node includes unclaimed pool deposits in the treasury before governance.
         var result = StreamingEpochRewardOrchestrator.calculate(previousEpoch + 1, reserves, treasury,
-                parameters, info, Set.of(), empty, List.of(), inputs.iterator(), empty, registered, registered,
+                parameters, info, retiring, empty, List.of(), inputs.iterator(), empty, registered, registered,
                 empty, empty, IMP, policy, null, ZERO, ZERO, (input, reward, running, replayed) -> {
                     var pool = input.pool();
                     add(payouts, credits, 1, pool.getPoolId(), pool.getRewardAddress(), reward.getOperatorReward());
@@ -87,11 +89,13 @@ record DijkstraRewardUpdate(BigInteger treasury, BigInteger reserves, BigInteger
                         add(payouts, credits, 0, pool.getPoolId(), member.getStakeAddress(), member.getAmount());
                     }
                 });
-        assertThat(result.getTreasury().subtract(treasury)).as("treasury increase").isEqualTo(deltaTreasury);
+        var unclaimed = result.getTreasuryCalculationResult().getUnclaimedRefunds();
+        assertThat(result.getTreasury().subtract(treasury).subtract(unclaimed))
+                .as("treasury increase from rewards").isEqualTo(deltaTreasury);
         assertThat(reserves.subtract(result.getReserves())).as("reserve decrease").isEqualTo(spentReserves);
         assertThat(fees).as("fees consumed").isEqualTo(spentFees);
         assertThat(payouts).as("reward by role, pool and credential").isEqualTo(earned);
-        return credits;
+        return new Calculated(credits, result.getTreasury(), result.getReserves());
     }
 
     private static void add(Map<String, BigInteger> payouts, Map<String, BigInteger> credits,

@@ -1,12 +1,12 @@
 package org.yanoproject.ledgerstate;
 
 import com.bloxbean.cardano.client.spec.Era;
-import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
 import com.bloxbean.cardano.yaci.core.model.serializers.governance.GovActionSerializer;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.cardanofoundation.rewards.calculation.config.NetworkConfig;
+import org.cardanofoundation.rewards.calculation.domain.RetiredPool;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.WriteBatch;
@@ -34,6 +34,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -55,10 +56,11 @@ class DijkstraSnapTest {
     record DRep(int kind, String hash, int expiry, BigInteger deposit) {}
     record Pool(String id, BigInteger deposit, String address, Integer retire) {}
     record Proposal(String tx, int index, BigInteger deposit, String address, String prev, Integer prevIndex,
-                    int start, int end, String action, boolean enact, boolean drop) {}
+                    int start, int end, String action, Integer enactOrder, boolean drop) {}
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record Delegation(BigInteger amount, String pool) {}
-    record Case(String name, DijkstraRewardUpdate update, int epoch, long slot, int size, long kes, long periods, List<Account> accounts,
+    record Case(String name, DijkstraRewardUpdate update, DijkstraRatification governance,
+                int epoch, long slot, int size, long kes, long periods, List<Account> accounts,
                 List<Pool> pools, List<Proposal> proposals, int markEpoch, int committee, int age,
                 Map<String, Delegation> stake, Map<String, BigInteger> totals,
                 Map<String, BigInteger> balances, List<String> remaining, List<DRep> dreps,
@@ -90,13 +92,14 @@ class DijkstraSnapTest {
         try (var input = new GZIPInputStream(getClass().getResourceAsStream("/dijkstra/w49-snap.json.gz"))) {
             var bytes = input.readAllBytes();
             assertThat(HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
-                    .isEqualTo("5f11f7c4ba4c1b365c4245e27b4f61b28c4d1863bcc1c0a284c62b46a376a090");
+                    .isEqualTo("a3803be1c8359475b5f2a596e48cdb4a431952b876ded372459a89de3e0ef1d7");
             cases = new ObjectMapper().readValue(bytes, Case[].class);
         }
         assertThat(cases).hasSize(946);
         try (var rocks = TestRocksDBHelper.create(path)) {
             var rewards = new EpochRewardCalculator(rocks.db(), rocks.cfState(), rocks.cfSnapshot(), true);
             // Reuse one scan executor per KES configuration. Clear persistent state between signals.
+            var pots = new AdaPotTracker(rocks.db(), rocks.cfState(), true, BigInteger.valueOf(45_000_000_000_000_000L));
             var processors = new HashMap<Genesis, EpochBoundaryProcessor>();
             int checked = 0;
             for (var row : cases) {
@@ -104,9 +107,9 @@ class DijkstraSnapTest {
                 try {
                     var genesis = new Genesis(row.kes(), row.periods());
                     var processor = processors.computeIfAbsent(genesis, params ->
-                            new EpochBoundaryProcessor(null, rewards, null, params, 1L,
+                            new EpochBoundaryProcessor(pots, rewards, null, params, 1L,
                                     NetworkConfig.builder().shelleyStartEpoch(0).build()));
-                    replay(rocks, rewards, processor, genesis, row, interrupt);
+                    replay(rocks, pots, rewards, processor, genesis, row, interrupt);
                     checked++;
                 } catch (Exception | AssertionError e) {
                     throw new AssertionError(row.name(), e);
@@ -116,7 +119,7 @@ class DijkstraSnapTest {
         }
     }
 
-    private void replay(TestRocksDBHelper rocks, EpochRewardCalculator rewards, EpochBoundaryProcessor processor,
+    private void replay(TestRocksDBHelper rocks, AdaPotTracker pots, EpochRewardCalculator rewards, EpochBoundaryProcessor processor,
                         Genesis genesis, Case row, boolean interrupt) throws Exception {
         try (var batch = new WriteBatch(); var options = new WriteOptions()) {
             // Every signal has an independent pre-state, including boundary recovery metadata.
@@ -147,20 +150,35 @@ class DijkstraSnapTest {
         };
         store.setEraProvider(era);
         var tracker = new EpochParamTracker(genesis, true);
-        tracker.applyEnactedParamChange(row.epoch() + 1, ProtocolParamUpdate.builder().leiosCommitteeSize(row.size()).build());
+        tracker.applyEnactedParamChange(row.epoch() + 1, row.governance().parameters(row.size()));
         store.setParamTracker(tracker);
         var gov = rocks.governanceStore();
         store.setGovernanceBlockProcessor(new GovernanceBlockProcessor(gov, genesis));
         var distribution = new DRepDistributionCalculator(rocks.db(), rocks.cfState(), rocks.cfSnapshot(), gov);
+        var update = row.update();
+        var retiring = new HashSet<RetiredPool>();
+        for (var pool : row.pools()) {
+            if (pool.retire() == null || pool.retire() != row.epoch() + 1) continue;
+            var reward = EpochRewardCalculator.extractCredKeyFromRewardAddress(pool.address(), pool.id());
+            retiring.add(RetiredPool.builder().poolId(pool.id()).rewardAddress(reward.replace(":", ""))
+                    .depositAmount(pool.deposit()).build());
+        }
+        var registered = new HashSet<String>();
+        for (var a : row.accounts()) registered.add(a.kind() + a.hash());
+        var calculated = update.calculate(row.epoch(), retiring, registered);
+        pots.storeAdaPot(row.epoch(), new AccountStateCborCodec.AdaPot(update.treasury(), update.reserves(),
+                ZERO, update.fees(), ZERO, ZERO, ZERO, ZERO));
+        pots.storeAdaPot(row.epoch() + 1, new AccountStateCborCodec.AdaPot(calculated.treasury(),
+                calculated.reserves(), ZERO, ZERO, ZERO, ZERO, ZERO, ZERO));
         var governance = new GovernanceEpochProcessor(rocks.db(), rocks.cfState(), rocks.cfDelta(), gov,
                 distribution, new DRepExpiryCalculator(), new RatificationEngine(gov, new VoteTallyCalculator()),
-                new EnactmentProcessor(gov, tracker), new ProposalDropService(), genesis, tracker, null,
+                new EnactmentProcessor(gov, tracker), new ProposalDropService(), genesis, tracker, pots,
                 store::resolvePoolStakeForEpoch, store.asRewardRestStore(), null);
         governance.setEraProvider(era);
         governance.setBoundaryDeltaWriter(store::commitBoundaryDelta);
         processor.setSnapshotCreator(store);
         processor.setGovernanceEpochProcessor(governance);
-        seed(rocks, row, balances);
+        seed(rocks, row, balances, calculated.credits());
         rewards.setLedgerStateProvider(store);
         rewards.setAccountStateStore(store);
         int next = row.epoch() + 1;
@@ -202,6 +220,13 @@ class DijkstraSnapTest {
         allVotes.remove("2");
         allVotes.remove("3");
         assertThat(dreps).as("DRep voting stake before credit").isEqualTo(allVotes);
+        var enacted = gov.getPendingEnactments().stream().map(DijkstraRatification::id).toList();
+        var dropped = gov.getPendingDrops().stream().map(DijkstraRatification::id).sorted().toList();
+        assertThat(enacted).as("ordered ratifications").isEqualTo(row.governance().ratified());
+        assertThat(dropped).as("expired proposals").isEqualTo(row.governance().expired());
+        var pot = pots.getAdaPot(next).orElseThrow();
+        assertThat(pot.treasury()).as("final treasury").isEqualTo(row.governance().treasury());
+        assertThat(pot.reserves()).as("final reserves").isEqualTo(row.governance().reserves());
         var mark = store.leiosStakeForVotingEpoch(next + 1);
         assertThat(mark.votingEpoch()).isEqualTo(row.markEpoch() + 1);
         assertThat(mark.committeeSize()).isEqualTo(row.committee());
@@ -219,8 +244,8 @@ class DijkstraSnapTest {
         assertThat(active).isEqualTo(row.stake());
     }
 
-    private void seed(TestRocksDBHelper rocks, Case row, Map<CredentialKey, BigInteger> balances) throws Exception {
-        var credits = row.update().calculate(row.epoch());
+    private void seed(TestRocksDBHelper rocks, Case row, Map<CredentialKey, BigInteger> balances,
+                      Map<String, BigInteger> credits) throws Exception {
         var state = rocks.cfState();
         try (var batch = new WriteBatch(); var options = new WriteOptions()) {
             for (var a : row.accounts()) {
@@ -243,17 +268,19 @@ class DijkstraSnapTest {
             }
             var gov = rocks.governanceStore();
             var delta = new ArrayList<DeltaOp>();
+            row.governance().seed(gov, row.epoch(), batch, delta);
             for (var drep : row.dreps()) {
                 gov.storeDRepState(drep.kind(), drep.hash(), new DRepStateRecord(drep.deposit(), null, null,
                         0, null, drep.expiry(), true, 0, 12, null, false), batch, delta);
             }
+            long order = 0;
             for (var proposal : row.proposals()) {
                 var id = new GovActionId(proposal.tx(), proposal.index());
                 var action = GovActionSerializer.INSTANCE.deserialize(HEX.parseHex(proposal.action()), Era.Dijkstra);
                 gov.storeProposal(id, new GovActionRecord(proposal.deposit(), proposal.address(), proposal.start(),
-                        proposal.end(), action.getType(), proposal.prev(), proposal.prevIndex(), action, 0,
+                        proposal.end(), action.getType(), proposal.prev(), proposal.prevIndex(), action, ++order,
                         Era.Dijkstra, proposal.action()), batch, delta);
-                if (proposal.enact()) gov.storePendingEnactment(id, batch, delta);
+                if (proposal.enactOrder() != null) gov.storePendingEnactment(id, proposal.enactOrder(), batch, delta);
                 if (proposal.drop()) gov.storePendingDrop(id, batch, delta);
             }
             rocks.db().write(options, batch);

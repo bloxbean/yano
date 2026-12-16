@@ -813,7 +813,7 @@ public class GovernanceEpochProcessor {
         }
 
         // Build set of ACTIVE (non-expired) DRep keys for ratification tally.
-        Set<DRepDistKey> activeDRepKeys = buildActiveDRepKeys(drepDist, newEpoch);
+        Set<DRepDistKey> activeDRepKeys = buildActiveDRepKeys(drepDist, newEpoch, protocolVersion);
 
         // 2. Get active proposals and apply prevGovSnapshots filter.
         //    Haskell RATIFY uses prevGovSnapshots. At boundary previousEpoch -> newEpoch,
@@ -847,25 +847,28 @@ public class GovernanceEpochProcessor {
         Map<String, BigInteger> poolStakeDist = poolData.poolStakes();
         Map<String, Integer> poolDRepDelegation = poolData.poolDRepDelegations();
 
+        BigInteger donations = governanceStore.getEpochDonations(previousEpoch);
         BigInteger treasury = BigInteger.ZERO;
         if (adaPotTracker != null && adaPotTracker.isEnabled()) {
-            var prevPot = adaPotTracker.getAdaPot(previousEpoch);
-            if (prevPot.isPresent()) {
-                treasury = prevPot.get().treasury();
-            }
+            // The Dijkstra pulser starts after rewards, enactment and donations.
+            boolean dijkstra = protocolVersion >= 12;
+            var pot = adaPotTracker.getAdaPot(dijkstra ? newEpoch : previousEpoch);
+            if (pot.isPresent()) treasury = pot.get().treasury();
+            if (dijkstra) treasury = treasury.add(treasuryDelta).add(donations);
         }
 
         var effectiveDrepThresholds = effectiveDrepVotingThresholds(newEpoch);
         List<RatificationResult> results = ratificationEngine.evaluateAll(
                 ratifiableProposals, drepDist, activeDRepKeys, poolStakeDist, poolDRepDelegation,
                 committeeMembers, committeeThreshold, lastEnactedActions,
-                newEpoch, isBootstrapPhase, committeeMinSize, committeeMaxTermLength,
+                newEpoch, protocolVersion, committeeMinSize, committeeMaxTermLength,
                 committeeState, treasury, drepThresholds, spoThresholds, effectiveDrepThresholds);
 
         // Store NEW ratified proposals as pending for next boundary
+        int order = 0;
         for (RatificationResult result : results) {
             if (result.isRatified()) {
-                governanceStore.storePendingEnactment(result.govActionId(), batch, deltaOps);
+                governanceStore.storePendingEnactment(result.govActionId(), protocolVersion >= 12 ? order++ : null, batch, deltaOps);
                 log.info("Phase 2: ratified → pending enactment {}/{} at {} → {}",
                         result.govActionId().getTransactionId().substring(0, 8),
                         result.govActionId().getGov_action_index(), previousEpoch, newEpoch);
@@ -939,10 +942,7 @@ public class GovernanceEpochProcessor {
         governanceStore.storeDormantEpochs(dormantEpochs, batch, deltaOps);
 
         // 6. Update DRep expiry (after dormant tracking so dormant set is current)
-        updateDRepExpiry(newEpoch, epochHadActiveProposals, batch, deltaOps);
-
-        // 7. Process epoch donations
-        BigInteger donations = governanceStore.getEpochDonations(previousEpoch);
+        updateDRepExpiry(newEpoch, protocolVersion, epochHadActiveProposals, batch, deltaOps);
 
         long elapsed = System.currentTimeMillis() - start;
         log.info("Governance epoch boundary complete ({} → {}) in {}ms: {} ratified, {} expired, " +
@@ -968,10 +968,10 @@ public class GovernanceEpochProcessor {
     /**
      * Build set of ACTIVE DRep keys for ratification.
      * Effective expiry = stored expiry + pending dormant counter.
-     * Haskell ratification uses reCurrentEpoch = eNo - 1, so a DRep with expiry E
-     * remains active at boundary previousEpoch -> newEpoch when E >= newEpoch - 1.
+     * W49 sets dpCurrentEpoch to the new epoch when creating the fresh pulser.
+     * Older protocols retain the previous-epoch cutoff.
      */
-    private Set<DRepDistKey> buildActiveDRepKeys(Map<DRepDistKey, BigInteger> drepDist, int newEpoch) {
+    private Set<DRepDistKey> buildActiveDRepKeys(Map<DRepDistKey, BigInteger> drepDist, int newEpoch, int protocolVersion) {
         Set<DRepDistKey> activeDRepKeys = new java.util.HashSet<>();
         try {
             int numDormant = governanceStore.getNumDormantEpochs();
@@ -982,7 +982,7 @@ public class GovernanceEpochProcessor {
                 DRepStateRecord rec = allDRepStates.get(ck);
                 if (rec == null) continue;
                 int effectiveExpiry = rec.expiryEpoch() + numDormant;
-                if (isDRepActiveForRatification(effectiveExpiry, newEpoch)) {
+                if (isDRepActiveForRatification(effectiveExpiry, newEpoch, protocolVersion)) {
                     activeDRepKeys.add(distKey);
                 }
             }
@@ -999,7 +999,7 @@ public class GovernanceEpochProcessor {
      * At epoch boundaries with active proposals, flush the counter to all stored expiries.
      * At dormant epochs (no active proposals), increment the counter.
      */
-    private void updateDRepExpiry(int newEpoch, boolean epochHadActiveProposals,
+    private void updateDRepExpiry(int newEpoch, int protocolVersion, boolean epochHadActiveProposals,
                                    WriteBatch batch, List<DeltaOp> deltaOps)
             throws RocksDBException {
         int numDormant = governanceStore.getNumDormantEpochs();
@@ -1021,7 +1021,7 @@ public class GovernanceEpochProcessor {
                     continue;
                 }
                 int newExpiry = applyDormantFlushNonRevivalGuard(state.expiryEpoch(), numDormant, newEpoch);
-                boolean active = isDRepActiveForRatification(newExpiry, newEpoch);
+                boolean active = isDRepActiveForRatification(newExpiry, newEpoch, protocolVersion);
                 if (newExpiry != state.expiryEpoch() || active != state.active()) {
                     DRepStateRecord updated = state.withExpiry(newExpiry, active);
                     governanceStore.storeDRepState(ck.credType(), ck.hash(), updated, batch, deltaOps);
@@ -1053,8 +1053,8 @@ public class GovernanceEpochProcessor {
         return actualExpiry < currentEpoch ? currentExpiry : actualExpiry;
     }
 
-    static boolean isDRepActiveForRatification(int effectiveExpiry, int newEpoch) {
-        return effectiveExpiry >= newEpoch - 1;
+    static boolean isDRepActiveForRatification(int effectiveExpiry, int newEpoch, int protocolVersion) {
+        return effectiveExpiry >= (protocolVersion >= 12 ? newEpoch : newEpoch - 1);
     }
 
     static boolean isDRepActiveForExport(int effectiveExpiry, int epoch) {
@@ -1234,7 +1234,7 @@ public class GovernanceEpochProcessor {
      * wrong hardcoded default (regression guard for preview epoch-967 root cause).
      * <p>
      * The PARAMETER_CHANGE_ACTION value is a placeholder (ppGovGroup, the highest) — the
-     * real threshold is computed per-proposal in {@link org.yanoproject.ledgerstate.governance.ratification.RatificationEngine#evaluateParameterChange}
+     * real threshold is computed per-proposal in {@link org.yanoproject.ledgerstate.governance.ratification.RatificationEngine}
      * via {@link org.yanoproject.ledgerstate.governance.ratification.ProtocolParamGroupClassifier#computeDRepThreshold}.
      */
     static Map<GovActionType, BigDecimal> buildDRepThresholdMap(
@@ -1243,7 +1243,7 @@ public class GovernanceEpochProcessor {
         return buildDRepThresholdMap(isBootstrapPhase, dt, true);
     }
 
-    static Map<GovActionType, BigDecimal> buildDRepThresholdMap(
+    public static Map<GovActionType, BigDecimal> buildDRepThresholdMap(
             boolean isBootstrapPhase,
             com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds dt,
             boolean committeePresent) {
@@ -1286,7 +1286,7 @@ public class GovernanceEpochProcessor {
         return buildSPOThresholdMap(pt, true);
     }
 
-    static Map<GovActionType, BigDecimal> buildSPOThresholdMap(
+    public static Map<GovActionType, BigDecimal> buildSPOThresholdMap(
             com.bloxbean.cardano.yaci.core.model.PoolVotingThresholds pt,
             boolean committeePresent) {
         Map<GovActionType, BigDecimal> thresholds = new HashMap<>();

@@ -262,7 +262,7 @@ class RatificationEngineTest {
                     BigDecimal.ZERO,
                     NO_PREV,
                     3,
-                    false,
+                    10,
                     3,
                     146,
                     "NORMAL",
@@ -315,7 +315,7 @@ class RatificationEngineTest {
 
             var results = engine.evaluateAll(
                     Map.of(id, proposal), Map.<DRepDistKey, BigInteger>of(), Set.of(), Map.of(), Map.of(),
-                    Map.of(), BigDecimal.ZERO, NO_PREV, 3, false, 0, committeeMaxTermLength, "NORMAL",
+                    Map.of(), BigDecimal.ZERO, NO_PREV, 3, 10, 0, committeeMaxTermLength, "NORMAL",
                     BigInteger.ZERO, Map.of(GovActionType.UPDATE_COMMITTEE, BigDecimal.ZERO),
                     Map.of(GovActionType.UPDATE_COMMITTEE, BigDecimal.ZERO), null);
 
@@ -506,7 +506,7 @@ class RatificationEngineTest {
                     BigDecimal.ZERO,
                     NO_PREV,
                     643,
-                    false,
+                    10,
                     0,
                     146,
                     "NORMAL",
