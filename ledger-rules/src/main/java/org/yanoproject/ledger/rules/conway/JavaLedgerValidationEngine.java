@@ -142,7 +142,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         int major = env.ledgerProtocolMajor(params);
         if (major == 12) {
             var result = DijkstraChecks.assess(txCbor, env, view, params, evaluator);
-            if (result instanceof DijkstraChecks.Rejected rejected) return TxValidationOutcome.Invalid.of(rejected.failure());
+            if (result instanceof DijkstraChecks.Rejected rejected) return new TxValidationOutcome.Invalid(rejected.failures());
             // ADR-066 keeps independent replay separate from live admission and application.
             return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported("PV12 state transition is not activated"));
         }

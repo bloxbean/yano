@@ -20,7 +20,8 @@ import java.util.stream.Stream;
 final class BatchLimits {
     private BatchLimits() {}
 
-    static LedgerFailure outputs(RawTx member, boolean child, ConwayParams pp, ValidationEnv env) {
+    static void outputs(RawTx member, boolean child, ConwayParams pp, ValidationEnv env,
+                        LedgerFailure childSpend, List<LedgerFailure> failures) {
         var body = member.body(Era.Dijkstra);
         int network = env.networkId() == NetworkId.MAINNET ? 1 : 0;
         boolean small = false;
@@ -37,17 +38,18 @@ final class BatchLimits {
                     && AddressBytes.bootstrapAttrsSize(address) > AddressBytes.MAX_BOOTSTRAP_ATTRS_SIZE;
             wrong |= AddressBytes.network(address) != network;
         }
-        if (small && !child) return failure(child, "BabbageOutputTooSmallUTxO");
-        if (large) return failure(child, "OutputTooBigUTxO");
-        if (bootstrap) return failure(child, "OutputBootAddrAttrsTooBig");
-        if (small) return failure(child, "BabbageOutputTooSmallUTxO");
-        if (wrong) return failure(child, "WrongNetwork");
-        if (body.networkId().orElse(network) != network) return failure(child, "WrongNetworkInTxBody");
+        if (small && !child) failures.add(failure(false, "BabbageOutputTooSmallUTxO"));
+        if (large) failures.add(failure(child, "OutputTooBigUTxO"));
+        if (child && body.inputs().isEmpty()) failures.add(failure(true, "InputSetEmptyUTxO"));
+        if (childSpend != null) failures.add(childSpend);
+        if (bootstrap) failures.add(failure(child, "OutputBootAddrAttrsTooBig"));
+        if (small && child) failures.add(failure(true, "BabbageOutputTooSmallUTxO"));
+        if (wrong) failures.add(failure(child, "WrongNetwork"));
+        if (body.networkId().orElse(network) != network) failures.add(failure(child, "WrongNetworkInTxBody"));
         if (body.collateralReturn().isPresent()) {
             int type = (body.collateralReturn().get().addressBytes().orElseThrow()[0] & 0xff) >>> 4;
-            if (type == 4 || type == 5) return failure(child, "PtrPresentInCollateralReturn");
+            if (type == 4 || type == 5) failures.add(failure(child, "PtrPresentInCollateralReturn"));
         }
-        return null;
     }
 
     static LedgerFailure transaction(RawTx tx, ConwayParams pp, ExecutionUnitTotal total, int size) {

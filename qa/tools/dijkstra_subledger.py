@@ -51,7 +51,7 @@ def main(repo):
         example(donated, [{22: 1000}, {21: TREASURY}], []),
         example(invalid, [{21: one}], [one], valid=False),
     ]
-    # Isolate the second mismatch because the Yano API only returns the first failure.
+    # Control for the second mismatch with a correct declaration in the first child.
     control = example("Only the second declaration is wrong", [{21: TREASURY}, {21: two}], [two])
     print(json.dumps(dict(origin="source-port", revision=PIN, source=SOURCE, sourceSha256=DIGEST,
                           treasury=TREASURY, inputCoin=COIN, cases=cases, control=control), indent=2))

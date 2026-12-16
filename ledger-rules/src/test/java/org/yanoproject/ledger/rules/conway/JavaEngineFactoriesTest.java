@@ -291,10 +291,20 @@ class JavaEngineFactoriesTest {
         String first = "83a200" + input + "0180a0f6";
         String second = "83a300" + input + "01800f00a0f6";
         assertPv12(top + "82" + first + second, "SUBUTXO.SubBadInputsUTxO");
-        assertPv12(top + "8183a200" + absent + "0180a0f6", "SUBUTXO.SubBadInputsUTxO");
+        assertPv12Failures(top + "8183a200" + absent + "0180a0f6", true, "SUBUTXO.SubBadInputsUTxO", "UTXO.BadInputsUTxO");
         assertPv12(top + "8183a300" + input + "018012" + absent + "a0f6", "UTXO.BadInputsUTxO");
         // With a false tag neither child consumes the input. A later tag check still rejects this native batch.
         assertPv12(top + "82" + first + second, INVALID_FLAG_AFTER_NATIVE, null, "a0", false);
+    }
+
+    @Test
+    void invalidChildOutputsPrecedeOriginalBatchInputFailure() {
+        String parent = "a40081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + "1781";
+        String child = "83a50081825820" + CHILD_INPUT + "00018182581d61" + TestKey.DEV_42.keyHash()
+                + "0103000f011281825820" + "00".repeat(32) + "00a0f6";
+        assertPv12Failures(parent + child, true, "SUBUTXO.SubOutsideValidityIntervalUTxO",
+                "SUBUTXO.SubBabbageOutputTooSmallUTxO", "SUBUTXO.SubWrongNetwork",
+                "SUBUTXO.SubWrongNetworkInTxBody", "UTXO.BadInputsUTxO");
     }
 
     @Test
@@ -306,10 +316,10 @@ class JavaEngineFactoriesTest {
         String hash = hex.formatHex(Blake2bUtil.blake2bHash256(hex.parseHex(body)));
         String spending = "83a20081825820" + hash + "000180a0f6";
         assertPv12(top + producing + spending, "UTXO.BadInputsUTxO");
-        assertPv12(top + spending + producing, "SUBUTXO.SubBadInputsUTxO");
-        assertPv12(top + producing + spending, "SUBUTXO.SubBadInputsUTxO", null, "a0", false);
+        assertPv12Failures(top + spending + producing, true, "SUBUTXO.SubBadInputsUTxO", "UTXO.BadInputsUTxO");
+        assertPv12Failures(top + producing + spending, false, "SUBUTXO.SubBadInputsUTxO", "UTXO.BadInputsUTxO");
         String missingIndex = "83a20081825820" + hash + "010180a0f6";
-        assertPv12(top + producing + missingIndex, "SUBUTXO.SubBadInputsUTxO");
+        assertPv12Failures(top + producing + missingIndex, true, "SUBUTXO.SubBadInputsUTxO", "UTXO.BadInputsUTxO");
     }
 
     @Test
@@ -1050,6 +1060,15 @@ class JavaEngineFactoriesTest {
 
     private void assertPv12(String body, String expected, String guardrail, String witnesses, boolean valid,
                             ProtocolParams params, String auxiliary) {
+        assertPv12Failures(body, guardrail, witnesses, valid, params, auxiliary, expected);
+    }
+
+    private void assertPv12Failures(String body, boolean valid, String... expected) {
+        assertPv12Failures(body, null, "a0", valid, EngineTestSupport.params(12), "f6", expected);
+    }
+
+    private void assertPv12Failures(String body, String guardrail, String witnesses, boolean valid,
+                                    ProtocolParams params, String auxiliary, String... expected) {
         params.setProtocolMinorVer(0);
         params.setRefScriptCostStride(25_600);
         params.setRefScriptCostMultiplier(new BigDecimal("1.2"));

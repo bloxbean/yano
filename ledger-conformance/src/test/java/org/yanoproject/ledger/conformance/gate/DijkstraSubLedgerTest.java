@@ -56,10 +56,9 @@ class DijkstraSubLedgerTest {
         var bytes = HexFormat.of().parseHex(example.txCborHex());
         var result = DijkstraChecks.assess(bytes, MutationWorld.env(12), view, params, null);
         if (!example.mismatchedDeclarations().isEmpty()) {
-            // The assessment exposes a single failure. The control reaches the second child in isolation.
-            var first = example.mismatchedDeclarations().getFirst();
-            var expected = new LedgerFailure(LedgerRuleName.SUBLEDGER, "SubTreasuryValueMismatch",
-                    LedgerFailure.Phase.PHASE_1, first + " != " + corpus.treasury());
+            var expected = example.mismatchedDeclarations().stream().map(declared ->
+                    new LedgerFailure(LedgerRuleName.SUBLEDGER, "SubTreasuryValueMismatch",
+                            LedgerFailure.Phase.PHASE_1, declared + " != " + corpus.treasury())).toList();
             assertThat(result).isEqualTo(new DijkstraChecks.Rejected(expected));
             return;
         }
