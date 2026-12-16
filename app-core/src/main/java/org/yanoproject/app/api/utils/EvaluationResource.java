@@ -75,14 +75,17 @@ public class EvaluationResource {
         try {
             List<TxEvaluationResult> results = txEvaluationGateway.evaluateTransaction(txCbor);
 
-            // Build Ogmios-compatible response
+            // Keep Ogmios parent keys. The child prefix is a Yano extension (ADR-066).
             Map<String, Object> evaluationResult = new LinkedHashMap<>();
             for (TxEvaluationResult r : results) {
-                String key = r.tag() + ":" + r.index();
+                String prefix = r.subTransactionIndex() == null ? "" : "child:" + r.subTransactionIndex() + ":";
+                String key = prefix + r.tag() + ":" + r.index();
                 Map<String, Long> exUnits = new LinkedHashMap<>();
                 exUnits.put("memory", r.memory());
                 exUnits.put("steps", r.steps());
-                evaluationResult.put(key, exUnits);
+                if (evaluationResult.putIfAbsent(key, exUnits) != null) {
+                    throw new IllegalArgumentException("Duplicate evaluation pointer " + key);
+                }
             }
 
             Map<String, Object> result = new LinkedHashMap<>();

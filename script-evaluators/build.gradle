@@ -32,3 +32,7 @@ publishing {
 tasks.named('test') {
     systemProperty 'yano.qualifyJulcDijkstra', providers.systemProperty('yano.qualifyJulcDijkstra').getOrElse('false')
 }
+
+// JuLC #395 adds the typed batch API. Keep the catalog build independent of that unpublished API.
+def qualifyBatch = providers.systemProperty('yano.qualifyJulcDijkstra').getOrElse('false').toBoolean()
+sourceSets.main.java.srcDir(qualifyBatch ? 'src/dijkstra/java' : 'src/catalog/java')

@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.blockproducer;
 
 import com.bloxbean.cardano.client.api.model.Utxo;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
 import org.yanoproject.api.utxo.UtxoState;
@@ -93,6 +94,11 @@ public class TransactionValidationService {
                     "CborDeserialization",
                     "Failed to deserialize transaction: " + e.getMessage(),
                     ValidationError.Phase.PHASE_1));
+        }
+
+        if (transaction.getEra() == Era.Dijkstra) {
+            return ValidationResult.failure(new ValidationError("EraNotSupported",
+                    "Legacy validation cannot authorize Dijkstra", ValidationError.Phase.PHASE_1));
         }
 
         // Collect all inputs that need resolution: regular + reference + collateral
