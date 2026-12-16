@@ -22,7 +22,7 @@ final class BatchBalance {
         inputs = inputs.add(LedgerValue.of(value));
     }
 
-    boolean conserved(List<RawTx> batch, LedgerView view) {
+    boolean conserved(List<RawTx> batch, LedgerView view, ConwayParams pp) {
         var net = inputs;
         var coin = batch.getLast().body(Era.Dijkstra).fee().orElseThrow().negate();
         var pools = new HashSet<PoolId>();
@@ -53,7 +53,6 @@ final class BatchBalance {
                 }
             }
         }
-        var pp = new ConwayParams(view.protocolParams().require("protocol parameters"));
         var deposits = ValueBalance.registrationDeposits(pp, stake, dreps, pools.size(), proposals);
         return net.assets().isEmpty() && net.coin().add(coin).equals(deposits);
     }

@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.blockproducer;
 
+import org.yanoproject.ledger.rules.dijkstra.ExecutionUnitTotal;
 import org.yanoproject.runtime.era.EraBoundary;
 import co.nstant.in.cbor.model.*;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
@@ -314,13 +315,7 @@ public class DevnetBlockBuilder {
 
     private static ExecutionUnitTotal measureExecutionUnits(Era era, byte[] txCbor) {
         if (era == Era.Dijkstra) {
-            var parent = RawTx.of(txCbor);
-            var total = bodyUnits(parent);
-            for (var child : parent.body(era).subTransactions()) {
-                var units = bodyUnits(child);
-                total = new ExecutionUnitTotal(total.memory().add(units.memory()), total.steps().add(units.steps()));
-            }
-            return total;
+            return ExecutionUnitTotal.dijkstra(RawTx.of(txCbor));
         }
         try {
             Transaction transaction = Transaction.deserialize(txCbor);
@@ -347,24 +342,8 @@ public class DevnetBlockBuilder {
         }
     }
 
-    private static ExecutionUnitTotal bodyUnits(RawTx member) {
-        var memory = BigInteger.ZERO;
-        var steps = BigInteger.ZERO;
-        for (var redeemer : member.witnessSet(Era.Dijkstra).redeemers().orElse(List.of())) {
-            var units = redeemer.units();
-            memory = memory.add(units.mem());
-            steps = steps.add(units.steps());
-        }
-        return new ExecutionUnitTotal(memory, steps);
-    }
-
     private static boolean exceeds(BigInteger value, BigInteger limit) {
         return limit != null && value.compareTo(limit) > 0;
-    }
-
-    private record ExecutionUnitTotal(BigInteger memory, BigInteger steps) {
-        private static final ExecutionUnitTotal ZERO =
-                new ExecutionUnitTotal(BigInteger.ZERO, BigInteger.ZERO);
     }
 
     /**

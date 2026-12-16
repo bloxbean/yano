@@ -12,6 +12,8 @@ import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.util.StrictEd25519;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
+import org.yanoproject.ledger.rules.ValidationEnv;
+import org.yanoproject.ledger.rules.conway.ConwayParams;
 import org.yanoproject.ledger.rules.conway.gov.GovChecks;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.conway.tx.RawParamUpdate;
@@ -42,7 +44,7 @@ public final class DijkstraChecks {
         return raw.isScript() ? Credential.fromScript(raw.hash()) : Credential.fromKey(raw.hash());
     }
 
-    public static LedgerFailure check(byte[] bytes, long slot, LedgerView view) {
+    public static LedgerFailure check(byte[] bytes, ValidationEnv env, LedgerView view, ConwayParams pp) {
         try {
             var tx = RawTx.of(bytes);
             HaskellPolicy.checkDijkstraTransaction(tx);
@@ -56,18 +58,26 @@ public final class DijkstraChecks {
             var required = new LinkedHashSet<Credential>();
             for (var member : batch) {
                 var localGuards = member == tx ? guards : guards(member);
-                failure = checkBody(member, required, slot, view, scripts);
+                failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
                 if (failure != null) return failure;
+                if (member != tx) {
+                    failure = BatchLimits.outputs(member, true, pp, env);
+                    if (failure != null) return failure;
+                }
                 failure = checkWitnesses(member, localGuards, scripts);
                 if (failure != null) return failure;
             }
             required.removeAll(guards);
             if (!required.isEmpty()) return new LedgerFailure(LedgerRuleName.UTXOW,
                     "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString());
-            if (tx.isValid() && !balance.conserved(batch, view)) {
+            if (tx.isValid() && !balance.conserved(batch, view, pp)) {
                 return new LedgerFailure(LedgerRuleName.UTXO, "ValueNotConservedUTxO",
                         LedgerFailure.Phase.PHASE_1, "Dijkstra batch");
             }
+            failure = BatchLimits.outputs(tx, false, pp, env);
+            if (failure != null) return failure;
+            failure = BatchLimits.transaction(tx, pp);
+            if (failure != null) return failure;
             return LedgerFailure.eraNotSupported("PV12 state transition and script contexts are unavailable");
         } catch (CborRuntimeException | IllegalArgumentException e) {
             throw new TxDecodingException("Invalid Dijkstra transaction: " + e.getMessage(), e);
@@ -181,7 +191,7 @@ public final class DijkstraChecks {
         return new LedgerFailure(LedgerRuleName.UTXO, "BadInputsUTxO", LedgerFailure.Phase.PHASE_1, ref.toString());
     }
 
-    private static LedgerFailure checkBody(RawTx tx, Set<Credential> required, long slot, LedgerView view,
+    private static LedgerFailure checkBody(RawTx tx, boolean child, Set<Credential> required, long slot, LedgerView view,
                                             Map<String, RawScript> scripts) {
         var body = tx.body(Era.Dijkstra);
         for (var entry : body.requiredTopLevelGuards()) {
@@ -196,11 +206,9 @@ public final class DijkstraChecks {
         }
         if (body.validityStart().isPresent() && Long.compareUnsigned(slot, body.validityStart().getAsLong()) < 0
                 || body.ttl().isPresent() && Long.compareUnsigned(slot, body.ttl().getAsLong()) >= 0) {
-            return new LedgerFailure(LedgerRuleName.UTXO, "OutsideValidityIntervalUTxO",
-                    LedgerFailure.Phase.PHASE_1, "slot " + slot);
+            return BatchLimits.failure(child, "OutsideValidityIntervalUTxO");
         }
-        if (body.inputs().isEmpty()) return new LedgerFailure(LedgerRuleName.UTXO,
-                "InputSetEmptyUTxO", LedgerFailure.Phase.PHASE_1, "");
+        if (body.inputs().isEmpty()) return BatchLimits.failure(child, "InputSetEmptyUTxO");
         for (var proposal : body.proposalProcedures().orElse(List.of())) {
             var failure = checkProposal(proposal, view);
             if (failure != null) return failure;

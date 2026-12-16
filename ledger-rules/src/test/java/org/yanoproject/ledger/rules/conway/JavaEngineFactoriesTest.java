@@ -1,5 +1,6 @@
 package org.yanoproject.ledger.rules.conway;
 
+import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.crypto.config.CryptoConfiguration;
 import com.bloxbean.cardano.client.spec.Era;
@@ -120,7 +121,7 @@ class JavaEngineFactoriesTest {
         String batch = "a6" + prefix + TWO_INPUT_FEE + "0e81" + script + child + "1818a1" + script;
         assertPv12(batch + "f6", "UTXOW.MalformedGuardDatums");
         assertPv12(batch + "01", "ENGINE.EraNotSupported");
-        String collateral = "10a300581d60" + "00".repeat(28) + "010103d8184482044101";
+        String collateral = "10a300581d60" + "00".repeat(28) + "011a001e848003d8184482044101";
         String withReference = "a6" + parent + "0e81" + script + collateral + "1818a1" + script;
         assertPv12(withReference + "f6", "UTXOW.MalformedGuardDatums");
         assertPv12(withReference + "01", "ENGINE.EraNotSupported");
@@ -201,6 +202,58 @@ class JavaEngineFactoriesTest {
         assertPv12(twice, "ENGINE.EraNotSupported", null, "a0", false);
     }
 
+    @Test
+    void usesEncodedOutputSizeAndDistinguishesChildAndCollateralFailures() {
+        String parent = "a30081825820" + "aa".repeat(32) + "000181";
+        String address = "581d60" + "34".repeat(28);
+        String output = "82" + address;
+        // 37-byte output and 160-byte overhead at 4,310 lovelace per byte.
+        int minimum = 197 * 4310;
+        String exact = parent + output + "1a%08x021a%08x".formatted(minimum, 10_000_000 - minimum);
+        assertPv12(exact, "ENGINE.EraNotSupported");
+        assertPv12(parent + output + "1a%08x021a%08x".formatted(minimum - 1, 10_000_001 - minimum),
+                "UTXO.BabbageOutputTooSmallUTxO");
+        assertPv12(exact.replace("581d60", "581d61"), "UTXO.WrongNetwork");
+        String batch = "a40081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + "178183a30081825820"
+                + "bb".repeat(32) + "000180";
+        assertPv12(batch + "0f01a0f6", "SUBUTXO.SubWrongNetworkInTxBody");
+        assertPv12(batch + "0300a0f6", "SUBUTXO.SubOutsideValidityIntervalUTxO");
+        String collateral = "a40081825820" + "aa".repeat(32) + "000180" + ONE_INPUT_FEE + "10";
+        assertPv12(collateral + output + "01", "UTXO.BabbageOutputTooSmallUTxO");
+        assertPv12(collateral + "82582040" + "34".repeat(28) + "0000001a001e8480",
+                "UTXO.PtrPresentInCollateralReturn");
+    }
+
+    @Test
+    void aggregatesExecutionLimitsAcrossParentAndChild() {
+        String parent = "a40081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + "178183a20081825820"
+                + "bb".repeat(32) + "000180";
+        String redeemer = "a105a18200008201821a%08x1b%016x";
+        String half = redeemer.formatted(7_000_000, 5_000_000_000L);
+        assertSigned(parent + half + "f6", half, "ENGINE.EraNotSupported");
+        assertSigned(parent + half + "f6", redeemer.formatted(7_000_001, 5_000_000_000L), "UTXO.ExUnitsTooBigUTxO");
+        assertSigned(parent + redeemer.formatted(7_000_000, 5_000_000_001L) + "f6", half, "UTXO.ExUnitsTooBigUTxO");
+    }
+
+    @Test
+    void checksThreeItemFeeSizeValueSizeAndCollateralCount() {
+        var params = EngineTestSupport.params(12);
+        String body = "a30081825820" + "aa".repeat(32) + "00018182581d60" + "34".repeat(28)
+                + "1a004c4b40021a004c4b40";
+        int size = body.length() / 2 + 3;
+        params.setMaxTxSize(size);
+        params.setMaxValSize("5");
+        assertPv12(body, "ENGINE.EraNotSupported", null, "a0", true, params);
+        params.setMaxTxSize(size - 1);
+        assertPv12(body, "UTXO.MaxTxSizeUTxO", null, "a0", true, params);
+        params.setMaxValSize("4");
+        assertPv12(body, "UTXO.OutputTooBigUTxO", null, "a0", true, params);
+        String collateral = "a40081825820" + "aa".repeat(32) + "000180" + ONE_INPUT_FEE
+                + "0d84825820" + "11".repeat(32) + "00825820" + "11".repeat(32)
+                + "07825820" + "11".repeat(32) + "08825820" + "bb".repeat(32) + "00";
+        assertPv12(collateral, "UTXO.TooManyCollateralInputs");
+    }
+
     private static String witness(String body) {
         var hex = HexFormat.of();
         var id = Blake2bUtil.blake2bHash256(hex.parseHex(body));
@@ -226,9 +279,14 @@ class JavaEngineFactoriesTest {
     }
 
     private void assertPv12(String body, String expected, String guardrail, String witnesses, boolean valid) {
+        assertPv12(body, expected, guardrail, witnesses, valid, EngineTestSupport.params(12));
+    }
+
+    private void assertPv12(String body, String expected, String guardrail, String witnesses, boolean valid,
+                            ProtocolParams params) {
         var bytes = HexFormat.of().parseHex("84" + body + witnesses + (valid ? "f5f6" : "f4f6"));
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
-                MutationWorld.builder(EngineTestSupport.params(12)).guardrailScriptHash(guardrail).build(), EngineTestSupport.env(12),
+                MutationWorld.builder(params).guardrailScriptHash(guardrail).build(), EngineTestSupport.env(12),
                 TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
         assertThat(EngineTestSupport.names(result)).containsExactly(expected);
     }
