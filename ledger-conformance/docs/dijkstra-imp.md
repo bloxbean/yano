@@ -166,8 +166,16 @@ decisions, run the full node boundary processor or compare the serialized seats.
 ### Node boundary replay
 
 [DijkstraSnapTest](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/DijkstraSnapTest.java)
-uses the same 946 signals. Each starts with fresh RocksDB state, after applying
-the completed upstream reward update to registered accounts. The node resumes
+uses the same 946 signals. [DijkstraRewardUpdate](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/DijkstraRewardUpdate.java)
+runs the production reward orchestrator from the previous protocol parameters,
+GO stake, fees, pots and blocks made. Compare treasury and reserve changes,
+fees consumed and every payout by pool, role and credential. Of 946 updates,
+17 have block production and 12 have nonempty payouts, including cost, margin
+and pledge leverage changes. The GO projection supplies the frozen pool data.
+This check does not reconstruct the pool history from raw blocks.
+
+Each node case starts with fresh RocksDB state. Apply the recomputed rewards
+to registered accounts, then resume
 at POOLREAP, takes the delegation and Leios snapshots, commits governance
 changes and credits spendable rewards. Compare nonzero stake by credential and
 pool, all pool totals including zero, mark epoch, committee size, maximum key
@@ -202,8 +210,7 @@ the scan path with a simulated interruption in the same process.
 The fixture supplies instantaneous UTxO stake, registered pools and accounts,
 pending decisions and proposal data. It uses PV12 parameters for the snapshot,
 a synthetic block number with archives disabled, and no AdaPot tracker.
-It checks the effects of prior decisions. Independent reward calculation,
-next ratification decisions, full pool registrations, serialized seats and
+It checks the effects of prior decisions. Next ratification decisions, full pool registrations, serialized seats and
 whole-state equality remain separate work.
 
 Regenerate from the vendored suites using zstd and cbor2 5.8.0. The exporter

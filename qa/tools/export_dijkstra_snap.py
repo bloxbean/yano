@@ -42,14 +42,47 @@ def rows():
                 raise ValueError("Unexpected data in " + name)
 
 
+def credential(key):
+    return str(key[0]) + key[1].hex()
+
+
+def reward_update(before):
+    # startStep uses the previous parameters and GO, prior to POOLREAP and SNAP.
+    account, ledger, snapshots, _ = before[4]
+    pp = ledger[1][3][4]
+    stake, pools = snapshots[2][0]
+    blocks = before[2]
+    delta_t, spent, rewards, fees, *_ = before[5][0][1]
+    earned = {}
+    for key, entries in rewards.items():
+        for role, pool, amount in entries:
+            earned[f"{role}/{pool.hex()}/{credential(key)}"] = amount
+
+    def ratio(x):
+        return [x.numerator, x.denominator] if x is not None else None
+
+    sources = []
+    for pool, state in sorted(pools.items()):
+        if pool not in blocks:
+            continue
+        members = {credential(k): amount for k, (amount, delegated) in stake.items() if delegated == pool}
+        sources.append(dict(id=pool.hex(), blocks=blocks[pool], owners=sorted("0" + k.hex() for k in state[2]),
+                            pledge=state[6], cost=state[7], margin=ratio(state[8]), reward=credential(state[10]),
+                            members=members))
+    return dict(treasury=account[0], reserves=account[1], fees=snapshots[3], totalBlocks=sum(blocks.values()),
+                active=sum(v[0] for v in stake.values()), pools=sources, major=pp[12][0], nOpt=pp[8],
+                influence=ratio(pp[9]), rho=ratio(pp[10]), tau=ratio(pp[11]), minCost=pp[13],
+                cap=ratio(pp[35]), floor=ratio(pp[36]), earned=earned, deltaTreasury=delta_t,
+                spentReserves=spent, spentFees=fees)
+
+
 def project(name, globals_text, before, after):
-    # The node resumes after the reward update. Only registered accounts receive credits.
+    if "maxLovelaceSupply = 45000000000000000," not in globals_text or "unActiveSlotVal = 1 % 5," not in globals_text:
+        raise ValueError("Review changed Imp reward globals")
     certs, utxo, _ = before[4][1]
-    rewards = before[5][0][1][2]
     accounts = []
     for cred, (balance, deposit, pool, drep) in certs[2][0].items():
-        credit = sum(row[2] for row in rewards.get(cred, ()))
-        accounts.append(dict(kind=cred[0], hash=cred[1].hex(), deposit=deposit, reward=balance + credit,
+        accounts.append(dict(kind=cred[0], hash=cred[1].hex(), deposit=deposit, reward=balance,
                              pool=pool.hex() if pool else None, stake=utxo[4].get(cred, 0),
                              drep=drep[0] if drep else None, delegate=drep[1].hex() if drep and len(drep) > 1 else None))
     dreps = [dict(kind=k[0], hash=k[1].hex(), expiry=v[0], deposit=v[2]) for k, v in certs[0][0].items()]
@@ -87,7 +120,7 @@ def project(name, globals_text, before, after):
     remaining = sorted(p[0][0].hex() + "#" + str(p[0][1]) for p in after[1][1][3][0][1])
     stake = {str(k[0]) + k[1].hex(): [v[0], v[1].hex()] for k, v in mark[0][0].items()}
     totals = {k.hex(): v[0] for k, v in mark[0][1].items()}
-    return dict(name=name, epoch=before[1], slot=before[0], size=gov[3][40], kes=param("slotsPerKESPeriod"),
+    return dict(name=name, update=reward_update(before), epoch=before[1], slot=before[0], size=gov[3][40], kes=param("slotsPerKESPeriod"),
                 periods=param("maxKESEvo"), accounts=accounts, pools=pools, proposals=proposals,
                 markEpoch=mark[1], committee=mark[2], age=mark[3], stake=stake, totals=totals,
                 balances=balances, remaining=remaining, dreps=dreps, drepVotes=drep_votes, spoVotes=spo_votes)

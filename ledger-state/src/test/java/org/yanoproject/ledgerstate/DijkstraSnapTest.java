@@ -58,7 +58,7 @@ class DijkstraSnapTest {
                     int start, int end, String action, boolean enact, boolean drop) {}
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record Delegation(BigInteger amount, String pool) {}
-    record Case(String name, int epoch, long slot, int size, long kes, long periods, List<Account> accounts,
+    record Case(String name, DijkstraRewardUpdate update, int epoch, long slot, int size, long kes, long periods, List<Account> accounts,
                 List<Pool> pools, List<Proposal> proposals, int markEpoch, int committee, int age,
                 Map<String, Delegation> stake, Map<String, BigInteger> totals,
                 Map<String, BigInteger> balances, List<String> remaining, List<DRep> dreps,
@@ -90,7 +90,7 @@ class DijkstraSnapTest {
         try (var input = new GZIPInputStream(getClass().getResourceAsStream("/dijkstra/w49-snap.json.gz"))) {
             var bytes = input.readAllBytes();
             assertThat(HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
-                    .isEqualTo("ffd82e81abcf18078c985077e95f225e0ca68d16eb7cb1086d794ef8072a27f5");
+                    .isEqualTo("5f11f7c4ba4c1b365c4245e27b4f61b28c4d1863bcc1c0a284c62b46a376a090");
             cases = new ObjectMapper().readValue(bytes, Case[].class);
         }
         assertThat(cases).hasSize(946);
@@ -220,11 +220,13 @@ class DijkstraSnapTest {
     }
 
     private void seed(TestRocksDBHelper rocks, Case row, Map<CredentialKey, BigInteger> balances) throws Exception {
+        var credits = row.update().calculate(row.epoch());
         var state = rocks.cfState();
         try (var batch = new WriteBatch(); var options = new WriteOptions()) {
             for (var a : row.accounts()) {
                 balances.put(new CredentialKey(a.kind(), a.hash()), a.stake());
-                batch.put(state, accountKey(a.kind(), a.hash()), AccountStateCborCodec.encodeStakeAccount(a.reward(), a.deposit()));
+                batch.put(state, accountKey(a.kind(), a.hash()), AccountStateCborCodec.encodeStakeAccount(
+                        a.reward().add(credits.getOrDefault(a.kind() + a.hash(), ZERO)), a.deposit()));
                 if (a.drep() != null) batch.put(state, drepDelegKey(a.kind(), a.hash()),
                         AccountStateCborCodec.encodeDRepDelegation(a.drep(), a.delegate(), 0, 0, 0));
                 if (a.pool() != null) batch.put(state, poolDelegKey(a.kind(), a.hash()),
