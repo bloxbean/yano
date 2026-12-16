@@ -30,6 +30,7 @@ import org.yanoproject.ledger.rules.conway.tx.VKeyWitness;
 import org.yanoproject.ledger.rules.conway.utxo.UtxoSubject.Collateral;
 import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
 import org.yanoproject.ledger.rules.conway.utxow.ScriptIntegrity;
+import org.yanoproject.ledger.rules.conway.utxow.UtxowSubject;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
@@ -43,7 +44,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 
 /** Partial PV12 predicates. Passing them is insufficient to issue a ValidatedTx. */
@@ -68,8 +71,8 @@ public final class DijkstraChecks {
             var scripts = new BatchScripts();
             var balance = new BatchBalance();
             var collateral = new LinkedHashMap<TxInRef, UtxoEntry>();
-            var spendable = new HashMap<TxInRef, UtxoEntry>();
-            var failure = resolveBatch(batch, view, scripts, balance, collateral, spendable);
+            var resolved = new HashMap<TxInRef, UtxoEntry>();
+            var failure = resolveBatch(batch, view, scripts, balance, collateral, resolved);
             if (failure != null) return failure;
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
@@ -82,13 +85,15 @@ public final class DijkstraChecks {
                     failure = BatchLimits.outputs(member, true, pp, env);
                     if (failure != null) return failure;
                 }
-                var needs = DijkstraWitnessNeeds.resolve(member.body(Era.Dijkstra), spendable, view, tx.isValid());
+                var needs = DijkstraWitnessNeeds.resolve(member.body(Era.Dijkstra), resolved, view, tx.isValid());
                 scripts.require(needs.scripts());
                 var verified = new HashSet<String>();
                 failure = checkWitnesses(member, needs, verified);
+                var languages = scripts.languages(needs.scripts());
+                if (failure == null) failure = checkDatums(member, resolved, scripts, languages);
                 if (failure == null) failure = checkMetadata(member);
                 if (failure == null) failure = checkDeclarations(member);
-                if (failure == null) failure = checkIntegrity(member, needs, scripts, params);
+                if (failure == null) failure = checkIntegrity(member, languages, params);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
                 failure = checkNativeScripts(member, needs, scripts, verified, localGuards);
                 // Keep checking independent predicates when this build lacks the PV12 evaluator.
@@ -142,7 +147,7 @@ public final class DijkstraChecks {
     /** All inputs must exist before the batch. Only spending inputs consume the running view. */
     private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, BatchScripts scripts,
                                               BatchBalance balance, Map<TxInRef, UtxoEntry> collateralInputs,
-                                              Map<TxInRef, UtxoEntry> spendable) {
+                                              Map<TxInRef, UtxoEntry> resolved) {
         var ids = new HashSet<String>();
         var spent = new HashSet<TxInRef>();
         var original = new LinkedHashMap<TxInRef, Integer>();
@@ -172,9 +177,7 @@ public final class DijkstraChecks {
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
             if (collateral.contains(ref)) collateralInputs.put(ref, entry.get());
             if (spent.contains(ref)) balance.consume(entry.get().output().getValue());
-            if (spent.contains(ref) || collateral.contains(ref)) {
-                spendable.put(ref, entry.get());
-            }
+            resolved.put(ref, entry.get());
             byte[] bytes = entry.get().output().getScriptRef();
             if (bytes != null && bytes.length > 0) {
                 var script = RawScript.fromScriptRef(bytes, Era.Dijkstra);
@@ -187,7 +190,7 @@ public final class DijkstraChecks {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
             collateralInputs.put(ref, entry.get());
-            spendable.put(ref, entry.get());
+            resolved.put(ref, entry.get());
         }
         return null;
     }
@@ -251,14 +254,44 @@ public final class DijkstraChecks {
         return null;
     }
 
-    // Scripts may be supplied by any member, but language views and original witness bytes are local.
-    private static LedgerFailure checkIntegrity(RawTx member, DijkstraWitnessNeeds needs,
-                                                BatchScripts scripts, ProtocolParams params) {
-        var languages = new HashSet<Integer>();
-        for (var hash : needs.scripts()) {
-            var script = scripts.get(hash);
-            if (script != null && script.isPlutus()) languages.add(script.language());
+    private static LedgerFailure checkDatums(RawTx member, Map<TxInRef, UtxoEntry> resolved,
+                                             BatchScripts scripts, Set<Integer> languages) {
+        var body = member.body(Era.Dijkstra);
+        var supplied = new TreeSet<String>();
+        member.witnessSet(Era.Dijkstra).datums().orElse(List.of())
+                .forEach(datum -> supplied.add(HexUtil.encodeHexString(datum.hash())));
+        var allowed = new HashSet<String>();
+        if (!supplied.isEmpty()) {
+            collectSupplemental(member, resolved, allowed);
+            // Legacy mode depends only on the parent's own Plutus languages.
+            if (languages.stream().noneMatch(language -> language <= RawScript.PLUTUS_V3)) {
+                body.subTransactions().forEach(child -> collectSupplemental(child, resolved, allowed));
+            }
         }
+        var spending = body.inputs().stream().map(TxInRef::from).toList();
+        var datums = UtxowSubject.resolveDatums(spending, ref -> Optional.of(resolved.get(ref)), scripts::get,
+                supplied, allowed);
+        if (!datums.noDataHash().isEmpty())
+            return ConwayPredicate.UNSPENDABLE_UTXO_NO_DATUM_HASH.failure(datums.noDataHash().toString());
+        var missing = UtxowSubject.difference(datums.inputHashes(), datums.txHashes());
+        if (!missing.isEmpty()) return ConwayPredicate.MISSING_REQUIRED_DATUMS.failure(missing.toString());
+        if (!datums.notAllowed().isEmpty())
+            return ConwayPredicate.NOT_ALLOWED_SUPPLEMENTAL_DATUMS.failure(datums.notAllowed().toString());
+        return null;
+    }
+
+    private static void collectSupplemental(RawTx member, Map<TxInRef, UtxoEntry> resolved, Set<String> allowed) {
+        var body = member.body(Era.Dijkstra);
+        Stream.concat(body.outputs().stream(), body.collateralReturn().stream())
+                .flatMap(output -> output.datumHash().stream()).map(HexUtil::encodeHexString).forEach(allowed::add);
+        for (var input : body.referenceInputs().orElse(List.of())) {
+            var hash = resolved.get(TxInRef.from(input)).output().getDatumHash();
+            if (hash != null) allowed.add(HexUtil.encodeHexString(hash));
+        }
+    }
+
+    // Scripts may be supplied by any member, but language views and original witness bytes are local.
+    private static LedgerFailure checkIntegrity(RawTx member, Set<Integer> languages, ProtocolParams params) {
         var views = ScriptIntegrity.languageViews(languages, params);
         var computed = member.scriptDataHash(Era.Dijkstra, views).orElse(null);
         var declared = member.body(Era.Dijkstra).scriptDataHash().orElse(null);

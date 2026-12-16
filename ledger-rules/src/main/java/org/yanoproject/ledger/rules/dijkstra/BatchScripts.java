@@ -31,6 +31,15 @@ final class BatchScripts {
         return provided.get(hash);
     }
 
+    Set<Integer> languages(Set<String> hashes) {
+        var languages = new HashSet<Integer>();
+        for (var hash : hashes) {
+            var script = provided.get(hash);
+            if (script != null && script.isPlutus()) languages.add(script.language());
+        }
+        return languages;
+    }
+
     void require(Set<String> hashes) {
         needed.addAll(hashes);
     }

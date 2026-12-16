@@ -27,6 +27,7 @@ done
 if ! ./gradlew --console=plain :ledger-state:test --tests '*DijkstraAccountsTest' \
     --tests '*DijkstraPoolRewardsTest' --tests '*LeiosStakeSnapshotTest' \
     :ledger-rules:test --tests '*JavaEngineFactoriesTest' --tests '*ConwayRuleSetManifestTest' \
+    --tests '*DijkstraWitnessNeedsTest' --tests '*ScriptIntegrityTest' --tests '*PlutusScriptDecoderTest' \
     :runtime:test --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest' \
     --tests '*LeiosVoteSignerTest' --tests '*ProtocolParamsMapperTest' "${store_filters[@]}" --tests '*LeiosCommitteeTest' \
     --tests '*EndorserCandidateTest.reproduceAnnouncementInExecutionOrder' \
@@ -48,7 +49,8 @@ import xml.etree.ElementTree as ET
 out = Path(sys.argv[1])
 for module, task, suites in [
     ("ledger-state", "test", ["DijkstraAccountsTest", "DijkstraPoolRewardsTest", "LeiosStakeSnapshotTest"]),
-    ("ledger-rules", "test", ["JavaEngineFactoriesTest", "ConwayRuleSetManifestTest"]),
+    ("ledger-rules", "test", ["JavaEngineFactoriesTest", "ConwayRuleSetManifestTest", "DijkstraWitnessNeedsTest",
+                              "ScriptIntegrityTest", "PlutusScriptDecoderTest"]),
     ("runtime", "test", ["DijkstraBlockTest", "EraBoundaryTest", "ProtocolParamsMapperTest", "EndorserStoreTest",
                         "LeiosCommitteeTest", "LeiosVoteSignerTest", "EndorserCandidateTest", "ServeSubsystemTest", "DefaultUtxoStoreTest"]),
     ("testkit", "dijkstraDevnetTest", ["DijkstraDevnetTest"]),

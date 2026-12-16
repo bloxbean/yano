@@ -196,28 +196,6 @@ public final class UtxowSubject {
     public Datums datums() {
         if (datums == null) {
             RawTransaction raw = ctx.raw();
-            SortedSet<String> inputHashes = new TreeSet<>();
-            SortedSet<TxInRef> noDataHash = new TreeSet<>();
-            for (TxInRef in : raw.inputSet()) {
-                Optional<UtxoEntry> entry = ctx.utxo(in);
-                if (entry.isEmpty()) {
-                    continue;
-                }
-                Optional<RawScript> plutus = WitnessNeeds.paymentScriptHash(entry.get()).map(provided::get)
-                        .filter(RawScript::isPlutus);
-                if (plutus.isEmpty()) {
-                    continue;
-                }
-                TransactionOutput output = entry.get().output();
-                if (output.getInlineDatum() != null || entry.get().inlineDatumCbor() != null) {
-                    continue;
-                }
-                if (output.getDatumHash() != null) {
-                    inputHashes.add(HexUtil.encodeHexString(output.getDatumHash()));
-                } else if (plutus.get().language() < RawScript.PLUTUS_V3) {
-                    noDataHash.add(in);
-                }
-            }
             SortedSet<String> txHashes = new TreeSet<>();
             raw.datumHashes().forEach(h -> txHashes.add(HexUtil.encodeHexString(h)));
 
@@ -231,13 +209,42 @@ public final class UtxowSubject {
                 ctx.utxo(in).map(e -> e.output().getDatumHash()).filter(Objects::nonNull)
                         .ifPresent(h -> allowed.add(HexUtil.encodeHexString(h)));
             }
-            SortedSet<String> supplemental = difference(txHashes, inputHashes);
-            SortedSet<String> notOk = difference(supplemental, allowed);
-            SortedSet<String> ok = new TreeSet<>(supplemental);
-            ok.retainAll(allowed);
-            datums = new Datums(noDataHash, inputHashes, txHashes, notOk, ok);
+            datums = resolveDatums(raw.inputSet(), ctx::utxo, provided::get, txHashes, allowed);
         }
         return datums;
+    }
+
+    /** Conway and Dijkstra share spending rules. The caller chooses the supplemental scope. */
+    public static Datums resolveDatums(Iterable<TxInRef> spending, Function<TxInRef, Optional<UtxoEntry>> utxo,
+                                       Function<String, RawScript> script, SortedSet<String> txHashes,
+                                       Set<String> allowed) {
+        SortedSet<String> inputHashes = new TreeSet<>();
+        SortedSet<TxInRef> noDataHash = new TreeSet<>();
+        for (TxInRef in : spending) {
+            Optional<UtxoEntry> entry = utxo.apply(in);
+            if (entry.isEmpty()) {
+                continue;
+            }
+            Optional<RawScript> plutus = WitnessNeeds.paymentScriptHash(entry.get()).map(script)
+                    .filter(RawScript::isPlutus);
+            if (plutus.isEmpty()) {
+                continue;
+            }
+            TransactionOutput output = entry.get().output();
+            if (output.getInlineDatum() != null || entry.get().inlineDatumCbor() != null) {
+                continue;
+            }
+            if (output.getDatumHash() != null) {
+                inputHashes.add(HexUtil.encodeHexString(output.getDatumHash()));
+            } else if (plutus.get().language() < RawScript.PLUTUS_V3) {
+                noDataHash.add(in);
+            }
+        }
+        SortedSet<String> supplemental = difference(txHashes, inputHashes);
+        SortedSet<String> notOk = difference(supplemental, allowed);
+        SortedSet<String> ok = new TreeSet<>(supplemental);
+        ok.retainAll(allowed);
+        return new Datums(noDataHash, inputHashes, txHashes, notOk, ok);
     }
 
     /**
