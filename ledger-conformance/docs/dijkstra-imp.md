@@ -70,3 +70,29 @@ silently to W49.
    separate in coverage reports. Recheck the [node-diversity corpus pins](../node-diversity/corpora.env)
    independently. When Amaru and the node-diversity suites publish Dijkstra cases, run them
    through their existing runners and cross-reference common rules without counting a case twice.
+
+## SUBLEDGER pilot
+
+[SubLedgerSpec.hs](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/SubLedgerSpec.hs)
+has five examples. The [source ports](../src/test/resources/dijkstra/subledger-source.json)
+use deterministic key inputs in Yano's PV12 mutation world. The generator verifies the
+source digest and uses its example names. The transactions and expectations are hand
+translated. No Haskell verdicts or serialized Haskell states have been captured yet.
+
+| Example | Yano assertion | Remaining comparison |
+| --- | --- | --- |
+| Declaration exceeds treasury by one | SUBLEDGER phase-1 mismatch with supplied and actual amounts | Haskell payload |
+| Two declarations exceed treasury by one and two | First mismatch in order. A separate Yano control makes only the second wrong | Haskell returns both failures together. Yano returns one |
+| Exact declaration | Accept, spend both inputs and preserve treasury | Full post-state |
+| Earlier child donates 1,000 lovelace | Later child still sees the starting treasury. Check total donation, fee and rollback | Full post-state |
+| Parent marked invalid | Check treasury before phase two even with a false validity flag | Haskell adds a failing V3 script. This port only tests the flag and phase-1 ordering |
+
+The [JUnit test](../src/test/java/org/yanoproject/ledger/conformance/gate/DijkstraSubLedgerTest.java)
+runs as part of the existing ledger-conformance workflow. Run just this pilot offline
+with cached dependencies. Only regeneration needs a local W49 checkout, Python with
+`cbor2` and `cryptography>=40`.
+
+```sh
+./gradlew --offline :ledger-conformance:test --tests '*DijkstraSubLedgerTest'
+python3 -B qa/tools/dijkstra_subledger.py "$ledger" | cmp - ledger-conformance/src/test/resources/dijkstra/subledger-source.json
+```
