@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.exception.BlockParseRuntimeException;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.BlockHeader;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.network.TCPNodeClient;
 import com.bloxbean.cardano.yaci.core.protocol.blockfetch.BlockfetchAgent;
 import com.bloxbean.cardano.yaci.core.protocol.blockfetch.BlockfetchAgentListener;
@@ -29,7 +30,8 @@ import org.slf4j.LoggerFactory;
 import org.yanoproject.runtime.peer.PeerSession;
 import org.yanoproject.runtime.peer.PeerSessionCallbacks;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
-
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
+import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.runtime.sync.validation.ShelleyHeaderView;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -45,10 +47,23 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Opt-in wire qualification. No node, consensus state or ledger is started. */
 final class MusashiSyncTest {
     private static final Point START = new Point(655205L, "1f246918d375e967f7a6645e8c7d9905080dfbdb8706803fb26ad1b274c32afb");
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
+    void verifiesHistoricalEndorsementFromTheLiveRelay(@TempDir Path dir) throws Exception {
+        var parent = LeiosVoteFixture.read(14498).rawHeader();
+        var start = new Point(parent.slot(), HexUtil.encodeHexString(parent.hash()));
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            new Session().run(db, start, 1);
+            // This isolated pair has no predecessor data. It may be verified, never used as a ledger checkpoint.
+            assertThat(db.getTip()).isNull();
+        }
+    }
 
     @Test
     @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
@@ -205,6 +220,23 @@ final class MusashiSyncTest {
             return batches;
         }
 
+        private void verifyEpoch14(byte[] parent, byte[] child) throws Exception {
+            var eb = resolve(parent);
+            assertThat(eb.txs()).hasSize(1533);
+            assertThat(eb.txs().stream().mapToLong(tx -> tx.length).sum()).isEqualTo(1_994_332L);
+            assertThat(RawBlock.of(child).rawHeader().hash()).isEqualTo(LeiosVoteFixture.read(14499).rawHeader().hash());
+            var data = EndorserData.prepare(parent, child, eb.refs(), eb.txs());
+            var committee = new LeiosCommittee(LeiosVoteFixture.epoch14Snapshot());
+            var params = LeiosVoteFixture.epoch14Parameters();
+            EndorserData.verifyEnvelope(child, data, committee, params, 1000, slot -> (int) (slot / 21600));
+            var shortLimit = ProtocolParamUpdate.builder().maxEndorserBlockTxsSize(1_994_331L)
+                    .maxEndorserBlockReferencesSize(params.getMaxEndorserBlockReferencesSize())
+                    .maxEndorserBlockExMem(params.getMaxEndorserBlockExMem())
+                    .maxEndorserBlockExSteps(params.getMaxEndorserBlockExSteps()).build();
+            assertThatThrownBy(() -> EndorserData.verifyEnvelope(child, data, committee, shortLimit, 1000,
+                    slot -> (int) (slot / 21600))).hasMessageContaining("transaction byte");
+        }
+
         private void run(DirectRocksDBChainState db, Point start, int count) throws Exception {
             var handshake = new HandshakeAgent(N2NVersionTableConstant.forLeiosFetch(164));
             var sync = new ChainsyncAgent(new Point[]{start});
@@ -252,7 +284,9 @@ final class MusashiSyncTest {
                     assertThat(view.headerArrayBytes()).isEqualTo(raw.header().bytes());
                     // The pinned announcing parent is itself a certifier with no predecessor in
                     // this range. Verify the first pair, then bootstrap at the first standalone RB.
-                    if (header.blockNumber() == 31396) {
+                    if (header.blockNumber() == 14499) {
+                        verifyEpoch14(parent, child);
+                    } else if (header.blockNumber() == 31396) {
                         var eb = resolve(parent);
                         var data = EndorserData.prepare(parent, child, eb.refs(), eb.txs());
                         assertThat(EndorserData.assemble(child, data).getTransactionBodies()).hasSize(236);

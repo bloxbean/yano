@@ -20,9 +20,8 @@ class LeiosCommitteeTest {
 
     @Test
     void verifiesHistoricalMusashiCertificateAgainstFrozenStakeAndRegistrationProofs() throws Exception {
-        var effective = leiosParameters(14, "beaba8502b35adc9431e7181f8c3ac2883aea33a5543818256096a33403093c2");
-        var snapshot = snapshot(14, effective.getLeiosCommitteeSize(),
-                "83838253b17ec56584343f495a53c2698332a2f86b9ee9fb40bda46c692ebcad");
+        var effective = epoch14Parameters();
+        var snapshot = epoch14Snapshot();
         assertThat(snapshot.pools()).hasSize(109);
         assertThat(snapshot.pools()).filteredOn(p -> p.registration().blsPublicKey() != null).hasSize(106);
         assertThat(snapshot.pools().stream().map(pool -> pool.stake()).reduce(ZERO, BigInteger::add))

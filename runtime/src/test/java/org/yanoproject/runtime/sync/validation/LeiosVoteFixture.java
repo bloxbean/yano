@@ -40,6 +40,15 @@ public final class LeiosVoteFixture {
         }
     }
 
+    public static ProtocolParamUpdate epoch14Parameters() throws Exception {
+        return leiosParameters(14, "beaba8502b35adc9431e7181f8c3ac2883aea33a5543818256096a33403093c2");
+    }
+
+    public static LeiosStakeSnapshot epoch14Snapshot() throws Exception {
+        return snapshot(14, epoch14Parameters().getLeiosCommitteeSize(),
+                "83838253b17ec56584343f495a53c2698332a2f86b9ee9fb40bda46c692ebcad");
+    }
+
     static LeiosStakeSnapshot snapshot(int epoch, int size, String digest) throws Exception {
         var path = checked("committee-" + epoch + ".json", digest);
         var pools = new ObjectMapper().readValue(path.toFile(), Pool[].class);
