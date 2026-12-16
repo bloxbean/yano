@@ -107,9 +107,9 @@ public final class HaskellPolicy implements FormatPolicy {
         }
     }
 
-    /** Run the shared GOV record checks using the PV12 parameter table. */
-    public static void checkDijkstraProposal(CborSpan proposal) {
-        PROPOSAL.walk(proposal, Era.Dijkstra, CONWAY);
+    /** Walk the original parent and child records with the PV12 schema, before using typed accessors. */
+    public static void checkDijkstraTransaction(RawTx tx) {
+        RawTx.walk(tx.span(), Era.Dijkstra, CONWAY);
     }
 
     /**
@@ -347,10 +347,15 @@ public final class HaskellPolicy implements FormatPolicy {
             }
             case DATA -> PlutusData.validate(embedded(value, "an inline datum"));
             // Conway's native scripts have no guard (RawScript.requireConwayTypes)
-            case SCRIPT_REF -> RawScript.readScript(StrictCbor.span(embedded(value, "a script reference")))
-                    .requireConwayTypes();
+            case SCRIPT_REF -> {
+                var script = RawScript.readScript(StrictCbor.span(embedded(value, "a script reference")), era);
+                if (era != Era.Dijkstra) script.requireConwayTypes();
+            }
             case PLUTUS_DATA -> PlutusData.validate(value);
-            case NATIVE_SCRIPT -> RawScript.of(RawScript.NATIVE, value).requireConwayTypes();
+            case NATIVE_SCRIPT -> {
+                var script = RawScript.of(RawScript.NATIVE, value);
+                if (era != Era.Dijkstra) script.requireConwayTypes();
+            }
             case PLUTUS_SCRIPT, BYTES -> StrictCbor.definiteLength(value);
             case METADATA -> Metadata.validate(value);
             case OPTIONAL_AUXILIARY_DATA -> {
@@ -360,19 +365,22 @@ public final class HaskellPolicy implements FormatPolicy {
             }
             case BOOL -> value.asBoolean();
             case REDEEMERS -> {
+                if (era == Era.Dijkstra && StrictCbor.major(value) != MAJOR_MAP) {
+                    throw new TxDecodingException("Dijkstra redeemers must be a map");
+                }
                 if (value.isTagged()) {
                     throw new TxDecodingException("redeemers at " + value.offset() + " are in a tag");
                 }
             }
             case REDEEMER_TAG -> {
-                if (StrictCbor.unsignedLong(value) > MAX_REDEEMER_TAG) {
+                if (StrictCbor.unsignedLong(value) > (era == Era.Dijkstra ? 6 : MAX_REDEEMER_TAG)) {
                     throw new TxDecodingException("redeemer tag " + StrictCbor.unsigned(value) + " at "
                             + value.offset());
                 }
             }
             case REDEEMER_VALUE, EX_UNITS, EX_UNIT_PRICES, ANCHOR, OPTIONAL_ANCHOR, GOV_ACTION_ID,
                  OPTIONAL_GOV_ACTION_ID, VOTING_PROCEDURE, CONSTITUTION -> {
-                if (!value.isNull()) {
+                if (!value.isNull() && !(era == Era.Dijkstra && type == FieldType.REDEEMER_VALUE)) {
                     definite(value, type.name() + " is a RecD record");
                 }
             }

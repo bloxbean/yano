@@ -1,6 +1,7 @@
 package org.yanoproject.ledger.rules.conway.tx;
 
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.exception.CborDeserializationException;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
 import com.bloxbean.cardano.client.transaction.spec.script.NativeScript;
@@ -39,6 +40,7 @@ public final class RawScript {
     public static final int PLUTUS_V1 = 1;
     public static final int PLUTUS_V2 = 2;
     public static final int PLUTUS_V3 = 3;
+    public static final int PLUTUS_V4 = 4;
 
     private final com.bloxbean.cardano.client.transaction.raw.RawScript view;
     private final byte[] bytes;
@@ -127,6 +129,10 @@ public final class RawScript {
      * @throws TxDecodingException when the bytes are not a Conway script
      */
     public static RawScript fromScriptRef(byte[] scriptRef) {
+        return fromScriptRef(scriptRef, Era.Conway);
+    }
+
+    public static RawScript fromScriptRef(byte[] scriptRef, Era era) {
         CborSpan ref = StrictCbor.span(scriptRef);
         if (StrictCbor.major(ref) == 6) {
             if (ref.tag() != 24) {
@@ -134,13 +140,21 @@ public final class RawScript {
             }
             ref = StrictCbor.span(StrictCbor.definiteBytes(ref.untag()));
         }
-        return readScript(ref);
+        return readScript(ref, era);
     }
 
     /** Reads {@code script = [language, script]}, a reference script's content. */
     static RawScript readScript(CborSpan script) {
+        return readScript(script, Era.Conway);
+    }
+
+    static RawScript readScript(CborSpan script, Era era) {
         List<CborSpan> fields = StrictCbor.array(script, 2, "a script is [language, script]");
         long language = StrictCbor.unsignedLong(fields.get(0));
+        if (language == PLUTUS_V4 && era == Era.Dijkstra) {
+            StrictCbor.definiteLength(fields.get(1));
+            return accepted(new com.bloxbean.cardano.client.transaction.raw.RawScript(PLUTUS_V4, fields.get(1)));
+        }
         if (language > PLUTUS_V3) {
             throw new TxDecodingException("script language " + language + " is not supported in Conway");
         }
@@ -220,7 +234,7 @@ public final class RawScript {
         return slot != null ? slot.longValue() : null;
     }
 
-    /** @return {@code PlutusV1}, {@code PlutusV2}, {@code PlutusV3} or {@code Native} */
+    /** @return {@code PlutusV1}, {@code PlutusV2}, {@code PlutusV3}, {@code PlutusV4} or {@code Native} */
     public String languageName() {
         return isNative() ? "Native" : "PlutusV" + language();
     }

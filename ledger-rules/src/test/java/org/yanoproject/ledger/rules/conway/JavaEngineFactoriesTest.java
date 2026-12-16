@@ -1,6 +1,11 @@
 package org.yanoproject.ledger.rules.conway;
 
+import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.client.crypto.config.CryptoConfiguration;
+import com.bloxbean.cardano.client.spec.Era;
+import org.yanoproject.ledger.rules.fixtures.tx.TestKey;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.ledger.rules.conway.tx.RawScript;
 import org.yanoproject.ledger.rules.EngineContext;
 import org.yanoproject.ledger.rules.EpochProtocolParamsSupplier;
 import org.yanoproject.ledger.rules.LedgerValidationEngine;
@@ -23,15 +28,18 @@ class JavaEngineFactoriesTest {
 
     @Test
     void dijkstraChecksOriginalGuardsWithoutApprovingOrRunningConway() {
-        String credential = "8200581c" + "12".repeat(28);
+        String credential = "8200581c" + TestKey.DEV_42.keyHash();
         String body = "0081825820" + "aa".repeat(32) + "0001800200";
         String required = "1818a1" + credential;
         String child = "178183a30081825820" + "bb".repeat(32) + "000180" + required + "f6a0f6";
         assertPv12("a4" + body + child, "UTXOW.MissingRequiredGuards");
-        assertPv12("a5" + body + "0e81" + credential + child, "ENGINE.EraNotSupported");
+        String guarded = "a5" + body + "0e81" + credential + child;
+        assertPv12(guarded, "UTXOW.MissingVKeyWitnessesUTXOW");
+        assertSigned(guarded, witness(guarded), "ENGINE.EraNotSupported");
         assertPv12("a4" + body + required + "f6", "UTXOW.MissingRequiredGuards");
         assertPv12("a5" + body + "0e81" + credential + required + "01", "UTXOW.MalformedGuardDatums");
-        assertPv12("a5" + body + "0e81" + credential + required + "f6", "ENGINE.EraNotSupported");
+        String guardedParent = "a5" + body + "0e81" + credential + required + "f6";
+        assertSigned(guardedParent, witness(guardedParent), "ENGINE.EraNotSupported");
         assertPv12("a4" + body + "0300", "UTXO.OutsideValidityIntervalUTxO");
         assertPv12("a4" + body + "04818200" + credential, "ENGINE.DecodingFailure");
         assertPv12("a380", "ENGINE.DecodingFailure");
@@ -63,12 +71,89 @@ class JavaEngineFactoriesTest {
                 + action + "82605820" + "00".repeat(32);
     }
 
+    @Test
+    void childSchemaForbidsParentOnlyKeysBeforeTypedAccessorsCanDropThem() {
+        String input = "81825820" + "bb".repeat(32) + "00";
+        String body = "a40081825820" + "aa".repeat(32) + "000180020017";
+        String child = "83a200" + input + "0180a0f6";
+        for (String field : new String[]{"0200", "0d" + input, "1000", "1100", "1780", "181ba0", "181c00"}) {
+            assertPv12(body + "8183a300" + input + "0180" + field + "a0f6", "ENGINE.DecodingFailure");
+        }
+        assertPv12(body + "8183a100" + input + "a0f6", "ENGINE.DecodingFailure");
+        assertPv12(body + "82" + child + child, "ENGINE.DecodingFailure");
+        assertPv12(body + "81" + child, "ENGINE.EraNotSupported");
+    }
+
+    @Test
+    void originalViewSuppliesReferencesButAChildSpendCannotBeRepeated() {
+        String parentInput = "81825820" + "aa".repeat(32) + "00";
+        String childInput = "81825820" + "bb".repeat(32) + "00";
+        String missing = "81825820" + "00".repeat(32) + "00";
+        String child = "178183a200" + childInput + "0180a0f6";
+        assertPv12("a400" + childInput + "01800200" + child, "UTXO.BadInputsUTxO");
+        assertPv12("a500" + parentInput + "0180020012" + childInput + child, "ENGINE.EraNotSupported");
+        assertPv12("a500" + parentInput + "0180020012" + missing + child, "UTXO.BadInputsUTxO");
+        assertPv12("a400" + parentInput + "018002000d" + missing, "UTXO.BadInputsUTxO");
+        assertPv12("a300" + missing + "01800200", "UTXO.BadInputsUTxO");
+    }
+
+    @Test
+    void guardsHaveOneRepresentationAndUseScriptsProvidedByTheBatch() {
+        String parent = "0081825820" + "aa".repeat(32) + "0001800200";
+        String bare = "581c" + TestKey.DEV_42.keyHash();
+        assertPv12("a4" + parent + "0e80", "ENGINE.DecodingFailure");
+        assertPv12("a4" + parent + "0e82" + bare + "8200581c" + "13".repeat(28), "ENGINE.DecodingFailure");
+        String keyGuard = "a4" + parent + "0e81" + bare;
+        assertSigned(keyGuard, witness(keyGuard), "ENGINE.EraNotSupported");
+        byte[] ref = HexFormat.of().parseHex("82044101");
+        assertThatThrownBy(() -> RawScript.fromScriptRef(ref)).hasMessageContaining("Conway");
+        var v4 = RawScript.fromScriptRef(ref, Era.Dijkstra);
+        assertThat(v4.languageName()).isEqualTo("PlutusV4");
+        String script = "8201581c" + v4.hashHex();
+        assertPv12("a4" + parent + "0e81" + script, "UTXOW.MissingScriptWitnessesUTXOW");
+        String child = "178183a20081825820" + "bb".repeat(32) + "000180a108814101f6";
+        String batch = "a6" + parent + "0e81" + script + child + "1818a1" + script;
+        assertPv12(batch + "f6", "UTXOW.MalformedGuardDatums");
+        assertPv12(batch + "01", "ENGINE.EraNotSupported");
+        String collateral = "10a300581d60" + "00".repeat(28) + "010103d8184482044101";
+        String withReference = "a6" + parent + "0e81" + script + collateral + "1818a1" + script;
+        assertPv12(withReference + "f6", "UTXOW.MalformedGuardDatums");
+        assertPv12(withReference + "01", "ENGINE.EraNotSupported");
+    }
+
+    @Test
+    void verifiesEachSignatureOverItsOwnOriginalBody() {
+        String child = "a20081825820" + "bb".repeat(32) + "000180";
+        String parent = "a40081825820" + "aa".repeat(32) + "0001800200178183";
+        String signed = parent + child + witness(child) + "f6";
+        assertSigned(signed, witness(signed), "ENGINE.EraNotSupported");
+        assertSigned(signed, witness(child), "UTXOW.InvalidWitnessesUTXOW");
+        String substituted = parent + child + witness(signed) + "f6";
+        assertSigned(substituted, witness(substituted), "UTXOW.InvalidWitnessesUTXOW");
+    }
+
+    private static String witness(String body) {
+        var hex = HexFormat.of();
+        var id = Blake2bUtil.blake2bHash256(hex.parseHex(body));
+        var key = TestKey.DEV_42;
+        var signature = CryptoConfiguration.INSTANCE.getSigningProvider().sign(id, key.secretKey().getBytes());
+        return "a10081825820" + hex.formatHex(key.verificationKey()) + "5840" + hex.formatHex(signature);
+    }
+
+    private void assertSigned(String body, String witnesses, String expected) {
+        assertPv12(body, expected, null, witnesses);
+    }
+
     private void assertPv12(String body, String expected) {
         assertPv12(body, expected, null);
     }
 
     private void assertPv12(String body, String expected, String guardrail) {
-        var bytes = HexFormat.of().parseHex("84" + body + "a0f5f6");
+        assertPv12(body, expected, guardrail, "a0");
+    }
+
+    private void assertPv12(String body, String expected, String guardrail, String witnesses) {
+        var bytes = HexFormat.of().parseHex("84" + body + witnesses + "f5f6");
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
                 MutationWorld.builder(EngineTestSupport.params(12)).guardrailScriptHash(guardrail).build(), EngineTestSupport.env(12),
                 TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));

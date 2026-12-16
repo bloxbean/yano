@@ -7,18 +7,25 @@ import com.bloxbean.cardano.client.transaction.raw.RawCredential;
 import com.bloxbean.cardano.client.transaction.raw.RawProposal;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
+import org.yanoproject.api.util.StrictEd25519;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.conway.gov.GovChecks;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.conway.tx.RawParamUpdate;
-import org.yanoproject.ledger.rules.conway.tx.StrictCbor;
-import org.yanoproject.ledger.rules.view.LedgerView;
+import org.yanoproject.ledger.rules.conway.tx.RawScript;
 import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
+import org.yanoproject.ledger.rules.conway.tx.TxInRef;
+import org.yanoproject.ledger.rules.conway.tx.VKeyWitness;
+import org.yanoproject.ledger.rules.view.LedgerView;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /** Partial PV12 predicates. Passing them is insufficient to issue a ValidatedTx. */
@@ -38,18 +45,21 @@ public final class DijkstraChecks {
     public static LedgerFailure check(byte[] bytes, long slot, LedgerView view) {
         try {
             var tx = RawTx.of(bytes);
-            var body = tx.body(Era.Dijkstra);
-            var guards = new LinkedHashSet<Guard>();
-            for (var guard : body.guards().orElse(List.of())) {
-                if (!guards.add(Guard.of(guard))) throw new TxDecodingException("Duplicate guard");
-            }
+            HaskellPolicy.checkDijkstraTransaction(tx);
+            var batch = new ArrayList<>(tx.body(Era.Dijkstra).subTransactions());
+            batch.add(tx);
+            var scripts = new HashMap<String, Integer>();
+            var failure = resolveBatch(batch, view, scripts);
+            if (failure != null) return failure;
+            var guards = guards(tx);
             var required = new LinkedHashSet<Guard>();
-            for (var child : body.subTransactions()) {
-                var failure = checkBody(child, required, slot, view);
+            for (var member : batch) {
+                var localGuards = member == tx ? guards : guards(member);
+                failure = checkBody(member, required, slot, view, scripts);
+                if (failure != null) return failure;
+                failure = checkWitnesses(member, localGuards, scripts);
                 if (failure != null) return failure;
             }
-            var failure = checkBody(tx, required, slot, view);
-            if (failure != null) return failure;
             required.removeAll(guards);
             if (!required.isEmpty()) return new LedgerFailure(LedgerRuleName.UTXOW,
                     "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString());
@@ -59,21 +69,102 @@ public final class DijkstraChecks {
         }
     }
 
-    private static LedgerFailure checkBody(RawTx tx, LinkedHashSet<Guard> required, long slot, LedgerView view) {
+    private static Set<Guard> guards(RawTx tx) {
+        var guards = new LinkedHashSet<Guard>();
+        var encoded = tx.body(Era.Dijkstra).guards();
+        if (encoded.isEmpty()) return guards;
+        var values = encoded.get();
+        if (values.isEmpty()) throw new TxDecodingException("Empty guards");
+        boolean bareKeys = values.getFirst().isKeyHashOnly();
+        for (var guard : values) {
+            if (guard.isKeyHashOnly() != bareKeys || guard.hash().length != 28 || !guards.add(Guard.of(guard))) {
+                throw new TxDecodingException("Malformed or duplicate guard");
+            }
+        }
+        return guards;
+    }
+
+    /** All inputs must exist before the batch. Only spending inputs consume the running view. */
+    private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, Map<String, Integer> scripts) {
+        var ids = new HashSet<String>();
+        var spent = new HashSet<TxInRef>();
+        var original = new LinkedHashSet<TxInRef>();
+        var collateral = new LinkedHashSet<TxInRef>();
+        for (var tx : batch) {
+            byte[] id = tx.txId();
+            if (!ids.add(HexUtil.encodeHexString(id))) throw new TxDecodingException("Duplicate batch id");
+            var witnesses = tx.witnessSet(Era.Dijkstra);
+            var body = tx.body(Era.Dijkstra);
+            for (var input : body.inputs()) {
+                var ref = TxInRef.from(input);
+                if (!spent.add(ref)) return badInput(ref);
+                original.add(ref);
+            }
+            body.referenceInputs().orElse(List.of()).forEach(input -> original.add(TxInRef.from(input)));
+            body.collateral().orElse(List.of()).forEach(input -> collateral.add(TxInRef.from(input)));
+            for (var script : witnesses.scripts()) {
+                scripts.put(HexUtil.encodeHexString(script.hash()), script.type());
+            }
+            // The collateral return supplies its script even when the output is never created.
+            Stream.concat(body.outputs().stream(), body.collateralReturn().stream())
+                    .flatMap(output -> output.scriptRef().stream())
+                    .forEach(script -> scripts.put(HexUtil.encodeHexString(script.hash()), script.type()));
+        }
+        for (var ref : original) {
+            var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
+            if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
+            byte[] bytes = entry.get().output().getScriptRef();
+            if (bytes != null && bytes.length > 0) {
+                var script = RawScript.fromScriptRef(bytes, Era.Dijkstra);
+                scripts.put(script.hashHex(), script.language());
+            }
+        }
+        collateral.removeAll(original);
+        for (var ref : collateral) {
+            if (view.utxo(ref.outpoint()).orElseThrowUnavailable().isEmpty() || ids.contains(ref.txIdHex())) {
+                return badInput(ref);
+            }
+        }
+        return null;
+    }
+
+    private static LedgerFailure checkWitnesses(RawTx tx, Set<Guard> guards, Map<String, Integer> scripts) {
+        byte[] id = tx.txId();
+        var witnesses = tx.witnessSet(Era.Dijkstra);
+        var verifiedKeys = new HashSet<String>();
+        for (var witness : witnesses.vkeyWitnesses().orElse(List.of())) {
+            if (!StrictEd25519.verify(witness.vkey(), witness.signature(), id)) return invalidSignature(id);
+            verifiedKeys.add(new VKeyWitness(witness.vkey(), witness.signature()).keyHashHex());
+        }
+        for (var witness : witnesses.bootstrapWitnesses().orElse(List.of())) {
+            if (witness.chainCode().length != 32) throw new TxDecodingException("Invalid bootstrap chain code");
+            if (!StrictEd25519.verify(witness.publicKey(), witness.signature(), id)) return invalidSignature(id);
+        }
+        for (var guard : guards) {
+            if (guard.script() ? !scripts.containsKey(guard.hash()) : !verifiedKeys.contains(guard.hash())) {
+                return new LedgerFailure(LedgerRuleName.UTXOW,
+                        guard.script() ? "MissingScriptWitnessesUTXOW" : "MissingVKeyWitnessesUTXOW",
+                        LedgerFailure.Phase.PHASE_1, guard.hash());
+            }
+        }
+        return null;
+    }
+
+    private static LedgerFailure invalidSignature(byte[] id) {
+        return new LedgerFailure(LedgerRuleName.UTXOW, "InvalidWitnessesUTXOW",
+                LedgerFailure.Phase.PHASE_1, HexUtil.encodeHexString(id));
+    }
+
+    private static LedgerFailure badInput(TxInRef ref) {
+        return new LedgerFailure(LedgerRuleName.UTXO, "BadInputsUTxO", LedgerFailure.Phase.PHASE_1, ref.toString());
+    }
+
+    private static LedgerFailure checkBody(RawTx tx, Set<Guard> required, long slot, LedgerView view,
+                                            Map<String, Integer> scripts) {
         var body = tx.body(Era.Dijkstra);
-        for (var item : body.certificateItems()) {
-            long tag = StrictCbor.word64(StrictCbor.array(item).getFirst());
-            if (tag == 0 || tag == 1 || tag == 5 || tag == 6)
-                throw new TxDecodingException("Removed certificate tag " + tag);
-        }
-        var scripts = new HashMap<String, Integer>();
-        for (var script : tx.witnessSet(Era.Dijkstra).scripts()) {
-            scripts.put(HexUtil.encodeHexString(script.hash()), script.type());
-        }
         for (var entry : body.requiredTopLevelGuards()) {
             var guard = Guard.of(entry.credential());
             required.add(guard);
-            // A missing witness may be a reference script. Defer its datum check to resolution.
             Integer language = guard.script() ? scripts.get(guard.hash()) : Integer.valueOf(0);
             if (language != null && (language != 0) != (entry.data() != null))
                 return new LedgerFailure(LedgerRuleName.UTXOW, "MalformedGuardDatums",
@@ -94,7 +185,6 @@ public final class DijkstraChecks {
     }
 
     private static LedgerFailure checkProposal(RawProposal proposal, LedgerView view) {
-        HaskellPolicy.checkDijkstraProposal(proposal.span());
         var action = proposal.govAction();
         if (action.kind() == GovActionKind.PARAMETER_CHANGE) {
             var bad = RawParamUpdate.malformedDijkstraKeys(action.protocolParamUpdate(), NON_ZERO_KEYS);
