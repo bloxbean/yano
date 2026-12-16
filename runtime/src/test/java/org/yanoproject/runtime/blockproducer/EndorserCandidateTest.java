@@ -35,18 +35,38 @@ class EndorserCandidateTest {
         assertThat(release.getMaxEndorserBlockTxsSize()).isEqualTo(260_000);
         assertThat(txs.stream().mapToLong(tx -> tx.length).sum()).isEqualTo(307_036);
         assertThatThrownBy(() -> EndorserCandidate.references(txs, release)).hasMessageContaining("transaction byte");
-        var params = ProtocolParamUpdate.builder().maxEndorserBlockReferencesSize(8734L)
-                .maxEndorserBlockTxsSize(307036L).build();
+        var params = limits(8734, 307036, 2_160_000_000L, 600_000_000_000L);
         var refs = EndorserCandidate.references(txs, params);
         assertThat(refs.span().bytes()).isEqualTo(expected.getEndorserBlock().getCbor());
         assertThat(refs.hash()).isEqualTo(RawBlock.of(read("musashi-w49/block-31395")).rawHeader()
                 .ebReferencesAnnouncement().orElseThrow().hash());
-        var shortRefs = ProtocolParamUpdate.builder().maxEndorserBlockReferencesSize(8733L).maxEndorserBlockTxsSize(307036L).build();
+        var shortRefs = limits(8733, 307036, 2_160_000_000L, 600_000_000_000L);
         assertThatThrownBy(() -> EndorserCandidate.references(txs, shortRefs)).hasMessageContaining("reference byte");
-        var shortTxs = ProtocolParamUpdate.builder().maxEndorserBlockReferencesSize(8734L).maxEndorserBlockTxsSize(307035L).build();
+        var shortTxs = limits(8734, 307035, 2_160_000_000L, 600_000_000_000L);
         assertThatThrownBy(() -> EndorserCandidate.references(txs, shortTxs)).hasMessageContaining("transaction byte");
         assertThatThrownBy(() -> EndorserCandidate.references(List.of(txs.getFirst(), txs.getFirst()), params))
                 .hasMessageContaining("Duplicate");
+    }
+
+    private static ProtocolParamUpdate limits(long refs, long txs, long memory, long steps) {
+        return ProtocolParamUpdate.builder().maxEndorserBlockReferencesSize(refs).maxEndorserBlockTxsSize(txs)
+                .maxEndorserBlockExMem(BigInteger.valueOf(memory)).maxEndorserBlockExSteps(BigInteger.valueOf(steps))
+                .build();
+    }
+
+    @Test
+    void checksTheWholeEndorserExecutionBudgetBeforeCommittingReferences() {
+        var witness = "a105a18206008207820305";
+        var hex = HexFormat.of();
+        var parent = "83a4008001800200178183a200800180" + witness + "f6" + witness + "f6";
+        var second = "83a3008001800201" + witness + "f6";
+        var batch = List.of(hex.parseHex(parent), hex.parseHex(second));
+        assertThat(EndorserCandidate.references(batch, limits(500, 500, 9, 15)).entries()).hasSize(2);
+        for (var limit : List.of(limits(500, 500, 8, 15), limits(500, 500, 9, 14))) {
+            assertThatThrownBy(() -> EndorserCandidate.references(batch, limit)).hasMessageContaining("execution unit");
+        }
+        assertThatThrownBy(() -> EndorserCandidate.references(batch, ProtocolParamUpdate.builder().build()))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

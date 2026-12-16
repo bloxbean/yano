@@ -28,6 +28,7 @@ if ! ./gradlew --console=plain :ledger-state:test --tests '*DijkstraAccountsTest
     :runtime:test --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest' \
     --tests '*ProtocolParamsMapperTest' "${store_filters[@]}" --tests '*LeiosCommitteeTest' \
     --tests '*EndorserCandidateTest.reproduceAnnouncementInExecutionOrder' \
+    --tests '*EndorserCandidateTest.checksTheWholeEndorserExecutionBudgetBeforeCommittingReferences' \
     --tests '*EndorserCandidateTest.unsupportedProductionCannotSelectOrStoreHeaders' \
     --tests '*ServeSubsystemTest' --tests '*DefaultUtxoStoreTest.dijkstra*' \
     :testkit:dijkstraDevnetTest; then

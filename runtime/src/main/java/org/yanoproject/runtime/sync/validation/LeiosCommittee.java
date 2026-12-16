@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.sync.validation;
 
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawLeiosCertificate;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
@@ -68,7 +69,13 @@ public final class LeiosCommittee {
 
     public void verify(RawBlock parent, RawBlock child, ProtocolParamUpdate params,
                        long slotMs, LongToIntFunction epochAt) {
-        var announcing = DijkstraBody.read(parent).verifiedHeader();
+        verify(DijkstraBody.read(parent).verifiedHeader(), child, params, slotMs, epochAt);
+    }
+
+    /** Verify using the original announcing header retained in a companion after parent-body pruning. */
+    public void verify(RawHeader parent, RawBlock child, ProtocolParamUpdate params,
+                       long slotMs, LongToIntFunction epochAt) {
+        var announcing = DijkstraBody.readHeader(parent.span());
         var certifying = DijkstraBody.read(child).verifiedHeader();
         if (announcing.ebReferencesAnnouncement().isEmpty()
                 || !Arrays.equals(announcing.hash(), certifying.prevHash().orElseThrow())

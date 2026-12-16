@@ -259,7 +259,13 @@ outside the source tree and keep node credentials private.
 | `julc-cardano-client-lib` | `b28f68f930815c471d0611627e553170cc65bf3d30e2f811d6c04728b6be09dd` |
 | `julc-vm-java` | `83c5b1c489cb61c85d1516150f8fa997f3ad3313e5b7e229615d9bec9b995bca` |
 
-**Evidence boundaries.** The relay supplied the original references and
+**Historical envelope check.** The live test at 14,498 → 14,499 fetches
+1,533 transactions (1,994,332 bytes) and checks the original commitment,
+the epoch 14 committee signature and the enacted byte and execution limits.
+Reducing the transaction limit to 1,994,331 rejects the same bytes.
+The test leaves the database empty. It has no predecessor ledger state.
+
+**Evidence boundaries for the earlier run.** The relay supplied the original references and
 transactions, including the 1,518-transaction companion at 31,399, after
 restart and rewind. The protocol 19 server test used a negotiated, in-process
 connection. BLST checked certificates built with generated committee keys.

@@ -10,10 +10,13 @@ import com.bloxbean.cardano.client.transaction.raw.RawEbReferences;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.model.LeiosEndorserBlockRef;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
+import org.yanoproject.runtime.sync.validation.EndorserLimits;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 
 import co.nstant.in.cbor.model.Array;
 import co.nstant.in.cbor.model.ByteString;
@@ -29,17 +32,20 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.function.LongToIntFunction;
 
 /** Versioned companion for a certifying RB. The embedded parent header authenticates the
- * announcement even after pruning. This verifies data availability, not the BLS signature. */
+ * announcement even after pruning. Decoding checks availability. Call verifyEnvelope for limits and BLS. */
 final class EndorserData {
     private static final byte VERSION = 1;
+    private final RawHeader parent;
     private final LeiosPoint point;
     private final byte[] references;
     private final List<byte[]> transactions;
 
-    private EndorserData(LeiosPoint point, byte[] references, List<byte[]> transactions) {
-        this.point = point;
+    private EndorserData(RawHeader parent, byte[] references, List<byte[]> transactions) {
+        this.parent = parent;
+        this.point = new LeiosPoint(parent.slot(), parent.ebReferencesAnnouncement().orElseThrow().hash());
         this.references = references;
         this.transactions = transactions;
     }
@@ -165,7 +171,15 @@ final class EndorserData {
             transactions.add(tx);
         }
         if (in.hasRemaining()) throw new IllegalArgumentException("Trailing companion data");
-        return new EndorserData(new LeiosPoint(parent.slot(), announcement.hash()), references, transactions);
+        return new EndorserData(parent, references, transactions);
+    }
+
+    static void verifyEnvelope(byte[] child, byte[] data, LeiosCommittee committee, ProtocolParamUpdate params,
+                               long slotMs, LongToIntFunction epochAt) {
+        var verified = decode(child, data);
+        EndorserLimits.checkReferences(verified.references.length, params);
+        EndorserLimits.checkTransactions(verified.transactions, params);
+        committee.verify(verified.parent, RawBlock.of(child, Era.Dijkstra), params, slotMs, epochAt);
     }
 
     private static byte[] read(ByteBuffer in, int size) {
