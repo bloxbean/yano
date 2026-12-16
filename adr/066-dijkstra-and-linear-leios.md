@@ -244,6 +244,21 @@ Use each ID in the implementing PR. Tick it only with a merged change and linked
 | M9 | M8, unified writer and voting support | Block producer, devnet, consensus |
 | M10 | Applicable role milestones | QA, compatibility, deployment, operator documentation |
 
+### Current evidence and remaining work
+
+The [qualification record](../qa/dijkstra.md#combined-w49-qualification) identifies the exact snapshot builds, two genesis files and test selection. A result for one role does not authorize another. The following table describes the stack through [#316](https://github.com/bloxbean/yano/pull/316). The checklist below tracks merged work.
+
+| Work | Demonstrated in isolation | What closes the remaining gap |
+|---|---|---|
+| M0–M1 | Pinned W49 bytes and W49a genesis, header checks, capability stops, forced transition with a Conway control | An independently synchronized W49 reference node with the enacted protocol version and effective parameters for the capture |
+| M2–M3 | Upgrade overlays, proposal era persistence, pool keys, rewards, snapshots, child effects and projections | Match parameter, account, reward, UTxO, governance and committee state after multiple epochs, restart and rollback |
+| M4 and J | Batch balance, fee tiers, collateral and budgets, guard checks, native evaluation and V4 estimates | Complete legacy and purpose-specific witnesses, certificate and account entitlement, per-body integrity and V1–V4 contexts. Compare verdict order, encoded arguments and costs with the pinned ledger. Preserve exact ratios through the public snapshot and query paths |
+| M5–M6 | Bounded fetch, storage, rewind, index reads and isolated BLST checks | Verify historical committee signatures and ledger effects on the same chain. Exercise failure during fetch, commit, subscriber replay and live peer replacement |
+| M7 | Body-aware evaluation, child conflicts and original submission bytes | Prove admission and eviction across forks, remote acceptance and revalidation against the selected state |
+| M8 | Four-field negotiation in tests and retained protocol 19 replies | Complete protocol 18 and V16 submission, retention and query behavior, then prove two-way interoperability before changing the public ceiling |
+| M9 | Isolated ordinary and certifying block construction, KES and generated votes | Persist vote decisions, enforce availability, deadlines and rotation, and exercise self-commit and failover on an isolated multi-epoch network |
+| M10 | JVM transition and regression jobs plus reproducible local integration | Qualify the selected role on release dependencies, native and container builds, consumer paths and sustained performance and recovery workloads |
+
 ### M0 — Freeze a reproducible target
 
 - [ ] **0.1** Record node, ledger, consensus, Plutus, network, CDDL, fixture and genesis hashes for a Conway baseline, a Dijkstra transition without EBs and an active Leios case. Compare the selected candidate to the drift list above.

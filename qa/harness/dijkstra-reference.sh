@@ -5,10 +5,28 @@ RUN=$SP/runs/dijkstra-reference-jvm
 mkdir -p "$RUN" || exit 2
 cd "$REPO" || exit 2
 
+# The V16 server handshake additionally requires the locally published Yaci responder.
+# Exercise it in the combined W49 run. Every catalog case below must execute.
+store_cases=(
+    exactV16RepliesAndSparseWindows
+    pipelinedRepliesRunOffLoopInOrderAndUseTheResponderMuxFlag
+    responderRejectsLegacyPeersBitmapsQueueOverflowAndLateCompletions
+    rocksRestartAndRollback
+    pruneAndRestoreKeepCompanionWithItsCertifier
+    ordinaryBodyNeedsNoResolver
+    aCanonicalMutationDuringPointResolutionInvalidatesTheReply
+    memoryRollback
+)
+store_filters=()
+for method in "${store_cases[@]}"; do
+    store_filters+=(--tests "*EndorserStoreTest.$method")
+done
+
 if ! ./gradlew --console=plain :ledger-state:test --tests '*DijkstraAccountsTest' \
-    :ledger-rules:test --tests '*JavaEngineFactoriesTest' \
+    --tests '*DijkstraPoolRewardsTest' --tests '*LeiosStakeSnapshotTest' \
+    :ledger-rules:test --tests '*JavaEngineFactoriesTest' --tests '*ConwayRuleSetManifestTest' \
     :runtime:test --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest' \
-    --tests '*EndorserStoreTest' --tests '*LeiosCommitteeTest' \
+    --tests '*ProtocolParamsMapperTest' "${store_filters[@]}" --tests '*LeiosCommitteeTest' \
     --tests '*EndorserCandidateTest.reproduceAnnouncementInExecutionOrder' \
     --tests '*EndorserCandidateTest.unsupportedProductionCannotSelectOrStoreHeaders' \
     --tests '*ServeSubsystemTest' --tests '*DefaultUtxoStoreTest.dijkstra*' \
@@ -18,7 +36,7 @@ if ! ./gradlew --console=plain :ledger-state:test --tests '*DijkstraAccountsTest
 fi
 
 # Do not count a skipped or absent reference as evidence.
-if ! python3 - "$RUN" <<'PY'
+if ! python3 - "$RUN" "${store_cases[@]}" <<'PY'
 from pathlib import Path
 import shutil
 import sys
@@ -26,9 +44,9 @@ import xml.etree.ElementTree as ET
 
 out = Path(sys.argv[1])
 for module, task, suites in [
-    ("ledger-state", "test", ["DijkstraAccountsTest"]),
-    ("ledger-rules", "test", ["JavaEngineFactoriesTest"]),
-    ("runtime", "test", ["DijkstraBlockTest", "EraBoundaryTest", "EndorserStoreTest",
+    ("ledger-state", "test", ["DijkstraAccountsTest", "DijkstraPoolRewardsTest", "LeiosStakeSnapshotTest"]),
+    ("ledger-rules", "test", ["JavaEngineFactoriesTest", "ConwayRuleSetManifestTest"]),
+    ("runtime", "test", ["DijkstraBlockTest", "EraBoundaryTest", "ProtocolParamsMapperTest", "EndorserStoreTest",
                         "LeiosCommitteeTest", "EndorserCandidateTest", "ServeSubsystemTest", "DefaultUtxoStoreTest"]),
     ("testkit", "dijkstraDevnetTest", ["DijkstraDevnetTest"]),
 ]:
@@ -39,6 +57,11 @@ for module, task, suites in [
         if int(result.get("tests")) < (2 if suite == "DijkstraDevnetTest" else 1) or any(
                 int(result.get(key)) for key in ("skipped", "failures", "errors")):
             sys.exit(f"Missing or unsuccessful cases in {suite}")
+        if suite == "EndorserStoreTest":
+            ran = {case.get("name").split("(")[0] for case in result.findall("testcase")}
+            missing = set(sys.argv[2:]) - ran
+            if missing:
+                sys.exit(f"Missing store checks: {sorted(missing)}")
         shutil.copyfile(path, out / path.name)
         print(f"  PASS  {suite} ({result.get('tests')})")
 for run in ("conway", "fork"):
