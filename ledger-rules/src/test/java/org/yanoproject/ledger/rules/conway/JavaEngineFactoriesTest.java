@@ -122,6 +122,29 @@ class JavaEngineFactoriesTest {
     }
 
     @Test
+    void nativeGuardUsesOnlyTheExecutingBodysCredentialsEvenForSharedScripts() {
+        String always = "820180";
+        String target = nativeCredential(always);
+        String requires = "8206" + target;
+        String requiring = nativeCredential(requires);
+        String parent = "a50081825820" + "aa".repeat(32) + "00018002000e81" + target + "178183";
+        String child = "a30081825820" + "bb".repeat(32) + "0001800e";
+        String scripts = "a10182" + always + requires;
+        String missing = parent + child + "81" + requiring + "a0f6";
+        String present = parent + child + "82" + requiring + target + "a0f6";
+        String failed = Boolean.getBoolean("yano.nativeGuardEvaluator")
+                ? "UTXOW.ScriptWitnessNotValidatingUTXOW" : "ENGINE.EraNotSupported";
+        assertSigned(missing, scripts, failed);
+        assertSigned(present, scripts, "ENGINE.EraNotSupported");
+        assertSigned(parent + child + "81" + requiring + scripts + "f6", "a0", failed);
+    }
+
+    private static String nativeCredential(String script) {
+        byte[] ref = HexFormat.of().parseHex("8200" + script);
+        return "8201581c" + RawScript.fromScriptRef(ref, Era.Dijkstra).hashHex();
+    }
+
+    @Test
     void verifiesEachSignatureOverItsOwnOriginalBody() {
         String child = "a20081825820" + "bb".repeat(32) + "000180";
         String parent = "a40081825820" + "aa".repeat(32) + "0001800200178183";

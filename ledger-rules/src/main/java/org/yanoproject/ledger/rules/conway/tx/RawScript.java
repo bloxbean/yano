@@ -1,5 +1,6 @@
 package org.yanoproject.ledger.rules.conway.tx;
 
+import com.bloxbean.cardano.client.address.Credential;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.exception.CborDeserializationException;
@@ -18,6 +19,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -80,7 +82,7 @@ public final class RawScript {
      * @param view CCL's view of the script
      * @throws TxDecodingException when a native script does not decode
      */
-    static RawScript accepted(com.bloxbean.cardano.client.transaction.raw.RawScript view) {
+    public static RawScript accepted(com.bloxbean.cardano.client.transaction.raw.RawScript view) {
         CborSpan span = view.span();
         if (view.type() != NATIVE) {
             return new RawScript(view, span.byteString(), null);
@@ -227,6 +229,12 @@ public final class RawScript {
             throw new IllegalStateException("not a native script");
         }
         return NativeScriptEvaluator.evaluate(nativeScript, vkeyHashes, slot(txStart), slot(txExpire));
+    }
+
+    /** A missing evaluator is distinct from a failing script. */
+    public Optional<Boolean> evaluateDijkstra(Set<String> keys, Long start, Long end, Set<Credential> guards) {
+        if (!isNative()) throw new IllegalStateException("not a native script");
+        return DijkstraNativeEvaluator.evaluate(nativeScript, keys, start, end, guards);
     }
 
     /** A {@code Word64} slot as the evaluator's unsigned {@code long}. */
