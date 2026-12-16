@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.sync.validation;
 
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.client.transaction.raw.RawLeiosCertificate;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
@@ -8,6 +9,7 @@ import org.yanoproject.ledgerstate.LeiosBls;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot.Candidate;
 import supranational.blst.BLST_ERROR;
+import supranational.blst.P1;
 import supranational.blst.P1_Affine;
 import supranational.blst.P2;
 import supranational.blst.P2_Affine;
@@ -15,6 +17,7 @@ import supranational.blst.P2_Affine;
 import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.LongToIntFunction;
@@ -24,7 +27,7 @@ import java.util.function.LongToIntFunction;
 public final class LeiosCommittee {
     private static final String SIGN = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
 
-    private record Seat(BigInteger stake, P2_Affine key) {}
+    private record Seat(String poolId, BigInteger stake, P2_Affine key) {}
 
     private final int epoch;
     private final List<Seat> seats;
@@ -52,7 +55,7 @@ public final class LeiosCommittee {
         total = sum;
         seats = active.stream().sorted(Comparator.comparing(Candidate::stake).reversed()
                 .thenComparing(Candidate::poolId)).limit(size)
-                .map(pool -> new Seat(pool.stake(), votingKey(pool.registration(), epoch, maxKeyAge))).toList();
+                .map(pool -> new Seat(pool.poolId(), pool.stake(), votingKey(pool.registration(), epoch, maxKeyAge))).toList();
     }
 
     private static P2_Affine votingKey(PoolRegistrationData pool, int epoch, int maxAge) {
@@ -65,17 +68,61 @@ public final class LeiosCommittee {
 
     public void verify(RawBlock parent, RawBlock child, ProtocolParamUpdate params,
                        long slotMs, LongToIntFunction epochAt) {
-        var announcing = DijkstraBody.read(parent).header();
-        var certifying = DijkstraBody.read(child).header();
+        var announcing = DijkstraBody.read(parent).verifiedHeader();
+        var certifying = DijkstraBody.read(child).verifiedHeader();
         if (announcing.ebReferencesAnnouncement().isEmpty()
                 || !Arrays.equals(announcing.hash(), certifying.prevHash().orElseThrow())
                 || certifying.blockNumber() != announcing.blockNumber() + 1)
             throw new IllegalArgumentException("Wrong announcing block");
-        if (epochAt.applyAsInt(announcing.slot()) != epoch || epochAt.applyAsInt(certifying.slot()) != epoch)
-            throw new IllegalArgumentException("Announcement and certificate must share the committee epoch");
-        checkTiming(announcing.slot(), certifying.slot(), params, slotMs);
+        checkRound(announcing.slot(), certifying.slot(), params, slotMs, epochAt);
         var cert = child.leiosCertificate().orElseThrow();
         verifySigners(cert.signers(), cert.signature(), announcing.hash(), params);
+    }
+
+    /** Vote by registered pool ID. The signed message is always derived from the announcing block. */
+    public record Vote(String poolId, byte[] signature) {
+        public Vote {
+            if (signature.length != 48) throw new IllegalArgumentException("Invalid vote length");
+            signature = signature.clone();
+        }
+
+        @Override public byte[] signature() { return signature.clone(); }
+    }
+
+    /** Assemble only after validating every vote separately, then apply the follower's quorum and aggregate check. */
+    public RawLeiosCertificate certify(RawBlock parent, long slot, List<Vote> votes, ProtocolParamUpdate params,
+                                       long slotMs, LongToIntFunction epochAt) {
+        var header = DijkstraBody.read(parent).verifiedHeader();
+        if (header.ebReferencesAnnouncement().isEmpty()) throw new IllegalArgumentException("No announcement");
+        checkRound(header.slot(), slot, params, slotMs, epochAt);
+        if (votes.isEmpty() || votes.size() > seats.size()) throw new IllegalArgumentException("Invalid vote count");
+        var byPool = new HashMap<String, Vote>();
+        for (var vote : votes) {
+            if (byPool.put(vote.poolId(), vote) != null) throw new IllegalArgumentException("Duplicate vote");
+        }
+        byte[] message = header.hash();
+        byte[] bits = new byte[(seats.size() + 7) / 8];
+        P1 aggregate = null;
+        for (int i = 0; i < seats.size(); i++) {
+            var seat = seats.get(i);
+            var vote = byPool.remove(seat.poolId());
+            if (vote == null) continue;
+            if (seat.key() == null) throw new IllegalArgumentException("Signer without key");
+            var signature = verifySignature(vote.signature(), message, seat.key());
+            aggregate = aggregate == null ? new P1(signature) : aggregate.add(signature);
+            bits[i / 8] |= (byte) (0x80 >>> (i % 8));
+        }
+        if (!byPool.isEmpty() || aggregate == null) throw new IllegalArgumentException("Vote outside committee");
+        var signature = aggregate.compress();
+        verifySigners(bits, signature, message, params);
+        return new RawLeiosCertificate(bits, signature);
+    }
+
+    private void checkRound(long announcement, long current, ProtocolParamUpdate params, long slotMs,
+                            LongToIntFunction epochAt) {
+        if (epochAt.applyAsInt(announcement) != epoch || epochAt.applyAsInt(current) != epoch)
+            throw new IllegalArgumentException("Announcement and certificate must share the committee epoch");
+        checkTiming(announcement, current, params, slotMs);
     }
 
     static void checkTiming(long announcement, long current, ProtocolParamUpdate params, long slotMs) {
@@ -105,9 +152,14 @@ public final class LeiosCommittee {
             throw new IllegalArgumentException("Insufficient quorum weight");
         if (aggregate == null || aggregate.is_inf() || signature.length != 48 || message.length != 32)
             throw new IllegalArgumentException("Invalid aggregate or signature");
+        verifySignature(signature, message, aggregate.to_affine());
+    }
+
+    private static P1_Affine verifySignature(byte[] signature, byte[] message, P2_Affine key) {
         var sig = new P1_Affine(signature);
         if (sig.is_inf() || !sig.in_group() || !Arrays.equals(sig.compress(), signature)
-                || sig.core_verify(aggregate.to_affine(), true, message, SIGN) != BLST_ERROR.BLST_SUCCESS)
+                || sig.core_verify(key, true, message, SIGN) != BLST_ERROR.BLST_SUCCESS)
             throw new IllegalArgumentException("Invalid Leios signature");
+        return sig;
     }
 }

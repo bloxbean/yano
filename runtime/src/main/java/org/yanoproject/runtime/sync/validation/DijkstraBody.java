@@ -46,6 +46,16 @@ public record DijkstraBody(RawHeader header, int size, byte[] hash) {
         return new DijkstraBody(header, body.length(), block.bodyHash());
     }
 
+    RawHeader verifiedHeader() {
+        if (header.bodySize() != size) {
+            throw new IllegalArgumentException("Dijkstra body size mismatch");
+        }
+        if (!Arrays.equals(header.bodyHash(), hash)) {
+            throw new IllegalArgumentException("Dijkstra body hash mismatch");
+        }
+        return header;
+    }
+
     public static RawBlock verify(byte[] bytes, String expectedPoint) {
         try {
             var raw = RawBlock.of(bytes, Era.Dijkstra);
@@ -53,12 +63,7 @@ public record DijkstraBody(RawHeader header, int size, byte[] hash) {
             if (!HexUtil.encodeHexString(body.header.hash()).equalsIgnoreCase(expectedPoint)) {
                 throw new IllegalArgumentException("Dijkstra header hash mismatch");
             }
-            if (body.header.bodySize() != body.size) {
-                throw new IllegalArgumentException("Dijkstra body size mismatch");
-            }
-            if (!Arrays.equals(body.header.bodyHash(), body.hash)) {
-                throw new IllegalArgumentException("Dijkstra body hash mismatch");
-            }
+            body.verifiedHeader();
             return raw;
         } catch (TxDecodingException | CborRuntimeException | IllegalArgumentException failure) {
             throw new BodyValidationException(BodyValidationResult.rejected(

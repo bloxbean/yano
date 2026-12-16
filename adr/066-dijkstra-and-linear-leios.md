@@ -154,6 +154,8 @@ For PV12 reward epochs, share one per-pool calculation between the materialized 
 
 The isolated ordinary-block writer uses the selected era for both prefix sizing and final encoding. Charge every child redeemer to the parent batch. In the W49 header, report the supported major and software tag zero, then encode the absent certificate and announcement as `false` and `nil` before signing. The tag is a local qualification choice. Use the reader's header hash for both the result and the staged nonce. The runtime protocol gate, storage and publication stay closed until the ledger and producer exits pass.
 
+For isolated certificate construction, bind each vote to a single eligible pool and the announcing header hash. Verify individual signatures before aggregation. Swapping two valid signatures between pools can preserve the aggregate while misattributing both votes. Construct the bitmap in frozen seat order, then run the follower's quorum and aggregate checks. A certifier uses its parent to derive height and previous hash and carries zero inline transactions. KES covers the certificate flag and the commitment to the unified body. No local vote or production role follows from this writer test.
+
 ### D7. Treat JuLC support as a prerequisite for PV12 script validation
 
 JuLC [`0.1.0-pre22` and the inspected `main` branch][julc] resolve to `b782bf4c`. A direct probe of the published `julc-vm` JAR resolved V1, V2 and V3 at PV11. All three threw `UnsupportedLedgerTargetException` at PV12. [`ProtocolFeatureRegistry`][registry] caps the major at 11 and `PlutusLanguage` ends at V3. **A PV12 block containing only existing scripts already needs a JuLC upgrade.** An era-aware CCL reader cannot supply that capability.

@@ -18,9 +18,21 @@ import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.runtime.chain.InMemoryChainState;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
+import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.runtime.chain.InMemoryChainState;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
+import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.runtime.era.EraBoundary;
@@ -28,6 +40,7 @@ import org.yanoproject.runtime.era.EraBoundary;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
+import java.math.BigInteger;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -103,16 +116,50 @@ class SignedBlockBuilderTest {
         return freshNonce;
     }
 
-    @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
-    void isolatedDijkstraSignatureCoversTheFullHeaderAndRejectedStoreRollsBackNonce() {
+    private static SignedBlockBuilder isolatedDijkstraBuilder() {
         var nonce = freshNonce();
-        var signed = new SignedBlockBuilder(keys, SLOTS_PER_KES_PERIOD, MAX_KES_EVOLUTIONS, nonce, null) {
+        return new SignedBlockBuilder(keys, SLOTS_PER_KES_PERIOD, MAX_KES_EVOLUTIONS, nonce, null) {
             @Override
             protected ProtocolVersion resolveProtocolVersion(long slot) {
                 return new ProtocolVersion(12, 9);
             }
         };
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
+    void certifierIsEmptyAndVerifiesWithTheSameCommitteeAndHeaderReader() throws Exception {
+        var parent = LeiosVoteFixture.read(31395);
+        var key = LeiosVoteFixture.secret(1);
+        var pool = LeiosVoteFixture.candidate("11", key, key);
+        var committee = new LeiosCommittee(new LeiosStakeSnapshot(6, 2, 1, List.of(pool)));
+        var vote = new LeiosCommittee.Vote(pool.poolId(),
+                LeiosVoteFixture.sign(parent.rawHeader().hash(), key).compress());
+        var params = ProtocolParamUpdate.builder()
+                .leiosAnnouncementPeriodLength(300L).leiosVotePeriodLength(99L).leiosDiffusionPeriodLength(2L)
+                .leiosQuorumStakeThreshold(new UnitInterval(BigInteger.ONE, BigInteger.ONE)).build();
+        var writer = isolatedDijkstraBuilder();
+        assertThrows(IllegalArgumentException.class, () -> writer.buildCertifyingBlock(
+                parent, 655206, committee, List.of(vote), params, 1000, slot -> 6));
+        var result = writer.buildCertifyingBlock(parent, 655229, committee, List.of(vote), params, 1000, slot -> 6);
+        var block = DijkstraBody.verify(result.blockCbor(), HexUtil.encodeHexString(result.blockHash()));
+        assertThat(block.txCount()).isZero();
+        assertThat(block.rawHeader().leiosCertInBody()).contains(true);
+        assertThat(block.rawHeader().ebReferencesAnnouncement()).isEmpty();
+        assertThat(block.rawHeader().blockNumber()).isEqualTo(31396);
+        committee.verify(parent, block, params, 1000, slot -> 6);
+        var header = block.rawHeader();
+        var vk = new Sum6KesSigner().deriveVerificationKey(keys.getKesSkey());
+        int period = (int) (header.slot() / SLOTS_PER_KES_PERIOD - keys.getOpCert().getKesPeriod());
+        assertTrue(CryptoExtConfiguration.INSTANCE.getKesVerifier()
+                .verify(header.bodySignature(), header.bodySpan().bytes(), vk, period));
+        writer.rollbackPendingNonceState();
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
+    void isolatedDijkstraSignatureCoversTheFullHeaderAndRejectedStoreRollsBackNonce() {
+        var signed = isolatedDijkstraBuilder();
         var result = signed.buildBlock(0, 0, null, List.of());
         var block = RawBlock.of(result.blockCbor(), Era.Dijkstra);
         var header = block.rawHeader();
