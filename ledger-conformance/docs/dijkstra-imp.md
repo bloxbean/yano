@@ -1,0 +1,72 @@
+# Dijkstra ledger conformance
+
+Track the work in [#239](https://github.com/bloxbean/yano/issues/239) and
+[ADR-066 M4.4A](../../adr/066-dijkstra-and-linear-leios.md#m44a--haskell-ledger-conformance).
+Keep the W49 reference reproducible while upstream evolves. The source inventory counts
+directly registered Haskell modules. Hspec generates examples at runtime and a single
+example can submit many transactions.
+
+## Review procedure
+
+At each ledger pin change, during Dijkstra rule work and before release qualification,
+compare a fresh upstream commit with the pin. Use a checkout that has both commits.
+
+```sh
+ledger=../cardano-ledger
+git -C "$ledger" fetch https://github.com/IntersectMBO/cardano-ledger.git master
+python3 qa/tools/dijkstra_imp.py "$ledger" --compare FETCH_HEAD
+```
+
+Omit `--compare` to list only the pin. Exit 0 means no changes in the inspected paths,
+1 requests review, and 2 indicates an inventory error. Inspect the diff for changed inputs,
+expected failures, fixtures, hooks and skip conditions. The script covers directly invoked Imp
+sources, Dijkstra implementation tests, shared conformance sources and the project pin.
+It does not resolve transitive Haskell imports. Review helper changes separately.
+Record the reviewed SHA, affected examples, Yano test or outstanding gap and any excluded
+cases in #239. Keep removed cases as historical regressions when applicable. Update the
+pin and regenerate vectors together after review.
+
+## W49 inventory
+
+The [PV12 runner](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs)
+registers 42 Imp suites. The [implementation runner](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp.hs)
+includes seven further Dijkstra suites. The project pins the formal specification at
+`9d5f053871ff431c0fc8f552ff67767747c346d1`.
+
+| Source | Scope | First comparison |
+| --- | --- | --- |
+| Dijkstra Imp (3) | SubLedger, SubUtxo, SubUtxow | Treasury, batch inputs, validity, conservation and witnesses |
+| Dijkstra Imp (5) | Ledger, Utxo, Utxow, Entities, Mempool | Top-level verdict, effects, script purposes and submission policy |
+| Dijkstra Imp (6) | Cert, Pool, SubDeleg, SubPool, SubGov, SubGovCert | Accounts, deposits, pool keys, proposals and votes |
+| Inherited Imp (28) | Shelley 6, Allegra 1, Mary 1, Alonzo 3, Babbage 3, Conway 14 | Run with the Dijkstra environment and preserve era-specific expectations |
+| Implementation only (7) | Bbody, Eb, Epoch, Ledgers, LeiosCert, Snap, Utxos | Obtain block, epoch and script fixtures separately |
+| Separate formal properties | Spec/Dijkstra/Rewards.hs | Compare maxPool with and without pledge leverage |
+
+**First drift review.** [Upstream b6e86de](https://github.com/IntersectMBO/cardano-ledger/compare/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f...b6e86de5a7867fac3c99c867551f1409dec0358a)
+retains the 42 registrations. Queue the new EbBuilder suite, certificate flag mismatches,
+EB reference integrity, pool re-registration and SubOutsideForecast examples for a later
+pin. The conformance runner also moved to Dijkstra/Imp.hs. Do not apply these changes
+silently to W49.
+
+## Export and replay contract
+
+1. Run the pinned Hspec suites with a fixed seed and record the complete example path,
+   revision, protocol version, seed and step ordinal. Include setup transactions and epoch
+   boundaries. Preserve expected conformance failures and skips with reasons.
+2. Capture the [post-submit hook](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/shelley/impl/testlib/Test/Cardano/Ledger/Shelley/ImpTest.hs#L1455-L1488)
+   after transaction fixup and before committing state. Chain the existing formal check.
+   Export globals, LEDGER environment, pre-state, final transaction CBOR including validity,
+   and either resulting state or ordered Haskell failure constructors and payloads. Hash the
+   artifacts. Capture NEWEPOCH separately with its own environment, state and signal.
+3. Keep the Haskell outcome distinct from the formal verdict. The W49 formal comparison
+   permits both implementations to reject without matching failure details. The formal
+   LEDGER path also trusts the phase-2 tag. Exercise JuLC independently.
+4. Decode PV12 explicitly in the existing conformance harness. Preserve original bytes,
+   use the Dijkstra rules and compare the first failure, remaining failures and projected
+   state independently. Compare UTxO, fees, donations, accounts and governance as available.
+   Report unavailable state fields, unsupported rules and incomplete failure lists as gaps.
+   Leave Conway vector interpretation and public-network activation unchanged.
+5. Keep source ports, Haskell exports, formal checks, historical blocks and PRAGMA results
+   separate in coverage reports. Recheck the [node-diversity corpus pins](../node-diversity/corpora.env)
+   independently. When Amaru and the node-diversity suites publish Dijkstra cases, run them
+   through their existing runners and cross-reference common rules without counting a case twice.

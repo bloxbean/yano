@@ -367,6 +367,20 @@ Pin the Plutus reference in M0. Defer JuLC implementation until the independent 
 - [ ] **4.3** Add V4 script hash prefix 4, witness key 8, auxiliary key 5, reference-script storage, per-body integrity hashes, language views and execution budgets. Extend `ScriptPhaseEvaluator` and Yano’s Dijkstra translator for top/sub contexts. Test V1–V3 restrictions, unsupported sub-script languages and phase-2 verdict mismatch.
 - [ ] **4.4** Test `java-julc`, `java-scalus`, `scalus` and evaluation APIs against their actual capabilities. Report unsupported contexts explicitly. Extend `SyncBlockValidator`, dumps and conformance reporting to distinguish rejected, unavailable, skipped and verified cases.
 
+#### M4.4A — Haskell ledger conformance
+
+Keep [the Haskell inventory and replay contract](../ledger-conformance/docs/dijkstra-imp.md)
+alongside Amaru and PRAGMA node-diversity. Review upstream during rule work, at each
+ledger pin update and before release qualification. Track gaps in #239.
+
+- [x] **A.1** Inventory the pinned Dijkstra and inherited Imp suites, separate implementation tests and formal properties, and compare a newer revision.
+- [ ] **A.2** Export reproducible W49 LEDGER cases beginning with SUBLEDGER, then SUBUTXO and SUBUTXOW. Preserve original fixed-up CBOR, pre-state, parameters, results, failures and provenance. Add NEWEPOCH separately.
+- [ ] **A.3** Extend the existing harness with PV12 decoding, state projection and explicit unsupported outcomes. Preserve Conway behavior.
+- [ ] **A.4** Replay positive and negative exports, including setup steps, and compare failure ordering, multiplicity and state changes.
+- [ ] **A.5** Report coverage by upstream example and rule. Separate manual ports, exports, formal verdicts, node-diversity and historical chain checks.
+- [ ] **A.6** Close discrepancies with focused regression tests and stacked fixes. Record upstream exceptions and unresolved gaps.
+- [ ] **A.7** Gate pinned cases offline in CI. Review upstream drift separately. Run Amaru and PRAGMA Dijkstra corpora as they become available.
+
 **Exit** — An ordinary PV12 chain crosses from Conway with matching reference verdicts and ledger state. Include negative vectors and at least one V4 guard in a nested batch. Unsupported engines cannot silently approve or fall back.
 
 ### M5 — Deliver and persist certified data
