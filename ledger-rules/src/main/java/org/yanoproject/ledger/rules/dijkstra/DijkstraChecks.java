@@ -65,7 +65,7 @@ public final class DijkstraChecks {
             HaskellPolicy.checkDijkstraTransaction(tx);
             var batch = new ArrayList<>(tx.body(Era.Dijkstra).subTransactions());
             batch.add(tx);
-            var scripts = new HashMap<String, RawScript>();
+            var scripts = new BatchScripts();
             var balance = new BatchBalance();
             var collateral = new LinkedHashMap<TxInRef, UtxoEntry>();
             var spendable = new HashMap<TxInRef, UtxoEntry>();
@@ -73,6 +73,7 @@ public final class DijkstraChecks {
             if (failure != null) return failure;
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
+            LedgerFailure unavailable = null;
             for (var member : batch) {
                 var localGuards = member == tx ? guards : guards(member);
                 failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
@@ -82,12 +83,20 @@ public final class DijkstraChecks {
                     if (failure != null) return failure;
                 }
                 var needs = DijkstraWitnessNeeds.resolve(member.body(Era.Dijkstra), spendable, view, tx.isValid());
-                failure = checkWitnesses(member, localGuards, scripts, needs);
+                scripts.require(needs.scripts());
+                var verified = new HashSet<String>();
+                failure = checkWitnesses(member, needs, verified);
                 if (failure == null) failure = checkMetadata(member);
                 if (failure == null) failure = checkDeclarations(member);
                 if (failure == null) failure = checkIntegrity(member, needs, scripts, params);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
+                failure = checkNativeScripts(member, needs, scripts, verified, localGuards);
+                // Keep checking independent predicates when this build lacks the PV12 evaluator.
+                if (failure != null && failure.rule() == LedgerRuleName.ENGINE) unavailable = failure;
+                else if (failure != null) return member == tx ? failure : childFailure(failure);
             }
+            failure = scripts.checkCoverage();
+            if (failure != null) return failure;
             required.removeAll(guards);
             if (!required.isEmpty()) return new LedgerFailure(LedgerRuleName.UTXOW,
                     "MissingRequiredGuards", LedgerFailure.Phase.PHASE_1, required.toString());
@@ -108,6 +117,7 @@ public final class DijkstraChecks {
             if (failure != null) return failure;
             failure = BatchLimits.transaction(tx, pp, units, size);
             if (failure != null) return failure;
+            if (unavailable != null) return unavailable;
             return LedgerFailure.eraNotSupported("PV12 state transition and script contexts are unavailable");
         } catch (CborRuntimeException | IllegalArgumentException e) {
             throw new TxDecodingException("Invalid Dijkstra transaction: " + e.getMessage(), e);
@@ -130,7 +140,7 @@ public final class DijkstraChecks {
     }
 
     /** All inputs must exist before the batch. Only spending inputs consume the running view. */
-    private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, Map<String, RawScript> scripts,
+    private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, BatchScripts scripts,
                                               BatchBalance balance, Map<TxInRef, UtxoEntry> collateralInputs,
                                               Map<TxInRef, UtxoEntry> spendable) {
         var ids = new HashSet<String>();
@@ -153,9 +163,9 @@ public final class DijkstraChecks {
             local.forEach(ref -> original.merge(ref, 1, Integer::sum));
             body.collateral().orElse(List.of()).forEach(input -> collateral.add(TxInRef.from(input)));
             for (var script : witnesses.scripts()) {
-                register(scripts, RawScript.accepted(script));
+                scripts.witness(RawScript.accepted(script));
             }
-            createdScripts(tx).forEach(script -> register(scripts, script));
+            createdScripts(tx).forEach(scripts::reference);
         }
         for (var ref : original.keySet()) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
@@ -169,7 +179,7 @@ public final class DijkstraChecks {
             if (bytes != null && bytes.length > 0) {
                 var script = RawScript.fromScriptRef(bytes, Era.Dijkstra);
                 balance.chargeReference(script.bytes().length, original.get(ref));
-                register(scripts, script);
+                scripts.reference(script);
             }
         }
         collateral.removeAll(original.keySet());
@@ -207,15 +217,9 @@ public final class DijkstraChecks {
         return inputs.isEmpty() ? ConwayPredicate.NO_COLLATERAL_INPUTS.failure("") : null;
     }
 
-    private static void register(Map<String, RawScript> scripts, RawScript script) {
-        scripts.put(script.hashHex(), script);
-    }
-
-    private static LedgerFailure checkWitnesses(RawTx tx, Set<Credential> guards, Map<String, RawScript> scripts,
-                                                DijkstraWitnessNeeds needs) {
+    private static LedgerFailure checkWitnesses(RawTx tx, DijkstraWitnessNeeds needs, Set<String> verifiedKeys) {
         byte[] id = tx.txId();
         var witnesses = tx.witnessSet(Era.Dijkstra);
-        var verifiedKeys = new HashSet<String>();
         for (var witness : witnesses.vkeyWitnesses().orElse(List.of())) {
             if (!StrictEd25519.verify(witness.vkey(), witness.signature(), id)) return invalidSignature(id);
             verifiedKeys.add(new VKeyWitness(witness.vkey(), witness.signature()).keyHashHex());
@@ -227,32 +231,29 @@ public final class DijkstraChecks {
                     witness.chainCode(), witness.attributes()).keyHashHex());
         }
         // A batch shares scripts, but spending and collateral keys must sign the member that uses them.
-        var body = tx.body(Era.Dijkstra);
         var missing = needs.keys().stream().filter(key -> !verifiedKeys.contains(key)).toList();
-        if (!missing.isEmpty()) return ConwayPredicate.MISSING_VKEY_WITNESSES.failure(missing.toString());
-        for (var guard : guards) {
-            var hash = HexUtil.encodeHexString(guard.getBytes());
-            boolean scriptGuard = guard.getType() == CredentialType.Script;
-            if (scriptGuard ? !scripts.containsKey(hash) : !verifiedKeys.contains(hash)) {
-                return new LedgerFailure(LedgerRuleName.UTXOW,
-                        scriptGuard ? "MissingScriptWitnessesUTXOW" : "MissingVKeyWitnessesUTXOW",
-                        LedgerFailure.Phase.PHASE_1, hash);
-            }
-            if (scriptGuard && scripts.get(hash).isNative()) {
-                var result = scripts.get(hash).evaluateDijkstra(verifiedKeys,
-                        body.validityStart().isPresent() ? body.validityStart().getAsLong() : null,
-                        body.ttl().isPresent() ? body.ttl().getAsLong() : null, guards);
-                if (result.isEmpty()) return LedgerFailure.eraNotSupported("Dijkstra native evaluator unavailable");
-                if (!result.get()) return new LedgerFailure(LedgerRuleName.UTXOW, "ScriptWitnessNotValidatingUTXOW",
-                        LedgerFailure.Phase.PHASE_1, hash);
-            }
+        return missing.isEmpty() ? null : ConwayPredicate.MISSING_VKEY_WITNESSES.failure(missing.toString());
+    }
+
+    private static LedgerFailure checkNativeScripts(RawTx tx, DijkstraWitnessNeeds needs, BatchScripts scripts,
+                                                   Set<String> verifiedKeys, Set<Credential> guards) {
+        var body = tx.body(Era.Dijkstra);
+        for (var hash : needs.scripts()) {
+            var script = scripts.get(hash);
+            if (script == null || !script.isNative()) continue;
+            var result = script.evaluateDijkstra(verifiedKeys,
+                    body.validityStart().isPresent() ? body.validityStart().getAsLong() : null,
+                    body.ttl().isPresent() ? body.ttl().getAsLong() : null, guards);
+            if (result.isEmpty()) return LedgerFailure.eraNotSupported("Dijkstra native evaluator unavailable");
+            if (!result.get()) return new LedgerFailure(LedgerRuleName.UTXOW, "ScriptWitnessNotValidatingUTXOW",
+                    LedgerFailure.Phase.PHASE_1, hash);
         }
         return null;
     }
 
     // Scripts may be supplied by any member, but language views and original witness bytes are local.
     private static LedgerFailure checkIntegrity(RawTx member, DijkstraWitnessNeeds needs,
-                                                Map<String, RawScript> scripts, ProtocolParams params) {
+                                                BatchScripts scripts, ProtocolParams params) {
         var languages = new HashSet<Integer>();
         for (var hash : needs.scripts()) {
             var script = scripts.get(hash);
@@ -267,7 +268,7 @@ public final class DijkstraChecks {
 
     // W49 SUBUTXOW injects local witness failures. Missing scripts are checked across the whole batch.
     private static LedgerFailure childFailure(LedgerFailure failure) {
-        if (failure.rule() != LedgerRuleName.UTXOW || failure.constructor().equals("MissingScriptWitnessesUTXOW"))
+        if (failure.rule() != LedgerRuleName.UTXOW)
             return failure;
         return new LedgerFailure(LedgerRuleName.SUBUTXOW, "Sub" + failure.constructor(),
                 failure.phase(), failure.detail());
@@ -329,7 +330,7 @@ public final class DijkstraChecks {
     }
 
     private static LedgerFailure checkBody(RawTx tx, boolean child, Set<Credential> required, long slot, LedgerView view,
-                                            Map<String, RawScript> scripts) {
+                                            BatchScripts scripts) {
         var body = tx.body(Era.Dijkstra);
         for (var entry : body.requiredTopLevelGuards()) {
             var guard = credential(entry.credential());

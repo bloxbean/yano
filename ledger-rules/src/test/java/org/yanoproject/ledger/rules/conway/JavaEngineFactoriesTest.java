@@ -1,9 +1,11 @@
 package org.yanoproject.ledger.rules.conway;
 
+import com.bloxbean.cardano.client.address.Address;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.crypto.config.CryptoConfiguration;
 import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import org.yanoproject.ledger.rules.fixtures.tx.TestKey;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
@@ -30,6 +32,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JavaEngineFactoriesTest {
     // MutationWorld's aa and bb inputs each fund 10 ADA. No outputs in the guard-only cases.
+    // These inputs carry their own zero-of-zero native reference so unrelated checks can run unsigned.
+    private static final String FREE_SCRIPT = "83030080";
+    private static final String FREE_HASH = nativeHash(FREE_SCRIPT);
+
+    private static TransactionOutput nativeInput(boolean reference) {
+        var address = new Address(HexFormat.of().parseHex("70" + FREE_HASH));
+        var output = MutationWorld.output(address.toBech32(), BigInteger.valueOf(10_000_000));
+        if (reference) output.setScriptRef(HexFormat.of().parseHex("8200" + FREE_SCRIPT));
+        return output;
+    }
+
     private static final String ONE_INPUT_FEE = "021a00989680";
     private static final String TWO_INPUT_FEE = "021a01312d00";
 
@@ -82,7 +95,7 @@ class JavaEngineFactoriesTest {
 
     @Test
     void pv12ProposalChecksApplyNewParameterTableAndConstitutionWithoutApprovingTransactions() {
-        String script = "23".repeat(28);
+        String script = FREE_HASH;
         String policy = "581c" + script;
         for (String update : new String[]{"a0", "a10700", "a10800", "a11100", "a11826d81e820102"}) {
             assertPv12(proposal("8400f6" + update + "f6"), "GOV.MalformedProposal");
@@ -94,11 +107,11 @@ class JavaEngineFactoriesTest {
         for (String update : new String[]{"a11826f6", "a11826d81e820101", "a21826d81e8203021835f6"}) {
             assertKeySigned(proposal("8400f6" + update + "f6"), "ENGINE.EraNotSupported");
             assertPv12(proposal("8400f6" + update + policy), "GOV.InvalidGuardrailsScriptHash");
-            assertKeySigned(proposal("8400f6" + update + policy), "ENGINE.EraNotSupported", script);
+            assertGuardrailSigned(proposal("8400f6" + update + policy));
         }
         String withdrawal = "8302a1581de0" + "42".repeat(28) + "01";
         assertPv12(proposal(withdrawal + "f6"), "GOV.InvalidGuardrailsScriptHash", script);
-        assertKeySigned(proposal(withdrawal + policy), "ENGINE.EraNotSupported", script);
+        assertGuardrailSigned(proposal(withdrawal + policy));
     }
 
     private static String proposal(String action) {
@@ -217,8 +230,48 @@ class JavaEngineFactoriesTest {
     }
 
     private static String nativeCredential(String script) {
+        return "8201581c" + nativeHash(script);
+    }
+
+    private static String nativeHash(String script) {
         byte[] ref = HexFormat.of().parseHex("8200" + script);
-        return "8201581c" + RawScript.fromScriptRef(ref, Era.Dijkstra).hashHex();
+        return RawScript.fromScriptRef(ref, Era.Dijkstra).hashHex();
+    }
+
+    @Test
+    void checksWitnessCoverageOnceAcrossMembersAndExecutesNativeWithdrawalsLocally() {
+        String parent = "0081825820" + "aa".repeat(32) + "000180";
+        String single = "a3" + parent + ONE_INPUT_FEE;
+        // The spending input supplies its own script. Repeating that script is an extra witness.
+        assertSigned(single, "a10181" + FREE_SCRIPT, "UTXOW.ExtraneousScriptWitnessesUTXOW");
+        String unused = "820180";
+        String child = "178183a20081825820" + "bb".repeat(32) + "000180";
+        assertPv12("a4" + parent + TWO_INPUT_FEE + child + "a10181" + unused + "f6",
+                "UTXOW.ExtraneousScriptWitnessesUTXOW");
+        String needsKey = "8200581c" + TestKey.DEV_42.keyHash();
+        String account = "581df0" + nativeHash(needsKey);
+        String recipient = "a4" + parent + "021a0098968105a1" + account + "01";
+        assertPv12(recipient, "UTXOW.MissingScriptWitnessesUTXOW");
+        String requires = "a10181" + needsKey;
+        String failed = Boolean.getBoolean("yano.nativeGuardEvaluator")
+                ? "UTXOW.ScriptWitnessNotValidatingUTXOW" : "ENGINE.EraNotSupported";
+        assertSigned(recipient, requires, failed);
+        assertSigned(recipient, "a2" + witness(recipient).substring(2) + requires.substring(2), "ENGINE.EraNotSupported");
+        String batch = "a5" + parent + "021a01312d0105a1" + account + "01" + child + requires + "f6";
+        assertPv12(batch, failed);
+        assertKeySigned(batch, "ENGINE.EraNotSupported");
+    }
+
+    @Test
+    void collateralReturnSuppliesAChildScriptEvenWhenCollateralIsNotCollected() {
+        String always = "820180";
+        String parent = "0081825820" + "aa".repeat(32) + "000180021a01312d01";
+        String child = "178183a30081825820" + "bb".repeat(32) + "00018005a1581df0" + nativeHash(always) + "01";
+        String reference = "10a300581d60" + "00".repeat(28) + "011a001e848003d818458200" + always;
+        assertPv12("a4" + parent + child + "a0f6", "UTXOW.MissingScriptWitnessesUTXOW");
+        assertPv12("a5" + parent + reference + child + "a0f6", "ENGINE.EraNotSupported");
+        assertPv12("a5" + parent + reference + child + "a10181" + always + "f6",
+                "UTXOW.ExtraneousScriptWitnessesUTXOW");
     }
 
     @Test
@@ -284,7 +337,7 @@ class JavaEngineFactoriesTest {
         assertKeySigned("a5" + parent + "80" + TWO_INPUT_FEE + "05a1" + account + "1a00989680" + deposit,
                 "ENGINE.EraNotSupported");
 
-        String policy = "a1581c" + "12".repeat(28) + "a140";
+        String policy = "a1581c" + FREE_HASH + "a140";
         String mint = child + "09" + policy + "01a0f6";
         assertPv12("a4" + parent + "80" + TWO_INPUT_FEE + mint, "UTXO.ValueNotConservedUTxO");
         assertPv12("a5" + parent + "80" + TWO_INPUT_FEE + "09" + policy + "20" + mint, "ENGINE.EraNotSupported");
@@ -310,9 +363,10 @@ class JavaEngineFactoriesTest {
         String withdrawal = prefix + "021a0098968105a1581de0" + TestKey.DEV_42.keyHash() + "01";
         assertPv12(withdrawal, "UTXOW.MissingVKeyWitnessesUTXOW");
         assertKeySigned(withdrawal, "ENGINE.EraNotSupported");
-        assertPv12(withdrawal.replace("581de0", "581df0"), "ENGINE.EraNotSupported");
+        assertPv12(withdrawal.replace("581de0" + TestKey.DEV_42.keyHash(), "581df0" + FREE_HASH), "ENGINE.EraNotSupported");
         for (int tag = 0; tag <= 4; tag++) {
-            String vote = prefix + ONE_INPUT_FEE + "13a1820" + tag + "581c" + TestKey.DEV_42.keyHash()
+            String voter = tag == 1 || tag == 3 ? FREE_HASH : TestKey.DEV_42.keyHash();
+            String vote = prefix + ONE_INPUT_FEE + "13a1820" + tag + "581c" + voter
                     + "a1825820" + "23".repeat(32) + "008201f6";
             assertPv12(vote, tag == 1 || tag == 3 ? "ENGINE.EraNotSupported" : "UTXOW.MissingVKeyWitnessesUTXOW");
             assertKeySigned(vote, "ENGINE.EraNotSupported");
@@ -471,11 +525,12 @@ class JavaEngineFactoriesTest {
     private void assertReferenceFee(String body, ProtocolParams params, String expected) {
         var output = MutationWorld.output(MutationWorld.scriptAddress(), BigInteger.TEN);
         output.setScriptRef(HexFormat.of().parseHex("82044401020304"));
-        var view = MutationWorld.builder(params).utxo("11".repeat(32), 9, output).build();
+        var view = MutationWorld.builder(params).utxo("11".repeat(32), 9, output)
+                .utxo("aa".repeat(32), 0, nativeInput(false)).utxo("bb".repeat(32), 0, nativeInput(false)).build();
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(
-                HexFormat.of().parseHex("84" + body + "a0f5f6"), view, EngineTestSupport.env(12),
+                HexFormat.of().parseHex("84" + body + "a10181" + FREE_SCRIPT + "f5f6"), view, EngineTestSupport.env(12),
                 TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
-        assertThat(EngineTestSupport.names(result)).containsExactly(expected);
+        assertThat(EngineTestSupport.names(result)).as("%s", result).containsExactly(expected);
     }
 
     private static String witness(String body) {
@@ -492,11 +547,11 @@ class JavaEngineFactoriesTest {
     }
 
     private void assertKeySigned(String body, String expected) {
-        assertKeySigned(body, expected, null);
+        assertPv12(body, expected, null, witness(body));
     }
 
-    private void assertKeySigned(String body, String expected, String guardrail) {
-        assertPv12(body, expected, guardrail, witness(body));
+    private void assertGuardrailSigned(String body) {
+        assertPv12(body, "ENGINE.EraNotSupported", FREE_HASH, "a2" + witness(body).substring(2) + "0181" + FREE_SCRIPT);
     }
 
     private void assertSigned(String body, String witnesses, String expected) {
@@ -526,11 +581,15 @@ class JavaEngineFactoriesTest {
 
     private void assertPv12(String body, String expected, String guardrail, String witnesses, boolean valid,
                             ProtocolParams params, String auxiliary) {
+        params.setRefScriptCostStride(25_600);
+        params.setRefScriptCostMultiplier(new BigDecimal("1.2"));
         var bytes = HexFormat.of().parseHex("84" + body + witnesses + (valid ? "f5" : "f4") + auxiliary);
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
-                MutationWorld.builder(params).guardrailScriptHash(guardrail).build(), EngineTestSupport.env(12),
+                MutationWorld.builder(params).guardrailScriptHash(guardrail)
+                        .utxo("aa".repeat(32), 0, nativeInput(true)).utxo("bb".repeat(32), 0, nativeInput(true))
+                        .build(), EngineTestSupport.env(12),
                 TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
-        assertThat(EngineTestSupport.names(result)).containsExactly(expected);
+        assertThat(EngineTestSupport.names(result)).as("%s", result).containsExactly(expected);
     }
 
     @Test
