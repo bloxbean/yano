@@ -7,7 +7,8 @@ conformance reports, including the Cardano node-diversity reports
 ([ADR-060](../adr/060-node-diversity-conformance-reports.md)). It is a separate module because it needs
 every engine, and `scalus-bridge` itself depends on `ledger-rules`.
 
-See the [Dijkstra Haskell test inventory and review procedure](docs/dijkstra-imp.md) for PV12.
+For PV12, see the [Dijkstra Haskell export and review procedure](docs/dijkstra-imp.md)
+and [per-step W49 replay](docs/dijkstra-imp-results.md).
 
 ## Artifact
 

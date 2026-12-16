@@ -95,6 +95,51 @@ and [#1287](https://github.com/IntersectMBO/formal-ledger-specifications/issues/
 The other 12 steps with that flag were setup steps that agreed. No example was skipped.
 These suites did not cross an epoch boundary.
 
+## Offline replay
+
+Run the [test](../src/test/java/org/yanoproject/ledger/conformance/blueprint/DijkstraImpTest.java)
+with Java 25 and cached dependencies. The [step report](dijkstra-imp-results.md)
+was generated with the local CCL and JuLC builds from the
+[combined qualification](../../qa/dijkstra.md#combined-w49-qualification).
+
+```sh
+./gradlew --offline :ledger-conformance:test --tests '*DijkstraImpTest'
+
+./gradlew --offline -PuseMavenLocal=true \
+  -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4c223e5f-SNAPSHOT \
+  -PlocalYaciVersion=0.5.0-pre18-f0ddc7e-SNAPSHOT -Dyano.qualifyJulcDijkstra=true \
+  :ledger-conformance:test --tests '*DijkstraImpTest'
+```
+
+The test checks the JSON and blob digests, decodes the step's own PV12 environment
+and state, and calls the same Dijkstra assessment as ledger replay. It compares each
+rejection's ordered rule names, constructors and script collection reasons. For
+successes it applies the effects to an overlay and compares the
+[blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
+plus fee and donation deltas. This includes UTxO, accounts, pool and DRep summaries,
+committee members and proposal summaries. The original state and rejection CBOR
+remain available for closer comparisons. Vote contents, full certificate and
+proposal data, aggregate deposits, stake snapshots, block limits, script argument
+bytes, costs and exact failure payloads are outside this comparison.
+
+| Build | Applied | Single failure | Multiple failures | Unsupported | Unexpected differences |
+| --- | --- | --- | --- | --- | --- |
+| Local CCL and JuLC | 183 | 58 | 32 | 0 | 0 |
+| Catalog | 179 | 52 | 32 | 10 | 0 |
+
+The catalog lacks eight native-script evaluations and two JuLC evaluations for
+the invalid V3 parent and V4 guard. The test requires the exact step positions and
+engine explanations for each absent capability. A changed or resolved gap fails
+the gate for review. The ten formal discrepancies are a separate upstream result.
+
+The ledger-conformance workflow runs the catalog gate and uploads
+`ledger-conformance/build/conformance/dijkstra-imp.md`. Use the local builds
+for the full comparison before release. Regenerate the checked-in report with
+`:ledger-conformance:conformanceReport --tests '*DijkstraImpTest'` and the same
+local flags plus `-PamaruScenariosDir=<amaru checkout>`. The Haskell suite is
+only required to refresh the corpus.
+
 ## SUBLEDGER pilot
 
 [SubLedgerSpec.hs](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/SubLedgerSpec.hs)

@@ -53,6 +53,9 @@ repositories {
     }
 }
 
+// ADR-066 M4.2. Keep the native evaluator and its conformance expectations on the same CCL line.
+ext.nativeGuards = providers.gradleProperty('localCclVersion').getOrElse('').contains('-dijkstra-guards-')
+
 allprojects { candidate ->
     def localYaci = providers.gradleProperty('localYaciVersion').orNull
     def localCcl = providers.gradleProperty('localCclVersion').orNull

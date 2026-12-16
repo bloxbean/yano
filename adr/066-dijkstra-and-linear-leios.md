@@ -374,12 +374,14 @@ alongside Amaru and PRAGMA node-diversity. Review upstream during rule work, at 
 ledger pin update and before release qualification. Track gaps in #239.
 
 - [x] **A.1** Inventory the pinned Dijkstra and inherited Imp suites, separate implementation tests and formal properties, and compare a newer revision.
-- [ ] **A.2** Export reproducible W49 LEDGER cases beginning with SUBLEDGER, then SUBUTXO and SUBUTXOW. Preserve original fixed-up CBOR, pre-state, parameters, results, failures and provenance. Add NEWEPOCH separately.
-- [ ] **A.3** Extend the existing harness with PV12 decoding, state projection and explicit unsupported outcomes. Preserve Conway behavior.
-- [ ] **A.4** Replay positive and negative exports, including setup steps, and compare failure ordering, multiplicity and state changes.
-- [ ] **A.5** Report coverage by upstream example and rule. Separate manual ports, exports, formal verdicts, node-diversity and historical chain checks.
-- [ ] **A.6** Close discrepancies with focused regression tests and stacked fixes. Record upstream exceptions and unresolved gaps.
-- [ ] **A.7** Gate pinned cases offline in CI. Review upstream drift separately. Run Amaru and PRAGMA Dijkstra corpora as they become available.
+- [x] **A.2** Export reproducible W49 LEDGER cases for SUBLEDGER, SUBUTXO and SUBUTXOW. Preserve fixed-up CBOR, pre-state, parameters, results, failures and provenance. Two runs produced identical bytes.
+- [x] **A.3** Extend the existing harness with PV12 decoding, state projection and explicit unsupported outcomes. Preserve Conway behavior.
+- [x] **A.4** Replay all 273 transitions in the 101 examples including setup. Compare ordered failure constructors and collection reasons or the projected state, fees and donations.
+- [x] **A.5** Publish [per-step results](../ledger-conformance/docs/dijkstra-imp-results.md) separately from manual ports, upstream formal outcomes, node-diversity and historical checks.
+- [x] **A.6** Correct the observed child input, output, treasury and script collection discrepancies. The local CCL and JuLC run matches 183 applications and 90 rejections. Keep the ten expected formal divergences visible.
+- [x] **A.7** Gate the pinned corpus offline. The catalog must match 263 steps and identify the exact ten missing evaluations. Require all 273 when qualifying both local engines.
+- [ ] **A.8** Extend coverage to the other 39 registered suites and review the seven implementation-only suites. Start with child delegation, governance and pool rules. Exercise NEWEPOCH export and replay separately. Check detailed failure payloads and remaining ledger state.
+- [ ] **A.9** Recheck the Haskell and node-diversity pins during each review. Run Amaru and PRAGMA Dijkstra cases through their existing runners when available. Remove catalog gaps as the relevant dependencies ship.
 
 **Exit** — An ordinary PV12 chain crosses from Conway with matching reference verdicts and ledger state. Include negative vectors and at least one V4 guard in a nested batch. Unsupported engines cannot silently approve or fall back.
 
