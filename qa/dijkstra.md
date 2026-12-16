@@ -131,6 +131,26 @@ snapshot can change its digest.
 These overrides require the exact artifacts in Maven Local. Leave them unset
 for normal builds. The release catalog and the era gates remain unchanged.
 
+### Supervised Musashi peer
+
+Publish [Yaci #285](https://github.com/bloxbean/yaci/pull/285) at `e830c392` with
+`./gradlew -PskipSigning publishToMavenLocal`. Use the CCL and JuLC builds above.
+
+```sh
+./gradlew -PuseMavenLocal=true -PlocalYaciVersion=0.5.0-pre18-e830c39-SNAPSHOT \
+  -PlocalCclVersion=0.8.0-pre9-dijkstra-ref-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-cf05186a-SNAPSHOT \
+  -Dyano.musashi=true :runtime:test --rerun --tests '*MusashiSyncTest'
+```
+
+The second test uses the raw probe only to bootstrap through 31,397.
+A connection-tracked PeerSession then follows at least 35 more bodies, stops,
+reopens RocksDB and follows from the durable body cursor. After rewind to
+31,398 a fresh peer has to recover the announcing parent by hash for its
+first certificate. The test compares the full 31,399 companion and verifies
+that each stopped session releases its connection. This tests a bounded
+range. Stake signatures, ledger replay and sustained tip following remain open.
+
 ## Upgrade and recovery
 
 1. Record the network, genesis hashes, executable and dependency hashes, schema,
