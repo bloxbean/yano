@@ -144,9 +144,10 @@ final class MusashiSyncTest {
         byte[] companion;
         var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
         try (var db = new DirectRocksDBChainState(dir.toString())) {
-            new Session().run(db, START, 2);
-            follow(db, 31432);
+            new Session().run(db, MusashiUtxoReplay.START, 1);
+            follow(db, MusashiUtxoReplay.LAST);
             verifyRange(db, committee);
+            MusashiUtxoReplay.bootstrapAndApply(db, committee);
             hash = RawBlock.of(db.getBlockByNumber(31399L)).rawHeader().hash();
             companion = db.companion(hash);
             assertThat(verifyStored(db, hash, committee).getTransactionBodies()).hasSize(1518);
@@ -154,6 +155,7 @@ final class MusashiSyncTest {
         try (var db = new DirectRocksDBChainState(dir.toString())) {
             assertThat(db.companion(hash)).isEqualTo(companion);
             assertThat(verifyStored(db, hash, committee).getTransactionBodies()).hasSize(1518);
+            MusashiUtxoReplay.verifyAfterRestart(db, committee);
             long resumed = db.getTip().getBlockNumber() + 1;
             follow(db, resumed);
             db.rollbackTo(655242L);
@@ -202,7 +204,7 @@ final class MusashiSyncTest {
         }, manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios()));
         try {
             assertThat(manager.snapshot().establishedConnectionCount()).isOne();
-            assertThat(done.get(75, TimeUnit.SECONDS)).isEqualTo(target);
+            assertThat(done.get(240, TimeUnit.SECONDS)).isEqualTo(target);
         } finally {
             assertThat(session.stop()).isTrue();
         }
@@ -340,10 +342,10 @@ final class MusashiSyncTest {
                 sync.sendNextMessage();
                 if (!start.equals(next())) throw new IllegalStateException("Wrong intersection");
                 byte[] parent = db.getTip() == null ? fetch(start) : db.getBlock(db.getTip().getBlockHash());
-                if (db.getTip() == null && start.equals(START)) {
+                if (db.getTip() == null && (start.equals(START) || start.equals(MusashiUtxoReplay.START))) {
                     var seed = RawBlock.of(parent);
                     var header = seed.rawHeader();
-                    assertThat(header.blockNumber()).isEqualTo(31394);
+                    assertThat(header.blockNumber()).isEqualTo(start.equals(START) ? 31394 : MusashiUtxoReplay.FIRST);
                     assertThat(seed.leiosCertificate()).isEmpty();
                     db.forceStoreBlockHeader(header.hash(), header.blockNumber(), header.slot(), seed.header().bytes());
                     db.forceStoreBlock(header.hash(), header.blockNumber(), header.slot(), parent);

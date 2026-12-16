@@ -184,7 +184,7 @@ tasks.register('verifyWalletHistory', JavaExec) {
 // Share the captured wire bytes without linking runtime to the conformance module.
 tasks.named('processTestResources') {
     from(rootProject.file('ledger-conformance/src/test/resources')) {
-        include 'dijkstra/**/*.cbor', 'dijkstra/*-genesis.json', 'dijkstra/musashi-w49/*.json'
+        include 'dijkstra/**/*.cbor', 'dijkstra/*-genesis.json', 'dijkstra/musashi-w49/*.json', 'dijkstra/musashi-w49/*.cbor.gz'
     }
 }
 
