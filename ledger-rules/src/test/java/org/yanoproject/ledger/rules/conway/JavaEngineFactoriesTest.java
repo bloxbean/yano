@@ -275,11 +275,11 @@ class JavaEngineFactoriesTest {
         String childInput = "81825820" + CHILD_INPUT + "00";
         String missing = "81825820" + "00".repeat(32) + "00";
         String child = "178183a200" + childInput + "0180a0f6";
-        assertPv12("a400" + childInput + "01800200" + child, "UTXO.BadInputsUTxO");
+        assertPv12Failures("a400" + childInput + "01800200" + child, true, "UTXO.BadInputsUTxO", "UTXO.ValueNotConservedUTxO");
         assertPv12("a500" + parentInput + "0180" + TWO_INPUT_FEE + "12" + childInput + child, "ENGINE.EraNotSupported");
         assertPv12("a500" + parentInput + "0180020012" + missing + child, "UTXO.BadInputsUTxO");
         assertPv12("a400" + parentInput + "018002000d" + missing, "UTXO.BadInputsUTxO");
-        assertPv12("a300" + missing + "01800200", "UTXO.BadInputsUTxO");
+        assertPv12Failures("a300" + missing + "01800200", true, "UTXO.BadInputsUTxO", "UTXO.BadInputsUTxO");
     }
 
     // W49 SubUtxoSpec: original vs threaded UTxO and the phase-2 invalid branch.
@@ -535,7 +535,7 @@ class JavaEngineFactoriesTest {
         String wrong = refund.replace("1a001e8480", "01");
         String bad = reg + wrong + witness(wrong, TestKey.DEV_77) + "f6";
         assertSigned(bad, witness(bad, TestKey.DEV_77), "SUBDELEG.RefundIncorrectDELEG",
-                "DELEG.DelegAccountAlreadyRegistered");
+                "DELEG.DelegAccountAlreadyRegistered", "UTXO.ValueNotConservedUTxO");
     }
 
     @Test
@@ -637,11 +637,11 @@ class JavaEngineFactoriesTest {
         assertSigned(unknown, witness(unknown, TestKey.DEV_AA),
                 "DELEG.DelegateeStakePoolNotRegisteredDELEG", "DELEG.StakeKeyNotRegisteredDELEG");
         String refund = cert + "8311" + cred + "01";
-        assertSigned(refund, witness(refund, TestKey.DEV_AA), "GOVCERT.DijkstraDRepNotRegistered");
+        assertSigned(refund, witness(refund, TestKey.DEV_AA), "GOVCERT.DijkstraDRepNotRegistered", "UTXO.ValueNotConservedUTxO");
         String present = cert + "83118200581c" + TestKey.DEV_77.keyHash() + "01";
-        assertSigned(present, witness(present, TestKey.DEV_77), "GOVCERT.DijkstraDRepIncorrectRefund");
+        assertSigned(present, witness(present, TestKey.DEV_77), "GOVCERT.DijkstraDRepIncorrectRefund", "UTXO.ValueNotConservedUTxO");
         String duplicate = cert + "83078200581c" + TestKey.DEV_42.keyHash() + "1a001e8480";
-        assertKeySigned(duplicate, "DELEG.DelegAccountAlreadyRegistered");
+        assertKeySigned(duplicate, "DELEG.DelegAccountAlreadyRegistered", "UTXO.ValueNotConservedUTxO");
     }
 
     @Test
@@ -684,7 +684,7 @@ class JavaEngineFactoriesTest {
         assertKeySigned(prefix + offCurve, "POOL.BlsKeyInvalidProofOfPossession");
         String child = "a40081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE
                 + "178183a30081825820" + CHILD_INPUT + "0001800481" + invalid + "a0f6";
-        assertPv12(child, "SUBPOOL.BlsKeyInvalidProofOfPossession");
+        assertPv12Failures(child, true, "SUBPOOL.BlsKeyInvalidProofOfPossession", "UTXO.ValueNotConservedUTxO");
     }
 
     @Test
@@ -694,12 +694,12 @@ class JavaEngineFactoriesTest {
         String pending = registration(TestKey.DEV_42, "47", 2, 2);
         String next = registration(TestKey.DEV_42, "48", 3, 3);
         String other = registration(TestKey.DEV_AA, "49", 2, 2);
-        assertPv12(prefix + "83" + active + pending + other, "POOL.BlsKeyAlreadyRegistered");
+        assertPv12Failures(prefix + "83" + active + pending + other, true, "POOL.BlsKeyAlreadyRegistered", "UTXO.ValueNotConservedUTxO");
         assertPv12(prefix + "84" + active + pending + next + other, "UTXOW.MissingVKeyWitnessesUTXOW");
-        assertPv12(prefix + "84" + active + pending + next + registration(TestKey.DEV_AA, "49", 1, 1),
-                "POOL.BlsKeyAlreadyRegistered");
+        assertPv12Failures(prefix + "84" + active + pending + next + registration(TestKey.DEV_AA, "49", 1, 1), true,
+                "POOL.BlsKeyAlreadyRegistered", "UTXO.ValueNotConservedUTxO");
         assertPv12Failures(prefix + "83" + active + pending + registration(TestKey.DEV_AA, "46", 2, 2), true,
-                "POOL.VRFKeyHashAlreadyRegistered", "POOL.BlsKeyAlreadyRegistered");
+                "POOL.VRFKeyHashAlreadyRegistered", "POOL.BlsKeyAlreadyRegistered", "UTXO.ValueNotConservedUTxO");
     }
 
     @Test
@@ -937,11 +937,11 @@ class JavaEngineFactoriesTest {
         String redeemer = "a105a18200008201820000";
         String child = "178183a3" + inputs + redeemerHash(redeemer) + redeemer + "f6";
         String collateral = "0d81825820" + "11".repeat(32) + "00";
-        assertPv12("a4" + prefix + child, "UTXO.InsufficientCollateral");
-        assertPv12("a4" + prefix + child, "UTXO.InsufficientCollateral", null, "a0", false);
+        assertPv12Failures("a4" + prefix + child, true, "UTXO.InsufficientCollateral", "UTXO.NoCollateralInputs");
+        assertPv12Failures("a4" + prefix + child, false, "UTXO.InsufficientCollateral", "UTXO.NoCollateralInputs");
         assertKeySigned("a5" + prefix + collateral + child, "ENGINE.EraNotSupported");
-        assertKeySigned("a5" + prefix + "0d81825820" + "44".repeat(32) + "00" + child, "UTXO.ScriptsNotPaidUTxO");
-        assertKeySigned("a5" + prefix + "0d81825820" + "55".repeat(32) + "00" + child, "UTXO.CollateralContainsNonADA");
+        assertKeySigned("a5" + prefix + "0d81825820" + "44".repeat(32) + "00" + child, "UTXO.ScriptsNotPaidUTxO", "UTXO.InsufficientCollateral");
+        assertKeySigned("a5" + prefix + "0d81825820" + "55".repeat(32) + "00" + child, "UTXO.CollateralContainsNonADA", "UTXO.InsufficientCollateral");
         String returned = "a7" + prefix + collateral + "1082581d60" + "32".repeat(28);
         // 100 ADA input, 70 ADA return, 150 percent of 20 ADA is exactly 30 ADA.
         assertKeySigned(returned + "1a042c1d80111a01c9c380" + child, "ENGINE.EraNotSupported");

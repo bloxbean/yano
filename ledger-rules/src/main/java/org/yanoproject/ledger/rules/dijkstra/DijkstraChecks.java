@@ -100,8 +100,9 @@ public final class DijkstraChecks {
             var missing = resolveBatch(batch, view, scripts, balance, collateral, resolved);
             var failures = new ArrayList<LedgerFailure>();
             checkInputs(batch, missing, view, pp, env, failures);
-            if (!failures.isEmpty()) return new Rejected(failures);
-            LedgerFailure failure;
+            if (!missing.isEmpty()) return new Rejected(failures);
+            LedgerFailure failure = balance.checkReferenceLimit(view);
+            if (failure != null) failures.add(failure);
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
             LedgerFailure unavailable = null;
@@ -115,10 +116,6 @@ public final class DijkstraChecks {
                 var localGuards = member == tx ? guards : guards(member);
                 failure = checkGuardDatums(member, required, scripts);
                 if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
-                if (member == tx) {
-                    failure = balance.checkReferenceLimit(view);
-                    if (failure != null) return new Rejected(failure);
-                }
                 var body = member.body(Era.Dijkstra);
                 var needs = DijkstraWitnessNeeds.resolve(body, resolved, entities.certState().current(), tx.isValid());
                 var hashes = needs.scripts();
@@ -149,7 +146,10 @@ public final class DijkstraChecks {
                 if (failure != null && failure.rule() == LedgerRuleName.ENGINE) unavailable = failure;
                 else if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
             }
-            if (!failures.isEmpty()) return new Rejected(failures);
+            if (!failures.isEmpty()) {
+                BatchBalance.checkConservation(batch, resolved, view, pp, legacy, failures);
+                return new Rejected(failures);
+            }
             failure = scripts.checkCoverage();
             if (failure != null) return new Rejected(failure);
             required.removeAll(guards);
@@ -161,11 +161,10 @@ public final class DijkstraChecks {
             if (failure != null) return new Rejected(failure);
             if (batch.stream().anyMatch(member -> member.witnessSet(Era.Dijkstra).redeemers()
                     .filter(redeemers -> !redeemers.isEmpty()).isPresent())) {
-                failure = checkCollateral(tx, collateral, pp);
-                if (failure != null) return new Rejected(failure);
+                checkCollateral(tx, collateral, pp, failures);
             }
-            failure = BatchBalance.checkConservation(batch, resolved, view, pp, legacy);
-            if (failure != null) return new Rejected(failure);
+            BatchBalance.checkConservation(batch, resolved, view, pp, legacy, failures);
+            if (!failures.isEmpty()) return new Rejected(failures);
             BatchLimits.outputs(tx, false, pp, env, null, failures);
             if (!failures.isEmpty()) return new Rejected(failures);
             failure = BatchLimits.transaction(tx, pp, units, size);
@@ -309,7 +308,7 @@ public final class DijkstraChecks {
                 var ref = TxInRef.from(input);
                 if (parent.isValid() && !spent.add(ref)) bad.add(ref);
                 // Invalid batches never advance the threaded view. Valid children can see earlier outputs.
-                if (child && missing.contains(ref) && ref.index() >= produced.getOrDefault(ref.txIdHex(), 0))
+                if (missing.contains(ref) && ref.index() >= produced.getOrDefault(ref.txIdHex(), 0))
                     bad.add(ref);
             }
             if (child) {
@@ -332,26 +331,28 @@ public final class DijkstraChecks {
         return Collateral.of(inputs, returned);
     }
 
-    private static LedgerFailure checkCollateral(RawTx parent, Map<TxInRef, UtxoEntry> inputs, ConwayParams pp) {
+    private static void checkCollateral(RawTx parent, Map<TxInRef, UtxoEntry> inputs, ConwayParams pp,
+                                        List<LedgerFailure> failures) {
         var body = parent.body(Era.Dijkstra);
         var collateral = collateral(parent, inputs);
         for (var input : inputs.entrySet()) {
             if (!AddressBytes.isVKeyLocked(AddressBytes.fromCcl(input.getValue().output().getAddress()))) {
-                return ConwayPredicate.SCRIPTS_NOT_PAID.failure(input.getKey().toString());
+                failures.add(ConwayPredicate.SCRIPTS_NOT_PAID.failure(input.getKey().toString()));
+                break;
             }
         }
         if (!collateral.total().isAdaOnly()) {
-            return ConwayPredicate.COLLATERAL_CONTAINS_NON_ADA.failure(collateral.total().toString());
+            failures.add(ConwayPredicate.COLLATERAL_CONTAINS_NON_ADA.failure(collateral.total().toString()));
         }
         var balance = collateral.adaBalance();
         var required = pp.collateralPercent().multiply(body.fee().orElseThrow());
         if (balance.multiply(BigInteger.valueOf(100)).compareTo(required) < 0) {
-            return ConwayPredicate.INSUFFICIENT_COLLATERAL.failure(balance.toString());
+            failures.add(ConwayPredicate.INSUFFICIENT_COLLATERAL.failure(balance.toString()));
         }
         if (body.totalCollateral().filter(declared -> !balance.equals(declared)).isPresent()) {
-            return ConwayPredicate.INCORRECT_TOTAL_COLLATERAL_FIELD.failure(balance.toString());
+            failures.add(ConwayPredicate.INCORRECT_TOTAL_COLLATERAL_FIELD.failure(balance.toString()));
         }
-        return inputs.isEmpty() ? ConwayPredicate.NO_COLLATERAL_INPUTS.failure("") : null;
+        if (inputs.isEmpty()) failures.add(ConwayPredicate.NO_COLLATERAL_INPUTS.failure(""));
     }
 
     private static LedgerFailure checkWitnesses(RawTx tx, DijkstraWitnessNeeds needs, Set<String> verifiedKeys) {

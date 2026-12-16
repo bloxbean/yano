@@ -53,9 +53,9 @@ final class BatchBalance {
     }
 
     // Process children first. New pools cost a single deposit and are already registered for the parent.
-    static LedgerFailure checkConservation(List<RawTx> batch, Map<TxInRef, UtxoEntry> resolved,
-                                           LedgerView view, ConwayParams pp, boolean legacy) {
-        if (!batch.getLast().isValid()) return null;
+    static void checkConservation(List<RawTx> batch, Map<TxInRef, UtxoEntry> resolved,
+                                           LedgerView view, ConwayParams pp, boolean legacy, List<LedgerFailure> failures) {
+        if (!batch.getLast().isValid()) return;
         var total = LedgerValue.ZERO;
         var pools = new HashSet<PoolId>();
         for (var member : batch) {
@@ -93,11 +93,10 @@ final class BatchBalance {
             net = net.add(LedgerValue.ofCoin(coin.subtract(deposits)));
             total = total.add(net);
             if (member == batch.getLast()) {
-                if (!total.equals(LedgerValue.ZERO)) return imbalance("ValueNotConservedUTxO", total);
-                if (legacy && !net.equals(LedgerValue.ZERO)) return imbalance("ValueNotConservedInLegacyMode", net);
+                if (!total.equals(LedgerValue.ZERO)) failures.add(imbalance("ValueNotConservedUTxO", total));
+                if (legacy && !net.equals(LedgerValue.ZERO)) failures.add(imbalance("ValueNotConservedInLegacyMode", net));
             }
         }
-        return null;
     }
 
     private static LedgerFailure imbalance(String constructor, LedgerValue net) {
