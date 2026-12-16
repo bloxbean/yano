@@ -79,4 +79,21 @@ class EraBoundaryTest {
         Files.writeString(file, Files.readString(file).replace("1,-2", "1,false"));
         assertThatThrownBy(() -> DijkstraGenesis.load(file.toString())).hasMessageContaining("V4");
     }
+
+    @Test
+    void pinnedGenesisUsesExactNetworkBytes(@TempDir Path dir) throws Exception {
+        String hash = "62db904f6b629c4958faf8b322e25a273b2da0a176f351924437af7e9f141f23";
+        String live = Path.of(getClass().getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString();
+        String release = Path.of(getClass().getResource("/dijkstra/w49-release-genesis.json").toURI()).toString();
+        var network = DijkstraGenesis.load(live, hash.toUpperCase());
+        var reference = DijkstraGenesis.load(release);
+        assertThat(network.getMaxRefScriptSizePerEndorserBlock()).isEqualTo(4_000_000L);
+        assertThat(reference.getMaxRefScriptSizePerEndorserBlock()).isEqualTo(1_048_576L);
+        assertThat(network.getCostModels()).isEqualTo(reference.getCostModels());
+        assertThatThrownBy(() -> DijkstraGenesis.load(release, hash)).hasMessageContaining("hash mismatch");
+        assertThatThrownBy(() -> DijkstraGenesis.load(null, hash)).hasMessageContaining("requires a genesis file");
+        Path changed = Files.writeString(dir.resolve("changed.json"), Files.readString(Path.of(live)) + " ");
+        assertThatThrownBy(() -> DijkstraGenesis.load(changed.toString(), hash)).hasMessageContaining("hash mismatch");
+        assertThat(DijkstraGenesis.load(null, null)).isNull();
+    }
 }

@@ -57,6 +57,12 @@ The release configuration alone cannot attest to a live relay's configuration. I
 bytes at 260,000, below the captured 307,036. Runtime tests separately check rejection at that limit
 and the 369-element price vector through the era transition and JuLC batch estimator.
 
+The [Musashi W49a fixture](musashi-w49a-genesis.json) preserves the
+[published network file](https://book.play.dev.cardano.org/environments-pre/leios/dijkstra-genesis.json)
+retrieved 2026-12-16. The [network configuration](https://book.play.dev.cardano.org/environments-pre/leios/config.json)
+pins Blake2b-256 `62db904f6b629c4958faf8b322e25a273b2da0a176f351924437af7e9f141f23`.
+The URL may change on a network reset. Preserve this capture and its startup check.
+
 | Source | SHA-256 |
 |---|---|
 | Ledger `eras/dijkstra/impl/cddl/data/dijkstra.cddl` | `2d143bcb6763aa6d7512e9102df769ab3fc1f11549e553f568bab31741867c78` |

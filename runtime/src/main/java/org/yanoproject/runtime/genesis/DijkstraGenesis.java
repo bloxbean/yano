@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.genesis;
 
+import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
@@ -9,21 +10,38 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.math.BigInteger;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.List;
 
 /** Preflight the supplied reference file. Only the enacted hard fork can activate its parameters. */
 public final class DijkstraGenesis {
     private DijkstraGenesis() {}
 
     public static ProtocolParamUpdate load(String path) {
-        if (path == null || path.isBlank()) return null;
+        return load(path, null);
+    }
+
+    public static ProtocolParamUpdate load(String path, String expectedHash) {
+        boolean pinned = expectedHash != null && !expectedHash.isBlank();
+        if (path == null || path.isBlank()) {
+            if (pinned) throw new IllegalArgumentException("Dijkstra genesis hash requires a genesis file");
+            return null;
+        }
         try {
+            byte[] bytes = Files.readAllBytes(Path.of(path));
+            if (pinned) {
+                var actual = HexFormat.of().formatHex(Blake2bUtil.blake2bHash256(bytes));
+                if (!actual.equalsIgnoreCase(expectedHash)) {
+                    throw new IllegalArgumentException("Dijkstra genesis hash mismatch for " + path + ", got " + actual);
+                }
+            }
             var root = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
                     DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-                    .readTree(Path.of(path).toFile());
+                    .readTree(bytes);
             if (root == null || !root.isObject()) throw new IllegalArgumentException("Expected a Dijkstra genesis object");
             for (String key : List.of("maxRefScriptSizePerBlock", "maxRefScriptSizePerTx", "refScriptCostStride")) {
                 var value = root.path(key);
