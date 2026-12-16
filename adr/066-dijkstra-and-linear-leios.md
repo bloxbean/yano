@@ -280,7 +280,7 @@ The [qualification record](../qa/dijkstra.md#combined-w49-qualification) identif
 | Work | Demonstrated in isolation | What closes the remaining gap |
 |---|---|---|
 | M0–M1 | Pinned W49 bytes and W49a genesis, header checks, capability stops, forced transition with a Conway control and independent W49a PV12 parameter captures | Repeat on release dependencies and compare the complete transition state |
-| M2–M3 | Upgrade overlays, proposal era persistence, pool keys, rewards, snapshots, child effects and projections | Match parameter, account, reward, UTxO, governance and committee state after multiple epochs, restart and rollback |
+| M2–M3 | Upgrade overlays, proposal era persistence, pool keys, rewards, snapshots, child effects, projections and a [108-block UTxO and fee comparison](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-the-historical-utxo-comparison) | Match parameter, account, reward, UTxO, governance and committee state after multiple epochs, restart and rollback |
 | M4 and J | Batch balance, fee tiers, collateral and budgets, guard checks, native evaluation and V4 estimates | Complete legacy and purpose-specific witnesses, certificate and account entitlement, per-body integrity and V1–V4 contexts. Compare verdict order, encoded arguments and costs with the pinned ledger. Preserve exact ratios through the public snapshot and query paths |
 | M5–M6 | Bounded fetch, storage, rewind, index reads and [historical BLST verification](../ledger-conformance/src/test/resources/dijkstra/README.md#historical-musashi-committee-evidence) at 14,499 and 31,396, including a pruned parent | Match the committee and ledger effects derived by Yano to the same reference point. Exercise failure during fetch, commit, subscriber replay and live peer replacement |
 | M7 | Body-aware evaluation, child conflicts and original submission bytes | Prove admission and eviction across forks, remote acceptance and revalidation against the selected state |
@@ -356,6 +356,14 @@ Pin the Plutus reference in M0. Defer JuLC implementation until the independent 
 - [ ] **6.3** Compare ordered effects and state against a pinned Leios node. Include an EB transaction valid at the parent but expired at the child, an invalid certificate after successful EB staging and a fork abandoning a pending fetch.
 
 **Exit** — Complete a reference range and live catch-up with zero missed certified transactions or unexplained state differences. Demonstrate bounded backpressure, recovery from an unavailable peer and deterministic rejection of invalid chains before enabling independent validation.
+
+**Historical comparison.** Use independently queried immutable and volatile
+tips to isolate a same-epoch difference. Bootstrap only the original
+outputs consumed in the range. Require zero unresolved spends, compare
+the resulting output identities, values, addresses and datums and match
+the fee-pot change. Roll back and compare both ends again. This qualifies
+the UTxO projection given the reference verdicts. Retain the full
+validation and multi-epoch requirements above.
 
 ### M7 — Admit, evaluate and diffuse transactions
 

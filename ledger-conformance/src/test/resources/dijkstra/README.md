@@ -143,6 +143,49 @@ response payloads from RocksDB. It does not import the reference database.
 This comparison covers chain identity and ordered data, leaving ledger
 state comparison to a separate test.
 
+### Reproduce the historical UTxO comparison
+
+Reopen the reference database without network access. The W49a node
+finished its queued blocks after replay. Check both tips before and after
+the queries. They must be stable and match the following points.
+
+| CLI point | Block | Slot | Header hash | UTxOs | Fee pot (lovelace) |
+|---|---:|---:|---|---:|---:|
+| Immutable | 31,368 | 654650 | `3f1ba65e8c03faa17fb45822f88536d024215e700c22830346e2f596bbaea229` | 208,075 | 493,434,818,246 |
+| Volatile | 31,476 | 656761 | `9e02bd20884e0c1b887f4ae6fff55a90a0d095f53f951e80896795064bb135f4` | 208,895 | 528,377,081,692 |
+
+Use the local socket and a fresh output directory. The comparison tool uses
+Python with `cbor2` 5.8.0. It checks the SHA-256 of both CLI exports, verifies
+that shared outpoints are unchanged and writes only the consumed entries.
+
+```sh
+for point in immutable volatile; do
+  cardano-cli dijkstra query tip --testnet-magic 164 --"$point"-tip
+  cardano-cli dijkstra query utxo --testnet-magic 164 --"$point"-tip \
+    --whole-utxo --output-cbor-bin > "$point-utxo.cbor"
+  cardano-cli dijkstra query ledger-state --testnet-magic 164 --"$point"-tip > "$point-ledger.json"
+  cardano-cli dijkstra query tip --testnet-magic 164 --"$point"-tip
+done
+python3 "$YANO/qa/tools/musashi_utxo.py" immutable-utxo.cbor volatile-utxo.cbor spent-31368.cbor.gz
+```
+
+Read `stateBefore.esLState.utxoState.fees` from both ledger exports.
+The difference is 34,942,263,446 lovelace. There was no epoch crossing.
+The uncompressed CBOR map in `musashi-w49/spent-31368.cbor.gz` hashes to
+`368fe956eed6a2bbdbf42b353d41ae86637e18e67b151b598b8da4e37ce1a5df`.
+
+The replay starts with the 21,812 spent outputs. It omits 186,263 unchanged
+outputs and checks that no spending input was unresolved. For both the seed
+and the 22,632 surviving additions, compare the SHA-256 of lines sorted
+by transaction hash bytes then numeric index. Each ASCII line contains
+`txid#index addressBytes lovelace`, then assets in byte order as
+`policy.name=quantity`, then `i=inlineDatumCBOR` when present. Use lowercase
+hex, space separators and a final LF. Neither side has reference scripts
+or datum hashes. The two digest constants in `MusashiUtxoReplay` are
+independent of Yano's storage encoding. The test compares the fee sum
+and UTxO difference, reopens RocksDB, checks the durable tip, rewinds
+the UTxO store to 31,368 and repeats.
+
 ## Development dependencies observed on 2026-12-15
 
 The app runtime and conformance test runtime resolved identical JARs for the entries below. The first

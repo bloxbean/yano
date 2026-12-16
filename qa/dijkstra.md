@@ -143,8 +143,8 @@ Publish [Yaci #285](https://github.com/bloxbean/yaci/pull/285) at `e830c392` wit
   -Dyano.musashi=true :runtime:test --rerun --tests '*MusashiSyncTest'
 ```
 
-The supervised test uses the raw probe only to bootstrap through 31,396.
-A connection-tracked PeerSession then follows at least 36 more bodies, stops,
+The supervised test boots from the standalone 31,368 and fetches 31,369.
+A connection-tracked PeerSession follows through at least 31,476, stops,
 reopens RocksDB and follows from the durable body cursor. After rewind to
 31,398 a fresh peer has to recover the announcing parent by hash for its
 first certificate. The test compares the full 31,399 companion and verifies
@@ -152,7 +152,13 @@ that each stopped session releases its connection. It verifies all 17
 certificates with the frozen epoch 30 keys and compares the 39 ranking
 block hashes and 10,485 ordered endorsed transactions against the
 [W49a range digest](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-the-live-range-digest).
-Ledger replay and sustained tip following remain open.
+The [UTxO replay](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-the-historical-utxo-comparison)
+checks all 108 blocks after 31,368, including 49 certificates, 30,864
+endorsed transactions and 1,657 inline transactions. It compares the
+independent UTxO difference and fee sum across restart, rollback and reapplication.
+This replay takes the selected chain and transaction validity flags as
+given. Full predicate evaluation, account and reward state comparisons,
+and sustained tip following remain open.
 
 ## Combined W49 qualification
 
@@ -217,7 +223,10 @@ import xml.etree.ElementTree as ET
 
 modules = ["cardano-api", "ledger-conformance", "testkit-ccl", "app", "runtime", "p2p",
            "ledger-state", "archive-modules/archive-core", "node-api", "ledger-rules", "script-evaluators"]
-required = {"serverSessionNegotiatesBeforeDispatchingProtocol19", "liveRangeRestartAndReplay",
+required = {"liveOfferAndFetchOnOneConnection", "verifiesHistoricalEndorsementFromTheLiveRelay",
+            "deadlineDuringDurableWriteBurnsTheSlotWithoutReleasingAVote",
+            "eachDijkstraBodyCommitsToItsOwnOriginalAuxiliaryBytes",
+            "serverSessionNegotiatesBeforeDispatchingProtocol19", "liveRangeRestartAndReplay",
             "supervisedPeerRestartAndReplay", "releasePricesReachEachGuardOnlyAfterTheEraTransition",
             "releasePricesMatchGuardEstimationAndEnforceBothBudgetDimensions",
             "cclMustReproduceAcceptedHaskellSpendBeforeEnablingProduction",
@@ -239,14 +248,12 @@ print(f"{total} passed, no skips")
 PY
 ```
 
-The combined JVM run at `7c4da8b27` on 2026-12-16 passed 1,501 selected tests
-across 11 modules with no skips. The suite included 460 ledger-rule tests,
-445 ledger-state tests and 397 selected runtime tests. Both dependency checks
-passed. The separate catalog run `20261216-133836` passed the Conway epoch
-crossing and all 72 cases in the Dijkstra reference job. The first catalog
-attempt included an opt-in Yaci test, so its strict evidence check rejected
-one skip. The rerun required all eight catalog store cases by name. The
-combined run above also requires the V16 responder negotiation.
+On 2026-12-16 the combined JVM run at `d566c299a` passed 1,513 tests
+across 11 modules with zero skips. Both dependency checks passed. The
+catalog run `20261216-141310` passed Conway epoch crossing and 82 cases in
+the Dijkstra reference job. The catalog job requires every selected case
+including ten store tests. The combined run additionally requires the
+negotiated V16 responder. These runs preceded the 108-block UTxO check.
 
 The Haskell 11.2.0 transition uses a forced fork. It does not establish
 enacted PV12 or Yano parity. Archive the generated QA report and XML
