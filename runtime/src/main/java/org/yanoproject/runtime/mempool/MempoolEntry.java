@@ -27,6 +27,9 @@ public record MempoolEntry(MemPoolTransaction transaction, TxProjection projecti
         Objects.requireNonNull(projection, "projection");
         Objects.requireNonNull(validated, "validated");
         Objects.requireNonNull(origin, "origin");
+        if (projection.requiresDijkstra() && wireEra(validated) != TxBodyType.DIJKSTRA) {
+            throw new IllegalArgumentException("Dijkstra transaction requires PV12 validation");
+        }
         parents = Set.copyOf(parents);
     }
 

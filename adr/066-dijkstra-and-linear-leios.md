@@ -98,6 +98,8 @@ The complete-read API resolves the exact RB hash, checks the canonical point and
 
 Put the shared traversal of the Yaci block in `cardano-api`, already used by `ledger-state`, `ledger-rules`, `runtime` and archive. Keep the validation fold in `ledger-rules`. Preserve the dependency direction. The traversal identifies RB or EB source, top-level index and ID, optional sub-index and ID, original body and witness slices, and the top-level verdict. Never flatten children into independent mempool entries or renumber top-level invalid indexes.
 
+The ledger mempool reserves every spending input under the parent ID. Index each child output by its original body hash and local output index, with the parent as its owner. A later spend or reference creates a dependency on that owner. Rebuild and eviction therefore remove the whole batch together. Projecting bytes gives no authority to admit them. Dijkstra-only fields require successful PV12 validation even on reapplication. The legacy pool lacks that provenance and rejects such transactions.
+
 | Stage | State transition |
 |---|---|
 | Begin | Capture the pre-batch UTxO and accounts and open a private overlay. Keep the original view for witness and reference lookups, starting intervals, aggregate withdrawals and input availability. |

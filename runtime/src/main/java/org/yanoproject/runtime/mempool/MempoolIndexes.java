@@ -78,6 +78,9 @@ record MempoolIndexes(PersistentMap<String, MempoolEntry> byId,
         PersistentMap<String, RefScript> scripts = refScripts;
         for (var e : p.outputs().entrySet()) {
             Utxo utxo = e.getValue();
+            if (produced.containsKey(e.getKey())) {
+                throw new IllegalArgumentException("Output already owned by another transaction " + e.getKey());
+            }
             produced = produced.plus(e.getKey(), new Produced(id, utxo, p.subjects().get(utxo.address())));
             String hash = normalizeScriptHash(utxo.referenceScriptHash());
             if (hash != null && utxo.scriptRef() != null) {
