@@ -2,6 +2,8 @@ package org.yanoproject.runtime.mempool;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.exception.CborDeserializationException;
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionBody;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
@@ -1109,9 +1111,15 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                     // Measured once valid: an invalid candidate is rejected without decoding it again, and never
                     // holds the queue.
                     TransactionBody body;
+                    RawTx batch = null;
                     Lookup<Long> refScriptSize;
                     try {
-                        body = Transaction.deserialize(e.txBytes()).getBody();
+                        if (env.protocolMajor() == 12) {
+                            batch = RawTx.of(e.txBytes());
+                            body = Transaction.deserialize(e.txBytes(), Era.Dijkstra).getBody();
+                        } else {
+                            body = Transaction.deserialize(e.txBytes()).getBody();
+                        }
                         refScriptSize = refScripts.measure(body);
                     } catch (CborDeserializationException | RuntimeException ex) {
                         body = null;
@@ -1140,7 +1148,8 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                     }
                     selected.add(e.txBytes());
                     bytes += e.size();
-                    refScripts.add(e.txHash(), body, true, txRefScriptSize);
+                    if (batch != null) refScripts.addDijkstra(batch, body, txRefScriptSize);
+                    else refScripts.add(e.txHash(), body, true, txRefScriptSize);
                     if (valid.reapplied()) {
                         reapplied++;
                         blockSelectionReapplications.incrementAndGet();

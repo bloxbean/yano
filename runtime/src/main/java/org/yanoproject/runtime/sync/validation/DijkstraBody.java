@@ -7,7 +7,6 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
-import org.yanoproject.ledger.rules.conway.tx.StrictCbor;
 import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
 
 import java.util.Arrays;
@@ -33,17 +32,26 @@ public record DijkstraBody(RawHeader header, int size, byte[] hash) {
         // The second item of [header, body] immediately follows the header, even in a tag-24 envelope.
         var body = CborSpan.at(span.buffer(), span.offset() + span.length());
         var certificate = block.leiosCertificate();
-        if (header.leiosCertInBody().orElse(false) != certificate.isPresent()) {
+        checkEnvelope(header.protocolMajor(), block.perasCertificate().isPresent(),
+                header.leiosCertInBody().orElse(false), certificate.isPresent(), block.txCount());
+        // Imp's synthetic headers only assert the flag when testing a missing certificate.
+        // On the wire a present certificate must also have been signalled to the fetcher.
+        if (certificate.isPresent() && !header.leiosCertInBody().orElse(false))
             throw new IllegalArgumentException("Leios certificate flag disagrees with body");
-        }
         certificate.ifPresent(cert -> {
-            if (block.txCount() != 0) throw new IllegalArgumentException("Certifier carries inline transactions");
             if (cert.signers().length > 8192 || cert.signature().length != 48) {
                 throw new IllegalArgumentException("Invalid Leios certificate length");
             }
         });
-        block.perasCertificate().ifPresent(StrictCbor::bytes);
         return new DijkstraBody(header, body.length(), block.bodyHash());
+    }
+
+    static void checkEnvelope(long highestSupported, boolean peras, boolean flagged, boolean certified, int count) {
+        // W49 BBODY requires PV12 support. Its validatePerasCert rejects every certificate.
+        if (highestSupported < 12) throw new IllegalArgumentException("HeaderProtVerTooLow");
+        if (peras) throw new IllegalArgumentException("PerasCertValidationFailed");
+        if (flagged && !certified) throw new IllegalArgumentException("Leios certificate flag disagrees with body");
+        if (certified && count != 0) throw new IllegalArgumentException("Certifier carries inline transactions");
     }
 
     public RawHeader verifiedHeader() {

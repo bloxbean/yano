@@ -61,6 +61,28 @@ both sides rejecting. It does not establish predicate payload equality or run
 a separate phase-2 interpreter. The Java replay uses Haskell's outcome as its
 reference and runs scripts through JuLC.
 
+## Direct blocks and genesis
+
+Use the same checkout with only the Imp patch applied. Install `cbor2==5.8.0`
+in the Python environment for this export. The Java tests run offline.
+
+```sh
+git -C "$ledger" apply "$PWD/qa/haskell/w49-direct.patch"
+python3 -B qa/tools/export_dijkstra_direct.py "$ledger" "$work/w49-direct.json.gz"
+cmp runtime/src/test/resources/dijkstra/w49-direct.json.gz "$work/w49-direct.json.gz"
+git -C "$ledger" apply -R "$PWD/qa/haskell/w49-direct.patch"
+bash gradlew :runtime:test --tests '*DijkstraDirectTest'
+```
+
+The patch observes the BBODY and EB endpoints and the genesis assertions.
+For the two exceptions in the no-validation API it records the expected
+failures only after Hspec has compared the thrown values. The exporter reads
+the original CBOR transaction sequences, reference maps and ranking bodies.
+It projects the unsigned test header, parameters, prior announcement and
+resulting announcement. Registration proofs come from setup transactions.
+The decompressed digest and patch digest are checked by DijkstraDirectTest.
+Two independent exports gave identical bytes on the reference toolchain.
+
 ## W49 maxPool properties
 
 After finishing the Imp export above, apply the separate reward instrumentation

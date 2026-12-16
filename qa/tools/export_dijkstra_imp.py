@@ -114,21 +114,26 @@ def manifest(output, results):
     (output / "manifest.json").write_text(json.dumps(data, indent=2) + "\n")
 
 
+def build(ledger, expected):
+    if git(ledger, "rev-parse", "HEAD") != PIN:
+        raise ValueError("Check out the pinned W49 ledger first")
+    diff = git(ledger, "diff", "--no-color", "--no-ext-diff", "--abbrev=10",
+               "--src-prefix=a/", "--dst-prefix=b/", "-U3", "HEAD")
+    if "\n".join(line.rstrip() for line in diff.splitlines()) != expected.strip():
+        raise ValueError("Expected only the W49 export patch in the ledger checkout")
+    flags = ["--disable-optimization", "--disable-benchmarks", "--ghc-options=-Wwarn"]
+    subprocess.run(["cabal", "build", TARGET, *flags], cwd=ledger, check=True)
+    binary = subprocess.check_output(["cabal", "list-bin", TARGET, *flags], cwd=ledger, text=True).strip()
+    return binary
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ledger", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     ledger = args.ledger.resolve()
-    if git(ledger, "rev-parse", "HEAD") != PIN:
-        parser.error("Check out the pinned W49 ledger first")
-    diff = git(ledger, "diff", "--no-color", "--no-ext-diff", "--abbrev=10",
-               "--src-prefix=a/", "--dst-prefix=b/", "-U3", "HEAD")
-    if "\n".join(line.rstrip() for line in diff.splitlines()) != PATCH.read_text().strip():
-        parser.error("Expected only the W49 export patch in the ledger checkout")
-    flags = ["--disable-optimization", "--disable-benchmarks", "--ghc-options=-Wwarn"]
-    subprocess.run(["cabal", "build", TARGET, *flags], cwd=ledger, check=True)
-    binary = subprocess.check_output(["cabal", "list-bin", TARGET, *flags], cwd=ledger, text=True).strip()
+    binary = build(ledger, PATCH.read_text())
     # The two maxPool properties compare the implementation and the formal spec directly.
     subprocess.run([binary, "--ignore-dot-hspec", "--jobs=1", "--seed", str(SEED),
                     "--match", "/Conformance/Dijkstra/Spec/", "--no-color"], cwd=ledger, check=True)

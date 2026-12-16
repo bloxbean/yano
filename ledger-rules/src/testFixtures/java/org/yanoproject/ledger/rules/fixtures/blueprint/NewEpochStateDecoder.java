@@ -156,6 +156,14 @@ public final class NewEpochStateDecoder {
         return new Run(pparamsByHash).decode(cbor);
     }
 
+    /** Portable UTxO captured at the start of an Imp block. */
+    public static InMemoryLedgerView dijkstraUtxo(byte[] encoded) {
+        var run = new Run(ignored -> Optional.empty());
+        run.part("UTxO", encoded, run::utxo);
+        if (!run.unsupported.isEmpty()) throw new IllegalArgumentException(String.join(", ", run.unsupported));
+        return run.view.build();
+    }
+
     /** Reuse the account decoder for NEWEPOCH without constructing a synthetic LedgerEnv. */
     public static Map<CredentialKey, AccountState> dijkstraAccounts(byte[] encoded) {
         var run = new Run(ignored -> Optional.empty());
