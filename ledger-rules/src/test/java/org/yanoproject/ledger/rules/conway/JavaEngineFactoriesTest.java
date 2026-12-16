@@ -64,6 +64,9 @@ class JavaEngineFactoriesTest {
         return output;
     }
 
+    // The catalog cannot execute the input's native script and stops before comparing the phase-two flag.
+    private static final String INVALID_FLAG_AFTER_NATIVE = Boolean.getBoolean("yano.nativeGuardEvaluator")
+            ? "UTXOS.ValidationTagMismatch" : "ENGINE.EraNotSupported";
     private static final String ONE_INPUT_FEE = "021a00989680";
     private static final String TWO_INPUT_FEE = "021a01312d00";
 
@@ -163,7 +166,7 @@ class JavaEngineFactoriesTest {
         assertPv12(proposal("8301f6820c00"), "GOV.ProposalCantFollow");
         assertKeySigned(proposal("8301f6820d00"), "ENGINE.EraNotSupported");
         String invalid = info.replace("e800581de0", "e801581de0");
-        assertPv12(invalid, "ENGINE.EraNotSupported", null, witness(invalid), false);
+        assertPv12(invalid, "UTXOS.ValidationTagMismatch", null, witness(invalid), false);
     }
 
     @Test
@@ -466,7 +469,7 @@ class JavaEngineFactoriesTest {
                 "ENTITIES.MissingAccountsInAccountBalanceIntervals");
         String sub = "a4" + inputs + TWO_INPUT_FEE + "178183a30081825820" + CHILD_INPUT + "000180";
         assertPv12(sub + current + "00a0f6", "SUBENTITIES.SubBalancesOutsideAccountBalanceIntervals");
-        assertPv12(sub + current + "00a0f6", "ENGINE.EraNotSupported", null, "a0", false);
+        assertPv12(sub + current + "00a0f6", INVALID_FLAG_AFTER_NATIVE, null, "a0", false);
     }
 
     @Test
@@ -538,7 +541,7 @@ class JavaEngineFactoriesTest {
                 + "0000d81e820001581de0" + "56".repeat(28) + "81581c" + "37".repeat(28) + "80f6";
         assertKeySigned(registration, "UTXOW.MissingVKeyWitnessesUTXOW");
         assertPv12(registration, "UTXOW.MissingVKeyWitnessesUTXOW", null, "a0", false);
-        assertPv12(registration, "ENGINE.EraNotSupported", null, witness(registration), false);
+        assertPv12(registration, INVALID_FLAG_AFTER_NATIVE, null, witness(registration), false);
     }
 
     private static String registration(TestKey operator, String vrf, int keyId, int signerId) {
@@ -600,7 +603,7 @@ class JavaEngineFactoriesTest {
         String twice = prefix + "3c336080" + pool + child;
         assertKeySigned(once, "ENGINE.EraNotSupported");
         assertKeySigned(twice, "UTXO.ValueNotConservedUTxO");
-        assertPv12(twice, "ENGINE.EraNotSupported", null, witness(twice), false);
+        assertPv12(twice, INVALID_FLAG_AFTER_NATIVE, null, witness(twice), false);
     }
 
     @Test

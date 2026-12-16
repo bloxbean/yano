@@ -29,6 +29,9 @@ import org.yanoproject.ledger.rules.conway.utxo.UtxoSubject.Collateral;
 import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
 import org.yanoproject.ledger.rules.conway.utxow.ScriptIntegrity;
 import org.yanoproject.ledger.rules.conway.utxow.UtxowSubject;
+import org.yanoproject.ledger.rules.phase2.DijkstraScript;
+import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
+import org.yanoproject.ledger.rules.phase2.ScriptPhaseResult;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
@@ -42,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -56,7 +60,8 @@ public final class DijkstraChecks {
         return raw.isScript() ? Credential.fromScript(raw.hash()) : Credential.fromKey(raw.hash());
     }
 
-    public static LedgerFailure check(byte[] bytes, ValidationEnv env, LedgerView view, ProtocolParams params) {
+    public static LedgerFailure check(byte[] bytes, ValidationEnv env, LedgerView view, ProtocolParams params,
+                                      ScriptPhaseEvaluator evaluator) {
         var pp = new ConwayParams(params);
         try {
             var tx = RawTx.of(bytes);
@@ -75,7 +80,10 @@ public final class DijkstraChecks {
             boolean legacy = false;
             var entities = new DijkstraEntities(tx, env, view, params);
             var proposals = new Proposals(view);
-            for (var member : batch) {
+            List<DijkstraScript> programs = new ArrayList<>();
+            for (int i = 0; i < batch.size(); i++) {
+                var member = batch.get(i);
+                var child = member == tx ? OptionalInt.empty() : OptionalInt.of(i);
                 var localGuards = member == tx ? guards : guards(member);
                 failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
@@ -98,11 +106,11 @@ public final class DijkstraChecks {
                 }
                 failure = checkWitnesses(member, needs, verified);
                 if (failure == null) failure = checkDatums(member, resolved, scripts, legacy);
-                if (failure == null && member == tx) failure = checkRedeemers(member, needs, scripts);
+                if (failure == null && member == tx) failure = checkRedeemers(member, needs, scripts, child, programs);
                 if (failure == null) failure = checkMetadata(member);
                 if (failure == null) failure = checkDeclarations(member);
                 if (failure == null) failure = checkIntegrity(member, languages, params);
-                if (failure == null && member != tx) failure = checkRedeemers(member, needs, scripts);
+                if (failure == null && member != tx) failure = checkRedeemers(member, needs, scripts, child, programs);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
                 failure = checkNativeScripts(member, hashes, scripts, verified, localGuards);
                 // Keep checking independent predicates when this build lacks the PV12 evaluator.
@@ -130,7 +138,17 @@ public final class DijkstraChecks {
             failure = BatchLimits.transaction(tx, pp, units, size);
             if (failure != null) return failure;
             if (unavailable != null) return unavailable;
-            return LedgerFailure.eraNotSupported("PV12 state transition and script contexts are unavailable");
+            if (!programs.isEmpty() && evaluator == null)
+                return LedgerFailure.eraNotSupported("PV12 evaluator unavailable");
+            var result = programs.isEmpty() ? new ScriptPhaseResult.Passed(List.of())
+                    : evaluator.evaluateDijkstra(bytes, List.copyOf(programs), List.copyOf(resolved.values()),
+                            params, env.slotConfig());
+            if (result instanceof ScriptPhaseResult.Rejected rejected) return rejected.failures().getFirst();
+            if (result instanceof ScriptPhaseResult.Failed failed && tx.isValid())
+                return ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid True, FailedUnexpectedly " + failed.scripts());
+            if (result instanceof ScriptPhaseResult.Passed && !tx.isValid())
+                return ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid False, PassedUnexpectedly");
+            return LedgerFailure.eraNotSupported("PV12 state transition is unavailable");
         } catch (CborRuntimeException | IllegalArgumentException e) {
             throw new TxDecodingException("Invalid Dijkstra transaction: " + e.getMessage(), e);
         }
@@ -260,7 +278,8 @@ public final class DijkstraChecks {
         return null;
     }
 
-    private static LedgerFailure checkRedeemers(RawTx member, DijkstraWitnessNeeds needs, BatchScripts scripts) {
+    private static LedgerFailure checkRedeemers(RawTx member, DijkstraWitnessNeeds needs, BatchScripts scripts,
+                                                  OptionalInt child, List<DijkstraScript> programs) {
         var needed = needs.purposes().stream().filter(purpose -> {
             var script = scripts.get(purpose.hash());
             return script != null && script.isPlutus();
@@ -271,6 +290,14 @@ public final class DijkstraChecks {
         if (!difference.extra().isEmpty()) return ConwayPredicate.EXTRA_REDEEMERS.failure(difference.extra().toString());
         if (!difference.missing().isEmpty())
             return ConwayPredicate.MISSING_REDEEMERS.failure(difference.missing().toString());
+        if (!actual.isEmpty()) {
+            String id = HexUtil.encodeHexString(member.txId());
+            var byPointer = new HashMap<Long, RawScript>();
+            for (var purpose : needed)
+                byPointer.put(RawRedeemer.key(purpose.tag(), purpose.index()), scripts.get(purpose.hash()));
+            for (var redeemer : actual)
+                programs.add(new DijkstraScript(id, child, redeemer, byPointer.get(redeemer.key())));
+        }
         return null;
     }
 
