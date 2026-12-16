@@ -259,6 +259,14 @@ outside the source tree and keep node credentials private.
 | `julc-cardano-client-lib` | `b28f68f930815c471d0611627e553170cc65bf3d30e2f811d6c04728b6be09dd` |
 | `julc-vm-java` | `83c5b1c489cb61c85d1516150f8fa997f3ad3313e5b7e229615d9bec9b995bca` |
 
+**Live offer check.** Run `--tests '*LeiosNotifyTest'` with the same runtime
+flags and an active Musashi relay. The client waits up to 100 seconds for
+matching protocol 18 block and transaction offers. It fetches the references
+and the last transaction on protocol 19, verifies both hashes and closes the
+notification exchange with Quit and Done. At slot 1,144,359 the offer
+contained 48,806 bytes and 1,319 entries. This samples current availability.
+It cannot establish certification or authorize serving data.
+
 **Historical envelope check.** The live test at 14,498 → 14,499 fetches
 1,533 transactions (1,994,332 bytes) and checks the original commitment,
 the epoch 14 committee signature and the enacted byte and execution limits.
