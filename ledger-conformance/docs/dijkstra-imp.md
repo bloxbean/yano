@@ -71,13 +71,37 @@ silently to W49.
    independently. When Amaru and the node-diversity suites publish Dijkstra cases, run them
    through their existing runners and cross-reference common rules without counting a case twice.
 
+## Pinned W49 export
+
+[Regeneration and format](../../qa/haskell/README.md) · [Compressed JSON](../src/test/resources/dijkstra/w49-imp.json.gz)
+
+The pinned executable ran twice with seed 490012 and produced identical bytes.
+Every example passed its Haskell assertions. Each step starts from its own captured
+pre-state. The 172 setup transitions are included below.
+
+| Suite | Examples | LEDGER steps | Applied | Rejected |
+| --- | --- | --- | --- | --- |
+| SUBLEDGER | 5 | 15 | 12 | 3 |
+| SUBUTXO | 30 | 72 | 48 | 24 |
+| SUBUTXOW | 66 | 186 | 123 | 63 |
+| Total | 101 | 273 | 183 | 90 |
+
+The upstream formal hook matched 183 normalized states and recorded 80 joint
+rejections. Ten steps diverged under explicit upstream exceptions. These cover
+the V4 integrity hash and malformed witness, and four languages each for malformed
+reference scripts and invalid metadata. See formal ledger issues
+[#1086](https://github.com/IntersectMBO/formal-ledger-specifications/issues/1086)
+and [#1287](https://github.com/IntersectMBO/formal-ledger-specifications/issues/1287).
+The other 12 steps with that flag were setup steps that agreed. No example was skipped.
+These suites did not cross an epoch boundary.
+
 ## SUBLEDGER pilot
 
 [SubLedgerSpec.hs](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/SubLedgerSpec.hs)
 has five examples. The [source ports](../src/test/resources/dijkstra/subledger-source.json)
 use deterministic key inputs in Yano's PV12 mutation world. The generator verifies the
 source digest and uses its example names. The transactions and expectations are hand
-translated. No Haskell verdicts or serialized Haskell states have been captured yet.
+translated. Keep this pilot separate from the exported transitions.
 
 | Example | Yano assertion | Remaining comparison |
 | --- | --- | --- |
