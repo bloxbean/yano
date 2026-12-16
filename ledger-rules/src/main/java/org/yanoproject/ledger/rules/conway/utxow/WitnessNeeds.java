@@ -203,7 +203,7 @@ public final class WitnessNeeds {
     }
 
     /** @return the payment script hash (hex) of a resolved output's Shelley address */
-    static Optional<String> paymentScriptHash(UtxoEntry entry) {
+    public static Optional<String> paymentScriptHash(UtxoEntry entry) {
         return AddressBytes.paymentScriptHash(AddressBytes.fromCcl(entry.output().getAddress()))
                 .map(HexUtil::encodeHexString);
     }

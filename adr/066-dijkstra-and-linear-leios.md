@@ -105,7 +105,7 @@ Keep at most the current pair and the latest waiting point per connection.
 A request on a quiet connection waits. Check availability off the event loop
 before each half of the offer, including after a rollback. On pipelined Quit,
 answer an outstanding request or cancel it once before Done. Discard late
-work. The Fetch and Notify responders share the negotiated V16 gate. Keep
+work. The Fetch and Notify responders share the negotiated V16 gate from [Yaci #286](https://github.com/bloxbean/yaci/pull/286). Keep
 both out of public registration until submission and two-way tests pass.
 
 ### D4. Apply one ordered batch of effects per top-level transaction
@@ -126,6 +126,8 @@ Walk the original [PV12 transaction and sub-transaction schemas][w49-body] befor
 Resolve spending and collateral payment keys from the original UTxO. Verify each body against its own key witnesses, including Byron bootstrap address roots. A parent signature cannot authorize a child input. Reading a reference input requires no payment signature.
 
 Check withdrawal, voter and certificate author keys on the member that uses them. A direct deposit needs no signature from its recipient. The parent’s phase-two validity flag governs pool owner signatures for the entire batch. Always require the operator. For a valid registration compare against the latest pending parameters, falling back to active state. Ignore the BLS key in that comparison and compare margins as exact ratios. Require owners for a new pool or a change to other parameters. Missing history for a registered pool is unavailable state.
+
+Build each member’s language views from the Plutus scripts that member needs and the batch supplies. Include spending, minting, withdrawals, certificate authors, voters, proposal policies and script guards. Supplying a script for another member adds no language to the provider’s hash. Use the original redeemer and datum bytes and the raw cost model from the active parameters. Check body key 11 independently for every member, including a missing or unexpected commitment. A matching hash alone does not establish script coverage, redeemer coverage or execution.
 
 Check each body’s auxiliary hash against the original auxiliary bytes of that same member. A semantically equivalent re-encoding can have a different hash. Keep child signature, key, native script, guard datum and metadata failures under `SUBUTXOW`. Report missing script witnesses at the batch level because the batch shares its script set. Preserve engine capability failures unchanged.
 
@@ -287,7 +289,7 @@ The [qualification record](../qa/dijkstra.md#combined-w49-qualification) identif
 |---|---|---|
 | M0–M1 | Pinned W49 bytes and W49a genesis, header checks, capability stops, forced transition with a Conway control and independent W49a PV12 parameter captures | Repeat on release dependencies and compare the complete transition state |
 | M2–M3 | Upgrade overlays, proposal era persistence, pool keys, rewards, snapshots, child effects, projections and a [108-block UTxO and fee comparison](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-the-historical-utxo-comparison) | Match parameter, account, reward, UTxO, governance and committee state after multiple epochs, restart and rollback |
-| M4 and J | Batch balance, fee tiers, collateral and budgets, per-body key witnesses, script declarations, guard checks, native evaluation and V4 estimates | Complete legacy and purpose-specific witnesses, certificate and account entitlement, per-body integrity and V1–V4 contexts. Compare verdict order, encoded arguments and costs with the pinned ledger. Preserve exact ratios through the public snapshot and query paths |
+| M4 and J | Batch balance, fee tiers, collateral and budgets, per-body key witnesses, script declarations and per-body integrity, guard checks, native evaluation and V4 estimates | Complete legacy and purpose-specific witnesses, certificate and account entitlement, exact redeemer and datum coverage and V1–V4 contexts. Compare verdict order, encoded arguments and costs with the pinned ledger. Preserve exact ratios through the public snapshot and query paths |
 | M5–M6 | Bounded fetch, storage, rewind, index reads and [historical BLST verification](../ledger-conformance/src/test/resources/dijkstra/README.md#historical-musashi-committee-evidence) at 14,499 and 31,396, including a pruned parent | Match the committee and ledger effects derived by Yano to the same reference point. Exercise failure during fetch, commit, subscriber replay and live peer replacement |
 | M7 | Body-aware evaluation, child conflicts and original submission bytes | Prove admission and eviction across forks, remote acceptance and revalidation against the selected state |
 | M8 | Four-field negotiation, live protocol 18 client and isolated retained protocol 18/19 replies | Complete unconfirmed offers and V16 submission, retention and query behavior, then prove two-way interoperability before changing the public ceiling |

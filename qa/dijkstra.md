@@ -248,7 +248,7 @@ print(f"{total} passed, no skips")
 PY
 ```
 
-On 2026-12-16 the combined JVM run at `4c0f6f89d` passed 1,513 tests
+On 2026-12-16 the combined JVM run at `0db493837` passed 1,521 tests
 across 11 modules with zero skips. Both dependency checks passed. The
 catalog run `20261216-141310` passed Conway epoch crossing and 82 cases in
 the Dijkstra reference job. The catalog job requires every selected case

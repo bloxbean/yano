@@ -29,7 +29,7 @@ import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.conway.tx.VKeyWitness;
 import org.yanoproject.ledger.rules.conway.utxo.UtxoSubject.Collateral;
 import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
-import org.yanoproject.ledger.rules.conway.utxow.WitnessNeeds;
+import org.yanoproject.ledger.rules.conway.utxow.ScriptIntegrity;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
@@ -68,8 +68,8 @@ public final class DijkstraChecks {
             var scripts = new HashMap<String, RawScript>();
             var balance = new BatchBalance();
             var collateral = new LinkedHashMap<TxInRef, UtxoEntry>();
-            var paymentKeys = new HashMap<TxInRef, String>();
-            var failure = resolveBatch(batch, view, scripts, balance, collateral, paymentKeys);
+            var spendable = new HashMap<TxInRef, UtxoEntry>();
+            var failure = resolveBatch(batch, view, scripts, balance, collateral, spendable);
             if (failure != null) return failure;
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
@@ -81,9 +81,11 @@ public final class DijkstraChecks {
                     failure = BatchLimits.outputs(member, true, pp, env);
                     if (failure != null) return failure;
                 }
-                failure = checkWitnesses(member, localGuards, scripts, paymentKeys, view, tx.isValid());
+                var needs = DijkstraWitnessNeeds.resolve(member.body(Era.Dijkstra), spendable, view, tx.isValid());
+                failure = checkWitnesses(member, localGuards, scripts, needs);
                 if (failure == null) failure = checkMetadata(member);
                 if (failure == null) failure = checkDeclarations(member);
+                if (failure == null) failure = checkIntegrity(member, needs, scripts, params);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
             }
             required.removeAll(guards);
@@ -130,7 +132,7 @@ public final class DijkstraChecks {
     /** All inputs must exist before the batch. Only spending inputs consume the running view. */
     private static LedgerFailure resolveBatch(List<RawTx> batch, LedgerView view, Map<String, RawScript> scripts,
                                               BatchBalance balance, Map<TxInRef, UtxoEntry> collateralInputs,
-                                              Map<TxInRef, String> paymentKeys) {
+                                              Map<TxInRef, UtxoEntry> spendable) {
         var ids = new HashSet<String>();
         var spent = new HashSet<TxInRef>();
         var original = new LinkedHashMap<TxInRef, Integer>();
@@ -161,7 +163,7 @@ public final class DijkstraChecks {
             if (collateral.contains(ref)) collateralInputs.put(ref, entry.get());
             if (spent.contains(ref)) balance.consume(entry.get().output().getValue());
             if (spent.contains(ref) || collateral.contains(ref)) {
-                WitnessNeeds.paymentKeyHash(entry.get()).ifPresent(key -> paymentKeys.put(ref, key));
+                spendable.put(ref, entry.get());
             }
             byte[] bytes = entry.get().output().getScriptRef();
             if (bytes != null && bytes.length > 0) {
@@ -175,7 +177,7 @@ public final class DijkstraChecks {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
             collateralInputs.put(ref, entry.get());
-            WitnessNeeds.paymentKeyHash(entry.get()).ifPresent(key -> paymentKeys.put(ref, key));
+            spendable.put(ref, entry.get());
         }
         return null;
     }
@@ -210,7 +212,7 @@ public final class DijkstraChecks {
     }
 
     private static LedgerFailure checkWitnesses(RawTx tx, Set<Credential> guards, Map<String, RawScript> scripts,
-                                                Map<TxInRef, String> paymentKeys, LedgerView view, boolean valid) {
+                                                DijkstraWitnessNeeds needs) {
         byte[] id = tx.txId();
         var witnesses = tx.witnessSet(Era.Dijkstra);
         var verifiedKeys = new HashSet<String>();
@@ -226,8 +228,7 @@ public final class DijkstraChecks {
         }
         // A batch shares scripts, but spending and collateral keys must sign the member that uses them.
         var body = tx.body(Era.Dijkstra);
-        var missing = DijkstraWitnessNeeds.keys(body, paymentKeys, view, valid);
-        missing.removeAll(verifiedKeys);
+        var missing = needs.keys().stream().filter(key -> !verifiedKeys.contains(key)).toList();
         if (!missing.isEmpty()) return ConwayPredicate.MISSING_VKEY_WITNESSES.failure(missing.toString());
         for (var guard : guards) {
             var hash = HexUtil.encodeHexString(guard.getBytes());
@@ -247,6 +248,21 @@ public final class DijkstraChecks {
             }
         }
         return null;
+    }
+
+    // Scripts may be supplied by any member, but language views and original witness bytes are local.
+    private static LedgerFailure checkIntegrity(RawTx member, DijkstraWitnessNeeds needs,
+                                                Map<String, RawScript> scripts, ProtocolParams params) {
+        var languages = new HashSet<Integer>();
+        for (var hash : needs.scripts()) {
+            var script = scripts.get(hash);
+            if (script != null && script.isPlutus()) languages.add(script.language());
+        }
+        var views = ScriptIntegrity.languageViews(languages, params);
+        var computed = member.scriptDataHash(Era.Dijkstra, views).orElse(null);
+        var declared = member.body(Era.Dijkstra).scriptDataHash().orElse(null);
+        if (Arrays.equals(declared, computed)) return null;
+        return ConwayPredicate.SCRIPT_INTEGRITY_HASH_MISMATCH.failure("body " + HexUtil.encodeHexString(member.txId()));
     }
 
     // W49 SUBUTXOW injects local witness failures. Missing scripts are checked across the whole batch.

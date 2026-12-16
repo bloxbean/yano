@@ -29,7 +29,7 @@ import java.util.Set;
  *       encoding of empty {@code Redeemers} at Conway's lowest protocol version 9, the empty map {@code a0};</li>
  *   <li>the datums' original bytes (witness set key 4), or nothing when there are none;</li>
  *   <li>{@code encodeLangViews}: a definite map of one {@code LangDepView} per language, sorted by the shortlex
- *       order of the encoded tags. PlutusV2/V3: tag {@code serialize lang} ({@code 01}/{@code 02}), value the cost
+ *       order of the encoded tags. PlutusV2–V4: tag {@code serialize lang} ({@code 01}/{@code 02}), value the cost
  *       model as a definite list of integers. PlutusV1 keeps Alonzo's quirk: the tag is serialised twice (a byte
  *       string holding {@code 00}: {@code 41 00}) and the value is a byte string holding the cost model encoded as
  *       an <em>indefinite</em> list. A language without a cost model has {@code null} ({@code f6}) as its cost
@@ -40,7 +40,7 @@ import java.util.Set;
  * ({@code mkAlonzoStAnnTx}, Alonzo.hs:127-160). The cost models are the view's raw lists
  * ({@code costModelsValid (pp ^. ppCostModelsL)}, in the ledger's parameter order; see {@link #costModel}).</p>
  */
-final class ScriptIntegrity {
+public final class ScriptIntegrity {
 
     /** The memoised encoding of empty {@code Redeemers} at protocol version 9: an empty map. */
     private static final byte[] EMPTY_REDEEMERS = {(byte) 0xa0};
@@ -77,7 +77,7 @@ final class ScriptIntegrity {
     }
 
     /** {@code encodeLangViews (Set.map (getLanguageView pp) langs)}. */
-    static byte[] languageViews(Set<Integer> languages, ProtocolParams params) {
+    public static byte[] languageViews(Set<Integer> languages, ProtocolParams params) {
         List<byte[][]> views = new ArrayList<>();
         for (int language : languages) {
             views.add(languageView(language, params));
