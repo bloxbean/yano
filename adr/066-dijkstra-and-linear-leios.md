@@ -123,6 +123,8 @@ Extend [`TxEffectsDeriver`](../ledger-rules/src/main/java/org/yanoproject/ledger
 
 ### D5. Enact parameters and translate state at the boundary
 
+Set `yano.genesis.dijkstra-genesis-hash` to the trusted node configuration's `DijkstraGenesisHash` when supplying `yano.genesis.dijkstra-genesis-file` for a pinned network. Check Blake2b-256 on the same bytes that enter the parser before starting the runtime. A pin without a file or a mismatch aborts startup. Neither property activates the fork. The [published Musashi configuration](https://book.play.dev.cardano.org/environments-pre/leios/config.json) and W49 release have distinct genesis files. Their EB reference-script limits are 4,000,000 and 1,048,576 bytes respectively, despite identical V4 costs. Recover enacted parameters at the target point separately.
+
 Use `NetworkGenesisConfig`, `GenesisFileResolver` and the existing genesis parsers to supply the target Dijkstra upgrade values. Extend the same [`EpochParamTracker`](../ledger-state/src/main/java/org/yanoproject/ledgerstate/EpochParamTracker.java) overlay, preview and persistence paths. Preserve exact rational values, unsigned ranges, update presence and cost models. Keep a complete internal view if a CCL API DTO cannot yet carry all fields.
 
 | Update keys | Preserve and consume |
