@@ -124,6 +124,10 @@ Every observed constructor with a payload has a field comparison. These include
 account addresses and coin lists, input references, separate datum sets,
 redeemer purposes, collection reasons, voting credentials, malformed parameter
 keys, validity bounds, output sizes, budget limits and the conservation coin delta.
+For the 12 small-output, oversized-output and multi-asset collateral failures,
+check each output’s payment credential and network where present. Compare
+oversized values and collateral by lovelace, policy, asset name and quantity.
+Keep the tokens associated with each oversized output, including child failures.
 Unknown constructors fail the gate. A match covers those fields only. For example,
 script failure direction does not check interpreter traces, and credential hashes
 do not check the proof bytes. Successful
