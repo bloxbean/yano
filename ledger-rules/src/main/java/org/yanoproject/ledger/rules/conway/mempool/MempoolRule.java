@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -141,10 +142,15 @@ public final class MempoolRule {
      */
     static boolean anySpendingInputUnspent(TransactionBody body, LedgerView incoming) {
         List<TransactionInput> inputs = body.getInputs() != null ? body.getInputs() : List.of();
+        return anySpendingInputUnspent(inputs.stream().map(input ->
+                Outpoints.of(input.getTransactionId(), input.getIndex())).iterator(), incoming);
+    }
+
+    /** Shared MEMPOOL check for decoded Conway and raw Dijkstra top-level spending inputs. */
+    public static boolean anySpendingInputUnspent(Iterator<Outpoint> inputs, LedgerView incoming) {
         String unavailable = null;
-        for (TransactionInput input : inputs) {
-            Outpoint outpoint = Outpoints.of(input.getTransactionId(), input.getIndex());
-            Lookup<?> lookup = incoming.utxo(outpoint);
+        while (inputs.hasNext()) {
+            Lookup<?> lookup = incoming.utxo(inputs.next());
             switch (lookup) {
                 case Lookup.Present<?> p -> {
                     return true;

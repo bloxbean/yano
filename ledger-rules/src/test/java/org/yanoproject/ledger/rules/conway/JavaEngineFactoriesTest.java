@@ -21,6 +21,7 @@ import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
+import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.OverlayLedgerView;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
@@ -267,6 +268,62 @@ class JavaEngineFactoriesTest {
         assertPv12(body + "8183a100" + input + "a0f6", "ENGINE.DecodingFailure");
         assertPv12(body + "82" + child + child, "ENGINE.DecodingFailure");
         assertPv12(body + "81" + child, "ENGINE.EraNotSupported");
+    }
+
+    // W49 Dijkstra/Imp/MempoolSpec.hs submits directly to MEMPOOL outside the LEDGER export hook.
+    @Test
+    void dijkstraMempoolChecksOnlyParentSpendingInputsBeforeLedger() {
+        var base = MutationWorld.builder(replayParams())
+                .utxo(PARENT_INPUT, 0, nativeInput(true)).utxo(CHILD_INPUT, 0, nativeInput(true)).build();
+        String parent = "825820" + PARENT_INPUT + "00";
+        String child = "825820" + CHILD_INPUT + "00";
+        String spent = "825820" + "00".repeat(32) + "00";
+        String spent2 = "825820" + "01".repeat(32) + "00";
+        String duplicate = "MEMPOOL.AllInputsAreSpent";
+        assertMempool(base, "a3008001800200", duplicate);
+        assertMempool(base, "a30082" + spent + spent2 + "01800200", duplicate);
+        String batch = "a40081" + spent + "0180" + TWO_INPUT_FEE + "178183a20081" + child + "0180a0f6";
+        assertMempool(base, batch, duplicate);
+        String wrongNetwork = "0180" + TWO_INPUT_FEE + "178183a30081" + child + "01800f01a0f6";
+        assertMempool(base, "a40081" + spent + wrongNetwork, duplicate);
+        assertMempool(base, "a40081" + parent + wrongNetwork, "SUBUTXO.SubWrongNetworkInTxBody");
+        assertMempool(base, "a30082" + parent + spent + "01800200", "UTXO.BadInputsUTxO", "UTXO.BadInputsUTxO");
+        assertMempool(base, "a40081" + parent + "01800200178183a20081" + spent + "0180a0f6",
+                "SUBUTXO.SubBadInputsUTxO", "UTXO.BadInputsUTxO");
+        var unavailable = MutationWorld.builder(replayParams()).unavailableKey(Outpoints.of(PARENT_INPUT, 0)).build();
+        assertMempool(unavailable, "a30081" + parent + "01800200", "ENGINE.LedgerStateUnavailable");
+        // The same bytes still run LEDGER when checking a block.
+        assertPv12Failures(batch, true, "UTXO.BadInputsUTxO", "UTXO.BadInputsUTxO");
+    }
+
+    @Test
+    void dijkstraMempoolRechecksTheOverlayAfterApplicationAndRollback() {
+        var params = replayParams();
+        var address = TestKey.DEV_42.enterpriseAddress(MutationWorld.NETWORK);
+        var base = MutationWorld.builder(params)
+                .utxo(PARENT_INPUT, 0, MutationWorld.output(address, BigInteger.valueOf(10_000_000))).build();
+        var body = "a30081825820" + PARENT_INPUT + "000180" + ONE_INPUT_FEE;
+        var bytes = HexFormat.of().parseHex("84" + body + witness(body) + "f5f6");
+        var result = DijkstraChecks.assess(bytes, MutationWorld.env(12), base, params, null,
+                TxValidationRequest.Rule.MEMPOOL);
+        assertThat(result).isInstanceOf(DijkstraChecks.Applied.class);
+        var after = OverlayLedgerView.over(base).apply(((DijkstraChecks.Applied) result).effects());
+        assertThat(after.utxo(Outpoints.of(PARENT_INPUT, 0)).isAbsent()).isTrue();
+        // Independent assessment can apply. Public admission stays closed on this stack.
+        assertMempool(base, bytes, "ENGINE.EraNotSupported");
+        assertMempool(after, bytes, "MEMPOOL.AllInputsAreSpent");
+        assertMempool(after.truncateTo(0), bytes, "ENGINE.EraNotSupported");
+    }
+
+    private void assertMempool(LedgerView view, String body, String... expected) {
+        assertMempool(view, HexFormat.of().parseHex("84" + body + "a0f5f6"), expected);
+    }
+
+    private void assertMempool(LedgerView view, byte[] bytes, String... expected) {
+        var result = new JavaLedgerValidationEngine(null).validate(new TxValidationRequest(
+                bytes, view, MutationWorld.env(12), TxValidationRequest.Rule.MEMPOOL,
+                TxValidationRequest.Origin.PEER, null));
+        assertThat(EngineTestSupport.names(result)).as("%s", result).containsExactly(expected);
     }
 
     @Test
