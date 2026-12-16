@@ -150,6 +150,18 @@ To update the checked-in summary use the local flags above with
 `:ledger-conformance:conformanceReport --tests '*DijkstraImpTest'` and
 `-PamaruScenariosDir=<amaru checkout>`.
 
+## Direct MEMPOOL checks
+
+The nine [W49 MempoolSpec scenarios](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/MempoolSpec.hs)
+submit through a separate entry point. The 20 exported LEDGER steps cover setup.
+[JavaEngineFactoriesTest](../../ledger-rules/src/test/java/org/yanoproject/ledger/rules/conway/JavaEngineFactoriesTest.java)
+ports the admission decisions using deterministic inputs. Empty or fully spent
+parent inputs return `MEMPOOL.AllInputsAreSpent` before child checks. A remaining
+parent input continues to LEDGER, including ordered missing input and child
+network failures. The overlay test checks application, resubmission and rollback.
+The public engine continues to reject PV12 admission pending activation.
+The inherited Conway duplicate example is conditioned on PV11 or earlier.
+
 ## SUBLEDGER pilot
 
 [SubLedgerSpec.hs](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/SubLedgerSpec.hs)

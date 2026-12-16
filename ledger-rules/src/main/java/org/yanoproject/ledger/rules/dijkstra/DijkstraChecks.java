@@ -12,10 +12,12 @@ import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.util.StrictEd25519;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
+import org.yanoproject.ledger.rules.TxValidationRequest.Rule;
 import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.ConwayParams;
 import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
 import org.yanoproject.ledger.rules.conway.gov.Proposals;
+import org.yanoproject.ledger.rules.conway.mempool.MempoolRule;
 import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
 import org.yanoproject.ledger.rules.conway.tx.BootstrapWitness;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
@@ -85,13 +87,25 @@ public final class DijkstraChecks {
 
     public static Assessment assess(byte[] bytes, ValidationEnv env, LedgerView view, ProtocolParams params,
                                     ScriptPhaseEvaluator evaluator) {
+        return assess(bytes, env, view, params, evaluator, Rule.LEDGER);
+    }
+
+    public static Assessment assess(byte[] bytes, ValidationEnv env, LedgerView view, ProtocolParams params,
+                                    ScriptPhaseEvaluator evaluator, Rule rule) {
         if (env.ledgerProtocolMajor(params) != 12)
             return new Rejected(LedgerFailure.eraNotSupported("PV12 required"));
         var pp = new ConwayParams(params);
         try {
             var tx = RawTx.of(bytes);
             HaskellPolicy.checkDijkstraTransaction(tx);
-            var batch = new ArrayList<>(tx.body(Era.Dijkstra).subTransactions());
+            var parent = tx.body(Era.Dijkstra);
+            // Dijkstra/Rules/Mempool.hs checks only parent spending inputs before invoking LEDGER.
+            if (rule == Rule.MEMPOOL && !MempoolRule.anySpendingInputUnspent(
+                    parent.inputs().stream().map(TxInRef::from).map(TxInRef::outpoint).iterator(), view)) {
+                return new Rejected(new LedgerFailure(LedgerRuleName.MEMPOOL, "AllInputsAreSpent",
+                        LedgerFailure.Phase.PHASE_1, ""));
+            }
+            var batch = new ArrayList<>(parent.subTransactions());
             batch.add(tx);
             var scripts = new BatchScripts();
             var balance = new BatchBalance();
