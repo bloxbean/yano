@@ -69,6 +69,11 @@ public final class JulcScriptPhaseEvaluator implements ScriptPhaseEvaluator {
     }
 
     @Override
+    public long forecastHorizonSlot(long basisSlot) {
+        return ScriptCollection.horizonSlot(horizon, basisSlot);
+    }
+
+    @Override
     public ScriptPhaseResult evaluateDijkstra(byte[] bytes, List<DijkstraScript> scripts, List<UtxoEntry> inputs,
                                               ProtocolParams params, SlotConfig slots) {
         return JulcBatchPhase.evaluate(machine, bytes, scripts, inputs, params, slots);
@@ -187,7 +192,7 @@ public final class JulcScriptPhaseEvaluator implements ScriptPhaseEvaluator {
             needed.add(new Needed(script.tag(), script.index(), plutus));
         }
         List<String> errors = ScriptCollection.collectErrors(raw.decoded(), resolvedInputs, params, major, neededPlutus,
-                ScriptCollection.horizonSlot(horizon, validationSlot));
+                forecastHorizonSlot(validationSlot));
         if (!errors.isEmpty()) {
             return new Preparation(List.of(ScriptCollection.collectErrorsFailure(errors)), needed, neededPlutus);
         }

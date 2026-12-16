@@ -1,14 +1,19 @@
 package org.yanoproject.ledger.rules.dijkstra;
 
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.ledger.rules.conway.tx.RawRedeemer;
+import org.yanoproject.ledger.rules.conway.tx.RawScript;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
+import org.yanoproject.ledger.rules.conway.utxow.WitnessNeeds;
 import org.yanoproject.ledger.rules.conway.utxow.WitnessNeeds.NeededScript;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
+import org.yanoproject.ledger.rules.phase2.DijkstraScript;
 import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
 import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import org.yanoproject.ledger.rules.view.model.PoolId;
@@ -16,7 +21,9 @@ import org.yanoproject.ledger.rules.view.model.PoolState;
 
 import java.math.BigInteger;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +50,30 @@ class DijkstraWitnessNeedsTest {
         var state = new PoolState(new PoolId(OPERATOR), BigInteger.ONE, VRF, null, active, future);
         var view = InMemoryLedgerView.builder().pool(state).build();
         return DijkstraWitnessNeeds.resolve(body, Map.of(), view, true).keys();
+    }
+
+    @Test
+    void parentGuardTranslatesEveryChildButOrdinaryPurposesStayLocal() {
+        var hex = HexFormat.of();
+        var parent = RawTx.of(hex.parseHex("84a4008001800200178183a300800180031901f4a0f6a0f5f6"));
+        var child = parent.body(Era.Dijkstra).subTransactions().getFirst();
+        var batch = List.of(child, parent);
+        var script = RawScript.fromScriptRef(hex.parseHex("820446450102002499"), Era.Dijkstra);
+        var datum = CborSpan.of(hex.parseHex("07"));
+        var guarding = new RawRedeemer(WitnessNeeds.GUARDING, 0, BigInteger.TEN, BigInteger.TEN, datum);
+        var spending = new RawRedeemer(0, 0, BigInteger.TEN, BigInteger.TEN, datum);
+        var id = hex.formatHex(parent.txId());
+        var subId = hex.formatHex(child.txId());
+        var guard = new DijkstraScript(id, OptionalInt.empty(), guarding, script);
+        var spend = new DijkstraScript(id, OptionalInt.empty(), spending, script);
+        var sub = new DijkstraScript(subId, OptionalInt.of(0), spending, script);
+        assertThat(DijkstraChecks.checkForecast(batch, List.of(spend), 500)).isNull();
+        assertThat(DijkstraChecks.checkForecast(batch, List.of(guard), 501)).isNull();
+        for (var task : List.of(guard, sub)) {
+            var failure = DijkstraChecks.checkForecast(batch, List.of(task), 500);
+            assertThat(failure.qualifiedName()).isEqualTo("UTXOS.CollectErrors");
+            assertThat(failure.detail()).contains(subId, "TimeTranslationPastHorizon ttl 500");
+        }
     }
 
     @Test

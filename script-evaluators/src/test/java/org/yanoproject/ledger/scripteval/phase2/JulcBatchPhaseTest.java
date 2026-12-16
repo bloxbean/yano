@@ -80,7 +80,20 @@ class JulcBatchPhaseTest {
         assertThat(spend(4, 5, false)).isEqualTo("ENGINE.EraNotSupported");
     }
 
+    @Test
+    void forecastUsesTheLedgerBasisAndRejectsBeforeExecutionEvenForInvalidClaims() {
+        var bounded = new JulcScriptPhaseEvaluator(basis -> basis + 10);
+        // The validation slot is 100000. With basis 99995 the first untranslatable slot is 100005.
+        assertThat(spend(5, 5, true, bounded, 100_004)).isEqualTo("ENGINE.EraNotSupported");
+        assertThat(spend(5, 5, true, bounded, 100_005)).isEqualTo("UTXOS.CollectErrors");
+        assertThat(spend(4, 5, false, bounded, 100_006)).isEqualTo("UTXOS.CollectErrors");
+    }
+
     private String spend(int memory, int steps, boolean valid) {
+        return spend(memory, steps, valid, evaluator, 0);
+    }
+
+    private String spend(int memory, int steps, boolean valid, JulcScriptPhaseEvaluator engine, int ttl) {
         var params = parameters();
         String input = "a2".repeat(32);
         var address = new Address(HexUtil.decodeHexString("70" + V4.hashHex()));
@@ -89,7 +102,9 @@ class JulcBatchPhaseTest {
         var view = MutationWorld.builder(params).utxo(input, 0, output).build();
         String redeemers = "a1820000820182%02x%02x".formatted(memory, steps);
         String views = HexUtil.encodeHexString(ScriptIntegrity.languageViews(Set.of(4), params));
-        String body = "a50081825820" + input + "000180021a009896800b5820" + hash(redeemers + views)
+        String interval = ttl == 0 ? "" : "031a%08x".formatted(ttl);
+        String body = (ttl == 0 ? "a5" : "a6") + "0081825820" + input + "000180021a00989680" + interval
+                + "0b5820" + hash(redeemers + views)
                 + "0d81825820" + "11".repeat(32) + "00";
         var key = TestKey.DEV_42;
         var signature = CryptoConfiguration.INSTANCE.getSigningProvider()
@@ -97,8 +112,13 @@ class JulcBatchPhaseTest {
         String witnesses = "a20081825820" + HexUtil.encodeHexString(key.verificationKey()) + "5840"
                 + HexUtil.encodeHexString(signature) + "05" + redeemers;
         var bytes = HexUtil.decodeHexString("84" + body + witnesses + (valid ? "f5" : "f4") + "f6");
-        var assessment = DijkstraChecks.assess(bytes, MutationWorld.env(12), view, params, evaluator);
-        if (valid == (memory >= 5 && steps >= 5)) {
+        var env = MutationWorld.env(12).withForecastBasisSlot(99_995);
+        var assessment = DijkstraChecks.assess(bytes, env, view, params, engine);
+        if (ttl >= 100_005) {
+            assertThat(assessment).isInstanceOf(DijkstraChecks.Rejected.class);
+            assertThat(((DijkstraChecks.Rejected) assessment).failure().detail())
+                    .contains("TimeTranslationPastHorizon", "slot 100005");
+        } else if (valid == (memory >= 5 && steps >= 5)) {
             assertThat(assessment).isInstanceOf(DijkstraChecks.Applied.class);
             var applied = (DijkstraChecks.Applied) assessment;
             assertThat(applied.effects().phase2Valid()).isEqualTo(valid);
@@ -109,8 +129,8 @@ class JulcBatchPhaseTest {
         } else {
             assertThat(assessment).isInstanceOf(DijkstraChecks.Rejected.class);
         }
-        var result = new JavaLedgerValidationEngine(evaluator).validate(new TxValidationRequest(bytes, view,
-                MutationWorld.env(12), TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
+        var result = new JavaLedgerValidationEngine(engine).validate(new TxValidationRequest(bytes, view,
+                env, TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
         assertThat(result).isInstanceOf(TxValidationOutcome.Invalid.class);
         var failure = ((TxValidationOutcome.Invalid) result).failures().getFirst();
         if (failure.qualifiedName().equals("ENGINE.EraNotSupported"))

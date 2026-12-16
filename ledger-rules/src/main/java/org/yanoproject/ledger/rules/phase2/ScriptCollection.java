@@ -276,14 +276,19 @@ public final class ScriptCollection {
      */
     public static Optional<String> horizonError(Transaction tx, long exclusiveUpperSlot) {
         TransactionBody body = tx.getBody();
-        long lower = body.getValidityStartInterval();
-        long upper = body.getTtl();
-        if (lower > 0 && lower >= exclusiveUpperSlot) {
-            return Optional.of("TimeTranslationPastHorizon validity start " + lower + " is at or past the forecast "
+        return horizonError(Math.max(0, body.getValidityStartInterval()), Math.max(0, body.getTtl()), exclusiveUpperSlot);
+    }
+
+    /** Raw Dijkstra bounds are unsigned slots. Zero is always translatable on a live chain. */
+    public static Optional<String> horizonError(long lower, long upper, long exclusiveUpperSlot) {
+        if (lower != 0 && Long.compareUnsigned(lower, exclusiveUpperSlot) >= 0) {
+            return Optional.of("TimeTranslationPastHorizon validity start " + Long.toUnsignedString(lower)
+                    + " is at or past the forecast "
                     + "horizon (slot " + exclusiveUpperSlot + ")");
         }
-        if (upper > 0 && upper >= exclusiveUpperSlot) {
-            return Optional.of("TimeTranslationPastHorizon ttl " + upper + " is at or past the forecast horizon (slot "
+        if (upper != 0 && Long.compareUnsigned(upper, exclusiveUpperSlot) >= 0) {
+            return Optional.of("TimeTranslationPastHorizon ttl " + Long.toUnsignedString(upper)
+                    + " is at or past the forecast horizon (slot "
                     + exclusiveUpperSlot + ")");
         }
         return Optional.empty();
