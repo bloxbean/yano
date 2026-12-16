@@ -166,7 +166,7 @@ review when the pin changes. The other nine exercise direct checks.
 | MEMPOOL/3 | The direct port below rejects an empty parent before LEDGER. |
 | Implementation BBODY/3–5 and /9 | [DijkstraBlockTest](../../runtime/src/test/java/org/yanoproject/runtime/sync/validation/DijkstraBlockTest.java) checks two successive announcements, an inline block without one, refusal to certify it and the missing-announcement check with a matching parent hash. Yano reads the direct parent header. These tests do not compare Haskell's stored announcement field after every block. |
 | Implementation SNAP/1 | [LeiosStakeSnapshotTest](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/LeiosStakeSnapshotTest.java) checks the 21-epoch mainnet key lifetime including activation delay. |
-| ShelleyEPOCH/4 and implementation SNAP/3 | [Genesis bootstrap tests](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/DefaultAccountStateStoreGenesisBootstrapTest.java) check the initial mark and replay. The initial set, go and first voting committee still need direct-start evidence. The current store requires a completed source epoch and refuses a voting epoch below two. |
+| ShelleyEPOCH/4 and implementation SNAP/3 | [Genesis bootstrap tests](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/DefaultAccountStateStoreGenesisBootstrapTest.java) check the initial Dijkstra mark, set and go, keyless candidates for epochs zero and one, replay and restart. Conway still seeds only mark. These are node-side ports using a single funded pool and an empty stake distribution. |
 
 ## Direct MEMPOOL checks
 

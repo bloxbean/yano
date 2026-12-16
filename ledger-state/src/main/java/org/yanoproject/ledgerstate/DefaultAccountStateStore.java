@@ -178,6 +178,9 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     // through APIs, include it in retention/pruning ranges, or reuse -1 for
     // another snapshot purpose without migrating these keys.
     private static final int INITIAL_MARK_SNAPSHOT_KEY = -1;
+    // Dijkstra direct starts also initialize set and go before the first SNAP.
+    private static final int INITIAL_SET_SNAPSHOT_KEY = -2;
+    private static final int INITIAL_GO_SNAPSHOT_KEY = -3;
     // Epoch boundary completion tracking — stores the last completed step for crash recovery.
     // Format: 8 bytes (epoch as int, step as int). Steps: 0=started, 1=rewards, 2/3=snapshot and pool reap in era order, 4=governance, 5=complete
     static final byte[] META_BOUNDARY_STEP = "meta.boundary_step".getBytes(StandardCharsets.UTF_8);
@@ -2887,6 +2890,13 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
         if (!bootstrapData.hasShelleyStaking()) {
             validateGenesisBootstrapMarkerIfPresent(bootstrapData);
+            if (event.era() == Era.Dijkstra && !bootstrapData.isEmpty()) {
+                try {
+                    seedGenesisDerivedFactsIfKnown(event, bootstrapData.shelley(), List.of(), List.of());
+                } catch (RocksDBException e) {
+                    throw new IllegalStateException("Failed to seed empty genesis committee", e);
+                }
+            }
             return;
         }
         if (db == null || cfState == null) {
@@ -2942,15 +2952,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
 
                 for (GenesisPool pool : pools) {
                     if (pool.poolHash() == null) continue;
-                    var data = new AccountStateCborCodec.PoolRegistrationData(
-                            poolDeposit,
-                            pool.marginNumerator(),
-                            pool.marginDenominator(),
-                            pool.cost(),
-                            pool.pledge(),
-                            pool.rewardAccount(),
-                            pool.owners(),
-                            pool.vrfKeyHash());
+                    var data = genesisRegistration(pool, poolDeposit);
                     byte[] encoded = AccountStateCborCodec.encodePoolRegistration(data);
                     batch.put(cfState, poolDepositKey(pool.poolHash()), encoded);
                     batch.put(cfState, poolParamsHistKey(pool.poolHash(), activeEpoch), encoded);
@@ -3056,7 +3058,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                                                List<GenesisDelegation> delegations,
                                                WriteBatch batch) throws RocksDBException {
         putGenesisProducerBlockIssuerIfKnown(event, pools, batch);
-        putGenesisStakeSnapshot(shelley, delegations, batch);
+        putGenesisStakeSnapshot(shelley, pools, delegations, event.era() == Era.Dijkstra, batch);
     }
 
     private void putGenesisProducerBlockIssuerIfKnown(GenesisBlockEvent event, List<GenesisPool> pools,
@@ -3079,36 +3081,43 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         batch.put(cfState, issuerKey, HexUtil.decodeHexString(producerPoolHash));
     }
 
-    private void putGenesisStakeSnapshot(ShelleyGenesisBootstrap shelley,
-                                         List<GenesisDelegation> delegations,
+    private static AccountStateCborCodec.PoolRegistrationData genesisRegistration(GenesisPool pool, BigInteger deposit) {
+        return new AccountStateCborCodec.PoolRegistrationData(deposit, pool.marginNumerator(), pool.marginDenominator(),
+                pool.cost(), pool.pledge(), pool.rewardAccount(), pool.owners(), pool.vrfKeyHash());
+    }
+
+    private void putGenesisStakeSnapshot(ShelleyGenesisBootstrap shelley, List<GenesisPool> pools,
+                                         List<GenesisDelegation> delegations, boolean dijkstra,
                                          WriteBatch batch) throws RocksDBException {
-        if (delegations.isEmpty()) return;
-
-        // The -1 epoch key is a reserved cfEpochSnapshot namespace for the
-        // Haskell initial mark snapshot. It lets reward calculation consume the
-        // genesis mark via the same lookup path as regular snapshots while
-        // keeping it distinct from persisted chain epochs.
-        Map<UtxoBalanceAggregator.CredentialKey, BigInteger> stakeBalances =
-                aggregateGenesisStakeBalances(shelley.initialFunds());
-        int written = 0;
-        for (GenesisDelegation delegation : delegations) {
+        if (!dijkstra && delegations.isEmpty()) return;
+        var balances = aggregateGenesisStakeBalances(shelley.initialFunds());
+        var stakes = new HashMap<String, BigInteger>();
+        int first = dijkstra ? INITIAL_GO_SNAPSHOT_KEY : INITIAL_MARK_SNAPSHOT_KEY;
+        for (var delegation : delegations) {
             if (delegation.stakeCredentialHash() == null || delegation.poolHash() == null) continue;
-
-            byte[] snapshotKey = epochDelegSnapshotKey(INITIAL_MARK_SNAPSHOT_KEY,
+            var credential = new UtxoBalanceAggregator.CredentialKey(
                     delegation.stakeCredentialType(), delegation.stakeCredentialHash());
-            if (db.get(cfEpochSnapshot, snapshotKey) != null) continue;
-
-            var credKey = new UtxoBalanceAggregator.CredentialKey(
-                    delegation.stakeCredentialType(), delegation.stakeCredentialHash());
-            BigInteger amount = stakeBalances.getOrDefault(credKey, BigInteger.ZERO);
-            batch.put(cfEpochSnapshot, snapshotKey,
-                    AccountStateCborCodec.encodeEpochDelegSnapshot(delegation.poolHash(), amount));
-            written++;
+            var amount = balances.getOrDefault(credential, BigInteger.ZERO);
+            if (dijkstra) stakes.merge(delegation.poolHash(), amount, BigInteger::add);
+            byte[] row = AccountStateCborCodec.encodeEpochDelegSnapshot(delegation.poolHash(), amount);
+            for (int source = first; source <= INITIAL_MARK_SNAPSHOT_KEY; source++) {
+                byte[] key = epochDelegSnapshotKey(source, delegation.stakeCredentialType(), delegation.stakeCredentialHash());
+                if (db.get(cfEpochSnapshot, key) == null) batch.put(cfEpochSnapshot, key, row);
+            }
         }
 
-        if (written > 0) {
-            log.info("Genesis initial mark snapshot seeded: snapshotKey={}, delegations={}, fundedCredentials={}",
-                    INITIAL_MARK_SNAPSHOT_KEY, written, stakeBalances.size());
+        if (!dijkstra) return;
+        // W49 seatInitialLeiosCommittee builds set from the genesis mark. They vote in
+        // epochs 0 and 1 respectively. Never reconstruct their keys from live registrations.
+        var candidates = pools.stream().map(pool -> new LeiosStakeSnapshot.Candidate(pool.poolHash(),
+                stakes.getOrDefault(pool.poolHash(), BigInteger.ZERO), genesisRegistration(pool, shelley.poolDeposit())))
+                .toList();
+        for (int epoch = 0; epoch < 2; epoch++) {
+            var key = LeiosStakeSnapshot.key(epoch - 2);
+            if (db.get(cfEpochSnapshot, key) != null) continue;
+            var snapshot = new LeiosStakeSnapshot(epoch, LeiosStakeSnapshot.maxKeyAge(epochParamProvider),
+                    committeeSize(0), candidates);
+            batch.put(cfEpochSnapshot, key, snapshot.encode());
         }
     }
 
@@ -4987,6 +4996,9 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
 
     private int committeeSize(int markEpoch) {
         var params = paramTracker != null && paramTracker.isEnabled() ? paramTracker.getResolvedParams(markEpoch) : null;
+        // The bootstrap event persists parameters only after the staking batch succeeds.
+        if (markEpoch == 0 && params == null && paramTracker != null && paramTracker.isEnabled())
+            params = paramTracker.previewEpochParams(paramTracker.capturePreviewBase(0), List.of());
         if (params == null || params.getLeiosCommitteeSize() == null)
             throw new IllegalStateException("Missing Leios parameters for epoch " + markEpoch);
         return params.getLeiosCommitteeSize();
@@ -5010,6 +5022,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     }
 
     public LeiosStakeSnapshot leiosStakeForVotingEpoch(int votingEpoch) {
+        if (votingEpoch < 2) return readLeiosMark(votingEpoch);
         int step = getBoundaryStep(votingEpoch - 1);
         if (step >= EpochBoundaryProcessor.STEP_STARTED && step < EpochBoundaryProcessor.STEP_COMPLETE)
             throw new IllegalStateException("Incomplete Leios boundary for voting epoch " + votingEpoch);
@@ -5017,10 +5030,10 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     }
 
     private LeiosStakeSnapshot readLeiosMark(int votingEpoch) {
-        if (votingEpoch < 2) throw new IllegalArgumentException("No Leios set for epoch " + votingEpoch);
+        if (votingEpoch < 0) throw new IllegalArgumentException("No Leios set for epoch " + votingEpoch);
         int sourceEpoch = votingEpoch - 2;
         try {
-            if (!isSnapshotGenerationComplete(sourceEpoch))
+            if (sourceEpoch >= 0 && !isSnapshotGenerationComplete(sourceEpoch))
                 throw new IllegalStateException("Missing completed stake snapshot for epoch " + sourceEpoch);
             byte[] bytes = db.get(cfEpochSnapshot, LeiosStakeSnapshot.key(sourceEpoch));
             if (bytes == null) throw new IllegalStateException("Missing Leios mark for epoch " + sourceEpoch);
