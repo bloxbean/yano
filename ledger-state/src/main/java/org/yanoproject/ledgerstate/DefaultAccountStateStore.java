@@ -2372,8 +2372,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     /**
      * Create a {@code GovernanceEpochProcessor.RewardRestStore} adapter backed by this store.
      */
-    public org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor.RewardRestStore asRewardRestStore() {
-        return new org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor.RewardRestStore() {
+    public GovernanceEpochProcessor.RewardRestStore asRewardRestStore() {
+        return new GovernanceEpochProcessor.RewardRestStore() {
             @Override
             public boolean storeRewardRest(int spendableEpoch, byte type, String rewardAccountHex,
                                            BigInteger amount, int earnedEpoch, long slot,
@@ -2687,7 +2687,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      * @param epoch Snapshot epoch number
      * @return PoolStakeData with pool stakes and DRep delegation mapping
      */
-    public org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor.PoolStakeData
+    public GovernanceEpochProcessor.PoolStakeData
     resolvePoolStakeForEpoch(int epoch) throws RocksDBException {
         ensureSnapshotReadable(epoch);
         java.util.Map<String, BigInteger> poolStakes = new java.util.HashMap<>();
@@ -2720,6 +2720,21 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
         }
 
+        // Dijkstra adds active proposal deposits to SPO voting power only. Resolve the
+        // return credential against the frozen delegation, including zero-balance rows.
+        var processor = governanceBlockProcessor;
+        if (isDijkstraOrLater(epoch) && processor != null) {
+            for (var entry : processor.getGovernanceStore().activeProposalDeposits().entrySet()) {
+                var account = entry.getKey();
+                byte[] key = epochDelegSnapshotKey(epoch, account.credType(), account.credHash());
+                byte[] value = db.get(cfEpochSnapshot, key);
+                if (value != null) {
+                    var delegation = AccountStateCborCodec.decodeEpochDelegSnapshot(value);
+                    poolStakes.merge(delegation.poolHash(), entry.getValue(), BigInteger::add);
+                }
+            }
+        }
+
         // Build pool → DRep delegation type map
         // For each pool, look up its reward account's DRep delegation
         for (String poolHash : poolStakes.keySet()) {
@@ -2747,7 +2762,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
         }
 
-        return new org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor.PoolStakeData(
+        return new GovernanceEpochProcessor.PoolStakeData(
                 poolStakes, poolDRepDelegation);
     }
 

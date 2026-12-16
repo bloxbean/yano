@@ -47,10 +47,12 @@ def project(name, globals_text, before, after):
     certs, utxo, _ = before[4][1]
     rewards = before[5][0][1][2]
     accounts = []
-    for cred, (balance, deposit, pool, _) in certs[2][0].items():
+    for cred, (balance, deposit, pool, drep) in certs[2][0].items():
         credit = sum(row[2] for row in rewards.get(cred, ()))
         accounts.append(dict(kind=cred[0], hash=cred[1].hex(), deposit=deposit, reward=balance + credit,
-                             pool=pool.hex() if pool else None, stake=utxo[4].get(cred, 0)))
+                             pool=pool.hex() if pool else None, stake=utxo[4].get(cred, 0),
+                             drep=drep[0] if drep else None, delegate=drep[1].hex() if drep and len(drep) > 1 else None))
+    dreps = [dict(kind=k[0], hash=k[1].hex(), expiry=v[0], deposit=v[2]) for k, v in certs[0][0].items()]
 
     # POOLREAP returns a deposit to the latest registered reward address.
     _, active, pending, retiring, _ = certs[1]
@@ -77,6 +79,9 @@ def project(name, globals_text, before, after):
         return int(re.search(key + r" = (\d+)", globals_text).group(1))
 
     # Keep expected mark data separate from every input above.
+    voting = after[1][1][3][-1][0]
+    drep_votes = {str(k[0]) + (k[1].hex() if len(k) > 1 else ""): v for k, v in voting[1].items()}
+    spo_votes = {k.hex(): v for k, v in voting[3].items() if v}
     mark = after[2][0]
     balances = {str(k[0]) + k[1].hex(): v[0] for k, v in after[1][0][2][0].items()}
     remaining = sorted(p[0][0].hex() + "#" + str(p[0][1]) for p in after[1][1][3][0][1])
@@ -85,7 +90,7 @@ def project(name, globals_text, before, after):
     return dict(name=name, epoch=before[1], slot=before[0], size=gov[3][40], kes=param("slotsPerKESPeriod"),
                 periods=param("maxKESEvo"), accounts=accounts, pools=pools, proposals=proposals,
                 markEpoch=mark[1], committee=mark[2], age=mark[3], stake=stake, totals=totals,
-                balances=balances, remaining=remaining)
+                balances=balances, remaining=remaining, dreps=dreps, drepVotes=drep_votes, spoVotes=spo_votes)
 
 
 if __name__ == "__main__":

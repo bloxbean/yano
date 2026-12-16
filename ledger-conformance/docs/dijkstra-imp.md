@@ -180,6 +180,17 @@ The Dijkstra snapshot now previews those credits with the same removal plan as
 enactment. The actual account write stays in post-epoch processing. The replay
 also covers combined pool refunds, proposal deposits and treasury withdrawals.
 
+For each boundary compare the W49 voting distributions from the completed DRep
+pulser. Check the persisted credential totals at ratification and recalculate
+after crediting, including virtual abstain and no-confidence votes. Check SPO
+voting stake independently of mark. Of 946 boundaries, 532 have DRep entries,
+63 have virtual entries and 494 have nonzero pool votes. In 57 cases active
+proposal deposits raise SPO voting power above leader-election stake. For
+example, Imp-ConwayDELEG/5/6 has three lovelace of voting power and zero mark
+stake. After expiry the same amount becomes ordinary stake in /5/37.
+The SPO lookup reads the frozen delegation at the boundary and the proposals
+remaining after enactment. It does not change the mark used by Leios.
+
 The fixture supplies instantaneous UTxO stake, registered pools and accounts,
 pending decisions and proposal data. It uses PV12 parameters for the snapshot,
 a synthetic block number with archives disabled, and no AdaPot tracker.

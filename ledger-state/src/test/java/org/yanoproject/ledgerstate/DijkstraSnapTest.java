@@ -21,6 +21,7 @@ import org.yanoproject.ledgerstate.governance.GovernanceBlockProcessor;
 import org.yanoproject.ledgerstate.governance.epoch.DRepDistributionCalculator;
 import org.yanoproject.ledgerstate.governance.epoch.DRepExpiryCalculator;
 import org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor;
+import org.yanoproject.ledgerstate.governance.model.DRepStateRecord;
 import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
 import org.yanoproject.ledgerstate.governance.ratification.EnactmentProcessor;
 import org.yanoproject.ledgerstate.governance.ratification.ProposalDropService;
@@ -48,7 +49,9 @@ import static org.yanoproject.ledgerstate.DefaultAccountStateStore.*;
 class DijkstraSnapTest {
     private static final HexFormat HEX = HexFormat.of();
 
-    record Account(int kind, String hash, BigInteger deposit, BigInteger reward, String pool, BigInteger stake) {}
+    record Account(int kind, String hash, BigInteger deposit, BigInteger reward, String pool, BigInteger stake,
+                   Integer drep, String delegate) {}
+    record DRep(int kind, String hash, int expiry, BigInteger deposit) {}
     record Pool(String id, BigInteger deposit, String address, Integer retire) {}
     record Proposal(String tx, int index, BigInteger deposit, String address, String prev, Integer prevIndex,
                     int start, int end, String action, boolean enact, boolean drop) {}
@@ -57,7 +60,8 @@ class DijkstraSnapTest {
     record Case(String name, int epoch, long slot, int size, long kes, long periods, List<Account> accounts,
                 List<Pool> pools, List<Proposal> proposals, int markEpoch, int committee, int age,
                 Map<String, Delegation> stake, Map<String, BigInteger> totals,
-                Map<String, BigInteger> balances, List<String> remaining) {}
+                Map<String, BigInteger> balances, List<String> remaining, List<DRep> dreps,
+                Map<String, BigInteger> drepVotes, Map<String, BigInteger> spoVotes) {}
 
     record Genesis(long kes, long periods) implements EpochParamProvider {
         @Override public BigInteger getKeyDeposit(long epoch) { return ZERO; }
@@ -74,7 +78,7 @@ class DijkstraSnapTest {
         try (var input = new GZIPInputStream(getClass().getResourceAsStream("/dijkstra/w49-snap.json.gz"))) {
             var bytes = input.readAllBytes();
             assertThat(HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
-                    .isEqualTo("a2192e839527509686ac5dc30429a022828380607bb6431c287c21be1944101f");
+                    .isEqualTo("ffd82e81abcf18078c985077e95f225e0ca68d16eb7cb1086d794ef8072a27f5");
             cases = new ObjectMapper().readValue(bytes, Case[].class);
         }
         assertThat(cases).hasSize(946);
@@ -155,6 +159,19 @@ class DijkstraSnapTest {
         assertThat(gov.getAllActiveProposals().keySet().stream()
                 .map(id -> id.getTransactionId() + "#" + id.getGov_action_index()).sorted().toList())
                 .isEqualTo(row.remaining());
+        var spo = new HashMap<>(store.resolvePoolStakeForEpoch(row.epoch()).poolStakes());
+        spo.values().removeIf(ZERO::equals);
+        assertThat(spo).as("SPO voting stake").isEqualTo(row.spoVotes());
+        var dreps = new HashMap<String, BigInteger>();
+        gov.getDRepDistribution(next).forEach((key, amount) -> dreps.put(key.credType() + key.hash(), amount));
+        // Virtual DReps participate in the tally but have no persisted credential.
+        var allVotes = new HashMap<String, BigInteger>();
+        distribution.calculate(row.epoch(), balances, Map.of()).forEach((key, amount) ->
+                allVotes.put(key.drepType() + (key.drepType() < 2 ? key.drepHash() : ""), amount));
+        assertThat(allVotes).as("DRep voting stake after credit").isEqualTo(row.drepVotes());
+        allVotes.remove("2");
+        allVotes.remove("3");
+        assertThat(dreps).as("DRep voting stake before credit").isEqualTo(allVotes);
         var mark = store.leiosStakeForVotingEpoch(next + 1);
         assertThat(mark.votingEpoch()).isEqualTo(row.markEpoch() + 1);
         assertThat(mark.committeeSize()).isEqualTo(row.committee());
@@ -178,6 +195,8 @@ class DijkstraSnapTest {
             for (var a : row.accounts()) {
                 balances.put(new CredentialKey(a.kind(), a.hash()), a.stake());
                 batch.put(state, accountKey(a.kind(), a.hash()), AccountStateCborCodec.encodeStakeAccount(a.reward(), a.deposit()));
+                if (a.drep() != null) batch.put(state, drepDelegKey(a.kind(), a.hash()),
+                        AccountStateCborCodec.encodeDRepDelegation(a.drep(), a.delegate(), 0, 0, 0));
                 if (a.pool() != null) batch.put(state, poolDelegKey(a.kind(), a.hash()),
                         AccountStateCborCodec.encodePoolDelegation(a.pool(), 0, 0, 0));
             }
@@ -192,6 +211,10 @@ class DijkstraSnapTest {
             }
             var gov = rocks.governanceStore();
             var delta = new ArrayList<DeltaOp>();
+            for (var drep : row.dreps()) {
+                gov.storeDRepState(drep.kind(), drep.hash(), new DRepStateRecord(drep.deposit(), null, null,
+                        0, null, drep.expiry(), true, 0, 12, null, false), batch, delta);
+            }
             for (var proposal : row.proposals()) {
                 var id = new GovActionId(proposal.tx(), proposal.index());
                 var action = GovActionSerializer.INSTANCE.deserialize(HEX.parseHex(proposal.action()), Era.Dijkstra);
