@@ -6,9 +6,10 @@ mkdir -p "$RUN" || exit 2
 cd "$REPO" || exit 2
 
 if ! ./gradlew --console=plain :ledger-state:test --tests '*DijkstraAccountsTest' \
-    :ledger-rules:test --tests '*JavaEngineFactoriesTest' \
+    --tests '*DijkstraPoolRewardsTest' --tests '*LeiosStakeSnapshotTest' \
+    :ledger-rules:test --tests '*JavaEngineFactoriesTest' --tests '*ConwayRuleSetManifestTest' \
     :runtime:test --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest' \
-    --tests '*EndorserStoreTest' --tests '*LeiosCommitteeTest' \
+    --tests '*ProtocolParamsMapperTest' --tests '*EndorserStoreTest' --tests '*LeiosCommitteeTest' \
     --tests '*EndorserCandidateTest.reproduceAnnouncementInExecutionOrder' \
     --tests '*EndorserCandidateTest.unsupportedProductionCannotSelectOrStoreHeaders' \
     --tests '*ServeSubsystemTest' --tests '*DefaultUtxoStoreTest.dijkstra*' \
@@ -26,9 +27,9 @@ import xml.etree.ElementTree as ET
 
 out = Path(sys.argv[1])
 for module, task, suites in [
-    ("ledger-state", "test", ["DijkstraAccountsTest"]),
-    ("ledger-rules", "test", ["JavaEngineFactoriesTest"]),
-    ("runtime", "test", ["DijkstraBlockTest", "EraBoundaryTest", "EndorserStoreTest",
+    ("ledger-state", "test", ["DijkstraAccountsTest", "DijkstraPoolRewardsTest", "LeiosStakeSnapshotTest"]),
+    ("ledger-rules", "test", ["JavaEngineFactoriesTest", "ConwayRuleSetManifestTest"]),
+    ("runtime", "test", ["DijkstraBlockTest", "EraBoundaryTest", "ProtocolParamsMapperTest", "EndorserStoreTest",
                         "LeiosCommitteeTest", "EndorserCandidateTest", "ServeSubsystemTest", "DefaultUtxoStoreTest"]),
     ("testkit", "dijkstraDevnetTest", ["DijkstraDevnetTest"]),
 ]:
