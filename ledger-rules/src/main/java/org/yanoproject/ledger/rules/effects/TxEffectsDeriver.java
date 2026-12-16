@@ -1,6 +1,9 @@
 package org.yanoproject.ledger.rules.effects;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.util.HexUtil;
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionBody;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
@@ -38,6 +41,7 @@ import org.yanoproject.ledger.rules.TxIdentity;
 import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayPolicies;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSets;
+import org.yanoproject.ledger.rules.conway.tx.RawGovernance;
 import org.yanoproject.ledger.rules.conway.tx.RawParamUpdate;
 import org.yanoproject.ledger.rules.conway.tx.RawTransaction;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountRegistered;
@@ -163,7 +167,7 @@ public final class TxEffectsDeriver {
         }
         List<LedgerChange> changes = new ArrayList<>(fold.changes());
         changes.addAll(proposalChanges(raw, id, body, pp, env));
-        changes.addAll(voteChanges(body));
+        changes.addAll(voteChanges(body.getVotingProcedures()));
         return new TxEffects(id, true, consumed, produced, changes);
     }
 
@@ -341,16 +345,35 @@ public final class TxEffectsDeriver {
         List<LedgerChange> changes = new ArrayList<>();
         for (int i = 0; i < procedures.size(); i++) {
             ProposalProcedure p = procedures.get(i);
-            GovAction action = Objects.requireNonNull(p.getGovAction(), "govAction");
             // The protocol_param_update keys from the original bytes (CCL's decoded update lacks the Conway keys); null
             // for another action, or without the bytes.
             RawParamUpdate update = raw != null ? raw.proposals().get(i).paramUpdate() : null;
-            changes.add(new ProposalSubmitted(new ProposalState(new GovActionId(txId, i), action.getType(), action,
-                    prevActionId(action), env.currentEpoch(), env.currentEpoch() + lifetime,
-                    Objects.requireNonNull(p.getDeposit(), "proposal deposit"), p.getRewardAccount(),
-                    update != null ? update.keys() : null)));
+            changes.add(submitted(txId, i, p, env.currentEpoch(), lifetime, update, Era.Conway, null));
         }
         return changes;
+    }
+
+    /** Dijkstra preserves the original action bytes and identifies a proposal by the submitting member. */
+    public static List<LedgerChange> governanceChanges(String id, RawTxBody body, RawGovernance raw,
+                                                        ProtocolParams params, ValidationEnv env) {
+        List<LedgerChange> changes = new ArrayList<>();
+        var procedures = body.proposalProcedures().orElse(List.of());
+        for (var proposal : raw.proposals()) {
+            var encoded = procedures.get(proposal.index());
+            changes.add(submitted(id, proposal.index(), ProposalProcedure.from(encoded), env.currentEpoch(),
+                    requireInt(params.getGovActionLifetime(), "govActionLifetime"), proposal.paramUpdate(),
+                    Era.Dijkstra, HexUtil.encodeHexString(encoded.govAction().span().bytes())));
+        }
+        changes.addAll(voteChanges(body.votingProcedures().map(VotingProcedures::from).orElse(null)));
+        return changes;
+    }
+
+    private static ProposalSubmitted submitted(String id, int index, ProposalProcedure proposal, long epoch,
+                                               long lifetime, RawParamUpdate update, Era era, String actionHex) {
+        GovAction action = Objects.requireNonNull(proposal.getGovAction(), "govAction");
+        return new ProposalSubmitted(new ProposalState(new GovActionId(id, index), action.getType(), action,
+                prevActionId(action), epoch, epoch + lifetime, Objects.requireNonNull(proposal.getDeposit(),
+                "proposal deposit"), proposal.getRewardAccount(), update == null ? null : update.keys(), era, actionHex));
     }
 
     private static GovActionId prevActionId(GovAction action) {
@@ -364,8 +387,7 @@ public final class TxEffectsDeriver {
         });
     }
 
-    private static List<LedgerChange> voteChanges(TransactionBody body) {
-        VotingProcedures procedures = body.getVotingProcedures();
+    private static List<LedgerChange> voteChanges(VotingProcedures procedures) {
         if (procedures == null || procedures.getVoting() == null) {
             return List.of();
         }
