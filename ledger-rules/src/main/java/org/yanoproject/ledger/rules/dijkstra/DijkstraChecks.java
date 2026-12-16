@@ -5,9 +5,7 @@ import com.bloxbean.cardano.client.address.CredentialType;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
 import com.bloxbean.cardano.client.spec.Era;
-import com.bloxbean.cardano.client.transaction.raw.GovActionKind;
 import com.bloxbean.cardano.client.transaction.raw.RawCredential;
-import com.bloxbean.cardano.client.transaction.raw.RawProposal;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.util.StrictEd25519;
@@ -16,12 +14,11 @@ import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.ConwayParams;
 import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
-import org.yanoproject.ledger.rules.conway.gov.GovChecks;
+import org.yanoproject.ledger.rules.conway.gov.Proposals;
 import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
 import org.yanoproject.ledger.rules.conway.tx.BootstrapWitness;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.conway.tx.RawOutput;
-import org.yanoproject.ledger.rules.conway.tx.RawParamUpdate;
 import org.yanoproject.ledger.rules.conway.tx.RawRedeemer;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
 import org.yanoproject.ledger.rules.conway.tx.RawTransaction;
@@ -53,10 +50,6 @@ import java.util.stream.Stream;
 
 /** Partial PV12 predicates. Passing them is insufficient to issue a ValidatedTx. */
 public final class DijkstraChecks {
-    // Dijkstra/PParams.hs ppuWellFormed also requires nonzero UTxO byte cost, nOpt and eMax.
-    private static final List<Integer> NON_ZERO_KEYS =
-            Stream.concat(GovChecks.NON_ZERO_KEYS.stream(), Stream.of(17, 8, 7)).toList();
-
     private DijkstraChecks() {}
 
     private static Credential credential(RawCredential raw) {
@@ -81,6 +74,7 @@ public final class DijkstraChecks {
             LedgerFailure unavailable = null;
             boolean legacy = false;
             var entities = new DijkstraEntities(tx, env, view, params);
+            var proposals = new Proposals(view);
             for (var member : batch) {
                 var localGuards = member == tx ? guards : guards(member);
                 failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
@@ -89,13 +83,20 @@ public final class DijkstraChecks {
                     failure = BatchLimits.outputs(member, true, pp, env);
                     if (failure != null) return failure;
                 }
-                var needs = DijkstraWitnessNeeds.resolve(member.body(Era.Dijkstra), resolved, view, tx.isValid());
+                var body = member.body(Era.Dijkstra);
+                var needs = DijkstraWitnessNeeds.resolve(body, resolved, view, tx.isValid());
                 var hashes = needs.scripts();
                 scripts.require(hashes);
                 var verified = new HashSet<String>();
-                failure = checkWitnesses(member, needs, verified);
                 var languages = scripts.languages(hashes);
                 legacy = member == tx && languages.stream().anyMatch(language -> language <= RawScript.PLUTUS_V3);
+                if (tx.isValid()) {
+                    failure = entities.apply(body, member != tx, legacy);
+                    if (failure != null) return failure;
+                    failure = DijkstraGovernance.apply(member, member != tx, entities, proposals);
+                    if (failure != null) return failure;
+                }
+                failure = checkWitnesses(member, needs, verified);
                 if (failure == null) failure = checkDatums(member, resolved, scripts, legacy);
                 if (failure == null && member == tx) failure = checkRedeemers(member, needs, scripts);
                 if (failure == null) failure = checkMetadata(member);
@@ -103,10 +104,6 @@ public final class DijkstraChecks {
                 if (failure == null) failure = checkIntegrity(member, languages, params);
                 if (failure == null && member != tx) failure = checkRedeemers(member, needs, scripts);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
-                if (tx.isValid()) {
-                    failure = entities.apply(member.body(Era.Dijkstra), member != tx, legacy);
-                    if (failure != null) return failure;
-                }
                 failure = checkNativeScripts(member, hashes, scripts, verified, localGuards);
                 // Keep checking independent predicates when this build lacks the PV12 evaluator.
                 if (failure != null && failure.rule() == LedgerRuleName.ENGINE) unavailable = failure;
@@ -388,6 +385,13 @@ public final class DijkstraChecks {
     private static LedgerFailure checkBody(RawTx tx, boolean child, Set<Credential> required, long slot, LedgerView view,
                                             BatchScripts scripts) {
         var body = tx.body(Era.Dijkstra);
+        if (body.currentTreasury().isPresent()) {
+            var declared = body.currentTreasury().get();
+            var actual = view.treasury().require("treasury");
+            if (!declared.equals(actual)) return new LedgerFailure(child ? LedgerRuleName.SUBLEDGER : LedgerRuleName.LEDGER,
+                    child ? "SubTreasuryValueMismatch" : "DijkstraTreasuryValueMismatch",
+                    LedgerFailure.Phase.PHASE_1, declared + " != " + actual);
+        }
         for (var entry : body.requiredTopLevelGuards()) {
             var guard = credential(entry.credential());
             required.add(guard);
@@ -403,27 +407,6 @@ public final class DijkstraChecks {
             return BatchLimits.failure(child, "OutsideValidityIntervalUTxO");
         }
         if (body.inputs().isEmpty()) return BatchLimits.failure(child, "InputSetEmptyUTxO");
-        for (var proposal : body.proposalProcedures().orElse(List.of())) {
-            var failure = checkProposal(proposal, view);
-            if (failure != null) return failure;
-        }
-        return null;
-    }
-
-    private static LedgerFailure checkProposal(RawProposal proposal, LedgerView view) {
-        var action = proposal.govAction();
-        if (action.kind() == GovActionKind.PARAMETER_CHANGE) {
-            var bad = RawParamUpdate.malformedDijkstraKeys(action.protocolParamUpdate(), NON_ZERO_KEYS);
-            if (!bad.isEmpty()) return new LedgerFailure(LedgerRuleName.GOV, "MalformedProposal",
-                    LedgerFailure.Phase.PHASE_1, "Malformed parameter keys " + bad);
-        }
-        if (action.kind() == GovActionKind.PARAMETER_CHANGE || action.kind() == GovActionKind.TREASURY_WITHDRAWALS) {
-            var expected = view.guardrailScriptHash().orElseThrowUnavailable();
-            if (!action.policyHash().map(HexUtil::encodeHexString).equals(expected)) {
-                return new LedgerFailure(LedgerRuleName.GOV, "InvalidGuardrailsScriptHash",
-                        LedgerFailure.Phase.PHASE_1, action.kind().name());
-            }
-        }
         return null;
     }
 }

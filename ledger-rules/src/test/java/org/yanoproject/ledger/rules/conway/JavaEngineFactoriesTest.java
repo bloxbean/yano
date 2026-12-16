@@ -20,7 +20,9 @@ import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 import org.yanoproject.ledger.rules.view.model.AccountState;
+import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
+import org.yanoproject.ledger.rules.view.model.DRepState;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -127,6 +129,51 @@ class JavaEngineFactoriesTest {
         String withdrawal = "8302a1581de0" + "42".repeat(28) + "01";
         assertPv12(proposal(withdrawal + "f6"), "GOV.InvalidGuardrailsScriptHash", script);
         assertGuardrailSigned(proposal(withdrawal + policy));
+    }
+
+    @Test
+    void treasuryIsCheckedForEveryMemberEvenIfPhaseTwoIsMarkedInvalid() {
+        String parent = "a40081825820" + PARENT_INPUT + "000180";
+        String wrong = parent + ONE_INPUT_FEE + "1501";
+        assertPv12(wrong, "LEDGER.DijkstraTreasuryValueMismatch");
+        assertPv12(wrong, "LEDGER.DijkstraTreasuryValueMismatch", null, "a0", false);
+        assertPv12(parent + ONE_INPUT_FEE + "151b%016x".formatted(MutationWorld.TREASURY),
+                "ENGINE.EraNotSupported");
+        String child = parent + TWO_INPUT_FEE + "178183a30081825820" + CHILD_INPUT + "0001801501a0f6";
+        assertPv12(child, "SUBLEDGER.SubTreasuryValueMismatch");
+        assertPv12(child, "SUBLEDGER.SubTreasuryValueMismatch", null, "a0", false);
+    }
+
+    @Test
+    void proposalAccountsDepositsNetworksAndAncestryAreCheckedAfterCertificates() {
+        String info = proposal("8106");
+        assertPv12(info.replace("e800581de0", "e801581de0"), "GOV.ProposalDepositIncorrect");
+        assertPv12(info.replace("581de0", "581de1"), "GOV.ProposalProcedureNetworkIdMismatch");
+        assertPv12(info.replace("581de000", "581de001"), "GOV.ProposalReturnAccountDoesNotExist");
+        assertPv12(proposal("8302a1581de0" + "43".repeat(28) + "01f6"),
+                "GOV.TreasuryWithdrawalReturnAccountsDoNotExist");
+        assertPv12(proposal("8302a1581de1" + "42".repeat(28) + "01f6"),
+                "GOV.TreasuryWithdrawalsNetworkIdMismatch");
+        assertPv12(proposal("8302a1581de0" + "42".repeat(28) + "00f6"), "GOV.ZeroTreasuryWithdrawals");
+        assertPv12(proposal("8203825820" + "ee".repeat(32) + "00"), "GOV.InvalidPrevGovActionId");
+        assertPv12(proposal("8301f6820c00"), "GOV.ProposalCantFollow");
+        assertKeySigned(proposal("8301f6820d00"), "ENGINE.EraNotSupported");
+        String invalid = info.replace("e800581de0", "e801581de0");
+        assertPv12(invalid, "ENGINE.EraNotSupported", null, witness(invalid), false);
+    }
+
+    @Test
+    void votesRequireAnEligibleVoterAndAKnownActionInTheMemberThatCastsThem() {
+        String parent = "a40081825820" + PARENT_INPUT + "000180";
+        String unknown = "13a18202581c" + TestKey.DEV_42.keyHash() + "a1825820" + "c0".repeat(32) + "008201f6";
+        assertPv12(parent + ONE_INPUT_FEE + unknown, "GOV.VotersDoNotExist");
+        String unelected = unknown.replace("8202581c" + TestKey.DEV_42.keyHash(), "8200581c" + TestKey.DEV_AA.keyHash());
+        assertPv12(parent + ONE_INPUT_FEE + unelected, "GOV.UnelectedCommitteeVoters");
+        String pool = unknown.replace("8202581c" + TestKey.DEV_42.keyHash(), "8204581c" + TestKey.DEV_77.keyHash());
+        assertPv12(parent + ONE_INPUT_FEE + pool.replace("008201f6", "018201f6"), "GOV.DisallowedVoters");
+        assertPv12(parent + ONE_INPUT_FEE + pool.replace("008201f6", "028201f6"), "GOV.GovActionsDoNotExist");
+        String child = parent + TWO_INPUT_FEE + "178183a30081825820" + CHILD_INPUT + "000180";
+        assertPv12(child + unknown + "a0f6", "SUBGOV.VotersDoNotExist");
     }
 
     private static String proposal(String action) {
@@ -383,11 +430,12 @@ class JavaEngineFactoriesTest {
         assertKeySigned(withdrawal, "ENGINE.EraNotSupported");
         assertPv12(withdrawal.replace("581de0" + TestKey.DEV_42.keyHash(), "581df0" + FREE_HASH), "ENGINE.EraNotSupported");
         for (int tag = 0; tag <= 4; tag++) {
-            String voter = tag == 1 || tag == 3 ? FREE_HASH : TestKey.DEV_42.keyHash();
+            var key = tag == 2 || tag == 4 ? TestKey.DEV_77 : TestKey.DEV_42;
+            String voter = tag == 1 || tag == 3 ? FREE_HASH : key.keyHash();
             String vote = prefix + ONE_INPUT_FEE + "13a1820" + tag + "581c" + voter
-                    + "a1825820" + "23".repeat(32) + "008201f6";
+                    + "a1825820" + "c0".repeat(32) + "008201f6";
             assertPv12(vote, tag == 1 || tag == 3 ? "ENGINE.EraNotSupported" : "UTXOW.MissingVKeyWitnessesUTXOW");
-            assertKeySigned(vote, "ENGINE.EraNotSupported");
+            assertSigned(vote, witness(vote, key), "ENGINE.EraNotSupported");
         }
     }
 
@@ -822,11 +870,17 @@ class JavaEngineFactoriesTest {
 
     private void assertPv12(String body, String expected, String guardrail, String witnesses, boolean valid,
                             ProtocolParams params, String auxiliary) {
+        params.setProtocolMinorVer(0);
         params.setRefScriptCostStride(25_600);
         params.setRefScriptCostMultiplier(new BigDecimal("1.2"));
         var bytes = HexFormat.of().parseHex("84" + body + witnesses + (valid ? "f5" : "f4") + auxiliary);
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
                 MutationWorld.builder(params).guardrailScriptHash(guardrail)
+                        .account(funded(CredentialKey.key("00".repeat(28))))
+                        .account(funded(CredentialKey.key("42".repeat(28))))
+                        .drep(new DRepState(CredentialKey.script(FREE_HASH), MutationWorld.DREP_DEPOSIT, MutationWorld.DREP_EXPIRY))
+                        .committeeMember(new CommitteeMemberState(MutationWorld.credentialKey(TestKey.DEV_CC),
+                                CredentialKey.script(FREE_HASH), false, MutationWorld.COMMITTEE_TERM))
                         .account(funded(MutationWorld.credentialKey(TestKey.DEV_42)))
                         .account(funded(CredentialKey.script(FREE_HASH)))
                         .account(funded(CredentialKey.script(nativeHash("820180"))))

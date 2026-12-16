@@ -83,6 +83,11 @@ public record ProposalState(GovActionId id, GovActionType type, GovAction action
         if (paramUpdateKeys == null) {
             return null;
         }
+        return anyInSecurityGroup(sourceEra, paramUpdateKeys);
+    }
+
+    /** Apply the same stake-pool voting rights to pending actions and newly decoded proposals. */
+    public static boolean anyInSecurityGroup(Era sourceEra, Set<Integer> paramUpdateKeys) {
         return paramUpdateKeys.stream().anyMatch(key -> SECURITY_GROUP_KEYS.contains(key)
                 || sourceEra == Era.Dijkstra && (key >= 34 && key <= 37 || key >= 40 && key <= 56));
     }

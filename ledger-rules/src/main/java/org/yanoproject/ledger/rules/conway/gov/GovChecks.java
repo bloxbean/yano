@@ -4,7 +4,7 @@ import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.yanoproject.ledger.rules.conway.ConwayParams;
-import org.yanoproject.ledger.rules.conway.TransitionContext;
+import org.yanoproject.ledger.rules.conway.gov.GovSubject.TransitionContext;
 import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
 import org.yanoproject.ledger.rules.conway.ruleset.PredicateCheck;
 import org.yanoproject.ledger.rules.conway.ruleset.StateStep;

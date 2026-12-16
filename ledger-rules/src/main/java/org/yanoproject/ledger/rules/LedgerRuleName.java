@@ -28,5 +28,7 @@ public enum LedgerRuleName {
     SUBENTITIES,
     SUBDELEG,
     SUBPOOL,
+    SUBLEDGER,
+    SUBGOV,
     SUBGOVCERT
 }

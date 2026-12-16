@@ -3,6 +3,7 @@ package org.yanoproject.ledger.rules.conway.certs;
 import com.bloxbean.cardano.client.spec.NetworkId;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 
+import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.ConwayParams;
 import org.yanoproject.ledger.rules.conway.TransitionContext;
 import org.yanoproject.ledger.rules.conway.tx.RawCredential;
@@ -43,7 +44,11 @@ public final class CertState {
 
     /** @return the ledger's network id, 0 (testnet) or 1 (mainnet) */
     public static int network(CertificateContext ctx) {
-        return ctx.env().networkId() == NetworkId.MAINNET ? 1 : 0;
+        return network(ctx.env());
+    }
+
+    public static int network(ValidationEnv env) {
+        return env.networkId() == NetworkId.MAINNET ? 1 : 0;
     }
 
     /** @return the typed epoch-effective protocol parameters */
