@@ -198,7 +198,7 @@ public class GovernanceBlockProcessor {
                         voter.getType().ordinal(),
                         voter.getHash(),
                         voteValue,
-                        batch, deltaOps
+                        batch, deltaOps, overlay
                 );
             }
 
@@ -299,11 +299,16 @@ public class GovernanceBlockProcessor {
      * Process DRep deregistration — record the deregistration slot for v9 bug tracking,
      * then remove the governance DRep state.
      */
-    public void processDRepDeregistration(UnregDrepCert cert, long slot,
+    public void processDRepDeregistration(UnregDrepCert cert, long slot, boolean dijkstra,
                                           WriteBatch batch, List<DeltaOp> deltaOps,
                                           BatchStateOverlay overlay) throws RocksDBException {
         int credType = credTypeFromCert(cert.getDrepCredential());
         String hash = cert.getDrepCredential().getHash();
+
+        if (dijkstra) {
+            var voter = credType == 0 ? VoterType.DREP_KEY_HASH : VoterType.DREP_SCRIPT_HASH;
+            governanceStore.removeDRepVotes(voter.ordinal(), hash, batch, deltaOps, overlay);
+        }
 
         // Store the deregistration slot in case of future re-registration (v9 bug)
         // We store a minimal record with the deregistration slot so that if re-registered,

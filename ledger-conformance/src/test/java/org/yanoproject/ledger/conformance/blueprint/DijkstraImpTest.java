@@ -9,7 +9,9 @@ import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.effects.LedgerChange;
 import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder;
 import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder.State;
+import org.yanoproject.ledger.rules.fixtures.blueprint.NewEpochStateDecoder.Ballot;
 import org.yanoproject.ledger.rules.view.OverlayLedgerView;
+import org.yanoproject.ledger.rules.view.model.Voter;
 import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
 
 import java.io.BufferedInputStream;
@@ -161,7 +163,14 @@ class DijkstraImpTest {
         var applied = (DijkstraChecks.Applied) result;
         var after = DijkstraLedgerDecoder.state(input, refs.get("after"), refs.get("utxo-after"));
         var deposits = before.deposits();
+        var votes = new LinkedHashMap<>(before.ledger().votes());
         for (LedgerChange change : applied.effects().changes()) {
+            if (change instanceof LedgerChange.VoteCast cast)
+                votes.put(new Ballot(cast.actionId(), cast.voter()), cast.vote());
+            if (change instanceof LedgerChange.DRepUnregistered retired) {
+                var voter = new Voter(Voter.Role.DREP, retired.credential());
+                votes.keySet().removeIf(ballot -> ballot.voter().equals(voter));
+            }
             deposits = deposits.add(switch (change) {
                 case LedgerChange.AccountRegistered c -> c.deposit();
                 case LedgerChange.AccountUnregistered c -> c.refund().negate();
@@ -172,6 +181,7 @@ class DijkstraImpTest {
                 default -> BigInteger.ZERO;
             });
         }
+        if (!votes.equals(after.ledger().votes())) return "vote difference";
         if (!deposits.equals(after.deposits())) return "deposit difference";
         if (!after.fees().subtract(before.fees()).equals(applied.fee())) return "fee difference";
         if (!after.donation().subtract(before.donation()).equals(applied.donation())) return "donation difference";

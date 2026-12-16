@@ -19,6 +19,7 @@ import com.bloxbean.cardano.yaci.core.model.certs.UpdateDrepCert;
 import com.bloxbean.cardano.yaci.core.model.certs.VoteDelegCert;
 import com.bloxbean.cardano.yaci.core.model.governance.Drep;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
+import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.model.governance.Vote;
 import com.bloxbean.cardano.yaci.core.model.governance.Voter;
 import com.bloxbean.cardano.yaci.core.model.governance.VoterType;
@@ -43,6 +44,7 @@ import org.yanoproject.ledgerstate.governance.GovernanceStateStore;
 import org.yanoproject.ledgerstate.governance.epoch.DRepDistributionCalculator;
 import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
 import org.yanoproject.ledgerstate.governance.model.DRepStateRecord;
+import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
 import org.yanoproject.ledgerstate.governance.ratification.EnactmentProcessor;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 
@@ -330,6 +332,32 @@ class SameBlockStateTest {
         assertThat(record.previousDeregistrationSlot()).isEqualTo(2_000L);
         // Equal slots cannot say which came last; the flag does (Haskell deletes, then inserts).
         assertThat(record.deregistered()).isFalse();
+    }
+
+    @Test
+    void dijkstraDeregistrationErasesOnlyThatVotersChoicesAndRollbackRestoresThem() throws Exception {
+        var governance = rocks.governanceStore();
+        String id = "99".repeat(32);
+        var proposal = new GovActionRecord(BigInteger.ONE, "e0" + DREP, 0, 10,
+                GovActionType.PARAMETER_CHANGE_ACTION, null, null, null, 10L);
+        try (var batch = new WriteBatch()) {
+            governance.storeProposal(new GovActionId(id, 0), proposal, batch, new ArrayList<>());
+            commit(batch);
+        }
+        applyBlock(1, 1_000, Era.Dijkstra, tx(regDRep(DREP)), drepVoteTx(DREP), drepVoteTx(COLD));
+        var before = governance.getVotesForProposal(id, 0);
+        assertThat(before).hasSize(2);
+        applyBlock(2, 2_000, Era.Dijkstra, tx(unregDRep(DREP)), tx(regDRep(DREP)));
+        assertThat(governance.getVotesForProposal(id, 0))
+                .containsOnlyKeys(new GovernanceStateStore.VoterKey(VoterType.DREP_KEY_HASH.ordinal(), COLD));
+        store.rollbackToSlot(1_000);
+        assertThat(governance.getVotesForProposal(id, 0)).isEqualTo(before);
+    }
+
+    @Test
+    void dijkstraDeregistrationAlsoClearsUncommittedVotes() throws Exception {
+        applyBlock(1, 1_000, Era.Dijkstra, tx(regDRep(DREP)), drepVoteTx(DREP), tx(unregDRep(DREP)));
+        assertThat(rocks.governanceStore().getVotesForProposal("99".repeat(32), 0)).isEmpty();
     }
 
     @Test

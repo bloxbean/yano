@@ -91,15 +91,16 @@ public class GovernanceStateStore {
 
     /** Key: PREFIX_VOTE(1) + txHash(32) + govIdx(2 BE) + voterType(1) + voterHash(28) */
     static byte[] voteKey(String proposalTxHash, int proposalIdx, int voterType, String voterHash) {
-        byte[] pHash = HexUtil.decodeHexString(proposalTxHash);
-        byte[] vHash = HexUtil.decodeHexString(voterHash);
-        byte[] key = new byte[1 + 32 + 2 + 1 + 28];
+        byte[] key = voteKeyPrefix(proposalTxHash, proposalIdx);
+        return voteKey(key, voterType, HexUtil.decodeHexString(voterHash));
+    }
+
+    private static byte[] voteKey(byte[] action, int voterType, byte[] voterHash) {
+        if (action.length != 35 || voterHash.length != 28) throw new IllegalArgumentException("Malformed vote key");
+        byte[] key = Arrays.copyOf(action, 64);
         key[0] = PREFIX_VOTE;
-        System.arraycopy(pHash, 0, key, 1, 32);
-        key[33] = (byte) (proposalIdx >> 8);
-        key[34] = (byte) proposalIdx;
         key[35] = (byte) voterType;
-        System.arraycopy(vHash, 0, key, 36, Math.min(vHash.length, 28));
+        System.arraycopy(voterHash, 0, key, 36, voterHash.length);
         return key;
     }
 
@@ -288,12 +289,39 @@ public class GovernanceStateStore {
     // ===== Vote operations =====
 
     public void storeVote(String proposalTxHash, int proposalIdx, int voterType, String voterHash,
-                          int vote, WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
-        byte[] key = voteKey(proposalTxHash, proposalIdx, voterType, voterHash);
-        byte[] prev = db.get(cfState, key);
-        byte[] val = GovernanceCborCodec.encodeVote(vote);
-        batch.put(cfState, key, val);
-        deltaOps.add(new DeltaOp(OP_PUT, key, prev));
+                          int vote, WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay)
+            throws RocksDBException {
+        putThrough(voteKey(proposalTxHash, proposalIdx, voterType, voterHash),
+                GovernanceCborCodec.encodeVote(vote), batch, deltaOps, overlay);
+    }
+
+    void removeDRepVotes(int type, String hash, WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay)
+            throws RocksDBException {
+        // Proposal keys have the same 34-byte action id as vote keys. Probe once per
+        // live proposal instead of scanning every voter's choices.
+        byte[] credential = HexUtil.decodeHexString(hash);
+        try (var it = db.newIterator(cfState)) {
+            for (it.seek(new byte[]{PREFIX_GOV_ACTION}); it.isValid(); it.next()) {
+                var action = it.key();
+                if (action[0] != PREFIX_GOV_ACTION) break;
+                removeVote(voteKey(action, type, credential), batch, deltaOps, overlay);
+            }
+            it.status();
+        }
+        // New proposals and votes in the same block are still in the write batch.
+        for (int i = deltaOps.size() - 1; i >= 0; i--) {
+            var op = deltaOps.get(i);
+            var vote = op.key();
+            if (op.opType() == OP_PUT && vote.length == 64 && vote[0] == PREFIX_VOTE && vote[35] == type
+                    && Arrays.equals(credential, 0, credential.length, vote, 36, vote.length))
+                removeVote(vote, batch, deltaOps, overlay);
+        }
+    }
+
+    private void removeVote(byte[] key, WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay)
+            throws RocksDBException {
+        var previous = BatchStateOverlay.readThrough(overlay, db, cfState, key);
+        BatchStateOverlay.deleteThrough(overlay, batch, cfState, deltaOps, key, previous);
     }
 
     /** Get all votes for a proposal, grouped by voter type. */
