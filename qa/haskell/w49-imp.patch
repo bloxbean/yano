@@ -1,0 +1,205 @@
+diff --git a/libs/cardano-ledger-conformance/cardano-ledger-conformance.cabal b/libs/cardano-ledger-conformance/cardano-ledger-conformance.cabal
+index 47b9164f21..2a03fe5d90 100644
+--- a/libs/cardano-ledger-conformance/cardano-ledger-conformance.cabal
++++ b/libs/cardano-ledger-conformance/cardano-ledger-conformance.cabal
+@@ -176,6 +176,7 @@ test-suite tests
+     cardano-strict-containers,
+     constrained-generators,
+     containers,
++    hspec-core,
+     microlens,
+     microlens-mtl,
+     mtl,
+diff --git a/libs/cardano-ledger-conformance/src/Test/Cardano/Ledger/Conformance/ExecSpecRule/Core.hs b/libs/cardano-ledger-conformance/src/Test/Cardano/Ledger/Conformance/ExecSpecRule/Core.hs
+index 8cb5cdc1ec..7dd4010983 100644
+--- a/libs/cardano-ledger-conformance/src/Test/Cardano/Ledger/Conformance/ExecSpecRule/Core.hs
++++ b/libs/cardano-ledger-conformance/src/Test/Cardano/Ledger/Conformance/ExecSpecRule/Core.hs
+@@ -29,6 +29,7 @@ module Test.Cardano.Ledger.Conformance.ExecSpecRule.Core (
+   ForAllExecSpecRep,
+   ForAllExecTypes,
+   diffConformance,
++  dumpCbor,
+   runFromAgdaFunction,
+ ) where
+
+diff --git a/libs/cardano-ledger-conformance/test/Main.hs b/libs/cardano-ledger-conformance/test/Main.hs
+index d4e80469f6..20b1325184 100644
+--- a/libs/cardano-ledger-conformance/test/Main.hs
++++ b/libs/cardano-ledger-conformance/test/Main.hs
+@@ -1,5 +1,9 @@
+ module Main (main) where
+
++import Control.Exception (bracket_)
++import System.Environment (lookupEnv, setEnv, unsetEnv)
++import qualified Test.Hspec.Core.Spec as H
++import UnliftIO.Directory (createDirectory, listDirectory)
+ import Test.Cardano.Ledger.Common (describe, ledgerTestMain)
+ import qualified Test.Cardano.Ledger.Conformance.Imp.Conway as ImpConway
+ import qualified Test.Cardano.Ledger.Conformance.Imp.Dijkstra as ImpDijkstra
+@@ -8,8 +12,9 @@ import qualified Test.Cardano.Ledger.Conformance.Spec.Conway as SpecConway
+ import qualified Test.Cardano.Ledger.Conformance.Spec.Dijkstra as SpecDijkstra
+
+ main :: IO ()
+-main =
+-  ledgerTestMain $ do
++main = do
++  root <- lookupEnv "YANO_IMP_ROOT"
++  ledgerTestMain $ maybe id capture root $ do
+     describe "Conformance" $ do
+       describe "Conway" $ do
+         describe "Base" SpecBase.spec
+@@ -18,3 +23,26 @@ main =
+       describe "Dijkstra" $ do
+         ImpDijkstra.spec
+         SpecDijkstra.spec
++
++-- The export driver runs with one worker. Keep setup steps under their example,
++-- including steps taken by a test which is ultimately marked pending.
++capture :: FilePath -> H.Spec -> H.Spec
++capture root = H.mapSpecForest (map (visit []))
++  where
++    visit labels (H.Node name children) =
++      H.Node name (map (visit (labels <> [name])) children)
++    visit labels (H.NodeWithCleanup loc cleanup children) =
++      H.NodeWithCleanup loc cleanup (map (visit labels) children)
++    visit labels (H.Leaf item) =
++      H.Leaf item { H.itemExample = \params action progress -> do
++        entries <- listDirectory root
++        let path = root <> "/" <> show (length entries)
++            steps = path <> "/steps"
++        createDirectory path
++        createDirectory steps
++        writeFile (path <> "/path") (unlines (labels <> [H.itemRequirement item]))
++        result <- bracket_ (setEnv "YANO_IMP_DIR" steps) (unsetEnv "YANO_IMP_DIR") $
++          H.itemExample item params action progress
++        writeFile (path <> "/status") (show (H.resultStatus result))
++        pure result
++      }
+diff --git a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Core.hs b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Core.hs
+index 3a9f8465bb..0c3170324f 100644
+--- a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Core.hs
++++ b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Core.hs
+@@ -14,6 +14,8 @@ module Test.Cardano.Ledger.Conformance.Imp.Core where
+ import Cardano.Ledger.BaseTypes (Globals)
+ import Cardano.Ledger.Conway.Rules
+ import Cardano.Ledger.Core (EraRule)
++import Cardano.Ledger.Shelley.LedgerState (lswlLedgerState, lsUTxOState, utxosUtxo)
++import Control.Monad.IO.Class (liftIO)
+ import Control.State.Transition
+ import Data.Bifunctor (Bifunctor (..))
+ import Data.Data (Proxy (..))
+@@ -26,6 +28,7 @@ import Test.Cardano.Ledger.Conformance.ExecSpecRule.Core (
+   ExecSpecTopLevelRule (..),
+   SpecTRC (..),
+   diffConformance,
++  dumpCbor,
+  )
+ import Test.Cardano.Ledger.Conformance.SpecTranslate.Base (
+   SpecNormalize (..),
+@@ -34,6 +37,8 @@ import Test.Cardano.Ledger.Conformance.SpecTranslate.Base (
+ import Test.Cardano.Ledger.Conway.ImpTest
+ import Test.Cardano.Ledger.Imp.Common hiding (Args)
+ import UnliftIO (evaluateDeep)
++import UnliftIO.Directory (createDirectory, listDirectory)
++import UnliftIO.Environment (lookupEnv)
+
+ conformanceHook ::
+   forall rule era.
+@@ -46,7 +51,7 @@ conformanceHook ::
+   Either
+     (NonEmpty (PredicateFailure (EraRule rule era)))
+     (State (EraRule rule era), [Event (EraRule rule era)]) ->
+-  ImpTestM era ()
++  ImpTestM era String
+ conformanceHook globals trc@(TRC (env, state, signal)) ctx impRuleResult = do
+   impAnn ("Conformance hook (" <> symbolVal (Proxy @rule) <> ")") $ do
+     logString "Translating inputs"
+@@ -54,7 +59,7 @@ conformanceHook globals trc@(TRC (env, state, signal)) ctx impRuleResult = do
+       Left err -> do
+         ecd <- view iteExpectedConformanceFailureL
+         if ecd
+-          then impConformanceFailureL .= True
++          then (impConformanceFailureL .= True) >> pure "translation failed"
+           else assertFailure $ "Failed translation with: " <> show err
+       Right strc -> do
+         specTRC@(SpecTRC specEnv specState specSignal) <- evaluateDeep strc
+@@ -96,16 +101,45 @@ conformanceHook globals trc@(TRC (env, state, signal)) ctx impRuleResult = do
+         logDoc $ diffConformance impResponse agdaResponse
+         case (impResponse, agdaResponse) of
+           (Right impRes, Right agdaRes)
+-            | impRes == agdaRes -> pure ()
+-          (Left _, Left _) -> pure ()
++            | impRes == agdaRes -> pure "normalized state"
++          (Left _, Left _) -> pure "both rejected"
+           _ -> do
+             ecd <- view iteExpectedConformanceFailureL
+             if ecd
+               then
+-                impConformanceFailureL .= True
++                (impConformanceFailureL .= True) >> pure "difference"
+               else
+                 assertFailure "Conformance failure"
+
++-- The single-worker driver gives each example a private directory.
++-- Keep the existing formal comparison and its expected-failure handling intact.
++exportStep ::
++  forall rule era.
++  ExecSpecTopLevelRule rule era =>
++  Globals ->
++  TRC (EraRule rule era) ->
++  String ->
++  (FilePath -> ImpTestM era ()) ->
++  ImpTestM era ()
++exportStep globals trc@(TRC (env, state, signal)) formal writeResult = do
++  destination <- lookupEnv "YANO_IMP_DIR"
++  case destination of
++    Nothing -> pure ()
++    Just root -> do
++      entries <- listDirectory root
++      let path = root <> "/" <> show (Prelude.length entries)
++      createDirectory path
++      expected <- view iteExpectedConformanceFailureL
++      liftIO $ writeFile (path <> "/rule") (symbolVal (Proxy @rule))
++      liftIO $ writeFile (path <> "/formal") formal
++      liftIO $ writeFile (path <> "/globals") (show globals)
++      liftIO $ writeFile (path <> "/expected-exception") (show expected)
++      dumpCbor @era path (mkRuleExecContext @rule @era globals trc) "context"
++      dumpCbor @era path env "env"
++      dumpCbor @era path state "before"
++      dumpCbor @era path (encodeSignal @rule @era signal) "signal"
++      writeResult path
++
+ submitTxConformanceHook ::
+   forall era.
+   (HasCallStack, ExecSpecTopLevelRule "LEDGER" era) =>
+@@ -115,8 +149,19 @@ submitTxConformanceHook ::
+     (NonEmpty (PredicateFailure (EraRule "LEDGER" era)))
+     (State (EraRule "LEDGER" era), [Event (EraRule "LEDGER" era)]) ->
+   ImpTestM era ()
+-submitTxConformanceHook globals trc =
+-  conformanceHook globals trc (mkRuleExecContext globals trc)
++submitTxConformanceHook globals trc@(TRC (_, prior, _)) result = do
++  formal <- conformanceHook @"LEDGER" @era globals trc (mkRuleExecContext globals trc) result
++  exportStep @"LEDGER" @era globals trc formal $ \path -> do
++    -- LedgerState uses MemPack for inputs and outputs. Also write ordinary UTxO CBOR.
++    let utxo = utxosUtxo . lsUTxOState . lswlLedgerState
++    dumpCbor @era path (utxo prior) "utxo-before"
++    case result of
++      Left failures -> do
++        dumpCbor @era path (NE.toList failures) "failures"
++        liftIO $ writeFile (path <> "/failures.txt") (unlines (fmap show (NE.toList failures)))
++      Right (nextState, _) -> do
++        dumpCbor @era path nextState "after"
++        dumpCbor @era path (utxo nextState) "utxo-after"
+
+ epochBoundaryConformanceHook ::
+   forall era.
+@@ -127,5 +172,6 @@ epochBoundaryConformanceHook ::
+   TRC (EraRule "NEWEPOCH" era) ->
+   State (EraRule "NEWEPOCH" era) ->
+   ImpTestM era ()
+-epochBoundaryConformanceHook globals trc implRes =
+-  conformanceHook @"NEWEPOCH" @era globals trc (mkRuleExecContext globals trc) $ Right (implRes, [])
++epochBoundaryConformanceHook globals trc implRes = do
++  formal <- conformanceHook @"NEWEPOCH" @era globals trc (mkRuleExecContext globals trc) $ Right (implRes, [])
++  exportStep @"NEWEPOCH" @era globals trc formal $ \path -> dumpCbor @era path implRes "after"
