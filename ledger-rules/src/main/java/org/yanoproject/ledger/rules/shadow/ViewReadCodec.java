@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.Lookup;
 import org.yanoproject.ledger.rules.view.RecordingLedgerView;
@@ -121,6 +122,7 @@ public final class ViewReadCodec {
             case RecordingLedgerView.DORMANT_EPOCHS -> JSON.numberNode((Long) value);
             case RecordingLedgerView.TREASURY -> JSON.textNode(value.toString());
             case RecordingLedgerView.PROTOCOL_PARAMS -> MAPPER.valueToTree((ProtocolParams) value);
+            case RecordingLedgerView.REFERENCE_SCRIPTS -> MAPPER.valueToTree((ReferenceScriptParams) value);
             default -> throw new IllegalArgumentException("unknown ledger view method " + method);
         };
     }
@@ -304,6 +306,7 @@ public final class ViewReadCodec {
             case RecordingLedgerView.DORMANT_EPOCHS -> value.asLong();
             case RecordingLedgerView.TREASURY -> new BigInteger(value.asText());
             case RecordingLedgerView.PROTOCOL_PARAMS -> MAPPER.convertValue(value, ProtocolParams.class);
+            case RecordingLedgerView.REFERENCE_SCRIPTS -> MAPPER.convertValue(value, ReferenceScriptParams.class);
             default -> throw new IllegalArgumentException("unknown ledger view method " + method);
         };
     }

@@ -176,10 +176,12 @@ class EpochParamTrackerTest {
         assertThat(preview).usingRecursiveComparison().ignoringExpectedNullFields().isEqualTo(upgrade);
         var restarted = createTracker(BASE_PROVIDER, epochs);
         assertThat(restarted.getResolvedParams(5)).isEqualTo(preview);
+        assertThat(restarted.getMaxRefScriptSizePerTx(4)).isNull();
+        assertThat(restarted.getMaxRefScriptSizePerTx(5)).isEqualTo(204_800L);
         assertThat(restarted.getMaxPledgeLeverage(5)).isEqualTo(ratio);
         assertThat(restarted.getMinPoolMargin(5)).isEqualTo(unit);
         assertThat(restarted.getCostModelsRaw(5)).containsEntry("PlutusV4", List.of(1L, 2L, -3L));
-        var clear = ProtocolParamUpdate.builder().perasBootstrapRound(Optional.empty())
+        var clear = ProtocolParamUpdate.builder().perasBootstrapRound(Optional.empty()).maxRefScriptSizePerTx(99L)
                 .maxPledgeLeverage(Optional.empty()).build();
         assertThat(ProtocolParamGroupClassifier.getAffectedGroups(clear))
                 .containsExactlyInAnyOrder(ParamGroup.NETWORK, ParamGroup.TECHNICAL, ParamGroup.SECURITY);
@@ -189,7 +191,10 @@ class EpochParamTrackerTest {
         restarted.finalizeEpoch(6);
         assertThat(restarted.getResolvedParams(6).getPerasBootstrapRound()).contains(12L);
         restarted.applyEnactedParamChange(6, clear);
-        var after = createTracker(BASE_PROVIDER, epochs).getResolvedParams(6);
+        var updated = createTracker(BASE_PROVIDER, epochs);
+        assertThat(updated.getMaxRefScriptSizePerTx(6)).isEqualTo(99L);
+        assertThat(updated.getMaxRefScriptSizePerTx(5)).isEqualTo(204_800L);
+        var after = updated.getResolvedParams(6);
         assertThat(after.getMaxPledgeLeverage()).isEmpty();
         assertThat(after.getPerasBootstrapRound()).isEmpty();
         assertThat(after.getLeiosCommitteeSize()).isEqualTo(900);
@@ -201,7 +206,7 @@ class EpochParamTrackerTest {
         var tracker = createTracker();
         var values = ProtocolParamUpdate.builder().perasBootstrapRound(Optional.of(200L)).build();
         tracker.applyEnactedParamChange(4, values);
-        var clear = ProtocolParamUpdate.builder().perasBootstrapRound(Optional.empty()).build();
+        var clear = ProtocolParamUpdate.builder().perasBootstrapRound(Optional.empty()).maxRefScriptSizePerTx(99L).build();
         try (var batch = new WriteBatch()) {
             tracker.processTransaction(txWithUpdate(4, clear), 1234, 0, batch);
             commitBatch(batch);

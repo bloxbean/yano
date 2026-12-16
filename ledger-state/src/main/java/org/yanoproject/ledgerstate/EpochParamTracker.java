@@ -1058,6 +1058,12 @@ public class EpochParamTracker implements EpochParamProvider {
     }
 
     @Override
+    public Long getMaxRefScriptSizePerTx(long epoch) {
+        var update = resolve((int) epoch);
+        return update == null ? baseProvider.getMaxRefScriptSizePerTx(epoch) : update.getMaxRefScriptSizePerTx();
+    }
+
+    @Override
     public Long getRefScriptCostStride(long epoch) {
         var update = resolve((int) epoch);
         return update == null ? baseProvider.getRefScriptCostStride(epoch) : update.getRefScriptCostStride();

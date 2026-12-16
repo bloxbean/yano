@@ -4,6 +4,7 @@ import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.effects.LedgerChange;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountBalanceDelta;
@@ -378,6 +379,11 @@ public final class OverlayLedgerView implements LedgerView {
     @Override
     public Lookup<BigInteger> treasury() {
         return base.treasury();
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return base.referenceScripts();
     }
 
     @Override

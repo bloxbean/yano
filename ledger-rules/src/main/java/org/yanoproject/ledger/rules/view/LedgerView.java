@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.view;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
@@ -166,4 +167,9 @@ public interface LedgerView {
      * Haskell.</p>
      */
     Lookup<ProtocolParams> protocolParams();
+
+    /** Enacted PV12 limit and exact tiers omitted by CCL's decimal transaction-construction model. */
+    default Lookup<ReferenceScriptParams> referenceScripts() {
+        return Lookup.unavailable("Dijkstra reference script parameters unavailable");
+    }
 }

@@ -2,6 +2,7 @@ package org.yanoproject.ledgerstate;
 
 import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.util.LeiosBls;
 import org.yanoproject.api.util.StoredBlockUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
@@ -1993,7 +1994,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 provider.getGovActionDeposit(epoch),
                 provider.getDRepDeposit(epoch),
                 drepActivity,
-                provider.getMinFeeRefScriptCostPerByte(epoch)
+                provider.getMinFeeRefScriptCostPerByte(epoch),
+                ReferenceScriptParams.from(provider, epoch)
         ));
     }
 

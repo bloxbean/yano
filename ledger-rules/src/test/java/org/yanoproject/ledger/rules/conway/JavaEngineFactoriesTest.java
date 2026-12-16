@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.crypto.config.CryptoConfiguration;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.ledger.rules.fixtures.tx.TestKey;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
@@ -922,11 +923,38 @@ class JavaEngineFactoriesTest {
         assertReferenceFee(batch, params, "UTXO.FeeTooSmallUTxO");
     }
 
+    @Test
+    void checksTheEnactedReferenceLimitAcrossTheBatchBeforeChargingFees() {
+        var params = EngineTestSupport.params(12);
+        params.setMinFeeA(0);
+        String ref = "1281825820" + "11".repeat(32) + "09";
+        String child = "178183a30081825820" + CHILD_INPUT + "000180" + ref + "a0f6";
+        String single = "a40081825820" + PARENT_INPUT + "000180" + ONE_INPUT_FEE + ref;
+        String batch = "a50081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + ref + child;
+        // At 4/3 the last byte costs exactly 20. Truncating to 1.333... loses one lovelace.
+        var four = new ReferenceScriptParams(4, 3, BigInteger.valueOf(4), BigInteger.valueOf(3));
+        params.setMinFeeB(10_000_000 - 65);
+        assertReferenceFee(single, params, four, "ENGINE.EraNotSupported");
+        params.setMinFeeB(10_000_000 - 64);
+        assertReferenceFee(single, params, four, "UTXO.FeeTooSmallUTxO");
+        assertReferenceFee(batch, params, four, "LEDGER.DijkstraTxRefScriptsSizeTooBig");
+        assertReferenceFee(batch, params, new ReferenceScriptParams(7, 3, BigInteger.ONE, BigInteger.ONE),
+                "LEDGER.DijkstraTxRefScriptsSizeTooBig");
+        assertReferenceFee(batch, params, new ReferenceScriptParams(8, 3, BigInteger.ONE, BigInteger.ONE),
+                "ENGINE.EraNotSupported");
+    }
+
     private void assertReferenceFee(String body, ProtocolParams params, String expected) {
+        assertReferenceFee(body, params, null, expected);
+    }
+
+    private void assertReferenceFee(String body, ProtocolParams params, ReferenceScriptParams reference, String expected) {
         var output = MutationWorld.output(MutationWorld.scriptAddress(), BigInteger.TEN);
         output.setScriptRef(HexFormat.of().parseHex("82044401020304"));
-        var view = MutationWorld.builder(params).utxo("11".repeat(32), 9, output)
-                .utxo(PARENT_INPUT, 0, nativeInput(false)).utxo(CHILD_INPUT, 0, nativeInput(false)).build();
+        var builder = MutationWorld.builder(params).utxo("11".repeat(32), 9, output)
+                .utxo(PARENT_INPUT, 0, nativeInput(false)).utxo(CHILD_INPUT, 0, nativeInput(false));
+        if (reference != null) builder.referenceScripts(reference);
+        var view = builder.build();
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(
                 HexFormat.of().parseHex("84" + body + "a10181" + FREE_SCRIPT + "f5f6"), view, EngineTestSupport.env(12),
                 TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));

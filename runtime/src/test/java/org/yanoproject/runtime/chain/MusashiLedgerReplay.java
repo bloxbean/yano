@@ -63,11 +63,12 @@ final class MusashiLedgerReplay {
 
     MusashiLedgerReplay(DefaultUtxoStore store) throws Exception {
         String json = Files.readString(LeiosVoteFixture.parametersPath());
-        params = ProtocolParamsMapper.fromNodeProtocolParam(json);
-        params.setCostModelsRaw(ProtocolParamsMapper.fromNodeProtocolParamToCardanoClient(json, 30).getCostModelsRaw());
+        var snapshot = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json, 30);
+        params = ProtocolParamsMapper.fromSnapshot(snapshot);
+        assertThat(snapshot.referenceScripts().maxBytesPerTx()).isEqualTo(204_800);
         assertThat(params.getKeyDeposit()).isEqualTo("2000000");
         assertThat(params.getProtocolMajorVer()).isEqualTo(12);
-        var base = InMemoryLedgerView.builder().protocolParams(params);
+        var base = InMemoryLedgerView.builder().protocolParams(params).referenceScripts(snapshot.referenceScripts());
         for (var area : InMemoryLedgerView.Area.values()) {
             if (area != InMemoryLedgerView.Area.UTXO && area != InMemoryLedgerView.Area.PARAMS
                     && area != InMemoryLedgerView.Area.ACCOUNTS) base.unavailable(area);

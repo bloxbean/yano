@@ -7,6 +7,7 @@ import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -41,16 +42,35 @@ class ProtocolParamsMapperTest {
     }
 
     @Test
+    void snapshotRetainsTheEnactedLimitAndExactTierAtTheSelectedEpoch() throws IOException {
+        String json = """
+                {"protocolVersion":{"major":12,"minor":0},"maxRefScriptSizePerTx":4294967295,
+                 "refScriptCostStride":25600,"refScriptCostMultiplier":1.200000000000000001}
+                """;
+        var snapshot = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json, 5);
+        var rules = new ReferenceScriptParams(4_294_967_295L, 25_600, new BigInteger("1200000000000000001"),
+                BigInteger.TEN.pow(18));
+        assertEquals(rules, snapshot.referenceScripts());
+        assertEquals(rules, snapshot.withEpoch(6).referenceScripts());
+        assertNull(ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json.replace(":12,", ":11,"), 4).referenceScripts());
+        assertThrows(IllegalArgumentException.class, () -> ProtocolParamsMapper.fromNodeProtocolParamSnapshot(
+                json.replace("4294967295", "4294967296"), 5));
+    }
+
+    @Test
     void refusesToRoundAnEnactedRatioThatCclCannotRepresent() {
         var provider = new EpochParamProvider() {
             @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
             @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
             @Override public int getProtocolMajor(long epoch) { return 12; }
+            @Override public Long getMaxRefScriptSizePerTx(long epoch) { return 204_800L; }
             @Override public Long getRefScriptCostStride(long epoch) { return 25_600L; }
             @Override public NonNegativeInterval getRefScriptCostMultiplier(long epoch) {
                 return new NonNegativeInterval(BigInteger.valueOf(4), BigInteger.valueOf(3));
             }
         };
+        assertEquals(new ReferenceScriptParams(204_800, 25_600, BigInteger.valueOf(4), BigInteger.valueOf(3)),
+                ReferenceScriptParams.from(provider, 5));
         assertThrows(ArithmeticException.class, () -> ProtocolParamsMapper.fromEpochParamProvider(provider, 5));
     }
 

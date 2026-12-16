@@ -7,6 +7,7 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.InfoAction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
@@ -71,6 +72,7 @@ class ShadowDumpBundleTest {
                 .guardrailScriptHash(hash28(0x24))
                 .dormantEpochs(3)
                 .treasury(BigInteger.valueOf(123_456))
+                .referenceScripts(new ReferenceScriptParams(7, 3, BigInteger.valueOf(4), BigInteger.valueOf(3)))
                 .protocolParams(protocolParams())
                 .build();
         RecordingLedgerView recording = new RecordingLedgerView(base);
@@ -92,6 +94,7 @@ class ShadowDumpBundleTest {
         recording.guardrailScriptHash();
         recording.dormantEpochs();
         recording.treasury();
+        recording.referenceScripts();
         recording.protocolParams();
 
         TxValidationOutcome admission = TxValidationOutcome.Invalid.of(
@@ -139,6 +142,7 @@ class ShadowDumpBundleTest {
         assertThat(replay.guardrailScriptHash()).isEqualTo(base.guardrailScriptHash());
         assertThat(replay.dormantEpochs()).isEqualTo(base.dormantEpochs());
         assertThat(replay.treasury()).isEqualTo(base.treasury());
+        assertThat(replay.referenceScripts()).isEqualTo(base.referenceScripts());
         assertThat(replay.protocolParams().orElseThrowUnavailable().orElseThrow().getKeyDeposit())
                 .isEqualTo(protocolParams().getKeyDeposit());
         // Anything not recorded fails closed.

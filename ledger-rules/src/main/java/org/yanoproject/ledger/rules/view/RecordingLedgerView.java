@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.view;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
@@ -51,6 +52,7 @@ public final class RecordingLedgerView implements LedgerView {
     public static final String GUARDRAIL = "guardrailScriptHash";
     public static final String DORMANT_EPOCHS = "dormantEpochs";
     public static final String TREASURY = "treasury";
+    public static final String REFERENCE_SCRIPTS = "referenceScripts";
     public static final String PROTOCOL_PARAMS = "protocolParams";
 
     /**
@@ -170,6 +172,11 @@ public final class RecordingLedgerView implements LedgerView {
     @Override
     public Lookup<BigInteger> treasury() {
         return record(TREASURY, "", delegate.treasury());
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return record(REFERENCE_SCRIPTS, "", delegate.referenceScripts());
     }
 
     @Override

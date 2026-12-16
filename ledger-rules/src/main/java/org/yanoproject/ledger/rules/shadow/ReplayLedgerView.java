@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.shadow;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.Lookup;
@@ -127,6 +128,11 @@ public final class ReplayLedgerView implements LedgerView {
     @Override
     public Lookup<BigInteger> treasury() {
         return answer(RecordingLedgerView.TREASURY, "");
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return answer(RecordingLedgerView.REFERENCE_SCRIPTS, "");
     }
 
     @Override
