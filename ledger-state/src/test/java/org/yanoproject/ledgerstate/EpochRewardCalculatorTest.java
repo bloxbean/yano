@@ -46,8 +46,7 @@ class EpochRewardCalculatorTest {
         var floors = EpochRewardCalculator.PoolFloors.from(params, 3);
         assertThat(floors.margin()).isEqualByComparingTo("0.015");
         assertThat(floors.cost()).isEqualTo(params.getMinPoolCost(3));
-        assertThatThrownBy(() -> EpochRewardCalculator.PoolFloors.from(params, 4))
-                .isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("leverage");
+        assertThat(EpochRewardCalculator.PoolFloors.from(params, 4)).isEqualTo(floors);
     }
 
     private static final int SNAPSHOT_EPOCH = 9;
