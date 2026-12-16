@@ -541,6 +541,40 @@ class JavaEngineFactoriesTest {
     }
 
     @Test
+    void onlyLegacyParentsMustSelfBalanceAfterTheWholeBatchBalances() {
+        var params = EngineTestSupport.params(12);
+        params.getCostModelsRaw().put("PlutusV3", List.of(1L, -2L));
+        String prefix = "0081825820" + "22".repeat(32) + "000180";
+        String fields = "0b58204000b50f449bb7fd400b2b59aeb9c21408a904d8b0d6bd1d5b9946e7fdc1dbe1" + COLLATERAL;
+        String witnesses = "a205a18200008201820000078146450101002499";
+        String child = "0081825820" + CHILD_INPUT + "0001";
+        String empty = "178183a2" + child + "80a0f6";
+        String output = "8182581d60" + "34".repeat(28) + "1a00989680";
+        String shared = "a6" + prefix + TWO_INPUT_FEE + fields + empty;
+        assertPv12(shared, "UTXO.ValueNotConservedInLegacyMode", null, withSignature(shared, witnesses), true, params);
+        assertPv12(shared, "ENGINE.EraNotSupported", null, withSignature(shared, witnesses), false, params);
+        String unbalanced = "a6" + prefix + ONE_INPUT_FEE + fields + empty;
+        assertPv12(unbalanced, "UTXO.ValueNotConservedUTxO", null, withSignature(unbalanced, witnesses), true, params);
+        String independent = "a6" + prefix + ONE_INPUT_FEE + fields + "178183a2" + child + output + "a0f6";
+        assertPv12(independent, "ENGINE.EraNotSupported", null, withSignature(independent, witnesses), true, params);
+        String asset = "09a1581c" + FREE_HASH + "a140";
+        String burn = "a7" + prefix + ONE_INPUT_FEE + asset + "20" + fields + "178183a3" + child + output
+                + asset + "01a0f6";
+        assertPv12(burn, "UTXO.ValueNotConservedInLegacyMode", null, withSignature(burn, witnesses), true, params);
+        // The child pays the new pool deposit. Its parent only re-registers the same pool.
+        String pool = "04818a03581c" + TestKey.DEV_42.keyHash() + "5820" + "46".repeat(32)
+                + "001a1443fd00d81e820001581de0" + "56".repeat(28) + "8080f6";
+        String registration = "a30081825820" + "11".repeat(32) + "07018182581d60" + "34".repeat(28)
+                + "1a59682f00" + pool;
+        String again = "a7" + prefix + ONE_INPUT_FEE + pool + fields + "178183" + registration
+                + witness(registration) + "f6";
+        assertPv12(again, "ENGINE.EraNotSupported", null, withSignature(again, witnesses), true, params);
+        String modern = "a60081825820" + V4_INPUT + "000180" + TWO_INPUT_FEE
+                + "0b58206b90d925594858120adcabdeb781882a411549dec500f545dde8ff1825e4d149" + COLLATERAL + empty;
+        assertSignedWithRedeemer(modern, "a105a18200008201820000", "ENGINE.EraNotSupported");
+    }
+
+    @Test
     void aggregatesExecutionLimitsAcrossParentAndChild() {
         String redeemer = "a105a18200008201821a%08x1b%016x";
         String half = redeemer.formatted(7_000_000, 5_000_000_000L);

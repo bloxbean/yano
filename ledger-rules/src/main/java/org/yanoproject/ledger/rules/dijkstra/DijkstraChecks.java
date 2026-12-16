@@ -79,6 +79,7 @@ public final class DijkstraChecks {
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
             LedgerFailure unavailable = null;
+            boolean legacy = false;
             for (var member : batch) {
                 var localGuards = member == tx ? guards : guards(member);
                 failure = checkBody(member, member != tx, required, env.currentSlot(), view, scripts);
@@ -93,7 +94,8 @@ public final class DijkstraChecks {
                 var verified = new HashSet<String>();
                 failure = checkWitnesses(member, needs, verified);
                 var languages = scripts.languages(hashes);
-                if (failure == null) failure = checkDatums(member, resolved, scripts, languages);
+                legacy = member == tx && languages.stream().anyMatch(language -> language <= RawScript.PLUTUS_V3);
+                if (failure == null) failure = checkDatums(member, resolved, scripts, legacy);
                 if (failure == null && member == tx) failure = checkRedeemers(member, needs, scripts);
                 if (failure == null) failure = checkMetadata(member);
                 if (failure == null) failure = checkDeclarations(member);
@@ -119,10 +121,8 @@ public final class DijkstraChecks {
                 failure = checkCollateral(tx, collateral, pp);
                 if (failure != null) return failure;
             }
-            if (tx.isValid() && !balance.conserved(batch, view, pp)) {
-                return new LedgerFailure(LedgerRuleName.UTXO, "ValueNotConservedUTxO",
-                        LedgerFailure.Phase.PHASE_1, "Dijkstra batch");
-            }
+            failure = BatchBalance.checkConservation(batch, resolved, view, pp, legacy);
+            if (failure != null) return failure;
             failure = BatchLimits.outputs(tx, false, pp, env);
             if (failure != null) return failure;
             failure = BatchLimits.transaction(tx, pp, units, size);
@@ -181,7 +181,6 @@ public final class DijkstraChecks {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
             if (entry.isEmpty() || ids.contains(ref.txIdHex())) return badInput(ref);
             if (collateral.contains(ref)) collateralInputs.put(ref, entry.get());
-            if (spent.contains(ref)) balance.consume(entry.get().output().getValue());
             resolved.put(ref, entry.get());
             byte[] bytes = entry.get().output().getScriptRef();
             if (bytes != null && bytes.length > 0) {
@@ -274,7 +273,7 @@ public final class DijkstraChecks {
     }
 
     private static LedgerFailure checkDatums(RawTx member, Map<TxInRef, UtxoEntry> resolved,
-                                             BatchScripts scripts, Set<Integer> languages) {
+                                             BatchScripts scripts, boolean legacy) {
         var body = member.body(Era.Dijkstra);
         var supplied = new TreeSet<String>();
         member.witnessSet(Era.Dijkstra).datums().orElse(List.of())
@@ -283,7 +282,7 @@ public final class DijkstraChecks {
         if (!supplied.isEmpty()) {
             collectSupplemental(member, resolved, allowed);
             // Legacy mode depends only on the parent's own Plutus languages.
-            if (languages.stream().noneMatch(language -> language <= RawScript.PLUTUS_V3)) {
+            if (!legacy) {
                 body.subTransactions().forEach(child -> collectSupplemental(child, resolved, allowed));
             }
         }
