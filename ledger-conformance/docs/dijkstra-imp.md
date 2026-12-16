@@ -164,6 +164,24 @@ The transaction schemas at [Amaru 27a0f80](https://github.com/pragma-org/amaru/b
 and [node-diversity 3b43c2a](https://github.com/pragma-org/node-diversity-conformance/blob/3b43c2a9da842b44c60ba6981c621cabb06a0286/scenarios/ledger-rules/fixtures/schema.json)
 still end at Conway. Recheck both at each pin review.
 
+### Direct W49 checks
+
+[DijkstraDirectTest](../../runtime/src/test/java/org/yanoproject/runtime/sync/validation/DijkstraDirectTest.java)
+runs 53 ranking and 31 endorser signals across all 40 BBODY, EB, LEDGERS
+and LEIOSCERT examples. Compare 52 successful announcement transitions and
+32 rejection outcomes, including the ordered reference failures in EB/10.
+Also compare the three genesis seat weights in each of SNAP/3 and ShelleyEPOCH/4.
+These counts are separate from LEDGER and NEWEPOCH. Repeated signals and setup
+blocks are included.
+
+The runtime checks the body envelope, transaction sizes, reference scripts,
+execution units, key proofs, round timing, quorum and aggregate signatures.
+The test supplies W49 limits and models the prior announcement and applied flag.
+Haskell TestBlockHeader has no signed wire encoding. It can leave the certificate
+flag false even when the body carries a certificate. The wire reader still
+requires both directions of the flag check. These are component comparisons,
+not a consensus replay, a second application of LEDGER or a live admission gate.
+
 The CI report directory contains `dijkstra-imp.md` and `dijkstra-imp.tsv`.
 The trace identifies the suite and one-based example and step ordinals.
 To update the checked-in summary use the local flags above with
@@ -182,7 +200,7 @@ review when the pin changes. The other nine exercise direct checks.
 | --- | --- |
 | AlonzoUTXOS/1 | [JuLC #399](https://github.com/bloxbean/julc/pull/399) checks the open PV12 TTL-only upper bound and exact POSIX milliseconds at the unsigned slot maximum. |
 | MEMPOOL/3 | The direct port below rejects an empty parent before LEDGER. |
-| Implementation BBODY/3–5 and /9 | [DijkstraBlockTest](../../runtime/src/test/java/org/yanoproject/runtime/sync/validation/DijkstraBlockTest.java) checks two successive announcements, an inline block without one, refusal to certify it and the missing-announcement check with a matching parent hash. Yano reads the direct parent header. These tests do not compare Haskell's stored announcement field after every block. |
+| Implementation BBODY/3–5 and /9 | [DijkstraBlockTest](../../runtime/src/test/java/org/yanoproject/runtime/sync/validation/DijkstraBlockTest.java) checks two successive announcements, an inline block without one, refusal to certify it and the missing-announcement check with a matching parent hash. Yano reads the direct parent header. The direct suite also compares Haskell’s resulting announcement after each successful signal. |
 | Implementation SNAP/1 | [LeiosStakeSnapshotTest](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/LeiosStakeSnapshotTest.java) checks the 21-epoch mainnet key lifetime including activation delay. |
 | ShelleyEPOCH/4 and implementation SNAP/3 | [Genesis bootstrap tests](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/DefaultAccountStateStoreGenesisBootstrapTest.java) check the initial Dijkstra mark, set and go, keyless candidates for epochs zero and one, replay and restart. Conway still seeds only mark. These are node-side ports using a single funded pool and an empty stake distribution. |
 

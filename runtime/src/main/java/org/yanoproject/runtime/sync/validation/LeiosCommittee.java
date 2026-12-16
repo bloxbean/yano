@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.LongToIntFunction;
+import java.util.stream.Stream;
 
 /** Musashi w49. Ledger 7e72138b and cardano-base 3446787a, Cardano.Crypto.Leios.
  * Stake includes all active pools, even if they cannot sign or fall outside the committee. */
@@ -54,9 +55,13 @@ public final class LeiosCommittee {
             sum = sum.add(pool.stake());
         }
         total = sum;
-        seats = active.stream().sorted(Comparator.comparing(Candidate::stake).reversed()
-                .thenComparing(Candidate::poolId)).limit(size)
+        seats = select(active, size)
                 .map(pool -> new Seat(pool.poolId(), pool.stake(), votingKey(pool.registration(), epoch, maxKeyAge))).toList();
+    }
+
+    static Stream<Candidate> select(List<Candidate> active, int size) {
+        return active.stream().sorted(Comparator.comparing(Candidate::stake).reversed()
+                .thenComparing(Candidate::poolId)).limit(size);
     }
 
     private static P2_Affine votingKey(PoolRegistrationData pool, int epoch, int maxAge) {
@@ -135,7 +140,7 @@ public final class LeiosCommittee {
         return new RawLeiosCertificate(bits, signature);
     }
 
-    private void checkRound(long announcement, long current, ProtocolParamUpdate params, long slotMs,
+    void checkRound(long announcement, long current, ProtocolParamUpdate params, long slotMs,
                             LongToIntFunction epochAt) {
         if (epochAt.applyAsInt(announcement) != epoch || epochAt.applyAsInt(current) != epoch)
             throw new IllegalArgumentException("Announcement and certificate must share the committee epoch");

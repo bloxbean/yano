@@ -15,6 +15,11 @@ on:
       - 'ledger-conformance/**'
       - 'ledger-rules/**'
       - 'qa/haskell/w49-imp.patch'
+      - 'qa/haskell/w49-direct.patch'
+      - 'qa/tools/export_dijkstra_direct.py'
+      - 'runtime/src/test/resources/dijkstra/w49-direct.json.gz'
+      - 'runtime/src/test/java/**/DijkstraDirectTest.java'
+      - 'runtime/src/main/java/**/sync/validation/**'
       - 'qa/tools/dijkstra_imp.py'
       - 'qa/tools/export_dijkstra_imp.py'
       - 'scalus-bridge/**'
@@ -25,6 +30,11 @@ on:
       - 'ledger-conformance/**'
       - 'ledger-rules/**'
       - 'qa/haskell/w49-imp.patch'
+      - 'qa/haskell/w49-direct.patch'
+      - 'qa/tools/export_dijkstra_direct.py'
+      - 'runtime/src/test/resources/dijkstra/w49-direct.json.gz'
+      - 'runtime/src/test/java/**/DijkstraDirectTest.java'
+      - 'runtime/src/main/java/**/sync/validation/**'
       - 'qa/tools/dijkstra_imp.py'
       - 'qa/tools/export_dijkstra_imp.py'
       - 'scalus-bridge/**'
@@ -80,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew :ledger-conformance:test -PskipSigning=true --stacktrace \
+          ./gradlew :ledger-conformance:test :runtime:test --tests '*DijkstraDirectTest' -PskipSigning=true --stacktrace \
             -Pconformance.strict=true \
             -PamaruScenariosDir="$RUNNER_TEMP/amaru"
 

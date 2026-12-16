@@ -41,7 +41,7 @@ public final class LeiosVoteFixture {
         }
     }
 
-    private record Pool(String poolId, BigInteger stake, String key, Integer registered, String proof) {
+    record Pool(String poolId, BigInteger stake, String key, Integer registered, String proof) {
         Candidate candidate() {
             // Only key material and its registration epoch participate in voting.
             return new Candidate(poolId, stake, new PoolRegistrationData(ZERO, ZERO, ONE, ZERO, ZERO, "",
