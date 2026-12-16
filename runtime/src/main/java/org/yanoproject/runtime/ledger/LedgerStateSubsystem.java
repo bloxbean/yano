@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.ledger;
 
+import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
@@ -12,6 +13,7 @@ import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
 import com.bloxbean.cardano.yaci.events.api.EventMetadata;
 import com.bloxbean.cardano.yaci.events.api.PublishOptions;
+import org.yanoproject.runtime.chain.EndorserStore;
 import org.yanoproject.api.ChainBlockReader;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.account.AccountStateStore;
@@ -910,6 +912,11 @@ public final class LedgerStateSubsystem implements Subsystem {
         @Override
         public ChainTip getLocalTip() {
             return chainState.getTip();
+        }
+
+        @Override
+        public Block readCertifiedBlock(byte[] hash) {
+            return EndorserStore.readCertifiedBlock(chainState, hash);
         }
 
         @Override

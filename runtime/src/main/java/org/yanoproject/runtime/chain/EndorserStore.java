@@ -5,17 +5,26 @@ import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
+import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 
 import java.util.Arrays;
 import java.util.List;
 
 /** Chain storage only. The validation and era gate still owns live application. */
-public interface EndorserStore extends ChainState {
+public interface EndorserStore extends ChainState, PointRollbackCapable, ArchiveChainStateCapabilities {
     void storeCertifiedBlock(byte[] child, byte[] references, List<byte[]> transactions);
     byte[] companion(byte[] hash);
 
-    void rollbackTo(Point target);
+    static Block readCertifiedBlock(ChainState state, byte[] hash) {
+        if (!(state instanceof EndorserStore store))
+            throw new IllegalStateException("Chain storage does not support certified blocks");
+        return store.readCertifiedBlock(hash);
+    }
+
+    static Block decodeCompleteBlock(ChainState state, byte[] bytes) {
+        return StoredBlockUtil.decodeCompleteBlock(bytes, hash -> readCertifiedBlock(state, hash));
+    }
 
     /** Discard speculative headers before requesting new ranges on a replacement connection. */
     default void resumeAt(Point point) {
@@ -34,10 +43,18 @@ public interface EndorserStore extends ChainState {
 
     default Block readCertifiedBlock(byte[] hash) {
         synchronized (this) {
+            long before = canonicalMutationSequence().orElseThrow();
             var bytes = getBlock(hash);
-            if (bytes == null || !Arrays.equals(RawBlock.of(bytes).rawHeader().hash(), hash))
-                throw new IllegalStateException("Missing or inconsistent certifying block");
-            return EndorserData.assemble(bytes, companion(hash));
+            if (bytes == null) throw new IllegalStateException("Missing certifying block");
+            var header = RawBlock.of(bytes).rawHeader();
+            var point = getCanonicalBlockReference(header.blockNumber());
+            if ((before & 1) != 0 || !Arrays.equals(header.hash(), hash) || point.isEmpty()
+                    || point.get().slot() != header.slot() || !Arrays.equals(point.get().blockHash(), hash))
+                throw new IllegalStateException("Certifying block is outside the selected chain");
+            var complete = EndorserData.assemble(bytes, companion(hash));
+            if (before != canonicalMutationSequence().orElseThrow())
+                throw new IllegalStateException("Chain changed during certified block read");
+            return complete;
         }
     }
 

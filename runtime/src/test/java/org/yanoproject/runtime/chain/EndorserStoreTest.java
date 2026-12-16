@@ -9,6 +9,7 @@ import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.api.util.StoredBlockUtil;
 import org.rocksdb.ColumnFamilyHandle;
 import org.rocksdb.RocksDB;
 import org.junit.jupiter.api.io.TempDir;
@@ -60,18 +61,62 @@ class EndorserStoreTest {
     @Test
     void rocksRestartAndRollback(@TempDir Path dir) throws Exception {
         try (var db = new DirectRocksDBChainState(dir.toString())) {
-            db.forceStoreBlockHeader(parentHash, 31395L, 655205L, RawBlock.of(parent).header().bytes());
-            // The historical fixture starts at an authenticated predecessor. Its earlier EB
-            // is absent. Seed the historical body row directly, never through the new writer.
-            db.forceStoreBlock(parentHash, 31395L, 655205L, new byte[]{0});
-            ((RocksDB) db.getDb()).put((ColumnFamilyHandle) db.getColumnFamilyHandle("blocks"), parentHash, parent);
+            seedParent(db);
             assertThatThrownBy(() -> db.readCertifiedBlock(parentHash)).hasMessageContaining("Missing");
             apply(db);
         }
         try (var db = new DirectRocksDBChainState(dir.toString())) {
             check(db);
+            var rocks = (RocksDB) db.getDb();
+            var metadata = (ColumnFamilyHandle) db.getColumnFamilyHandle("metadata");
+            byte[] key = EndorserData.key(hash);
+            byte[] saved = rocks.get(metadata, key);
+            rocks.delete(metadata, key);
+            assertThatThrownBy(() -> EndorserStore.decodeCompleteBlock(db, child))
+                    .isInstanceOf(StoredBlockUtil.IncompleteBlockException.class).hasRootCauseMessage("Missing certified block or companion");
+            byte[] broken = saved.clone();
+            broken[broken.length - 1] ^= 1;
+            rocks.put(metadata, key, broken);
+            assertThatThrownBy(() -> EndorserStore.decodeCompleteBlock(db, child))
+                    .isInstanceOf(StoredBlockUtil.IncompleteBlockException.class);
+            rocks.put(metadata, key, saved);
             rewind(db);
         }
+    }
+
+    @Test
+    void pruneAndRestoreKeepCompanionWithItsCertifier(@TempDir Path dir) throws Exception {
+        var snapshot = dir.resolve("snapshot").toString();
+        try (var db = new DirectRocksDBChainState(dir.resolve("chain").toString())) {
+            seedParent(db);
+            apply(db);
+            var pruner = new BlockPruner(db, db, 1, 100);
+            pruner.pruneOnce();
+            assertThat(db.getBlock(parentHash)).isNull();
+            check(db);
+            db.createSnapshot(snapshot);
+
+            byte[] next = new byte[32];
+            db.forceStoreBlockHeader(next, 31397L, 655234L, new byte[]{1});
+            db.forceStoreBlock(next, 31397L, 655234L, new byte[]{2});
+            pruner.pruneOnce();
+            assertThat(db.getBlock(hash)).isNull();
+            assertThat(db.companion(hash)).isNull();
+            assertThat(db.getBlockHeader(hash)).isNotNull();
+            db.restoreFromSnapshot(snapshot);
+            assertThat(db.getTip().getBlockHash()).isEqualTo(hash);
+            assertThat(db.getBlock(parentHash)).isNull();
+            check(db);
+        }
+    }
+
+    @Test
+    void ordinaryBodyNeedsNoResolver() throws Exception {
+        byte[] inline = fixture("block-31573");
+        var block = StoredBlockUtil.decodeCompleteBlock(inline, ignored -> {
+            throw new AssertionError("Unexpected EB lookup");
+        });
+        assertThat(block.getTransactionBodies()).isNotEmpty();
     }
 
     @Test
@@ -84,6 +129,17 @@ class EndorserStoreTest {
         db.storeBlock(parentHash, 31395L, 655205L, new byte[]{0});
         apply(db);
         rewind(db);
+        db.storeBlockHeader(new byte[32], 31396L, 655229L, new byte[]{1});
+        assertThatThrownBy(() -> EndorserStore.decodeCompleteBlock(db, child))
+                .hasRootCauseMessage("Certifying block is outside the selected chain");
+    }
+
+    private void seedParent(DirectRocksDBChainState db) throws Exception {
+        db.forceStoreBlockHeader(parentHash, 31395L, 655205L, RawBlock.of(parent).header().bytes());
+        // The historical fixture starts at an authenticated predecessor. Its earlier EB
+        // is absent. Seed the historical body row directly, never through the new writer.
+        db.forceStoreBlock(parentHash, 31395L, 655205L, new byte[]{0});
+        ((RocksDB) db.getDb()).put((ColumnFamilyHandle) db.getColumnFamilyHandle("blocks"), parentHash, parent);
     }
 
     private void apply(EndorserStore db) throws Exception {
@@ -122,7 +178,12 @@ class EndorserStoreTest {
 
     private void check(EndorserStore db) throws Exception {
         assertThat(db.getBlock(hash)).isEqualTo(child);
-        var complete = db.readCertifiedBlock(hash);
+        var complete = EndorserStore.decodeCompleteBlock(db, db.getBlockByNumber(31396L));
+        assertThat(complete.getLeiosEndorserBlock().getTxCount()).isEqualTo(236);
+        assertThatThrownBy(() -> StoredBlockUtil.decodeCompleteBlock(child, ignored -> null))
+                .isInstanceOf(StoredBlockUtil.IncompleteBlockException.class);
+        assertThatThrownBy(() -> StoredBlockUtil.decodeCompleteBlock(child, ignored -> complete.toBuilder()
+                .transactionBodies(List.of()).build())).isInstanceOf(StoredBlockUtil.IncompleteBlockException.class);
         assertThat(complete.getTransactionBodies()).hasSize(236);
         String ids = complete.getTransactionBodies().stream().map(tx -> tx.getTxHash())
                 .collect(Collectors.joining("\n", "", "\n"));

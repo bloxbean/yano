@@ -83,23 +83,25 @@ final class EndorserData {
     }
 
     static void requireStandalone(byte[] raw) {
-        if (raw == null || raw.length < 3 || (raw[0] == (byte) 0x82 && Byte.toUnsignedInt(raw[1]) < 8)) return;
+        if (certifies(raw)) throw new IllegalArgumentException("Certifying block requires endorser data");
+    }
+
+    static boolean certifies(byte[] raw) {
+        if (raw == null || raw.length < 3 || (raw[0] == (byte) 0x82 && Byte.toUnsignedInt(raw[1]) < 8)) return false;
         // Only recognizable Dijkstra envelopes are subject to companion ownership.
         // Legacy storage also accepts opaque recovery records. Reconciliation validates those.
         Long index;
         try {
             index = EraBoundary.envelopeIndex(raw);
         } catch (CborRuntimeException unrecognized) {
-            return;
+            return false;
         }
-        if (index == null || index != 8) return;
+        if (index == null || index != 8) return false;
         var envelope = BlockEnvelope.of(raw);
         // Historical bootstrap markers contain only the era and an empty array. There is
         // no certificate to persist. The startup era boundary still rejects these points.
-        if (envelope.block().majorType() == 4 && envelope.block().size() == 0) return;
-        if (RawBlock.of(envelope).leiosCertificate().isPresent()) {
-            throw new IllegalArgumentException("Certifying block requires endorser data");
-        }
+        if (envelope.block().majorType() == 4 && envelope.block().size() == 0) return false;
+        return RawBlock.of(envelope).leiosCertificate().isPresent();
     }
 
     static byte[] key(byte[] child) {

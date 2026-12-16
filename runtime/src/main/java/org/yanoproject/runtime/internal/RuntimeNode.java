@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.internal;
 
+import org.yanoproject.runtime.chain.EndorserStore;
 import org.yanoproject.runtime.genesis.DijkstraGenesis;
 import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
@@ -4102,6 +4103,11 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     @Override
     public byte[] getBlock(byte[] blockHash) {
         return chainState.getBlock(blockHash);
+    }
+
+    @Override
+    public Block readCertifiedBlock(byte[] hash) {
+        return EndorserStore.readCertifiedBlock(chainState, hash);
     }
 
     @Override

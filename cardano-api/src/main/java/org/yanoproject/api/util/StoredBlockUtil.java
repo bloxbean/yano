@@ -3,10 +3,14 @@ package org.yanoproject.api.util;
 import co.nstant.in.cbor.model.Array;
 import co.nstant.in.cbor.model.DataItem;
 import co.nstant.in.cbor.model.UnsignedInteger;
+import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
+import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 
 import java.math.BigInteger;
+import java.util.function.Function;
 
 /**
  * Helpers for interpreting block bytes already persisted in {@code ChainState}.
@@ -19,6 +23,45 @@ public final class StoredBlockUtil {
     }
 
     private StoredBlockUtil() {
+    }
+
+    /** A missing companion must never look like a successful read of zero transactions. */
+    public static final class IncompleteBlockException extends IllegalStateException {
+        private IncompleteBlockException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /** Decode a stored Shelley-family body for a transaction consumer. Keep raw RB reads byte-compatible. */
+    public static Block decodeCompleteBlock(byte[] bytes, Function<byte[], Block> certified) {
+        Block block = BlockSerializer.INSTANCE.deserialize(bytes);
+        if (block.getLeiosCertificate() == null) {
+            requireComplete(block);
+            return block;
+        }
+        if (!block.getTransactionBodies().isEmpty())
+            throw new IncompleteBlockException("Certifying block contains inline transactions", null);
+        var hash = block.getHeader().getHeaderBody().getBlockHash();
+        try {
+            Block complete = certified.apply(HexUtil.decodeHexString(hash));
+            if (complete == null || !block.getLeiosCertificate().equals(complete.getLeiosCertificate())
+                    || !hash.equals(complete.getHeader().getHeaderBody().getBlockHash()))
+                throw new IllegalStateException("Wrong certifying block");
+            requireComplete(complete);
+            return complete;
+        } catch (RuntimeException failure) {
+            throw new IncompleteBlockException("Cannot resolve endorsed transactions for " + hash, failure);
+        }
+    }
+
+    public static void requireComplete(Block block) {
+        boolean flag = block.getHeader() != null && block.getHeader().getHeaderBody() != null
+                && Boolean.TRUE.equals(block.getHeader().getHeaderBody().getLeiosCertInBody());
+        boolean certifies = block.getLeiosCertificate() != null;
+        var eb = block.getLeiosEndorserBlock();
+        if (flag != certifies || certifies != (eb != null)
+                || (eb != null && (block.getTransactionBodies() == null || eb.getTxCount() != block.getTransactionBodies().size())))
+            throw new IncompleteBlockException("Incomplete certified block", null);
     }
 
     /**

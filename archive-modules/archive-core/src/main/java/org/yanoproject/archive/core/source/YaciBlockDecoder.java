@@ -7,6 +7,7 @@ import com.bloxbean.cardano.yaci.core.model.serializers.ByronBlockSerializer;
 import com.bloxbean.cardano.yaci.core.model.serializers.ByronEbBlockSerializer;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.CanonicalBlockReference;
+import org.yanoproject.api.ChainBlockReader;
 import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.archive.api.ArchiveStoreException;
 import org.yanoproject.archive.core.dataset.BlockSourceContext;
@@ -22,6 +23,7 @@ public final class YaciBlockDecoder implements CanonicalBlockDecoder<Block> {
     private final LongUnaryOperator slotToEpoch;
     private final LongUnaryOperator slotToUnixTime;
     private final LongFunction<Era> storedEra;
+    private final ChainBlockReader reader;
 
     public YaciBlockDecoder(LongUnaryOperator slotToEpoch, LongUnaryOperator slotToUnixTime) {
         this(slotToEpoch, slotToUnixTime, ignored -> null);
@@ -29,6 +31,16 @@ public final class YaciBlockDecoder implements CanonicalBlockDecoder<Block> {
 
     public YaciBlockDecoder(LongUnaryOperator slotToEpoch, LongUnaryOperator slotToUnixTime,
                             LongFunction<Era> storedEra) {
+        this(slotToEpoch, slotToUnixTime, storedEra, null);
+    }
+
+    public YaciBlockDecoder(LongUnaryOperator slotToEpoch, LongUnaryOperator slotToUnixTime, ChainBlockReader reader) {
+        this(slotToEpoch, slotToUnixTime, reader::getBlockEra, reader);
+    }
+
+    private YaciBlockDecoder(LongUnaryOperator slotToEpoch, LongUnaryOperator slotToUnixTime,
+                             LongFunction<Era> storedEra, ChainBlockReader reader) {
+        this.reader = reader;
         this.slotToEpoch = Objects.requireNonNull(slotToEpoch, "slotToEpoch");
         this.slotToUnixTime = Objects.requireNonNull(slotToUnixTime, "slotToUnixTime");
         this.storedEra = Objects.requireNonNull(storedEra, "storedEra");
@@ -38,8 +50,19 @@ public final class YaciBlockDecoder implements CanonicalBlockDecoder<Block> {
     public BlockSourceContext<Block> decode(long blockNumber, CanonicalBlockReference reference, byte[] body) {
         try {
             Era era = storedEra.apply(blockNumber);
-            Block block = StoredBlockUtil.isStoredByronBlock(era, body)
-                    ? decodeByron(body, blockNumber, reference) : BlockSerializer.INSTANCE.deserialize(body);
+            Block block;
+            if (StoredBlockUtil.isStoredByronBlock(era, body)) {
+                block = decodeByron(body, blockNumber, reference);
+            } else if (reader == null) {
+                block = BlockSerializer.INSTANCE.deserialize(body);
+            } else {
+                block = StoredBlockUtil.decodeCompleteBlock(body, reader::readCertifiedBlock);
+                var header = block.getHeader().getHeaderBody();
+                if (block.getLeiosCertificate() != null && (header.getBlockNumber() != blockNumber
+                        || header.getSlot() != reference.slot()
+                        || !header.getBlockHash().equalsIgnoreCase(HexUtil.encodeHexString(reference.blockHash()))))
+                    throw new ArchiveStoreException("Certified block does not match the archive point");
+            }
             if (block.getEra() == null) {
                 // A copy that keeps every field, the Leios and Peras ones of an unknown-index Dijkstra block included
                 block = block.toBuilder().era(storedEra.apply(blockNumber)).build();

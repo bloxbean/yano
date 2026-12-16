@@ -59,10 +59,10 @@ import java.util.OptionalLong;
 @Slf4j
 public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, RocksDbSupplier,
         NonceStateStore, RocksDbAccess, PointRollbackCapableStore, ByronEbHeaderStore,
-        OriginRollbackCapable, PointRollbackCapable, ChainStateRecovery, ChainStateSnapshots,
+        OriginRollbackCapable, ChainStateRecovery, ChainStateSnapshots,
         NearestSlotLookup, NearestPointLookup,
         BootstrapChainStateWriter, EraMetadataStore, ByronGenesisUtxoMetadataStore,
-        ArchiveChainStateCapabilities, CanonicalStateGateOwner, ForgedSlotStore {
+        CanonicalStateGateOwner, ForgedSlotStore {
 
     private static final byte[] TIP_KEY = "tip".getBytes(StandardCharsets.UTF_8);
     private static final byte[] HEADER_TIP_KEY = "header_tip".getBytes(StandardCharsets.UTF_8);

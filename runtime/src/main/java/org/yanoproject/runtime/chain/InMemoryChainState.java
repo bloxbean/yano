@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
 @Slf4j
 public class InMemoryChainState implements EndorserStore, NonceStateStore,
         ByronEbHeaderStore, OriginRollbackCapable, PointRollbackCapable,
-        NearestPointLookup, ArchiveChainStateCapabilities, CanonicalStateGateOwner, ForgedSlotStore {
+        NearestPointLookup, CanonicalStateGateOwner, ForgedSlotStore {
     private final CanonicalStateGate canonicalStateGate = new CanonicalStateGate(this::getTip);
     // Use hex string keys instead of byte[] to ensure proper equals/hashCode behavior
     private final Map<String, byte[]> companions = new ConcurrentHashMap<>();
