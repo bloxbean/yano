@@ -1058,6 +1058,18 @@ public class EpochParamTracker implements EpochParamProvider {
     }
 
     @Override
+    public Long getRefScriptCostStride(long epoch) {
+        var update = resolve((int) epoch);
+        return update == null ? baseProvider.getRefScriptCostStride(epoch) : update.getRefScriptCostStride();
+    }
+
+    @Override
+    public NonNegativeInterval getRefScriptCostMultiplier(long epoch) {
+        var update = resolve((int) epoch);
+        return update == null ? baseProvider.getRefScriptCostMultiplier(epoch) : update.getRefScriptCostMultiplier();
+    }
+
+    @Override
     public BigDecimal getMinFeeRefScriptCostPerByte(long epoch) {
         var update = resolve((int) epoch);
         if (update != null) {

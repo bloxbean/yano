@@ -10,7 +10,6 @@ import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.ConwayParams;
 import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
 import org.yanoproject.ledger.rules.conway.tx.LedgerValue;
-import org.yanoproject.ledger.rules.conway.tx.RawTransaction;
 import org.yanoproject.ledger.rules.conway.utxo.UtxoRule;
 
 import java.math.BigInteger;
@@ -51,11 +50,10 @@ final class BatchLimits {
         return null;
     }
 
-    static LedgerFailure transaction(RawTx tx, ConwayParams pp) {
-        if (BigInteger.valueOf(RawTransaction.sizeForFee(tx)).compareTo(pp.maxTxSize()) > 0) {
+    static LedgerFailure transaction(RawTx tx, ConwayParams pp, ExecutionUnitTotal total, int size) {
+        if (BigInteger.valueOf(size).compareTo(pp.maxTxSize()) > 0) {
             return failure(false, "MaxTxSizeUTxO");
         }
-        var total = ExecutionUnitTotal.dijkstra(tx);
         if (total.memory().compareTo(pp.maxTxExMem()) > 0 || total.steps().compareTo(pp.maxTxExSteps()) > 0) {
             return failure(false, "ExUnitsTooBigUTxO");
         }
