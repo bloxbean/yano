@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.dijkstra;
 
 import com.bloxbean.cardano.client.exception.CborDeserializationException;
 import com.bloxbean.cardano.client.transaction.raw.CertKind;
+import com.bloxbean.cardano.client.transaction.raw.GovActionKind;
 import com.bloxbean.cardano.client.transaction.raw.RawCertificate;
 import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
@@ -13,48 +14,64 @@ import org.yanoproject.ledger.rules.conway.utxow.WitnessNeeds;
 import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Stream;
 
 /** Dijkstra UTXOW and SUBUTXOW use the original UTxO and the parent's phase-2 flag. */
-final class DijkstraWitnessNeeds {
-    private DijkstraWitnessNeeds() {}
-
-    static Set<String> keys(RawTxBody body, Map<TxInRef, String> paymentKeys, LedgerView view, boolean valid) {
-        var needed = new TreeSet<String>();
-        Stream.concat(body.inputs().stream(), body.collateral().orElse(List.of()).stream())
-                .map(TxInRef::from).map(paymentKeys::get).filter(Objects::nonNull).forEach(needed::add);
+record DijkstraWitnessNeeds(Set<String> keys, Set<String> scripts) {
+    static DijkstraWitnessNeeds resolve(RawTxBody body, Map<TxInRef, UtxoEntry> inputs, LedgerView view, boolean valid) {
+        var keys = new TreeSet<String>();
+        var scripts = new TreeSet<String>();
+        for (var input : body.inputs()) {
+            var entry = inputs.get(TxInRef.from(input));
+            WitnessNeeds.paymentKeyHash(entry).ifPresentOrElse(keys::add,
+                    () -> WitnessNeeds.paymentScriptHash(entry).ifPresent(scripts::add));
+        }
+        for (var input : body.collateral().orElse(List.of())) {
+            WitnessNeeds.paymentKeyHash(inputs.get(TxInRef.from(input))).ifPresent(keys::add);
+        }
+        for (var policy : body.mint()) scripts.add(HexUtil.encodeHexString(policy.policyId()));
+        for (var proposal : body.proposalProcedures().orElse(List.of())) {
+            var action = proposal.govAction();
+            if (action.kind() == GovActionKind.PARAMETER_CHANGE || action.kind() == GovActionKind.TREASURY_WITHDRAWALS)
+                action.policyHash().map(HexUtil::encodeHexString).ifPresent(scripts::add);
+        }
+        for (var guard : body.guards().orElse(List.of())) {
+            if (guard.isScript()) scripts.add(HexUtil.encodeHexString(guard.hash()));
+        }
         for (var withdrawal : body.withdrawals()) {
             byte[] account = withdrawal.rewardAccount();
-            if ((account[0] & 0x10) == 0) needed.add(WitnessNeeds.rewardCredentialHash(account));
+            var target = (account[0] & 0x10) == 0 ? keys : scripts;
+            target.add(WitnessNeeds.rewardCredentialHash(account));
         }
         body.votingProcedures().ifPresent(procedures -> {
             for (var votes : procedures.voters()) {
                 var voter = votes.voter();
                 switch (voter.kind()) {
                     case COMMITTEE_HOT_KEY_HASH, DREP_KEY_HASH, STAKING_POOL_KEY_HASH ->
-                            needed.add(HexUtil.encodeHexString(voter.hash()));
-                    case COMMITTEE_HOT_SCRIPT_HASH, DREP_SCRIPT_HASH -> { }
+                            keys.add(HexUtil.encodeHexString(voter.hash()));
+                    case COMMITTEE_HOT_SCRIPT_HASH, DREP_SCRIPT_HASH ->
+                            scripts.add(HexUtil.encodeHexString(voter.hash()));
                 }
             }
         });
         for (var cert : body.certificates()) {
             if (cert.kind() == CertKind.POOL_REGISTRATION || cert.kind() == CertKind.POOL_RETIREMENT) {
-                needed.add(HexUtil.encodeHexString(cert.poolKeyHash()));
+                keys.add(HexUtil.encodeHexString(cert.poolKeyHash()));
                 if (valid && cert.kind() == CertKind.POOL_REGISTRATION && !cert.poolOwners().isEmpty()
                         && ownersRequired(cert, view)) {
-                    cert.poolOwners().forEach(owner -> needed.add(HexUtil.encodeHexString(owner)));
+                    cert.poolOwners().forEach(owner -> keys.add(HexUtil.encodeHexString(owner)));
                 }
-            } else if (!cert.credential().isScript()) {
-                needed.add(HexUtil.encodeHexString(cert.credential().hash()));
+            } else {
+                var target = cert.credential().isScript() ? scripts : keys;
+                target.add(HexUtil.encodeHexString(cert.credential().hash()));
             }
         }
-        return needed;
+        return new DijkstraWitnessNeeds(keys, scripts);
     }
 
     // Dijkstra/UTxO.hs poolOwnersWitnessRequired compares against the latest signed update.

@@ -21,6 +21,7 @@ import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -178,11 +179,23 @@ class JavaEngineFactoriesTest {
         String child = "178183a20081825820" + "bb".repeat(32) + "000180a10881" + program + "f6";
         String batch = "a6" + prefix + TWO_INPUT_FEE + "0e81" + script + child + "1818a1" + script;
         assertPv12(batch + "f6", "UTXOW.MalformedGuardDatums");
-        assertPv12(batch + "01", "ENGINE.EraNotSupported");
+        assertPv12(batch + "01", "UTXOW.ScriptIntegrityHashMismatch");
+        // blake2b256(a0 a103f6). The child supplies V4 but the parent alone uses it.
+        String integrity = "0b582037aafb87c0e9daa979f1314a2692fb12d206fbc59c336a5c271dde1c0fa459ae";
+        String guarded = "a7" + prefix + TWO_INPUT_FEE + integrity + "0e81" + script + child + "1818a1" + script + "01";
+        assertPv12(guarded, "ENGINE.EraNotSupported");
+        var params = EngineTestSupport.params(12);
+        params.getCostModelsRaw().put("PlutusV4", List.of(1L, -2L));
+        assertPv12(guarded, "UTXOW.ScriptIntegrityHashMismatch", null, "a0", true, params);
+        // blake2b256(a0 a103820121) after repricing.
+        assertPv12(guarded.replace(integrity, "0b5820d7b9b638e0b191a600a68ef126f91889cde73227a32db12e43225d3886969a21"),
+                "ENGINE.EraNotSupported", null, "a0", true, params);
         String collateral = "10a300581d60" + "00".repeat(28) + "011a001e848003d818498204" + program;
         String withReference = "a6" + parent + "0e81" + script + collateral + "1818a1" + script;
         assertPv12(withReference + "f6", "UTXOW.MalformedGuardDatums");
-        assertPv12(withReference + "01", "ENGINE.EraNotSupported");
+        assertPv12(withReference + "01", "UTXOW.ScriptIntegrityHashMismatch");
+        assertPv12("a7" + parent + integrity + "0e81" + script + collateral + "1818a1" + script + "01",
+                "ENGINE.EraNotSupported");
     }
 
     @Test
@@ -353,14 +366,40 @@ class JavaEngineFactoriesTest {
     }
 
     @Test
+    void integrityCommitsToTheOriginalDatumSetEncodingOfEachMember() {
+        // blake2b256(a0 d9010281182a a0). Removing tag 258 preserves the data but changes the hash.
+        String hash = "0b582046b7a61a02a263786a6caa08ba28f512939dbd24f705663f693e4ee0d24818ac";
+        String inputs = "0081825820" + "aa".repeat(32) + "000180";
+        String body = "a4" + inputs + ONE_INPUT_FEE + hash;
+        String tagged = "a104d9010281182a";
+        String altered = "a10481182a";
+        assertSigned(body, tagged, "ENGINE.EraNotSupported");
+        assertSigned(body, altered, "UTXOW.ScriptIntegrityHashMismatch");
+        assertPv12(body, "UTXOW.ScriptIntegrityHashMismatch");
+        String batch = "a4" + inputs + TWO_INPUT_FEE + "178183a30081825820" + "bb".repeat(32) + "000180" + hash;
+        assertPv12(batch + tagged + "f6", "ENGINE.EraNotSupported");
+        assertPv12(batch + altered + "f6", "SUBUTXOW.SubScriptIntegrityHashMismatch");
+    }
+
+    @Test
     void aggregatesExecutionLimitsAcrossParentAndChild() {
-        String parent = "a50081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE
-                + "0d81825820" + "11".repeat(32) + "00178183a20081825820" + "bb".repeat(32) + "000180";
         String redeemer = "a105a18200008201821a%08x1b%016x";
         String half = redeemer.formatted(7_000_000, 5_000_000_000L);
-        assertSignedWithRedeemer(parent + half + "f6", half, "ENGINE.EraNotSupported");
-        assertSignedWithRedeemer(parent + half + "f6", redeemer.formatted(7_000_001, 5_000_000_000L), "UTXO.ExUnitsTooBigUTxO");
-        assertSignedWithRedeemer(parent + redeemer.formatted(7_000_000, 5_000_000_001L) + "f6", half, "UTXO.ExUnitsTooBigUTxO");
+        checkBatchLimits(half, half, "ENGINE.EraNotSupported");
+        checkBatchLimits(redeemer.formatted(7_000_001, 5_000_000_000L), half, "UTXO.ExUnitsTooBigUTxO");
+        checkBatchLimits(half, redeemer.formatted(7_000_000, 5_000_000_001L), "UTXO.ExUnitsTooBigUTxO");
+    }
+
+    private void checkBatchLimits(String top, String child, String expected) {
+        String parent = "a60081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + redeemerHash(top)
+                + "0d81825820" + "11".repeat(32) + "00178183a30081825820" + "bb".repeat(32) + "000180";
+        assertSignedWithRedeemer(parent + redeemerHash(child) + child + "f6", top, expected);
+    }
+
+    private static String redeemerHash(String witnesses) {
+        var hex = HexFormat.of();
+        byte[] preimage = hex.parseHex(witnesses.substring(4) + "a0");
+        return "0b5820" + hex.formatHex(Blake2bUtil.blake2bHash256(preimage));
     }
 
     @Test
@@ -385,7 +424,9 @@ class JavaEngineFactoriesTest {
     @Test
     void childRedeemersRequireTheParentsOriginalCollateralEvenInInvalidBatches() {
         String prefix = "0081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE;
-        String child = "178183a20081825820" + "bb".repeat(32) + "000180a105a18200008201820000f6";
+        String inputs = "0081825820" + "bb".repeat(32) + "000180";
+        String redeemer = "a105a18200008201820000";
+        String child = "178183a3" + inputs + redeemerHash(redeemer) + redeemer + "f6";
         String collateral = "0d81825820" + "11".repeat(32) + "00";
         assertPv12("a4" + prefix + child, "UTXO.InsufficientCollateral");
         assertPv12("a4" + prefix + child, "UTXO.InsufficientCollateral", null, "a0", false);
@@ -401,7 +442,7 @@ class JavaEngineFactoriesTest {
                 + "001082581d60" + "32".repeat(28) + "821a047868c0a1581c" + MutationWorld.TOKEN_POLICY + "a143410000";
         assertKeySigned(withToken + "01111a01c9c380" + child, "ENGINE.EraNotSupported");
         assertKeySigned(withToken + "02111a01c9c380" + child, "UTXO.CollateralContainsNonADA");
-        String noRedeemer = child.replace("a105a18200008201820000", "a0");
+        String noRedeemer = "178183a2" + inputs + "a0f6";
         assertKeySigned("a6" + prefix + collateral + "1101" + noRedeemer, "ENGINE.EraNotSupported");
     }
 
