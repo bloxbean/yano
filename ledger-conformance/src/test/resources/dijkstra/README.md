@@ -225,6 +225,38 @@ Only `keyHash-a82c54a071d3b583ef5b14bc4601a50f0626aded2a96d96b9e2453e9`
 changes under `stateBefore.esLState.utxoState.stake.credentials`, by
 −12,874,894,161 lovelace.
 
+### Reproduce W49a script costs
+
+Use the W49a release's `cardano-cli` on PATH with `CARDANO_NODE_SOCKET_PATH`
+pointing at the same isolated database. Install Python `cbor2`. Run from a
+fresh output directory. The script checks the immutable tip on both sides
+of the queries. The subsequent cost calculations run offline.
+
+```sh
+mkdir costs
+cd costs
+python3 "$YANO/qa/tools/musashi_costs.py"
+```
+
+The input data consist of the immutable era history, 22 resolved spending,
+collateral and reference inputs, the Musashi system start and the captured
+epoch 30 protocol parameters. The historical CBOR array changes from four
+items to three for CLI submission. Only the array head and the trailing
+validity flag change. The original body ID remains `724522b2…`.
+
+The CLI's `dijkstra transaction calculate-plutus-script-cost offline` command
+reports script hashes and execution units without the redeemer indices.
+Compare all 17 triples with multiplicity. This transaction includes eleven
+spending and six withdrawal purposes. The four additional minting vectors
+reuse its key-locked collateral output as a normal input. They use the
+constant programs from `JulcBatchPhaseTest` with declared budgets of
+14,000,000 memory and 10,000,000,000 CPU steps. They lack signatures and
+balance and exercise only phase two. The CLI reports 800 memory and
+112,100 steps for V1 and V2, then 500 memory and 64,100 steps for V3 and V4.
+These results establish neither argument-byte equality nor nested execution
+parity. The SHA-256 of `costs-31368.json` is
+`ae0989410e9dde4d5d0f544e5993872352fdd0b34b094c7c052ead742e90d2a7`.
+
 ## Development dependencies observed on 2026-12-15
 
 The app runtime and conformance test runtime resolved identical JARs for the entries below. The first
