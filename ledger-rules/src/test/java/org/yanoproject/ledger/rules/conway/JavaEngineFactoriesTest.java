@@ -91,13 +91,13 @@ class JavaEngineFactoriesTest {
             assertPv12(proposal("8400f6" + update + "f6"), "ENGINE.DecodingFailure");
         }
         for (String update : new String[]{"a11826f6", "a11826d81e820101", "a21826d81e8203021835f6"}) {
-            assertPv12(proposal("8400f6" + update + "f6"), "ENGINE.EraNotSupported");
+            assertKeySigned(proposal("8400f6" + update + "f6"), "ENGINE.EraNotSupported");
             assertPv12(proposal("8400f6" + update + policy), "GOV.InvalidGuardrailsScriptHash");
-            assertPv12(proposal("8400f6" + update + policy), "ENGINE.EraNotSupported", script);
+            assertKeySigned(proposal("8400f6" + update + policy), "ENGINE.EraNotSupported", script);
         }
         String withdrawal = "8302a1581de0" + "42".repeat(28) + "01";
         assertPv12(proposal(withdrawal + "f6"), "GOV.InvalidGuardrailsScriptHash", script);
-        assertPv12(proposal(withdrawal + policy), "ENGINE.EraNotSupported", script);
+        assertKeySigned(proposal(withdrawal + policy), "ENGINE.EraNotSupported", script);
     }
 
     private static String proposal(String action) {
@@ -219,6 +219,35 @@ class JavaEngineFactoriesTest {
     }
 
     @Test
+    void spendingAndCollateralKeysBelongToTheirMemberAndReferencesDoNotRequirePaymentKeys() {
+        String input = "825820" + "11".repeat(32) + "00";
+        String paid = "a30081" + input + "0180021a05f5e100";
+        assertPv12(paid, "UTXOW.MissingVKeyWitnessesUTXOW");
+        assertSigned(paid, witness(paid), "ENGINE.EraNotSupported");
+        String parent = "0081825820" + "aa".repeat(32) + "000180";
+        String child = "a20081" + input + "0180";
+        String batch = "a4" + parent + "021a068e7780178183" + child;
+        String unsigned = batch + "a0f6";
+        assertSigned(unsigned, witness(unsigned), "SUBUTXOW.SubMissingVKeyWitnessesUTXOW");
+        assertPv12(batch + witness(child) + "f6", "ENGINE.EraNotSupported");
+        assertPv12("a4" + parent + ONE_INPUT_FEE + "1281" + input, "ENGINE.EraNotSupported");
+        String collateral = "a4" + parent + ONE_INPUT_FEE + "0d81" + input;
+        assertPv12(collateral, "UTXOW.MissingVKeyWitnessesUTXOW");
+        assertPv12(collateral, "UTXOW.MissingVKeyWitnessesUTXOW", null, "a0", false);
+        assertSigned(collateral, witness(collateral), "ENGINE.EraNotSupported");
+    }
+
+    @Test
+    void bootstrapAddressRootCommitsToTheChainCodeAndAttributes() {
+        String body = "a30081825820" + "11".repeat(32) + "010180" + ONE_INPUT_FEE;
+        String signed = witness(body);
+        assertSigned(body, signed, "UTXOW.MissingVKeyWitnessesUTXOW");
+        String bootstrap = "a1028184" + signed.substring("a1008182".length()) + "5820" + "00".repeat(32);
+        assertSigned(body, bootstrap + "44a1024101", "ENGINE.EraNotSupported");
+        assertSigned(body, bootstrap + "44a1024102", "UTXOW.MissingVKeyWitnessesUTXOW");
+    }
+
+    @Test
     void verifiesEachSignatureOverItsOwnOriginalBody() {
         String child = "a20081825820" + "bb".repeat(32) + "000180";
         String parent = "a40081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + "178183";
@@ -265,9 +294,9 @@ class JavaEngineFactoriesTest {
         String prefix = "a50081825820" + "11".repeat(32) + "070180021a";
         String once = prefix + "5a00c580" + pool + child;
         String twice = prefix + "3c336080" + pool + child;
-        assertPv12(once, "ENGINE.EraNotSupported");
-        assertPv12(twice, "UTXO.ValueNotConservedUTxO");
-        assertPv12(twice, "ENGINE.EraNotSupported", null, "a0", false);
+        assertKeySigned(once, "ENGINE.EraNotSupported");
+        assertKeySigned(twice, "UTXO.ValueNotConservedUTxO");
+        assertPv12(twice, "ENGINE.EraNotSupported", null, witness(twice), false);
     }
 
     @Test
@@ -298,9 +327,9 @@ class JavaEngineFactoriesTest {
                 + "0d81825820" + "11".repeat(32) + "00178183a20081825820" + "bb".repeat(32) + "000180";
         String redeemer = "a105a18200008201821a%08x1b%016x";
         String half = redeemer.formatted(7_000_000, 5_000_000_000L);
-        assertSigned(parent + half + "f6", half, "ENGINE.EraNotSupported");
-        assertSigned(parent + half + "f6", redeemer.formatted(7_000_001, 5_000_000_000L), "UTXO.ExUnitsTooBigUTxO");
-        assertSigned(parent + redeemer.formatted(7_000_000, 5_000_000_001L) + "f6", half, "UTXO.ExUnitsTooBigUTxO");
+        assertSignedWithRedeemer(parent + half + "f6", half, "ENGINE.EraNotSupported");
+        assertSignedWithRedeemer(parent + half + "f6", redeemer.formatted(7_000_001, 5_000_000_000L), "UTXO.ExUnitsTooBigUTxO");
+        assertSignedWithRedeemer(parent + redeemer.formatted(7_000_000, 5_000_000_001L) + "f6", half, "UTXO.ExUnitsTooBigUTxO");
     }
 
     @Test
@@ -319,7 +348,7 @@ class JavaEngineFactoriesTest {
         String collateral = "a40081825820" + "aa".repeat(32) + "000180" + ONE_INPUT_FEE
                 + "0d84825820" + "11".repeat(32) + "00825820" + "11".repeat(32)
                 + "07825820" + "11".repeat(32) + "08825820" + "bb".repeat(32) + "00";
-        assertPv12(collateral, "UTXO.TooManyCollateralInputs");
+        assertKeySigned(collateral, "UTXO.TooManyCollateralInputs");
     }
 
     @Test
@@ -329,20 +358,20 @@ class JavaEngineFactoriesTest {
         String collateral = "0d81825820" + "11".repeat(32) + "00";
         assertPv12("a4" + prefix + child, "UTXO.InsufficientCollateral");
         assertPv12("a4" + prefix + child, "UTXO.InsufficientCollateral", null, "a0", false);
-        assertPv12("a5" + prefix + collateral + child, "ENGINE.EraNotSupported");
-        assertPv12("a5" + prefix + "0d81825820" + "44".repeat(32) + "00" + child, "UTXO.ScriptsNotPaidUTxO");
-        assertPv12("a5" + prefix + "0d81825820" + "55".repeat(32) + "00" + child, "UTXO.CollateralContainsNonADA");
+        assertKeySigned("a5" + prefix + collateral + child, "ENGINE.EraNotSupported");
+        assertKeySigned("a5" + prefix + "0d81825820" + "44".repeat(32) + "00" + child, "UTXO.ScriptsNotPaidUTxO");
+        assertKeySigned("a5" + prefix + "0d81825820" + "55".repeat(32) + "00" + child, "UTXO.CollateralContainsNonADA");
         String returned = "a7" + prefix + collateral + "1082581d60" + "32".repeat(28);
         // 100 ADA input, 70 ADA return, 150 percent of 20 ADA is exactly 30 ADA.
-        assertPv12(returned + "1a042c1d80111a01c9c380" + child, "ENGINE.EraNotSupported");
-        assertPv12(returned + "1a042c1d81111a01c9c37f" + child, "UTXO.InsufficientCollateral");
-        assertPv12(returned + "1a042c1d80111a01c9c381" + child, "UTXO.IncorrectTotalCollateralField");
+        assertKeySigned(returned + "1a042c1d80111a01c9c380" + child, "ENGINE.EraNotSupported");
+        assertKeySigned(returned + "1a042c1d81111a01c9c37f" + child, "UTXO.InsufficientCollateral");
+        assertKeySigned(returned + "1a042c1d80111a01c9c381" + child, "UTXO.IncorrectTotalCollateralField");
         String withToken = "a7" + prefix + "0d82825820" + "11".repeat(32) + "00825820" + "55".repeat(32)
                 + "001082581d60" + "32".repeat(28) + "821a047868c0a1581c" + MutationWorld.TOKEN_POLICY + "a143410000";
-        assertPv12(withToken + "01111a01c9c380" + child, "ENGINE.EraNotSupported");
-        assertPv12(withToken + "02111a01c9c380" + child, "UTXO.CollateralContainsNonADA");
+        assertKeySigned(withToken + "01111a01c9c380" + child, "ENGINE.EraNotSupported");
+        assertKeySigned(withToken + "02111a01c9c380" + child, "UTXO.CollateralContainsNonADA");
         String noRedeemer = child.replace("a105a18200008201820000", "a0");
-        assertPv12("a6" + prefix + collateral + "1101" + noRedeemer, "ENGINE.EraNotSupported");
+        assertKeySigned("a6" + prefix + collateral + "1101" + noRedeemer, "ENGINE.EraNotSupported");
     }
 
     @Test
@@ -383,6 +412,19 @@ class JavaEngineFactoriesTest {
         var key = TestKey.DEV_42;
         var signature = CryptoConfiguration.INSTANCE.getSigningProvider().sign(id, key.secretKey().getBytes());
         return "a10081825820" + hex.formatHex(key.verificationKey()) + "5840" + hex.formatHex(signature);
+    }
+
+    private void assertSignedWithRedeemer(String body, String redeemerMap, String expected) {
+        String combined = "a2" + witness(body).substring(2) + redeemerMap.substring(2);
+        assertSigned(body, combined, expected);
+    }
+
+    private void assertKeySigned(String body, String expected) {
+        assertKeySigned(body, expected, null);
+    }
+
+    private void assertKeySigned(String body, String expected, String guardrail) {
+        assertPv12(body, expected, guardrail, witness(body));
     }
 
     private void assertSigned(String body, String witnesses, String expected) {
