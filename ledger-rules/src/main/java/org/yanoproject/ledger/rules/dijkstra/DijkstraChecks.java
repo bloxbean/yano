@@ -7,6 +7,7 @@ import com.bloxbean.cardano.client.exception.CborRuntimeException;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawCredential;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
+import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.util.StrictEd25519;
 import org.yanoproject.ledger.rules.LedgerFailure;
@@ -30,6 +31,7 @@ import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
 import org.yanoproject.ledger.rules.conway.utxow.ScriptIntegrity;
 import org.yanoproject.ledger.rules.conway.utxow.UtxowSubject;
 import org.yanoproject.ledger.rules.conway.utxow.WitnessNeeds;
+import org.yanoproject.ledger.rules.conway.utxow.WitnessNeeds.NeededScript;
 import org.yanoproject.ledger.rules.effects.TxEffects;
 import org.yanoproject.ledger.rules.phase2.DijkstraScript;
 import org.yanoproject.ledger.rules.phase2.ScriptCollection;
@@ -132,12 +134,17 @@ public final class DijkstraChecks {
                 }
                 failure = checkWitnesses(member, needs, verified);
                 if (failure == null) failure = checkDatums(member, resolved, scripts, legacy);
-                if (failure == null && member == tx) failure = checkRedeemers(member, needs, scripts, child, programs);
+                if (failure == null && member == tx) {
+                    var rejection = checkRedeemers(member, needs, scripts, child, programs, null);
+                    if (rejection != null) return rejection;
+                }
                 if (failure == null) failure = checkMetadata(member);
                 if (failure == null) failure = checkDeclarations(member);
                 if (failure == null) failure = checkIntegrity(member, languages, params);
-                if (failure == null && member != tx) failure = checkRedeemers(member, needs, scripts, child, programs);
-                if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
+                if (member != tx) {
+                    var rejection = checkRedeemers(member, needs, scripts, child, programs, failure);
+                    if (rejection != null) return rejection;
+                } else if (failure != null) return new Rejected(failure);
                 failure = checkNativeScripts(member, hashes, scripts, verified, localGuards);
                 // Keep checking independent predicates when this build lacks the PV12 evaluator.
                 if (failure != null && failure.rule() == LedgerRuleName.ENGINE) unavailable = failure;
@@ -381,8 +388,8 @@ public final class DijkstraChecks {
         return null;
     }
 
-    private static LedgerFailure checkRedeemers(RawTx member, DijkstraWitnessNeeds needs, BatchScripts scripts,
-                                                  OptionalInt child, List<DijkstraScript> programs) {
+    private static Rejected checkRedeemers(RawTx member, DijkstraWitnessNeeds needs, BatchScripts scripts,
+                                           OptionalInt child, List<DijkstraScript> programs, LedgerFailure failure) {
         var needed = needs.purposes().stream().filter(purpose -> {
             var script = scripts.get(purpose.hash());
             return script != null && script.isPlutus();
@@ -390,9 +397,14 @@ public final class DijkstraChecks {
         var actual = member.witnessSet(Era.Dijkstra).redeemers().orElse(List.of()).stream()
                 .map(RawRedeemer::from).sorted(Comparator.comparingLong(RawRedeemer::key)).toList();
         var difference = UtxowSubject.compareRedeemers(needed, actual);
-        if (!difference.extra().isEmpty()) return ConwayPredicate.EXTRA_REDEEMERS.failure(difference.extra().toString());
-        if (!difference.missing().isEmpty())
-            return ConwayPredicate.MISSING_REDEEMERS.failure(difference.missing().toString());
+        if (failure == null && !difference.extra().isEmpty())
+            failure = ConwayPredicate.EXTRA_REDEEMERS.failure(difference.extra().toString());
+        if (failure == null && !difference.missing().isEmpty())
+            failure = ConwayPredicate.MISSING_REDEEMERS.failure(difference.missing().toString());
+        if (failure != null) {
+            if (child.isEmpty()) return new Rejected(failure);
+            return childRejection(member, childFailure(failure), scripts, needed, actual);
+        }
         if (!actual.isEmpty()) {
             String id = HexUtil.encodeHexString(member.txId());
             var byPointer = new HashMap<Long, RawScript>();
@@ -402,6 +414,47 @@ public final class DijkstraChecks {
                 programs.add(new DijkstraScript(id, child, redeemer, byPointer.get(redeemer.key())));
         }
         return null;
+    }
+
+    // W49 still collects contexts after a child witness failure. No VM runs on this path.
+    private static Rejected childRejection(RawTx member, LedgerFailure witness, BatchScripts scripts,
+                                           List<NeededScript> needed, List<RawRedeemer> actual) {
+        if (needed.isEmpty()) return new Rejected(witness);
+        var pointers = new HashSet<Long>();
+        RawRedeemer invalid = null;
+        for (var redeemer : actual) {
+            pointers.add(redeemer.key());
+            if (invalid == null && !pointsToItem(member.body(Era.Dijkstra), redeemer)) invalid = redeemer;
+        }
+        var errors = new ArrayList<String>();
+        for (var purpose : needed) {
+            var script = scripts.get(purpose.hash());
+            if (!pointers.contains(RawRedeemer.key(purpose.tag(), purpose.index()))) {
+                errors.add("NoRedeemer " + ScriptCollection.purposeName(purpose.tag()) + "[" + purpose.index() + "]");
+            } else if (script.language() < RawScript.PLUTUS_V4) {
+                errors.add("BadTranslation UnsupportedScriptInSubTx " + script.languageName()
+                        + " " + HexUtil.encodeHexString(member.txId()));
+            } else if (invalid != null) {
+                errors.add("BadTranslation RedeemerPointerPointsToNothing "
+                        + ScriptCollection.purposeName(invalid.tag()) + "[" + invalid.index() + "]");
+            }
+        }
+        if (errors.isEmpty()) return new Rejected(witness);
+        return new Rejected(List.of(witness, ScriptCollection.collectErrorsFailure(errors)));
+    }
+
+    private static boolean pointsToItem(RawTxBody body, RawRedeemer pointer) {
+        int count = switch (pointer.tag()) {
+            case WitnessNeeds.SPEND -> body.inputs().size();
+            case WitnessNeeds.MINT -> body.mint().size();
+            case WitnessNeeds.CERT -> body.certificates().size();
+            case WitnessNeeds.REWARD -> body.withdrawals().size();
+            case WitnessNeeds.VOTING -> body.votingProcedures().map(votes -> votes.voters().size()).orElse(0);
+            case WitnessNeeds.PROPOSING -> body.proposalProcedures().orElse(List.of()).size();
+            case WitnessNeeds.GUARDING -> body.guards().orElse(List.of()).size();
+            default -> 0;
+        };
+        return pointer.index() < count;
     }
 
     private static LedgerFailure checkDatums(RawTx member, Map<TxInRef, UtxoEntry> resolved,
