@@ -10,7 +10,6 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlockBody;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
-import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.runtime.chain.InMemoryChainState;
@@ -29,8 +28,7 @@ class EndorserCandidateTest {
     @Test
     void reproduceAnnouncementInExecutionOrder() throws Exception {
         var expected = (MsgLeiosBlock) LeiosFetchStateBase.deserialize(read("musashi-w49/msg-leios-block-d0a14566"));
-        var txs = ((MsgLeiosBlockTxs) LeiosFetchStateBase.deserialize(
-                read("musashi-w49/msg-leios-block-txs-d0a14566"))).getTransactions();
+        var txs = LeiosVoteFixture.transactions31396();
         // The enacted epoch 30 byte limit differs from the original genesis limit.
         var release = W49Release.genesis();
         assertThat(release.getMaxEndorserBlockTxsSize()).isEqualTo(260_000);

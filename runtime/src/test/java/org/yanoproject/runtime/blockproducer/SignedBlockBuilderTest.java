@@ -16,31 +16,23 @@ import com.bloxbean.cardano.client.crypto.vrf.VrfVerifier;
 import com.bloxbean.cardano.client.crypto.vrf.cardano.CardanoVrfInput;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
-import org.yanoproject.runtime.chain.InMemoryChainState;
-import org.yanoproject.runtime.sync.validation.DijkstraBody;
-import org.yanoproject.runtime.sync.validation.LeiosCommittee;
-import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
-import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
-import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
-import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.runtime.chain.InMemoryChainState;
+import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
-import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
-import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
-import com.bloxbean.cardano.yaci.core.types.UnitInterval;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
-import org.yanoproject.runtime.era.EraBoundary;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Instant;
 import java.util.Arrays;
-import java.math.BigInteger;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -128,16 +120,18 @@ class SignedBlockBuilderTest {
 
     @Test
     @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
-    void certifierIsEmptyAndVerifiesWithTheSameCommitteeAndHeaderReader() throws Exception {
+    void certifierIsEmptyAndVerifiesWithTheSameCommitteeAndHeaderReader(@TempDir Path dir) throws Exception {
         var parent = LeiosVoteFixture.read(31395);
         var key = LeiosVoteFixture.secret(1);
         var pool = LeiosVoteFixture.candidate("11", key, key);
         var committee = new LeiosCommittee(new LeiosStakeSnapshot(6, 2, 1, List.of(pool)));
-        var vote = new LeiosCommittee.Vote(pool.poolId(),
-                LeiosVoteFixture.sign(parent.rawHeader().hash(), key).compress());
-        var params = ProtocolParamUpdate.builder()
-                .leiosAnnouncementPeriodLength(300L).leiosVotePeriodLength(99L).leiosDiffusionPeriodLength(2L)
-                .leiosQuorumStakeThreshold(new UnitInterval(BigInteger.ONE, BigInteger.ONE)).build();
+        var params = LeiosVoteFixture.enactedParameters();
+        LeiosCommittee.Vote vote;
+        try (var signer = LeiosVoteSigner.initialize(dir.resolve("votes"), new byte[32], () -> Instant.EPOCH)) {
+            var window = new LeiosVoteSigner.Window(Instant.EPOCH, Instant.EPOCH.plusSeconds(1));
+            vote = signer.vote(pool.poolId(), key, committee, slot -> 6, window, parent,
+                    LeiosVoteFixture.transactions31396(), params);
+        }
         var writer = isolatedDijkstraBuilder();
         assertThrows(IllegalArgumentException.class, () -> writer.buildCertifyingBlock(
                 parent, 655206, committee, List.of(vote), params, 1000, slot -> 6));
