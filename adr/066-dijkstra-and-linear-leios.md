@@ -470,6 +470,10 @@ and cost comparisons, and cross-epoch state before activation.
 
 ### M10 — Qualify each supported role and publish limits
 
+The [17 December public network replay](../qa/dijkstra.md#public-network-replay) checks
+Conway indexer compatibility from genesis with the local Dijkstra dependencies.
+Keep independent PV12 ledger validation and the role gates above open.
+
 - [ ] **10.1** Extend [release QA](../qa/README.md), `qa/harness/haskell-sync.sh`, `epoch-crossing.sh`, `past-time-travel.sh`, sparse backfill, native parity, Docker and consumer checks. Keep existing Byron–Conway suites and conformance baselines unchanged.
 - [ ] **10.2** Measure p50/p95/p99 EB wait and apply latency, range throughput, retained and queued bytes, memory, disk growth and rollback time versus the same hardware and reference ranges. Set budgets from measurements. Expose header/body lag, failed fetches, missing data, certificate failures and validation coverage by era.
 - [ ] **10.3** Publish pinned artifacts, evidence and a capability matrix by network, engine and role. Document upgrade, backups, rewind/resync, corrupt-store handling, downgrade boundaries and unsupported later forks. Repeat after each incompatible upstream change.

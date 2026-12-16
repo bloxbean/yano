@@ -333,6 +333,64 @@ argument bytes and traces still matter. The 236 captured transactions occupy
 actual protocol parameters at the capture point before interpreting that
 difference as a ledger verdict.
 
+## Public network replay
+
+On 17 December 2026 (Singapore time), two fresh JVM stores followed their
+public peers from genesis to steady state. These were single-peer indexers
+with validation level `none`. The checks cover Byron through Conway.
+They do not establish PV12 ledger, consensus or mainnet readiness.
+
+Use the [combined build](#combined-w49-qualification) with JuLC `32f5dbf8`
+from the [W49 ledger replay](#w49-ledger-replay), CCL `c98e21b7` and Yaci
+`f0ddc7e6`. The tested application at the production revision `ab5121c51`
+had SHA-256 `944f6d1907e412d6e9a26371d39a89b7def29ef8dc0df1b523d94ccfe75baeb5`.
+Use a separate copy of the distribution with its `config/` tree and fresh
+storage for each network. Set `NETWORK` to `preprod` or `preview`. Run one
+at a time or assign separate HTTP ports. After initial sync, check
+`/api/v1/node/epoch-calc-status` and `/api/v1/history/coverage`, then
+run the [Koios checks](README.md) against that node.
+
+```sh
+java -Xmx4g -XX:ActiveProcessorCount=6 -Dquarkus.profile="$NETWORK,projection" \
+  -Dyano.server.enabled=false -Dquarkus.http.host=127.0.0.1 \
+  -Dyano.history.projection.sections=account-events:v1 \
+  -Dyano.history.projection.epoch-artifacts=reward:v1,ada-pot:v1,drep-distribution:v1,governance-proposal-status:v1 \
+  -Dyano.storage.path=./chainstate -Dyano.history.dir=./history -jar yano.jar
+```
+
+| Network | Block at steady state | Epoch | AdaPot epochs | Epoch nonces | Proposals | Registered DReps | Sampled payouts | Zero rows |
+|---|---:|---:|---|---|---:|---:|---:|---:|
+| Preprod | 5,537,392 | 331 | 5–331 | 4–331 | 150 | 307 | 2,036 | 1 |
+| Preview | 4,965,268 | 1513 | 1–1513 | 0–1513 | 1,619 | 9,436 | 10,869 | 10 |
+
+Both reports passed. Treasury, reserves, fees and deposit categories agreed
+for all available epochs. Proposal status, registered DReps and the last two
+DRep distribution totals agreed. The initial Shelley genesis hash, epoch nonce
+logs and tip nonce matched Koios `epoch_params`. Both nodes resumed after
+interruption. Preprod needed a forced restart after losing its peer. Each
+node retried one locked history write. All four epoch datasets showed zero
+gaps through the tip epoch.
+
+Select the ten most frequent producers in Koios blocks 5,536,663–5,536,912
+on preprod and 4,964,571–4,964,820 on preview. Pass each pool reward address
+to `qa/tools/koios_compare.py` with a separate `--reward-account`. Compare
+spendable leader and member payments through earned epochs 329 and 1511,
+respectively. This sample favours pool operators. It does not cover every
+stake account. Koios also returned the zero amounts above, which Yano omits
+from its archive.
+
+### Musashi header check
+
+A separate read-only V16 ChainSync probe on magic 164 reached the relay's
+advertised block 57,473 at slot 1,201,665
+(`cc2f6de0dfa200ea7e0cfe9047ee4bfcb3d591eed7bd648b6e61e34078c2d52e`).
+From origin, `ShelleyHeaderView.from` compared original bytes and Yaci fields.
+The probe checked all 57,474 PV12 header hashes, previous links, consecutive
+heights and increasing slots, including a reconnect at slot 775,690.
+There were 33,536 EB announcements and 17,146 certificate flags. This count
+does not verify the certificates. Only the separate live range tests fetched
+bodies and checked historical endorsements. The role gates remain in force.
+
 ## Upgrade and recovery
 
 1. Record the network, genesis hashes, executable and dependency hashes, schema,

@@ -132,6 +132,14 @@ to the ledger rules or the ledger state.
    DReps, the DRep distribution of the last epochs (`--drep-epochs`) and every governance
    proposal's state. Add `--cafile /etc/ssl/cert.pem` when Python has no trust store
    (python.org builds on macOS).
+
+   To check payouts, sync with the `projection` profile and include `reward:v1` in the
+   epoch artifacts. Repeat `--reward-account ADDRESS` for each public stake address
+   you want to compare. Those addresses go to Koios and appear in the report.
+   The check matches leader and member amounts by earned epoch, role and pool,
+   including duplicates. The last eligible earned epoch is two epochs before the
+   earlier tip. Koios zero rows are counted separately because Yano only archives
+   positive payments. Without the flag the original checks run unchanged.
 5. Expected difference: the pool count at the tip (informational, not counted) can be
    above Yano's. Koios `pool_list` still reports pools registered and retired in the same
    transaction as registered, although POOLREAP retired them and refunded their deposits.
