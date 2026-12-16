@@ -261,13 +261,14 @@ class JavaEngineFactoriesTest {
     @Test
     void balancesTheWholeBatchIncludingDirectDepositsMintAndExplicitRefunds() {
         String parent = "0081825820" + "aa".repeat(32) + "0001";
-        String child = "178183a30081825820" + "bb".repeat(32) + "000180";
-        String account = "581de0" + "42".repeat(28);
+        String member = "a30081825820" + "bb".repeat(32) + "000180";
+        String child = "178183" + member;
+        String account = "581de0" + TestKey.DEV_42.keyHash();
         String deposit = child + "1819a1" + account + "1a00989680a0f6";
         String balanced = "a4" + parent + "80" + ONE_INPUT_FEE + deposit;
         assertPv12(balanced, "ENGINE.EraNotSupported");
         assertPv12("a4" + parent + "80" + TWO_INPUT_FEE + deposit, "UTXO.ValueNotConservedUTxO");
-        assertPv12("a5" + parent + "80" + TWO_INPUT_FEE + "05a1" + account + "1a00989680" + deposit,
+        assertKeySigned("a5" + parent + "80" + TWO_INPUT_FEE + "05a1" + account + "1a00989680" + deposit,
                 "ENGINE.EraNotSupported");
 
         String policy = "a1581c" + "12".repeat(28) + "a140";
@@ -280,17 +281,47 @@ class JavaEngineFactoriesTest {
         assertPv12("a4" + parent + output + "02" + ONE_INPUT_FEE + mint, "UTXO.ValueNotConservedUTxO");
 
         String credential = "8200581c" + TestKey.DEV_42.keyHash();
-        String refund = child + "04818308" + credential + "1a001e8480a0f6";
-        String reg = "a5" + parent + "80" + TWO_INPUT_FEE + "04818307" + credential + "1a001e8480";
-        assertPv12(reg + refund, "ENGINE.EraNotSupported");
-        assertPv12(reg + refund.replace("1a001e8480", "01"), "UTXO.ValueNotConservedUTxO");
+        String refund = member + "04818308" + credential + "1a001e8480";
+        String reg = "a5" + parent + "80" + TWO_INPUT_FEE + "04818307" + credential + "1a001e8480178183";
+        assertKeySigned(reg + refund + "a0f6", "SUBUTXOW.SubMissingVKeyWitnessesUTXOW");
+        String signed = reg + refund + witness(refund) + "f6";
+        assertPv12(signed, "UTXOW.MissingVKeyWitnessesUTXOW");
+        assertKeySigned(signed, "ENGINE.EraNotSupported");
+        String wrong = refund.replace("1a001e8480", "01");
+        assertKeySigned(reg + wrong + witness(wrong) + "f6", "UTXO.ValueNotConservedUTxO");
+    }
+
+    @Test
+    void checksWithdrawalAndVoterKeysButDoesNotRequireSignaturesFromScriptCredentials() {
+        String prefix = "a40081825820" + "aa".repeat(32) + "000180";
+        String withdrawal = prefix + "021a0098968105a1581de0" + TestKey.DEV_42.keyHash() + "01";
+        assertPv12(withdrawal, "UTXOW.MissingVKeyWitnessesUTXOW");
+        assertKeySigned(withdrawal, "ENGINE.EraNotSupported");
+        assertPv12(withdrawal.replace("581de0", "581df0"), "ENGINE.EraNotSupported");
+        for (int tag = 0; tag <= 4; tag++) {
+            String vote = prefix + ONE_INPUT_FEE + "13a1820" + tag + "581c" + TestKey.DEV_42.keyHash()
+                    + "a1825820" + "23".repeat(32) + "008201f6";
+            assertPv12(vote, tag == 1 || tag == 3 ? "ENGINE.EraNotSupported" : "UTXOW.MissingVKeyWitnessesUTXOW");
+            assertKeySigned(vote, "ENGINE.EraNotSupported");
+        }
+    }
+
+    @Test
+    void checksPoolOwnersOnlyForPhaseTwoValidRegistrationsAndAlwaysRequiresTheOperator() {
+        String registration = "a40081825820" + "aa".repeat(32) + "000180" + ONE_INPUT_FEE
+                + "04818a03581c" + TestKey.DEV_42.keyHash() + "5820" + "46".repeat(32)
+                + "0000d81e820001581de0" + "56".repeat(28) + "81581c" + "37".repeat(28) + "80f6";
+        assertKeySigned(registration, "UTXOW.MissingVKeyWitnessesUTXOW");
+        assertPv12(registration, "UTXOW.MissingVKeyWitnessesUTXOW", null, "a0", false);
+        assertPv12(registration, "ENGINE.EraNotSupported", null, witness(registration), false);
     }
 
     @Test
     void chargesOneNewPoolDepositAcrossMembersAndSkipsBalanceForAnInvalidBatch() {
-        String pool = "04818a03581c" + "36".repeat(28) + "5820" + "46".repeat(32)
+        String pool = "04818a03581c" + TestKey.DEV_42.keyHash() + "5820" + "46".repeat(32)
                 + "0000d81e820001581de0" + "56".repeat(28) + "8080f6";
-        String child = "178183a30081825820" + "bb".repeat(32) + "000180" + pool + "a0f6";
+        String member = "a30081825820" + "bb".repeat(32) + "000180" + pool;
+        String child = "178183" + member + witness(member) + "f6";
         String prefix = "a50081825820" + "11".repeat(32) + "070180021a";
         String once = prefix + "5a00c580" + pool + child;
         String twice = prefix + "3c336080" + pool + child;

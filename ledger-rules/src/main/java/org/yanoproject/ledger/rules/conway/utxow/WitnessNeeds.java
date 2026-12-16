@@ -112,7 +112,7 @@ public final class WitnessNeeds {
             int ix = index++;
             byte[] account = w.rewardAccount();
             if ((account[0] & 0x10) != 0) {
-                needed.add(new NeededScript(REWARD, ix, HexUtil.encodeHexString(account), hash28(account)));
+                needed.add(new NeededScript(REWARD, ix, HexUtil.encodeHexString(account), rewardCredentialHash(account)));
             }
         }
 
@@ -181,7 +181,7 @@ public final class WitnessNeeds {
         for (RawTransaction.Withdrawal w : raw.withdrawals()) {
             byte[] account = w.rewardAccount();
             if ((account[0] & 0x10) == 0) {
-                needed.add(hash28(account));
+                needed.add(rewardCredentialHash(account));
             }
         }
         raw.requiredSigners().forEach(signer -> needed.add(HexUtil.encodeHexString(signer)));
@@ -220,7 +220,7 @@ public final class WitnessNeeds {
         return Optional.of(HexUtil.encodeHexString(Arrays.copyOfRange(address, 1, 29)));
     }
 
-    private static String hash28(byte[] account) {
+    public static String rewardCredentialHash(byte[] account) {
         return HexUtil.encodeHexString(Arrays.copyOfRange(account, 1, 29));
     }
 }
