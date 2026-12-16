@@ -18,6 +18,7 @@ import org.yanoproject.ledgerstate.governance.GovernanceSnapshotReader.StoredPro
 import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
 
 import java.math.BigInteger;
+import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,12 +33,25 @@ class CanonicalParamUpdateKeysTest {
     private static final String TX = "aa".repeat(32);
 
     @Test
+    void activeProposalsUseEffectOrderWithinOneDijkstraSlot() throws Exception {
+        String hex = "8106";
+        byte[] bytes = HexUtil.decodeHexString(hex);
+        var unordered = List.of(2, 1).stream().map(i -> {
+            var record = new GovActionRecord(BigInteger.ONE, "e0" + "11".repeat(28), 10, 16,
+                    GovActionType.INFO_ACTION, null, null, new InfoAction(), 1234L, i, Era.Dijkstra, hex);
+            return new StoredProposal(i == 1 ? TX : "00".repeat(32), 0, record, bytes);
+        }).toList();
+        var proposals = CanonicalLedgerView.activeProposals(unordered).require("proposals");
+        assertThat(proposals).extracting(p -> p.id().txHashHex()).containsExactly(TX, "00".repeat(32));
+    }
+
+    @Test
     void dijkstraProposalRetainsItsSubmissionEraAndOriginalBytesThroughShadowReplay() throws Exception {
         String hex = "8400f6a3182218011826f6183503f6";
         byte[] bytes = HexUtil.decodeHexString(hex);
         var record = new GovActionRecord(BigInteger.ONE, "e0" + "11".repeat(28), 10, 16,
                 GovActionType.PARAMETER_CHANGE_ACTION, null, null,
-                GovActionSerializer.INSTANCE.deserialize(bytes, Era.Dijkstra), 1234L, Era.Dijkstra, hex);
+                GovActionSerializer.INSTANCE.deserialize(bytes, Era.Dijkstra), 1234L, 2, Era.Dijkstra, hex);
         var state = CanonicalLedgerView.toProposalState(new StoredProposal(TX, 0, record, bytes));
         var read = new RecordingLedgerView.Read(RecordingLedgerView.PROPOSAL, TX + "#0", Lookup.present(state));
         var encoded = ViewReadCodec.encode(read);

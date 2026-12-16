@@ -1,5 +1,6 @@
 package org.yanoproject.ledgerstate.governance.ratification;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
@@ -201,7 +202,9 @@ public class RatificationEngine {
         List<Map.Entry<GovActionId, GovActionRecord>> sorted = new ArrayList<>(activeProposals.entrySet());
         sorted.sort(Comparator.comparingInt((Map.Entry<GovActionId, GovActionRecord> e) ->
                         getActionPriority(e.getValue().actionType()))
-                .thenComparingLong(e -> e.getValue().proposalSlot()));
+                .thenComparingLong(e -> e.getValue().proposalSlot())
+                .thenComparingInt(e -> e.getValue().effectIndex())
+                .thenComparingInt(e -> e.getValue().sourceEra() == Era.Dijkstra ? e.getKey().getGov_action_index() : 0));
 
         List<RatificationResult> results = new ArrayList<>();
         boolean delayed = false;
