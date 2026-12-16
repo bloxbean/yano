@@ -33,6 +33,33 @@ class JavaEngineFactoriesTest {
     private static final String TWO_INPUT_FEE = "021a01312d00";
 
     @Test
+    void eachDijkstraBodyCommitsToItsOwnOriginalAuxiliaryBytes() {
+        var hex = HexFormat.of();
+        String original = "bf0102ff";
+        String canonical = "a10102";
+        String hash = "075820" + hex.formatHex(Blake2bUtil.blake2bHash256(hex.parseHex(original)));
+        String prefix = "0081825820" + "aa".repeat(32) + "000180";
+        String body = prefix + ONE_INPUT_FEE;
+        assertPv12("a4" + body + hash, "UTXOW.MissingTxMetadata");
+        assertAux("a3" + body, original, "UTXOW.MissingTxBodyMetadataHash");
+        assertAux("a4" + body + hash, canonical, "UTXOW.ConflictingMetadataHash");
+        assertAux("a4" + body + hash, original, "ENGINE.EraNotSupported");
+
+        String batch = "a5" + prefix + TWO_INPUT_FEE + hash + "178183";
+        String child = "0081825820" + "bb".repeat(32) + "000180";
+        assertAux(batch + "a2" + child + "a0" + original, original, "SUBUTXOW.SubMissingTxBodyMetadataHash");
+        String hashed = batch + "a3" + child + hash + "a0";
+        assertAux(hashed + "f6", original, "SUBUTXOW.SubMissingTxMetadata");
+        assertAux(hashed + canonical, original, "SUBUTXOW.SubConflictingMetadataHash");
+        assertAux(hashed + original, canonical, "UTXOW.ConflictingMetadataHash");
+        assertAux(hashed + original, original, "ENGINE.EraNotSupported");
+    }
+
+    private void assertAux(String body, String auxiliary, String expected) {
+        assertPv12(body, expected, null, "a0", true, EngineTestSupport.params(12), auxiliary);
+    }
+
+    @Test
     void dijkstraChecksOriginalGuardsWithoutApprovingOrRunningConway() {
         String credential = "8200581c" + TestKey.DEV_42.keyHash();
         String prefix = "0081825820" + "aa".repeat(32) + "000180";
@@ -141,7 +168,7 @@ class JavaEngineFactoriesTest {
         String missing = parent + child + "81" + requiring + "a0f6";
         String present = parent + child + "82" + requiring + target + "a0f6";
         String failed = Boolean.getBoolean("yano.nativeGuardEvaluator")
-                ? "UTXOW.ScriptWitnessNotValidatingUTXOW" : "ENGINE.EraNotSupported";
+                ? "SUBUTXOW.SubScriptWitnessNotValidatingUTXOW" : "ENGINE.EraNotSupported";
         assertSigned(missing, scripts, failed);
         assertSigned(present, scripts, "ENGINE.EraNotSupported");
         assertSigned(parent + child + "81" + requiring + scripts + "f6", "a0", failed);
@@ -153,6 +180,16 @@ class JavaEngineFactoriesTest {
     }
 
     @Test
+    void childWitnessFailuresKeepTheirRuleAndMissingScriptsRemainBatchScoped() {
+        String credential = "8200581c" + TestKey.DEV_42.keyHash();
+        String prefix = "a40081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE
+                + "178183a30081825820" + "bb".repeat(32) + "000180";
+        assertPv12(prefix + "0e81" + credential + "a0f6", "SUBUTXOW.SubMissingVKeyWitnessesUTXOW");
+        assertPv12(prefix + "1818a1" + credential + "01a0f6", "SUBUTXOW.SubMalformedGuardDatums");
+        assertPv12(prefix + "0e81" + nativeCredential("820180") + "a0f6", "UTXOW.MissingScriptWitnessesUTXOW");
+    }
+
+    @Test
     void verifiesEachSignatureOverItsOwnOriginalBody() {
         String child = "a20081825820" + "bb".repeat(32) + "000180";
         String parent = "a40081825820" + "aa".repeat(32) + "000180" + TWO_INPUT_FEE + "178183";
@@ -160,7 +197,7 @@ class JavaEngineFactoriesTest {
         assertSigned(signed, witness(signed), "ENGINE.EraNotSupported");
         assertSigned(signed, witness(child), "UTXOW.InvalidWitnessesUTXOW");
         String substituted = parent + child + witness(signed) + "f6";
-        assertSigned(substituted, witness(substituted), "UTXOW.InvalidWitnessesUTXOW");
+        assertSigned(substituted, witness(substituted), "SUBUTXOW.SubInvalidWitnessesUTXOW");
     }
 
     @Test
@@ -341,7 +378,12 @@ class JavaEngineFactoriesTest {
 
     private void assertPv12(String body, String expected, String guardrail, String witnesses, boolean valid,
                             ProtocolParams params) {
-        var bytes = HexFormat.of().parseHex("84" + body + witnesses + (valid ? "f5f6" : "f4f6"));
+        assertPv12(body, expected, guardrail, witnesses, valid, params, "f6");
+    }
+
+    private void assertPv12(String body, String expected, String guardrail, String witnesses, boolean valid,
+                            ProtocolParams params, String auxiliary) {
+        var bytes = HexFormat.of().parseHex("84" + body + witnesses + (valid ? "f5" : "f4") + auxiliary);
         var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(bytes,
                 MutationWorld.builder(params).guardrailScriptHash(guardrail).build(), EngineTestSupport.env(12),
                 TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
