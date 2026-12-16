@@ -512,6 +512,16 @@ public class EpochBoundaryProcessor {
             if (resumeFromStep <= STEP_GOVERNANCE) {
                 if (governanceEpochProcessor != null) {
                     try {
+                        // After a restart the scan result is gone. The committed Dijkstra mark
+                        // already includes rewards and governance credits, and omits credentials
+                        // without pool delegation. DRep distribution needs raw UTxO stake instead.
+                        if (dijkstra && resumeFromStep > snapshotStep
+                                && !snapshotCreator.probeOrderedStakeBalanceIndex(previousEpoch)) {
+                            utxoBalances = snapshotCreator.aggregateUtxoBalances(previousEpoch);
+                            if (utxoBalances == null) {
+                                throw new IllegalStateException("Missing Dijkstra voting stake for epoch " + previousEpoch);
+                            }
+                        }
                         govResult = governanceEpochProcessor.processEpochBoundaryAndCommit(
                                 previousEpoch, newEpoch,
                                 orderedStakeIndex ? null : utxoBalances, null);

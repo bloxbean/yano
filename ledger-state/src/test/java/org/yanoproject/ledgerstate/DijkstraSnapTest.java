@@ -43,6 +43,7 @@ import java.util.zip.GZIPInputStream;
 import static java.math.BigInteger.ONE;
 import static java.math.BigInteger.ZERO;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.yanoproject.ledgerstate.DefaultAccountStateStore.*;
 
 /** Replay the W49 post-reward boundary through POOLREAP, SNAP, governance and credits with the node's RocksDB stores. */
@@ -72,8 +73,19 @@ class DijkstraSnapTest {
         @Override public long getSlotsPerKESPeriod() { return kes; }
     }
 
+    private static final class InterruptedAfterSnapshot extends RuntimeException {}
+
     @Test
     void compareEveryMark(@TempDir Path path) throws Exception {
+        compare(path, false);
+    }
+
+    @Test
+    void recoverAfterSnapshot(@TempDir Path path) throws Exception {
+        compare(path, true);
+    }
+
+    private void compare(Path path, boolean interrupt) throws Exception {
         Case[] cases;
         try (var input = new GZIPInputStream(getClass().getResourceAsStream("/dijkstra/w49-snap.json.gz"))) {
             var bytes = input.readAllBytes();
@@ -86,22 +98,26 @@ class DijkstraSnapTest {
             var rewards = new EpochRewardCalculator(rocks.db(), rocks.cfState(), rocks.cfSnapshot(), true);
             // Reuse one scan executor per KES configuration. Clear persistent state between signals.
             var processors = new HashMap<Genesis, EpochBoundaryProcessor>();
+            int checked = 0;
             for (var row : cases) {
+                if (interrupt && !row.name().startsWith("Implementation-SNAP/")) continue;
                 try {
                     var genesis = new Genesis(row.kes(), row.periods());
                     var processor = processors.computeIfAbsent(genesis, params ->
                             new EpochBoundaryProcessor(null, rewards, null, params, 1L,
                                     NetworkConfig.builder().shelleyStartEpoch(0).build()));
-                    replay(rocks, rewards, processor, genesis, row);
+                    replay(rocks, rewards, processor, genesis, row, interrupt);
+                    checked++;
                 } catch (Exception | AssertionError e) {
                     throw new AssertionError(row.name(), e);
                 }
             }
+            assertThat(checked).isEqualTo(interrupt ? 30 : 946);
         }
     }
 
     private void replay(TestRocksDBHelper rocks, EpochRewardCalculator rewards, EpochBoundaryProcessor processor,
-                        Genesis genesis, Case row) throws Exception {
+                        Genesis genesis, Case row, boolean interrupt) throws Exception {
         try (var batch = new WriteBatch(); var options = new WriteOptions()) {
             // Every signal has an independent pre-state, including boundary recovery metadata.
             for (var cf : List.of(rocks.cfState(), rocks.cfDelta(), rocks.cfSnapshot(),
@@ -117,6 +133,11 @@ class DijkstraSnapTest {
         var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(),
                 LoggerFactory.getLogger(getClass()), true, genesis) {
             @Override public Map<CredentialKey, BigInteger> aggregateUtxoBalances(int epoch) { return balances; }
+
+            @Override public void setBoundaryStep(int epoch, int step) {
+                super.setBoundaryStep(epoch, step);
+                if (interrupt && step == EpochBoundaryProcessor.DIJKSTRA_SNAPSHOT) throw new InterruptedAfterSnapshot();
+            }
         };
         store.setBalanceMode("full-scan");
         var era = new EraProvider() {
@@ -144,11 +165,20 @@ class DijkstraSnapTest {
         rewards.setAccountStateStore(store);
         int next = row.epoch() + 1;
         // The Imp signal has a slot and no block number. Archive writing is disabled.
-        processor.setBoundaryCoordinates(new EpochArchiveStagingSink.Boundary(row.epoch(), next, row.slot(), 0));
+        var boundary = new EpochArchiveStagingSink.Boundary(row.epoch(), next, row.slot(), 0);
+        processor.setBoundaryCoordinates(boundary);
+        if (interrupt) store.setBoundaryStarted(boundary);
         store.setBoundaryStep(next, EpochBoundaryProcessor.STEP_REWARDS);
-        processor.processEpochBoundary(row.epoch(), next);
-
-        store.handlePostEpochTransition(row.epoch(), next);
+        if (interrupt) {
+            assertThatThrownBy(() -> processor.processEpochBoundary(row.epoch(), next))
+                    .isInstanceOf(InterruptedAfterSnapshot.class);
+            assertThat(store.getBoundaryStep(next)).isEqualTo(EpochBoundaryProcessor.DIJKSTRA_SNAPSHOT);
+            processor.recoverInterruptedBoundary();
+        } else {
+            processor.processEpochBoundary(row.epoch(), next);
+            store.handlePostEpochTransition(row.epoch(), next);
+        }
+        assertThat(store.getBoundaryStep(next)).isEqualTo(EpochBoundaryProcessor.STEP_COMPLETE);
         var balancesAfter = new HashMap<String, BigInteger>();
         for (var account : row.accounts()) {
             var value = rocks.db().get(rocks.cfState(), accountKey(account.kind(), account.hash()));
