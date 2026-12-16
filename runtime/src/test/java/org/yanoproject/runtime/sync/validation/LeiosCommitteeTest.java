@@ -1,23 +1,16 @@
 package org.yanoproject.runtime.sync.validation;
 
-import com.bloxbean.cardano.client.transaction.raw.RawBlock;
-import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.junit.jupiter.api.Test;
-import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
-import org.yanoproject.ledgerstate.LeiosStakeSnapshot.Candidate;
-import supranational.blst.P1;
-import supranational.blst.P2;
-import supranational.blst.SecretKey;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Set;
 
 import static java.math.BigInteger.*;
 import static org.assertj.core.api.Assertions.*;
+import static org.yanoproject.runtime.sync.validation.LeiosVoteFixture.*;
 
 class LeiosCommitteeTest {
     private final ProtocolParamUpdate params = ProtocolParamUpdate.builder()
@@ -82,30 +75,40 @@ class LeiosCommitteeTest {
                 .hasMessageContaining("bitmap");
     }
 
-    private RawBlock read(int n) throws IOException {
-        try (var stream = getClass().getResourceAsStream("/dijkstra/musashi-w49/block-" + n + ".cbor")) {
-            return RawBlock.of(stream.readAllBytes());
-        }
-    }
-
-    private static SecretKey secret(int id) {
-        var key = new SecretKey();
-        byte[] seed = new byte[32];
-        seed[0] = (byte) id;
-        key.keygen(seed);
-        return key;
-    }
-
-    private static P1 sign(byte[] message, SecretKey key) {
-        return new P1().hash_to(message, "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_").sign_with(key);
-    }
-
-    private static Candidate candidate(String id, SecretKey key, SecretKey prover) {
-        var vk = key == null ? null : new P2(key);
-        var proof = vk == null ? null : new P1().hash_to(vk.compress(),
-                "BLS_POP_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_").sign_with(prover);
-        return new Candidate(id.repeat(28), ONE, new PoolRegistrationData(ZERO, ZERO, ONE, ZERO, ZERO, "",
-                Set.of(), null, vk == null ? null : HexUtil.encodeHexString(vk.serialize()),
-                proof == null ? null : HexUtil.encodeHexString(proof.serialize()), 5));
+    @Test
+    void buildAnOrderIndependentCertificateAndRejectMisattributedOrStaleVotes() throws IOException {
+        var parent = read(31395);
+        var first = secret(1);
+        var second = secret(2);
+        var a = candidate("11", first, first);
+        var b = candidate("22", second, second);
+        var committee = new LeiosCommittee(6, 2, 3, List.of(b, candidate("33", null, null), a));
+        var v1 = new LeiosCommittee.Vote(a.poolId(), sign(parent.rawHeader().hash(), first).compress());
+        var v2 = new LeiosCommittee.Vote(b.poolId(), sign(parent.rawHeader().hash(), second).compress());
+        var cert = committee.certify(parent, 655229, List.of(v2, v1), params, 1000, slot -> 6);
+        assertThat(cert.signers()).containsExactly((byte) 0xc0);
+        var expected = committee.certify(parent, 655229, List.of(v1, v2), params, 1000, slot -> 6);
+        assertThat(cert.signature()).isEqualTo(expected.signature());
+        var swapped = List.of(new LeiosCommittee.Vote(a.poolId(), v2.signature()),
+                new LeiosCommittee.Vote(b.poolId(), v1.signature()));
+        assertThatThrownBy(() -> committee.certify(parent, 655229, swapped, params, 1000, slot -> 6))
+                .hasMessageContaining("signature");
+        var outsider = new LeiosCommittee.Vote("44".repeat(28), v1.signature());
+        assertThatThrownBy(() -> committee.certify(parent, 655229, List.of(outsider, v2), params, 1000, slot -> 6))
+                .hasMessageContaining("outside committee");
+        var missingKey = new LeiosCommittee.Vote("33".repeat(28), v1.signature());
+        assertThatThrownBy(() -> committee.certify(parent, 655229, List.of(missingKey, v2), params, 1000, slot -> 6))
+                .hasMessageContaining("without key");
+        var stale = new LeiosCommittee.Vote(a.poolId(), sign(new byte[32], first).compress());
+        assertThatThrownBy(() -> committee.certify(parent, 655229, List.of(stale, v2), params, 1000, slot -> 6))
+                .hasMessageContaining("signature");
+        assertThatThrownBy(() -> committee.certify(parent, 655229, List.of(v1, v1), params, 1000, slot -> 6))
+                .hasMessageContaining("Duplicate");
+        assertThatThrownBy(() -> committee.certify(parent, 655229, List.of(v1), params, 1000, slot -> 6))
+                .hasMessageContaining("quorum");
+        assertThatThrownBy(() -> committee.certify(parent, 655206, List.of(v1, v2), params, 1000, slot -> 6))
+                .hasMessageContaining("early");
+        assertThatThrownBy(() -> committee.certify(parent, 655229, List.of(v1, v2), params, 1000,
+                slot -> slot < 655229 ? 6 : 7)).hasMessageContaining("epoch");
     }
 }

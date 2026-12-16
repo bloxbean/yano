@@ -407,7 +407,7 @@ public class DevnetBlockBuilder {
         opCert.add(new UnsignedInteger(0));
         opCert.add(new ByteString(new byte[OPCERT_SIGMA_LENGTH]));
         headerBody.add(opCert);
-        appendHeaderTail(headerBody, protocolVersion);
+        appendHeaderTail(headerBody, protocolVersion, false);
 
         // Header array: [header_body, signature]
         Array headerArray = new Array();
@@ -417,8 +417,8 @@ public class DevnetBlockBuilder {
         return headerArray;
     }
 
-    /** Append the complete tail before KES signing. This writer makes ordinary blocks only. */
-    protected static void appendHeaderTail(Array headerBody, ProtocolVersion version) {
+    /** Append the complete tail before KES signing. */
+    protected static void appendHeaderTail(Array headerBody, ProtocolVersion version, boolean certifies) {
         boolean dijkstra = writerEra(version) == Era.Dijkstra;
         var info = new Array();
         info.add(new UnsignedInteger(version.major()));
@@ -426,7 +426,7 @@ public class DevnetBlockBuilder {
         info.add(new UnsignedInteger(dijkstra ? 0 : version.minor()));
         headerBody.add(info);
         if (dijkstra) {
-            headerBody.add(SimpleValue.FALSE);
+            headerBody.add(certifies ? SimpleValue.TRUE : SimpleValue.FALSE);
             headerBody.add(SimpleValue.NULL);
         }
     }

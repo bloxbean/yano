@@ -4,13 +4,17 @@ import co.nstant.in.cbor.model.*;
 import com.bloxbean.cardano.client.crypto.BlockProducerKeys;
 import com.bloxbean.cardano.client.crypto.kes.OpCert;
 import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawBlockBody;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.LongToIntFunction;
 
 /**
  * Block builder that produces signed blocks
@@ -89,13 +93,15 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
                                        List<byte[]> transactions) {
         ensureNoPendingNonceCommit();
         var version = resolveProtocolVersion(slot);
-        // Preview without mutating; the mutation is applied when the stored block is committed.
+        return buildBlockInternal(blockNumber, slot, prevHash, transactions, previewVrf(slot), version);
+    }
+
+    private BlockSigner.VrfSignResult previewVrf(long slot) {
         byte[] epochNonce = epochNonceState.previewEpochNonceForSlot(slot);
         if (epochNonce == null) {
             throw new IllegalStateException("Epoch nonce not available for slot " + slot);
         }
-        BlockSigner.VrfSignResult vrfResult = blockSigner.computeVrf(keys.getVrfSkey(), slot, epochNonce);
-        return buildBlockInternal(blockNumber, slot, prevHash, transactions, vrfResult, version);
+        return blockSigner.computeVrf(keys.getVrfSkey(), slot, epochNonce);
     }
 
     /**
@@ -127,9 +133,31 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
             enforceBlockBodySize(slot, body.size());
         }
 
+        return signBlock(blockNumber, slot, prevHash, body, transactions == null ? 0 : transactions.size(),
+                false, vrfResult, protocolVersion);
+    }
+
+    /** W49 certifiers carry the aggregate alone. The parent determines the point, height and vote message. */
+    public BlockBuildResult buildCertifyingBlock(RawBlock parent, long slot, LeiosCommittee committee,
+                                                  List<LeiosCommittee.Vote> votes, ProtocolParamUpdate params,
+                                                  long slotMs, LongToIntFunction epochAt) {
+        ensureNoPendingNonceCommit();
+        var version = resolveProtocolVersion(slot);
+        if (version.major() != 12) throw new IllegalStateException("A certifier requires Dijkstra");
+        var certificate = committee.certify(parent, slot, votes, params, slotMs, epochAt);
+        var body = CertifyingBody.encode(certificate);
+        enforceBlockBodySize(slot, body.size());
+        var header = parent.rawHeader();
+        return signBlock(Math.addExact(header.blockNumber(), 1), slot, header.hash(), body, 0,
+                true, previewVrf(slot), version);
+    }
+
+    private BlockBuildResult signBlock(long blockNumber, long slot, byte[] prevHash, RawBlockBody body,
+                                        int txCount, boolean certifies, BlockSigner.VrfSignResult vrfResult,
+                                        ProtocolVersion protocolVersion) {
         // 2. Build header body CBOR array
         Array headerBody = buildSignedHeaderBody(blockNumber, slot, prevHash,
-                body.size(), body.hash(), vrfResult, protocolVersion);
+                body.size(), body.hash(), vrfResult, protocolVersion, certifies);
 
         // 3. Serialize header body for KES signing
         byte[] headerBodyCborBytes = CborSerializationUtil.serialize(headerBody);
@@ -153,8 +181,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         headerArray.add(new ByteString(kesSig));
 
         // 6. Compute block hash, assemble full block and wrapped header
-        BlockBuildResult result = assembleBlock(headerArray, body, blockNumber, slot,
-                transactions != null ? transactions.size() : 0);
+        BlockBuildResult result = assembleBlock(headerArray, body, blockNumber, slot, txCount);
 
         // 7. Stage the nonce evolution. The producer commits it after the block is stored, inside the write section
         // that orders it with synced blocks and rollbacks; a block discarded before that leaves the state untouched.
@@ -250,7 +277,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
      */
     private Array buildSignedHeaderBody(long blockNumber, long slot, byte[] prevHash,
                                          long bodySize, byte[] bodyHash,
-                                         BlockSigner.VrfSignResult vrfResult, ProtocolVersion protocolVersion) {
+                                         BlockSigner.VrfSignResult vrfResult, ProtocolVersion protocolVersion, boolean certifies) {
         OpCert opCert = keys.getOpCert();
         Array headerBody = new Array();
 
@@ -284,7 +311,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         opCertArray.add(new UnsignedInteger(opCert.getKesPeriod()));
         opCertArray.add(new ByteString(opCert.getColdSignature()));
         headerBody.add(opCertArray);
-        appendHeaderTail(headerBody, protocolVersion);
+        appendHeaderTail(headerBody, protocolVersion, certifies);
         return headerBody;
     }
 }

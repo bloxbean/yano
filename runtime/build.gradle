@@ -196,3 +196,7 @@ tasks.named('test') {
     systemProperty 'yano.localYaci', providers.gradleProperty('localYaciVersion').isPresent().toString()
     systemProperty 'yano.musashi', providers.systemProperty('yano.musashi').getOrElse('false')
 }
+
+// CCL #774 introduces RawBlockBody.dijkstra. The catalog writer only exposes the Conway layout.
+def unifiedWriter = providers.gradleProperty('localCclVersion').getOrElse('').contains('-dijkstra-')
+sourceSets.main.java.srcDir(unifiedWriter ? 'src/dijkstra/java' : 'src/catalog/java')
