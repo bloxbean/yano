@@ -21,7 +21,6 @@ import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
 import org.yanoproject.ledgerstate.governance.ratification.EnactmentProcessor;
 import org.yanoproject.ledgerstate.governance.ratification.EnactmentProcessor.CommitteeAddition;
 import org.yanoproject.ledgerstate.governance.ratification.EnactmentProcessor.CommitteeUpdate;
-import org.yanoproject.ledgerstate.governance.ratification.ProposalDropService;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -571,11 +570,8 @@ public final class EpochBoundaryPreview {
 
         // 3. Removals and deposit refunds.
         Set<GovActionId> removed = new LinkedHashSet<>();
-        Map<String, BigInteger> refunds = new HashMap<>();
-        for (GovernanceEpochProcessor.RemovalStep step : GovernanceEpochProcessor.planProposalRemovals(
-                pendingEnactmentIds, pendingDropIds, allProposals, new ProposalDropService())) {
-            GovernanceEpochProcessor.claimForRemoval(step.id(), allProposals, removed, refunds);
-        }
+        var refunds = GovernanceEpochProcessor.proposalRefunds(
+                pendingEnactmentIds, pendingDropIds, allProposals, removed);
         BigInteger unclaimedRefunds = BigInteger.ZERO;
         for (Map.Entry<String, BigInteger> entry : refunds.entrySet()) {
             if (!writer.store(DefaultAccountStateStore.REWARD_REST_PROPOSAL_REFUND, entry.getKey(), entry.getValue())) {

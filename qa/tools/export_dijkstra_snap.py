@@ -1,0 +1,99 @@
+"""Project W49 NEWEPOCH steps for the RocksDB SNAP replay. Requires cbor2 5.8.0 and zstd."""
+import gzip
+import hashlib
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import cbor2
+
+ROOT = Path(__file__).resolve().parents[2]
+CORPUS = ROOT / "ledger-conformance/src/test/resources/dijkstra/w49-imp"
+OUT = ROOT / "ledger-state/src/test/resources/dijkstra/w49-snap.json.gz"
+
+
+def rows():
+    manifest = (CORPUS / "manifest.json").read_bytes()
+    if hashlib.sha256(manifest).hexdigest() != "b8ae31cc28566beb311f99e5ae24610c00c20cdadd2d8ba32e06f5f9a70be80e":
+        raise ValueError("Review changed Imp manifest")
+    for suite in json.loads(manifest)["suites"]:
+        name = suite["suite"].replace("/", "-")
+        digest = hashlib.sha256()
+        with subprocess.Popen(["zstd", "-dc", CORPUS / (name + ".bin.zst")], stdout=subprocess.PIPE) as proc:
+            def read(n):
+                data = proc.stdout.read(n)
+                if len(data) != n:
+                    raise ValueError("Truncated " + name)
+                digest.update(data)
+                return data
+
+            def header():
+                return json.loads(read(int.from_bytes(read(4), "big")))
+
+            for i in range(1, suite["examples"] + 1):
+                for j in range(1, header()["steps"] + 1):
+                    step = header()
+                    parts = {k: read(n) for k, n in step["cbor"].items()}
+                    if step["rule"] == "NEWEPOCH":
+                        yield project(f"{name}/{i}/{j}", step["globals"], cbor2.loads(parts["before"]),
+                                      cbor2.loads(parts["after"])[4])
+            if proc.stdout.read(1) or proc.wait() or digest.hexdigest() != suite["sha256"]:
+                raise ValueError("Unexpected data in " + name)
+
+
+def project(name, globals_text, before, after):
+    # The node resumes after the reward update. Only registered accounts receive credits.
+    certs, utxo, _ = before[4][1]
+    rewards = before[5][0][1][2]
+    accounts = []
+    for cred, (balance, deposit, pool, _) in certs[2][0].items():
+        credit = sum(row[2] for row in rewards.get(cred, ()))
+        accounts.append(dict(kind=cred[0], hash=cred[1].hex(), deposit=deposit, reward=balance + credit,
+                             pool=pool.hex() if pool else None, stake=utxo[4].get(cred, 0)))
+
+    # POOLREAP returns a deposit to the latest registered reward address.
+    _, active, pending, retiring, _ = certs[1]
+    pools = []
+    for key, pool in active.items():
+        kind, hash_bytes = pool[5]
+        address = bytes([0xe0 + kind * 16]) + hash_bytes
+        if key in pending:
+            update = pending[key]
+            address = update[5 if len(update) == 9 else 6]
+        pools.append(dict(id=key.hex(), deposit=pool[9], address=address.hex(), retire=retiring.get(key)))
+
+    gov = utxo[3]
+    _, enacted, expired, _ = gov[-1][1]
+    proposals = []
+    for ident, _, _, _, (deposit, address, action, _), start, end in gov[0][1]:
+        prev = action[1] if action[0] in (0, 1, 3, 4, 5) else None
+        proposals.append(dict(tx=ident[0].hex(), index=ident[1], deposit=deposit, address=address.hex(),
+                              prev=prev[0].hex() if prev else None, prevIndex=prev[1] if prev else None,
+                              start=start, end=end, action=cbor2.dumps(action, canonical=True).hex(),
+                              enact=any(ident == p[0] for p in enacted), drop=tuple(ident) in expired))
+
+    def param(key):
+        return int(re.search(key + r" = (\d+)", globals_text).group(1))
+
+    # Keep expected mark data separate from every input above.
+    mark = after[2][0]
+    balances = {str(k[0]) + k[1].hex(): v[0] for k, v in after[1][0][2][0].items()}
+    remaining = sorted(p[0][0].hex() + "#" + str(p[0][1]) for p in after[1][1][3][0][1])
+    stake = {str(k[0]) + k[1].hex(): [v[0], v[1].hex()] for k, v in mark[0][0].items()}
+    totals = {k.hex(): v[0] for k, v in mark[0][1].items()}
+    return dict(name=name, epoch=before[1], slot=before[0], size=gov[3][40], kes=param("slotsPerKESPeriod"),
+                periods=param("maxKESEvo"), accounts=accounts, pools=pools, proposals=proposals,
+                markEpoch=mark[1], committee=mark[2], age=mark[3], stake=stake, totals=totals,
+                balances=balances, remaining=remaining)
+
+
+if __name__ == "__main__":
+    cases = list(rows())
+    if len(cases) != 946:
+        raise ValueError("Review changed NEWEPOCH coverage")
+    payload = json.dumps(cases, sort_keys=True, separators=(",", ":")).encode()
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    with OUT.open("wb") as file, gzip.GzipFile(filename="", fileobj=file, mode="wb", mtime=0) as stream:
+        stream.write(payload)
+    print(hashlib.sha256(payload).hexdigest())

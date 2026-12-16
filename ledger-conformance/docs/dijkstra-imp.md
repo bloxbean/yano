@@ -163,6 +163,41 @@ These are projections. The test consumes Haskell's reward and ratification resul
 and uses the set of removed proposals for refunds. It does not recompute those
 decisions, run the full node boundary processor or compare the serialized seats.
 
+### Node boundary replay
+
+[DijkstraSnapTest](../../ledger-state/src/test/java/org/yanoproject/ledgerstate/DijkstraSnapTest.java)
+uses the same 946 signals. Each starts with fresh RocksDB state, after applying
+the completed upstream reward update to registered accounts. The node resumes
+at POOLREAP, takes the delegation and Leios snapshots, commits governance
+changes and credits spendable rewards. Compare nonzero stake by credential and
+pool, all pool totals including zero, mark epoch, committee size, maximum key
+age, surviving proposal IDs and all account reward balances. Require that no
+spendable credits remain. These checks add no new transitions to the totals.
+
+W49 includes governance refunds and treasury withdrawals in mark. For example,
+Imp-ConwayDELEG/5/37 gives a pool three lovelace from a proposal refund.
+The Dijkstra snapshot now previews those credits with the same removal plan as
+enactment. The actual account write stays in post-epoch processing. The replay
+also covers combined pool refunds, proposal deposits and treasury withdrawals.
+
+The fixture supplies instantaneous UTxO stake, registered pools and accounts,
+pending decisions and proposal data. It uses PV12 parameters for the snapshot,
+a synthetic block number with archives disabled, and no AdaPot tracker.
+It checks the effects of prior decisions. Independent reward calculation,
+next ratification decisions, full pool registrations, serialized seats and
+whole-state equality remain separate work.
+
+Regenerate from the vendored suites using zstd and cbor2 5.8.0. The exporter
+checks the manifest and every uncompressed suite digest. Review changes to the
+payload digest pinned in the test.
+
+```sh
+python3 qa/tools/export_dijkstra_snap.py
+./gradlew :ledger-state:test --tests '*DijkstraSnapTest'
+```
+
+### Upstream review
+
 On 17 December 2026 the drift check found changes at
 [cardano-ledger b6e86de](https://github.com/IntersectMBO/cardano-ledger/commit/b6e86de5a7867fac3c99c867551f1409dec0358a)
 including the Dijkstra Imp registration path and BBODY tests. Keep W49 pinned.
