@@ -208,7 +208,7 @@ skipped tests. The build also checks CCL alignment and ADR-064.
   :ledger-rules:test \
   :ledger-state:test \
   :script-evaluators:test \
-  :ledger-conformance:test --tests '*DijkstraReferenceBlockTest' \
+  :ledger-conformance:test --tests '*DijkstraReferenceBlockTest' --tests '*DijkstraImpTest' \
   :cardano-api:test --tests '*StoredBlockUtilTest' --tests '*BlockTransactionsTest' \
   :runtime:test --rerun --tests '*MusashiSyncTest' --tests '*Endorser*Test' \
   --tests '*Dijkstra*Test' --tests '*Leios*Test' --tests '*BlockBuilder*Test' \

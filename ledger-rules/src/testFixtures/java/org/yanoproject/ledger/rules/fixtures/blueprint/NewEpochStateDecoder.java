@@ -14,6 +14,7 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCom
 import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder.Input;
 import org.yanoproject.ledger.rules.fixtures.amaru.AmaruScenarioLoader;
 import org.yanoproject.ledger.rules.util.ProposalParamUpdateKeys;
 import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
@@ -139,12 +140,30 @@ public final class NewEpochStateDecoder {
 
     /** Decodes a {@code NewEpochState}; never throws for malformed input (see {@link Decoded#unsupported()}). */
     public Decoded decode(byte[] cbor) {
-        return new Run(cbor).decode();
+        return new Run(pparamsByHash).decode(cbor);
+    }
+
+    /** W49 keeps the Conway account, vote, proposal and committee representations. */
+    static Decoded dijkstraView(Input input, byte[] certificates, byte[] governance, byte[] utxo) {
+        var run = new Run(ignored -> Optional.empty());
+        run.part("certificate state", certificates, r -> run.certState(r, run::dijkstraPools));
+        run.part("governance state", governance, r -> {
+            run.governanceFields(r);
+            // The LEDGER environment supplies the parameters effective for this exact step.
+            for (int i = 0; i < 4; i++) r.skip();
+        });
+        run.part("UTxO", utxo, run::utxo);
+        run.params = input.params();
+        run.epoch = input.env().currentEpoch();
+        run.view.treasury(input.treasury()).referenceScripts(input.referenceScripts());
+        var result = run.finish();
+        if (!result.ok()) throw new IllegalArgumentException(String.join(", ", result.unsupported()));
+        return result;
     }
 
     /** One decode: collects the builder, the counts and the failures. */
-    private final class Run {
-        private final byte[] cbor;
+    private static final class Run {
+        private final Function<String, Optional<byte[]>> pparamsByHash;
         private final InMemoryLedgerView.Builder view = InMemoryLedgerView.builder();
         private final Map<String, Integer> populated = new LinkedHashMap<>();
         private final List<String> unsupported = new ArrayList<>();
@@ -161,11 +180,11 @@ public final class NewEpochStateDecoder {
         private final Set<PoolId> poolKeys = new LinkedHashSet<>();
         private final Set<CredentialKey> drepKeys = new LinkedHashSet<>();
 
-        Run(byte[] cbor) {
-            this.cbor = cbor;
+        Run(Function<String, Optional<byte[]>> pparamsByHash) {
+            this.pparamsByHash = pparamsByHash;
         }
 
-        Decoded decode() {
+        Decoded decode(byte[] cbor) {
             try {
                 CborReader r = new CborReader(cbor);
                 r.readArray(7, "NewEpochState");
@@ -183,6 +202,10 @@ public final class NewEpochStateDecoder {
             } catch (RuntimeException e) {
                 unsupported.add("NewEpochState: " + e.getMessage());
             }
+            return finish();
+        }
+
+        private Decoded finish() {
             if (params == null && unsupported.isEmpty()) {
                 unsupported.add("protocol parameters: missing");
             }
@@ -205,7 +228,7 @@ public final class NewEpochStateDecoder {
             r.readArray(2, "LedgerState");
             byte[] certState = r.readRaw();
             byte[] utxoState = r.readRaw();
-            part("cert state", certState, this::certState);
+            part("cert state", certState, reader -> certState(reader, this::pState));
             part("UTxO state", utxoState, this::utxoState);
             // snapshots and non-myopic member rewards follow; the rules read neither
         }
@@ -241,10 +264,10 @@ public final class NewEpochStateDecoder {
 
         // ----------------------------------------------------------------------------------- cert state
 
-        private void certState(CborReader r) {
+        private void certState(CborReader r, Consumer<CborReader> pools) {
             r.readArray(3, "ConwayCertState");
             part("VState", r.readRaw(), this::vState);
-            part("PState", r.readRaw(), this::pState);
+            part("PState", r.readRaw(), pools);
             part("DState", r.readRaw(), this::dState);
         }
 
@@ -282,6 +305,29 @@ public final class NewEpochStateDecoder {
             long dormant = r.readUint();
             view.dormantEpochs(dormant);
             count("dormant epochs", dormant > 0 ? 1 : 0);
+        }
+
+        // W49 embeds each deposit in StakePoolState. These suites only register fresh pools.
+        private void dijkstraPools(CborReader r) {
+            r.readArray(5, "W49 PState");
+            r.skip(); // VRF index is derived from the pools by InMemoryLedgerView
+            long size = r.readMap();
+            for (long i = 0; r.hasNext(size, i); i++) {
+                var id = PoolId.of(r.readBytes());
+                r.readArray(11, "StakePoolState");
+                String vrf = r.readBytesHex();
+                r.skip(); // BLS key, checked against the key index below
+                for (int field = 2; field < 9; field++) r.skip();
+                view.pool(new PoolState(id, r.readBigInteger(), vrf, null, null, null));
+                poolKeys.add(id);
+                r.skip(); // delegators
+            }
+            for (String field : List.of("pending pools", "retiring pools")) {
+                if (r.readMap() != 0) throw new IllegalArgumentException("Unprojected " + field);
+            }
+            long tag = r.readOptionalTag();
+            if ((tag != -1 && tag != 258) || r.readArray() != 0)
+                throw new IllegalArgumentException("Unprojected BLS key index");
         }
 
         private void pState(CborReader r) {
@@ -469,11 +515,15 @@ public final class NewEpochStateDecoder {
 
         // ------------------------------------------------------------------------------ governance state
 
-        private void govState(CborReader r) {
+        private void governanceFields(CborReader r) {
             r.readArray(7, "ConwayGovState");
             part("proposals", r.readRaw(), this::proposals);
             part("committee", r.readRaw(), this::committee);
             part("constitution", r.readRaw(), this::constitution);
+        }
+
+        private void govState(CborReader r) {
+            governanceFields(r);
             part("current protocol parameters", r.readRaw(), pp -> params = protocolParams(pp));
             r.skip(); // previous protocol parameters
             byte[] future = r.readRaw();

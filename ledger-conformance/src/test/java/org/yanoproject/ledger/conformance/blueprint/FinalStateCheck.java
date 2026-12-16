@@ -68,6 +68,7 @@ final class FinalStateCheck {
                     case LedgerChange.StakeDelegated c -> accounts.add(c.credential());
                     case LedgerChange.VoteDelegated c -> accounts.add(c.credential());
                     case LedgerChange.RewardWithdrawn c -> accounts.add(c.credential());
+                    case LedgerChange.AccountBalanceDelta c -> accounts.add(c.credential());
                     case LedgerChange.PoolRegistered c -> pools.add(c.pool());
                     case LedgerChange.PoolReregistered c -> pools.add(c.pool());
                     case LedgerChange.PoolRetirementScheduled c -> pools.add(c.pool());
