@@ -22,6 +22,7 @@ import java.math.BigInteger;
  * @param prevActionIndex   Previous action index (null if none)
  * @param govAction         The parsed governance action (concrete type per actionType)
  * @param proposalSlot      Slot when the proposal was submitted (for ordering)
+ * @param effectIndex       Dijkstra block effect index, including sub-transactions
  */
 public record GovActionRecord(
         BigInteger deposit,
@@ -33,6 +34,7 @@ public record GovActionRecord(
         Integer prevActionIndex,
         GovAction govAction,
         long proposalSlot,
+        int effectIndex,
         Era sourceEra,
         String originalActionHex
 ) {
@@ -40,10 +42,13 @@ public record GovActionRecord(
                            GovActionType actionType, String prevActionTxHash, Integer prevActionIndex,
                            GovAction govAction, long proposalSlot) {
         this(deposit, returnAddress, proposedInEpoch, expiresAfterEpoch, actionType, prevActionTxHash,
-                prevActionIndex, govAction, proposalSlot, Era.Conway, null);
+                prevActionIndex, govAction, proposalSlot, 0, Era.Conway, null);
     }
 
     public GovActionRecord {
+        if (effectIndex < 0 || (sourceEra != Era.Dijkstra && effectIndex != 0)) {
+            throw new IllegalArgumentException("Invalid governance effect index");
+        }
         if (sourceEra != Era.Conway && sourceEra != Era.Dijkstra) {
             throw new IllegalArgumentException("Unsupported governance source era " + sourceEra);
         }

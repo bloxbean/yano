@@ -273,12 +273,14 @@ class DijkstraSnapTest {
                 gov.storeDRepState(drep.kind(), drep.hash(), new DRepStateRecord(drep.deposit(), null, null,
                         0, null, drep.expiry(), true, 0, 12, null, false), batch, delta);
             }
-            long order = 0;
+            // W49 exports the ordered proposal sequence, without per-transaction slots.
+            // Use one slot to make a hash-order fallback observable.
+            int order = 0;
             for (var proposal : row.proposals()) {
                 var id = new GovActionId(proposal.tx(), proposal.index());
                 var action = GovActionSerializer.INSTANCE.deserialize(HEX.parseHex(proposal.action()), Era.Dijkstra);
                 gov.storeProposal(id, new GovActionRecord(proposal.deposit(), proposal.address(), proposal.start(),
-                        proposal.end(), action.getType(), proposal.prev(), proposal.prevIndex(), action, ++order,
+                        proposal.end(), action.getType(), proposal.prev(), proposal.prevIndex(), action, row.slot(), order++,
                         Era.Dijkstra, proposal.action()), batch, delta);
                 if (proposal.enactOrder() != null) gov.storePendingEnactment(id, proposal.enactOrder(), batch, delta);
                 if (proposal.drop()) gov.storePendingDrop(id, batch, delta);

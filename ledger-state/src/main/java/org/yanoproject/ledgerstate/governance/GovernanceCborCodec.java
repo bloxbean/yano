@@ -28,7 +28,7 @@ public final class GovernanceCborCodec {
 
     // --- GovActionRecord (prefix 0x60) ---
     // {0: deposit, 1: returnAddress, 2: proposedInEpoch, 3: expiresAfterEpoch,
-    //  4: actionType, 5: prevActionTxHash, 6: prevActionIndex, 7: action CBOR, 8: proposalSlot, 9: source era}
+    //  4: actionType, 5: prevActionTxHash, 6: prevActionIndex, 7: action CBOR, 8: proposalSlot, 9: source era, 10: Dijkstra effect index}
 
     public static byte[] encodeGovAction(GovActionRecord rec) {
         Map map = new Map();
@@ -50,6 +50,7 @@ public final class GovernanceCborCodec {
             map.put(new UnsignedInteger(9), new UnicodeString(rec.sourceEra().name()));
         }
         map.put(new UnsignedInteger(8), new UnsignedInteger(rec.proposalSlot()));
+        if (rec.effectIndex() != 0) map.put(new UnsignedInteger(10), new UnsignedInteger(rec.effectIndex()));
         return CborSerializationUtil.serialize(map, true);
     }
 
@@ -79,8 +80,10 @@ public final class GovernanceCborCodec {
 
         long proposalSlot = CborSerializationUtil.toLong(map.get(new UnsignedInteger(8)));
 
+        DataItem index = map.get(new UnsignedInteger(10));
+        int effectIndex = index == null ? 0 : CborSerializationUtil.toInt(index);
         return new GovActionRecord(deposit, returnAddress, proposedInEpoch, expiresAfterEpoch,
-                actionType, prevActionTxHash, prevActionIndex, govAction, proposalSlot, era,
+                actionType, prevActionTxHash, prevActionIndex, govAction, proposalSlot, effectIndex, era,
                 source != null && original != null ? HexUtil.encodeHexString(original) : null);
     }
 

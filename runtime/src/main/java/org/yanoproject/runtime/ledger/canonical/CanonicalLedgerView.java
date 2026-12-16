@@ -676,6 +676,7 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
     static Lookup<List<ProposalState>> activeProposals(List<StoredProposal> stored) throws Exception {
         List<StoredProposal> sorted = new ArrayList<>(stored);
         sorted.sort(Comparator.comparingLong((StoredProposal p) -> p.record().proposalSlot())
+                .thenComparingInt(p -> p.record().effectIndex())
                 .thenComparing(StoredProposal::txHash)
                 .thenComparingInt(StoredProposal::index));
         List<ProposalState> proposals = new ArrayList<>(sorted.size());

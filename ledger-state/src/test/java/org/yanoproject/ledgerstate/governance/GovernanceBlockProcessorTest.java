@@ -93,6 +93,28 @@ class GovernanceBlockProcessorTest {
     }
 
     @Test
+    void sameSlotProposalsKeepEffectOrderAcrossStorage() throws Exception {
+        String raw = "8106";
+        var action = GovActionSerializer.INSTANCE.deserialize(HexUtil.decodeHexString(raw), Era.Dijkstra);
+        var proposal = ProposalProcedure.builder().govAction(action).deposit(BigInteger.ONE).build();
+        var txs = List.of("ff".repeat(32), "00".repeat(32)).stream()
+                .map(id -> TransactionBody.builder().txHash(id)
+                        .cbor("a114d90102818401581de0" + "00".repeat(28) + raw + "82605820" + "00".repeat(32))
+                        .proposalProcedures(List.of(proposal)).build()).toList();
+        var block = Block.builder().era(com.bloxbean.cardano.yaci.core.model.Era.Dijkstra)
+                .transactionBodies(txs).build();
+        try (var batch = new WriteBatch()) {
+            processor.processBlock(block, 100L, 3, batch, new ArrayList<>());
+            commit(batch);
+        }
+        for (int i = 0; i < txs.size(); i++) {
+            var saved = store.getProposal(new GovActionId(txs.get(i).getTxHash(), 0)).orElseThrow();
+            assertThat(saved.proposalSlot()).isEqualTo(100);
+            assertThat(saved.effectIndex()).isEqualTo(i);
+        }
+    }
+
+    @Test
     void conwayProposalRatifiesAcrossForkAndEnactsAfterRestart() throws Exception {
         ratifyRestartAndRollback(Era.Conway, "8400f6a1001863f6", 4);
     }

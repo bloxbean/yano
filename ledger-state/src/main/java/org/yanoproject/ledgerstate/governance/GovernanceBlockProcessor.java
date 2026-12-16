@@ -78,7 +78,7 @@ public class GovernanceBlockProcessor {
             TransactionBody tx = effect.body();
 
             // 1. Process proposal submissions
-            processProposals(tx, sourceEra, slot, currentEpoch, batch, deltaOps);
+            processProposals(tx, sourceEra, slot, currentEpoch, effect.effectIndex(), batch, deltaOps);
 
             // 2. Accumulate donations
             BigInteger donation = tx.getDonation();
@@ -96,7 +96,7 @@ public class GovernanceBlockProcessor {
 
     // ===== Proposal Processing =====
 
-    private void processProposals(TransactionBody tx, Era sourceEra, long slot, int currentEpoch,
+    private void processProposals(TransactionBody tx, Era sourceEra, long slot, int currentEpoch, int effectIndex,
                                   WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
         List<ProposalProcedure> proposals = tx.getProposalProcedures();
         if (proposals == null || proposals.isEmpty()) return;
@@ -129,7 +129,7 @@ public class GovernanceBlockProcessor {
                     action.getType(),
                     prevTxHash,
                     prevIndex,
-                    action, slot, sourceEra,
+                    action, slot, sourceEra == Era.Dijkstra ? effectIndex : 0, sourceEra,
                     originals.isEmpty() ? null : HexUtil.encodeHexString(
                             RawProposal.of(originals.get(idx), sourceEra).govAction().span().bytes())
             );

@@ -223,6 +223,11 @@ Implementation-SNAP/6/16 needs the donation received at the boundary.
 Keep these rules scoped to PV12. Persist ratification order for enactment
 and for snapshot readers. Older presence markers retain their key order.
 
+W49 gives proposal sequence order without individual submission slots. Put
+the sequence into one synthetic slot in the node replay to exercise the
+tie-breaker. Separate block tests use transactions in descending hash order
+and read their effect indices back from RocksDB.
+
 The fixture supplies instantaneous UTxO stake, registered pools and accounts,
 pending decisions, parameters, votes, committee and proposal data. It uses
 a synthetic block number with archives disabled. Full pool registrations,
