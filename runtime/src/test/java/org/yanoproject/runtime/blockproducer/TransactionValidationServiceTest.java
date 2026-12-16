@@ -21,6 +21,7 @@ import java.math.BigInteger;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TransactionValidationServiceTest {
 
@@ -155,15 +156,8 @@ class TransactionValidationServiceTest {
                 "addr_test1qz2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3jcu5d8ps7zex2k2xt3uqxgjqnnj83ws8lhrn648jjxtwq2ytjqp",
                 BigInteger.TEN, List.of(), null, null, hex.formatHex(script.scriptRefBytes()),
                 hash, false, 1, 1, null);
-        var params = new ProtocolParams();
-        params.setProtocolMajorVer(12);
-        params.setMaxTxExMem("50");
-        params.setMaxTxExSteps("50");
-        var prices = new LinkedHashMap<String, List<Long>>();
-        prices.put("PlutusV4", Collections.nCopies(369, 1L));
-        params.setCostModelsRaw(prices);
         var supplier = new YaciScriptSupplier(utxoState);
-        var evaluator = new JulcTxEvaluator(() -> params, supplier, new SlotConfig(1000, 0, 0));
+        var evaluator = new JulcTxEvaluator(TransactionValidationServiceTest::unitPrices, supplier, new SlotConfig(1000, 0, 0));
         var estimation = new TransactionEvaluationService(evaluator, utxoState);
         // No script witnesses. The only script is attached to the reference input.
         byte[] cbor = hex.parseHex("84a50080018002000ed90102818201581c" + hash
@@ -175,6 +169,72 @@ class TransactionValidationServiceTest {
         });
         assertThat(estimates).containsExactly(new TransactionEvaluator.EvaluationResult("guarding", 0, 5, 5));
         assertThat(supplier.getScript(hash)).isEmpty();
+    }
+
+    private static ProtocolParams unitPrices() {
+        var params = new ProtocolParams();
+        params.setProtocolMajorVer(12);
+        params.setMaxTxExMem("50");
+        params.setMaxTxExSteps("50");
+        var prices = new LinkedHashMap<String, List<Long>>();
+        prices.put("PlutusV4", Collections.nCopies(369, 1L));
+        params.setCostModelsRaw(prices);
+        return params;
+    }
+
+    private static byte[] batch(String firstDatum) throws Exception {
+        var script = PlutusV4Script.builder().cborHex("46450102002499").build();
+        var hex = HexFormat.of();
+        String guard = "8201581c" + hex.formatHex(script.getScriptHash());
+        String witnesses = "a205a1820600820782000008d901028146450102002499";
+        String child = "83a4008001800ed9010281" + guard + "1818a1" + guard;
+        return hex.parseHex("84a50080018002000ed9010281" + guard + "17d9010282"
+                + child + firstDatum + witnesses + "f6" + child + "09" + witnesses + "f6"
+                + witnesses + "f5f6");
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
+    void identicalGuardPointersKeepTheirSignedBodyAndChildIndex() throws Exception {
+        var evaluator = new JulcTxEvaluator(TransactionValidationServiceTest::unitPrices,
+                new YaciScriptSupplier(utxoState), new SlotConfig(1000, 0, 0));
+        var service = new TransactionEvaluationService(evaluator, utxoState);
+        var estimates = service.evaluate(batch("08"));
+        assertThat(estimates).hasSize(3);
+        assertThat(estimates).extracting(TransactionEvaluator.EvaluationResult::bodyId)
+                .doesNotContainNull().doesNotHaveDuplicates();
+        assertThat(estimates).extracting(TransactionEvaluator.EvaluationResult::subTransactionIndex)
+                .containsExactly(0, 1, null);
+        assertThat(estimates).allSatisfy(estimate -> {
+            assertThat(estimate.tag()).isEqualTo("guarding");
+            assertThat(estimate.index()).isZero();
+            assertThat(estimate.memory()).isEqualTo(5);
+            assertThat(estimate.steps()).isEqualTo(5);
+        });
+        assertThatThrownBy(() -> service.evaluate(batch("f6"))).hasMessageContaining("parent");
+    }
+
+    @Test
+    void legacyValidationCannotAcceptTheParentAlone() throws Exception {
+        var result = service.validate(batch("08"));
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors().getFirst().rule()).isEqualTo("EraNotSupported");
+    }
+
+    @Test
+    void childInputsResolveOnceFromTheSameViewAndNeverReachAFlatEvaluator() {
+        var ref = new Outpoint("cc".repeat(32), 0);
+        var spent = new Outpoint("aa".repeat(32), 0);
+        var bytes = HexFormat.of().parseHex("83a50080018002001281825820" + ref.txHash()
+                + "00178183a30081825820" + spent.txHash() + "0001801281825820" + ref.txHash() + "00a0f6a0f6");
+        var service = new TransactionEvaluationService((tx, inputs) -> {
+            throw new AssertionError("flat evaluation");
+        }, utxoState);
+        assertThatThrownBy(() -> service.evaluate(bytes, points -> {
+            assertThat(points).containsExactly(spent, ref);
+            return Map.of();
+        })).hasMessageContaining(spent.txHash());
+        assertThatThrownBy(() -> service.evaluate(batch("08"))).isInstanceOf(UnsupportedOperationException.class);
     }
 
     /**

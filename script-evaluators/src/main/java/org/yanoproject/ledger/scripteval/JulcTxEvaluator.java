@@ -12,9 +12,9 @@ import org.yanoproject.ledger.rules.SlotConfigSupplier;
 import org.yanoproject.ledger.rules.TransactionEvaluator;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 public class JulcTxEvaluator implements TransactionEvaluator {
     static {
@@ -39,6 +39,26 @@ public class JulcTxEvaluator implements TransactionEvaluator {
 
     @Override
     public List<EvaluationResult> evaluate(byte[] txCbor, Set<Utxo> inputUtxos) throws Exception {
+        var evaluationResult = evaluator(inputUtxos).evaluateTx(txCbor, inputUtxos);
+        if (!evaluationResult.isSuccessful()) {
+            throw new Exception("Script evaluation failed: " + evaluationResult.getResponse());
+        }
+        return evaluationResult.getValue().stream().map(er -> estimate(er, null, null)).toList();
+    }
+
+    @Override
+    public List<EvaluationResult> evaluateBatch(byte[] txCbor, Set<Utxo> inputUtxos) throws Exception {
+        return JulcBatchEstimator.evaluate(evaluator(inputUtxos), txCbor, inputUtxos);
+    }
+
+    static EvaluationResult estimate(com.bloxbean.cardano.client.api.model.EvaluationResult er,
+                                     String bodyId, Integer childIndex) {
+        return new EvaluationResult(er.getRedeemerTag().name().toLowerCase(Locale.ROOT), er.getIndex(),
+                er.getExUnits().getMem().longValueExact(), er.getExUnits().getSteps().longValueExact(),
+                bodyId, childIndex);
+    }
+
+    private JulcTransactionEvaluator evaluator(Set<Utxo> inputUtxos) {
         UtxoSupplier utxoSupplier = new UtxoSupplier() {
             @Override
             public List<Utxo> getPage(String address, Integer nrOfItems, Integer page, OrderEnum order) {
@@ -53,23 +73,9 @@ public class JulcTxEvaluator implements TransactionEvaluator {
             }
         };
 
-        var txEvaluator = new JulcTransactionEvaluator(
+        return new JulcTransactionEvaluator(
                 utxoSupplier, protocolParamsSupplier, scriptSupplier,
                 toJulcSlotConfig(slotConfigSupplier.getSlotConfig()));
-
-        var evaluationResult =  txEvaluator.evaluateTx(txCbor, inputUtxos);
-
-        if (!evaluationResult.isSuccessful()) {
-            throw new Exception("Script evaluation failed: " + evaluationResult.getResponse());
-        }
-
-        return evaluationResult.getValue().stream()
-                .map(er -> new EvaluationResult(
-                        er.getRedeemerTag().name().toLowerCase(),
-                        er.getIndex(),
-                        er.getExUnits().getMem().longValueExact(),
-                        er.getExUnits().getSteps().longValueExact()))
-                .collect(Collectors.toList());
     }
 
     static SlotConfig toJulcSlotConfig(com.bloxbean.cardano.client.common.model.SlotConfig slotConfig) {

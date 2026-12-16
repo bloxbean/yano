@@ -445,7 +445,8 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
                                         ? canonicalState.getUtxo(outpoint).orElse(null) : null))
                 .stream()
                 .map(result -> new TxEvaluationResult(
-                        result.tag(), result.index(), result.memory(), result.steps()))
+                        result.tag(), result.index(), result.memory(), result.steps(),
+                        result.bodyId(), result.subTransactionIndex()))
                 .toList();
     }
 
