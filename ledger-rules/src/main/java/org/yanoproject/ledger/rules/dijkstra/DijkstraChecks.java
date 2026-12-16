@@ -120,17 +120,16 @@ public final class DijkstraChecks {
                     if (failure != null) return new Rejected(failure);
                 }
                 var body = member.body(Era.Dijkstra);
-                var needs = DijkstraWitnessNeeds.resolve(body, resolved, view, tx.isValid());
+                var needs = DijkstraWitnessNeeds.resolve(body, resolved, entities.certState().current(), tx.isValid());
                 var hashes = needs.scripts();
                 scripts.require(hashes);
                 var verified = new HashSet<String>();
                 var languages = scripts.languages(hashes);
                 legacy = member == tx && languages.stream().anyMatch(language -> language <= RawScript.PLUTUS_V3);
                 if (tx.isValid()) {
-                    failure = entities.apply(body, member != tx, legacy);
-                    if (failure != null) return new Rejected(failure);
-                    failure = DijkstraGovernance.apply(member, member != tx, entities, proposals);
-                    if (failure != null) return new Rejected(failure);
+                    entities.apply(body, member != tx, legacy, failures);
+                    DijkstraGovernance.apply(member, member != tx, entities, proposals, failures);
+                    if (!failures.isEmpty()) continue;
                 }
                 failure = checkWitnesses(member, needs, verified);
                 if (failure == null) failure = checkDatums(member, resolved, scripts, legacy);
@@ -150,6 +149,7 @@ public final class DijkstraChecks {
                 if (failure != null && failure.rule() == LedgerRuleName.ENGINE) unavailable = failure;
                 else if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
             }
+            if (!failures.isEmpty()) return new Rejected(failures);
             failure = scripts.checkCoverage();
             if (failure != null) return new Rejected(failure);
             required.removeAll(guards);

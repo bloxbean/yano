@@ -534,7 +534,8 @@ class JavaEngineFactoriesTest {
         assertSigned(signed, witness(signed, TestKey.DEV_77), "ENGINE.EraNotSupported");
         String wrong = refund.replace("1a001e8480", "01");
         String bad = reg + wrong + witness(wrong, TestKey.DEV_77) + "f6";
-        assertSigned(bad, witness(bad, TestKey.DEV_77), "SUBDELEG.RefundIncorrectDELEG");
+        assertSigned(bad, witness(bad, TestKey.DEV_77), "SUBDELEG.RefundIncorrectDELEG",
+                "DELEG.DelegAccountAlreadyRegistered");
     }
 
     @Test
@@ -593,13 +594,13 @@ class JavaEngineFactoriesTest {
         assertKeySigned("a5" + parent + "021a01c9c380" + withdraw + "1a00989681" + deposit,
                 "ENTITIES.WithdrawalAmountsExceedingOriginalBalance");
         assertKeySigned("a4" + parent + "021a00989681" + withdraw.replace("581de0", "581de1") + "01",
-                "ENTITIES.WithdrawalAddressesWithWrongNetwork");
+                "ENTITIES.WithdrawalAddressesWithWrongNetwork", "ENTITIES.WithdrawalAccountsMissingFromOriginal");
         String missing = "a4" + parent + "021a0098968105a1581de0" + TestKey.DEV_AA.keyHash() + "01";
         assertSigned(missing, witness(missing, TestKey.DEV_AA), "ENTITIES.WithdrawalAccountsMissingFromOriginal");
         assertPv12("a4" + parent + "021a0098967f1819a1581de0" + "55".repeat(28) + "01",
                 "ENTITIES.DirectDepositAccountsMissing");
-        assertPv12("a4" + parent + "021a0098967f1819a1581de1" + "55".repeat(28) + "01",
-                "ENTITIES.DirectDepositAddressesWithWrongNetwork");
+        assertPv12Failures("a4" + parent + "021a0098967f1819a1581de1" + "55".repeat(28) + "01", true,
+                "ENTITIES.DirectDepositAddressesWithWrongNetwork", "ENTITIES.DirectDepositAccountsMissing");
     }
 
     @Test
@@ -633,13 +634,14 @@ class JavaEngineFactoriesTest {
         assertPv12(batch.replace("181aa1", "181ba1"), "ENTITIES.MissingAccountsInStartingAccountBalanceIntervals");
         String cert = "a4" + prefix + ONE_INPUT_FEE + "0481";
         String unknown = cert + "8302" + cred + "581c" + "64".repeat(28);
-        assertSigned(unknown, witness(unknown, TestKey.DEV_AA), "DELEG.DelegateeStakePoolNotRegisteredDELEG");
+        assertSigned(unknown, witness(unknown, TestKey.DEV_AA),
+                "DELEG.DelegateeStakePoolNotRegisteredDELEG", "DELEG.StakeKeyNotRegisteredDELEG");
         String refund = cert + "8311" + cred + "01";
         assertSigned(refund, witness(refund, TestKey.DEV_AA), "GOVCERT.DijkstraDRepNotRegistered");
         String present = cert + "83118200581c" + TestKey.DEV_77.keyHash() + "01";
         assertSigned(present, witness(present, TestKey.DEV_77), "GOVCERT.DijkstraDRepIncorrectRefund");
         String duplicate = cert + "83078200581c" + TestKey.DEV_42.keyHash() + "1a001e8480";
-        assertKeySigned(duplicate, "DELEG.StakeKeyRegisteredDELEG");
+        assertKeySigned(duplicate, "DELEG.DelegAccountAlreadyRegistered");
     }
 
     @Test
@@ -696,8 +698,8 @@ class JavaEngineFactoriesTest {
         assertPv12(prefix + "84" + active + pending + next + other, "UTXOW.MissingVKeyWitnessesUTXOW");
         assertPv12(prefix + "84" + active + pending + next + registration(TestKey.DEV_AA, "49", 1, 1),
                 "POOL.BlsKeyAlreadyRegistered");
-        assertPv12(prefix + "83" + active + pending + registration(TestKey.DEV_AA, "46", 2, 2),
-                "POOL.VRFKeyHashAlreadyRegistered");
+        assertPv12Failures(prefix + "83" + active + pending + registration(TestKey.DEV_AA, "46", 2, 2), true,
+                "POOL.VRFKeyHashAlreadyRegistered", "POOL.BlsKeyAlreadyRegistered");
     }
 
     @Test
@@ -1033,16 +1035,16 @@ class JavaEngineFactoriesTest {
         return "a" + (fields + 1) + witness(body).substring(2) + witnesses.substring(2);
     }
 
-    private void assertKeySigned(String body, String expected) {
-        assertPv12(body, expected, null, witness(body));
+    private void assertKeySigned(String body, String... expected) {
+        assertSigned(body, witness(body), expected);
     }
 
     private void assertGuardrailSigned(String body) {
         assertPv12(body, "ENGINE.EraNotSupported", FREE_HASH, "a2" + witness(body).substring(2) + "0181" + FREE_SCRIPT);
     }
 
-    private void assertSigned(String body, String witnesses, String expected) {
-        assertPv12(body, expected, null, witnesses);
+    private void assertSigned(String body, String witnesses, String... expected) {
+        assertPv12Failures(body, null, witnesses, true, EngineTestSupport.params(12), "f6", expected);
     }
 
     private void assertPv12(String body, String expected) {

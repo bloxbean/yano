@@ -29,45 +29,41 @@ final class DijkstraGovernance {
 
     private DijkstraGovernance() {}
 
-    static LedgerFailure apply(RawTx member, boolean child, DijkstraEntities entities, Proposals proposals) {
+    static void apply(RawTx member, boolean child, DijkstraEntities entities, Proposals proposals,
+                      List<LedgerFailure> failures) {
         var body = member.body(Era.Dijkstra);
-        if (body.votingProcedures().isEmpty() && body.proposalProcedures().isEmpty()) return null;
+        if (body.votingProcedures().isEmpty() && body.proposalProcedures().isEmpty()) return;
         var raw = RawGovernance.accepted(body);
         var inputs = new GovSubject.TransitionContext(entities.env(), entities.params(), 12, entities.preState(), raw);
         var id = HexUtil.encodeHexString(member.txId());
         var gov = new GovSubject(inputs, entities.certState().current(), proposals, id);
-        var failure = check(ConwayScopes.GOV, gov, child);
-        if (failure != null) return failure;
+        int prior = failures.size();
+        check(ConwayScopes.GOV, gov, child, failures);
         for (var proposal : raw.proposals()) {
             var subject = new ProposalSubject(gov, proposal, new GovActionId(id, proposal.index()));
-            failure = check(ConwayScopes.GOV_PROPOSAL, subject, child);
-            if (failure != null) return failure;
+            check(ConwayScopes.GOV_PROPOSAL, subject, child, failures);
         }
         if (!raw.votes().isEmpty()) {
-            failure = check(ConwayScopes.GOV_VOTES, GovRule.votes(gov, raw.votes()), child);
-            if (failure != null) return failure;
+            check(ConwayScopes.GOV_VOTES, GovRule.votes(gov, raw.votes()), child, failures);
         }
+        if (prior != failures.size()) return;
         entities.certState(entities.certState().step(TxEffectsDeriver.governanceChanges(
                 id, body, raw, entities.params(), entities.env())));
-        return null;
     }
 
-    private static <S> LedgerFailure check(Scope<S> scope, S subject, boolean child) {
+    private static <S> void check(Scope<S> scope, S subject, boolean child, List<LedgerFailure> failures) {
         var rule = child ? LedgerRuleName.SUBGOV : LedgerRuleName.GOV;
         for (var unit : RULES.units(scope)) {
             if (unit instanceof GovChecks.MalformedProposal && subject instanceof ProposalSubject p) {
                 var update = p.proposal().paramUpdate();
                 if (update == null) continue;
                 var bad = update.malformedDijkstraKeys(p.proposal().paramUpdateSpan(), NON_ZERO_KEYS);
-                if (!bad.isEmpty()) return new LedgerFailure(rule, "MalformedProposal",
-                        LedgerFailure.Phase.PHASE_1, "Malformed parameter keys " + bad);
+                if (!bad.isEmpty()) failures.add(new LedgerFailure(rule, "MalformedProposal",
+                        LedgerFailure.Phase.PHASE_1, "Malformed parameter keys " + bad));
                 continue;
             }
-            var failures = unit.apply(subject);
-            if (failures.isEmpty()) continue;
-            var first = failures.getFirst();
-            return new LedgerFailure(rule, first.constructor(), first.phase(), first.detail());
+            for (var failure : unit.apply(subject))
+                failures.add(new LedgerFailure(rule, failure.constructor(), failure.phase(), failure.detail()));
         }
-        return null;
     }
 }
