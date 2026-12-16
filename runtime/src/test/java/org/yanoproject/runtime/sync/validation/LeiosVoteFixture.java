@@ -51,8 +51,11 @@ public final class LeiosVoteFixture {
 
     public static ProtocolParamUpdate enactedParameters() throws Exception {
         // The CLI returned byte-identical parameters in epochs 14 and 30.
-        var path = checked("parameters-14.json", "beaba8502b35adc9431e7181f8c3ac2883aea33a5543818256096a33403093c2");
-        return DijkstraGenesis.load(path.toString());
+        return DijkstraGenesis.load(parametersPath().toString());
+    }
+
+    public static Path parametersPath() throws Exception {
+        return checked("parameters-14.json", "beaba8502b35adc9431e7181f8c3ac2883aea33a5543818256096a33403093c2");
     }
 
     public static LeiosStakeSnapshot epoch14Snapshot() throws Exception {
@@ -80,7 +83,7 @@ public final class LeiosVoteFixture {
         return RawBlock.of(Files.readAllBytes(checked("block-" + number + ".cbor", digest)));
     }
 
-    private static Path checked(String name, String digest) throws Exception {
+    public static Path checked(String name, String digest) throws Exception {
         var file = Path.of(LeiosVoteFixture.class.getResource("/dijkstra/musashi-w49/" + name).toURI());
         assertThat(HexUtil.encodeHexString(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file))))
                 .isEqualTo(digest);

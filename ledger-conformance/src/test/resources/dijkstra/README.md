@@ -186,6 +186,45 @@ independent of Yano's storage encoding. The test compares the fee sum
 and UTxO difference, reopens RocksDB, checks the durable tip, rewinds
 the UTxO store to 31,368 and repeats.
 
+### Reproduce the independent ledger inputs
+
+Use the same two CLI snapshots. In a directory named `payload` under the
+snapshot directory, export each of the 49 complete certified EBs announced
+at slots 654650 through 656709. From the reference node's `leios.*.db`
+`ebs` table, use `<ebSlot>-<lowercase hex ebHashBytes>` as the file stem.
+Write the original `body` bytes to `.ref` and the concatenated `txs` bytes to
+`.txs`. Use the certified branch only. Do not decode and re-encode transactions.
+Run the following in the snapshot directory with an empty output directory.
+
+```sh
+mkdir replay
+python3 "$YANO/qa/tools/musashi_utxo.py" immutable-utxo.cbor volatile-utxo.cbor \
+  replay/spent-31368.cbor.gz --reference .
+```
+
+The script checks both ledger JSON hashes and the EB and transaction hashes.
+Those EBs identify all additional inputs and accounts necessary for this
+range, including the inline transactions. The test fails on any unresolved
+input. The additional map in `read-31368.cbor` contains eleven unchanged
+outpoints, eight with Plutus V3 reference scripts. The accompanying account
+map records seven script credentials, each with a deposit of 2,000,000
+lovelace, zero balance and no delegation. All accounts are identical across
+the snapshots. The SHA-256 of the file is
+`8554d42b114472f807388ea6b7eb80db4340d805007689afabb8e57ff4b743a3`.
+
+The sample `tx-32189ae4.cbor` comes from the first EB at slot 654650.
+The EB commits to the entire transaction. Its ledger body ID starts with
+`724522b2`. All its inputs are present at the immutable point. The test
+pins both hashes and the original bytes.
+
+Compare the change in `blocksCurrent` using one ASCII line per changed
+pool, sorted by pool ID, with lowercase hex ID, one space, decimal count
+and LF. The sum is 108 and SHA-256 is
+`585ce0cdb4ac470079339f9be388ce143c69b5bbab16df01d36a0e10a21d00a8`.
+Only `keyHash-a82c54a071d3b583ef5b14bc4601a50f0626aded2a96d96b9e2453e9`
+changes under `stateBefore.esLState.utxoState.stake.credentials`, by
+−12,874,894,161 lovelace.
+
 ## Development dependencies observed on 2026-12-15
 
 The app runtime and conformance test runtime resolved identical JARs for the entries below. The first

@@ -39,7 +39,7 @@ final class MusashiUtxoReplay {
 
     private MusashiUtxoReplay() {}
 
-    private static DefaultUtxoStore open(DirectRocksDBChainState db) {
+    static DefaultUtxoStore open(DirectRocksDBChainState db) {
         return new DefaultUtxoStore(db, LoggerFactory.getLogger(MusashiUtxoReplay.class),
                 Map.of("yano.utxo.enabled", true));
     }
@@ -67,6 +67,8 @@ final class MusashiUtxoReplay {
     private static void apply(DefaultUtxoStore store, EndorserStore db, LeiosCommittee committee) throws Exception {
         var params = LeiosVoteFixture.enactedParameters();
         var fees = BigInteger.ZERO;
+        var ledger = Boolean.getBoolean("yano.qualifyJulcDijkstra") ? new MusashiLedgerReplay(store) : null;
+        var parent = RawBlock.of(db.getBlockByNumber(FIRST)).rawHeader();
         int certified = 0;
         int endorsed = 0;
         int inline = 0;
@@ -86,6 +88,8 @@ final class MusashiUtxoReplay {
             } else {
                 inline += raw.txCount();
             }
+            if (ledger != null) ledger.apply(db, parent, raw, block.getTransactionBodies().size());
+            parent = header;
             for (var entry : BlockTransactions.effects(block, Era.Dijkstra)) {
                 if (entry.topLevel()) fees = fees.add(entry.fee());
             }
@@ -99,9 +103,10 @@ final class MusashiUtxoReplay {
         assertThat(inline).isEqualTo(1_657);
         assertThat(fees).isEqualTo(BigInteger.valueOf(34_942_263_446L));
         compare(store, LAST, 22_632, OUTPUTS);
+        if (ledger != null) ledger.compare(store);
     }
 
-    private static List<BootstrapUtxo> inputs() throws Exception {
+    static List<BootstrapUtxo> inputs() throws Exception {
         try (var stream = MusashiUtxoReplay.class.getResourceAsStream("/dijkstra/musashi-w49/spent-31368.cbor.gz");
              var gzip = new GZIPInputStream(stream)) {
             var bytes = gzip.readAllBytes();
