@@ -46,3 +46,10 @@ publishing {
         }
     }
 }
+
+// ADR-066 M4.2. Only the locally published CCL #776 line exposes native guard evaluation.
+def nativeGuards = providers.gradleProperty('localCclVersion').getOrElse('').contains('-dijkstra-guards-')
+sourceSets.main.java.srcDir(nativeGuards ? 'src/dijkstra/java' : 'src/catalog/java')
+tasks.withType(Test).configureEach {
+    systemProperty 'yano.nativeGuardEvaluator', nativeGuards
+}

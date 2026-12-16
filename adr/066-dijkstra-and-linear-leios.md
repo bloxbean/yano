@@ -115,6 +115,8 @@ Extend [`TxEffectsDeriver`](../ledger-rules/src/main/java/org/yanoproject/ledger
 
 `DefaultAccountStateStore.processWithdrawal` currently sets the balance to zero. For Dijkstra, check exact or lower-inclusive, upper-exclusive intervals against the current account (key 26) and the starting account (27). Check network and registration, enforce aggregate withdrawals against original balances and the legacy full-drain exception. Debit the overlay, apply certificates, then credit direct deposits (25) against post-certificate accounts. Count these deposits as produced value, separate from stake deposits. Cover repeated credentials, invalid parents, simultaneous registration and deposits, and rollback.
 
+[Native guard evaluation][native-check] uses the executing body's verified vkey witnesses, validity interval and key-14 credentials. [RequireGuard][native-guard] matches the credential type and hash. Sharing script bytes across bodies never shares those inputs. A missing evaluator leaves the era unsupported. The [CCL #776](https://github.com/bloxbean/cardano-client-lib/pull/776) qualification build uses the same iterative evaluator as earlier eras.
+
 ### D5. Enact parameters and translate state at the boundary
 
 Use `NetworkGenesisConfig`, `GenesisFileResolver` and the existing genesis parsers to supply the target Dijkstra upgrade values. Extend the same [`EpochParamTracker`](../ledger-state/src/main/java/org/yanoproject/ledgerstate/EpochParamTracker.java) overlay, preview and persistence paths. Preserve exact rational values, unsigned ranges, update presence and cost models. Keep a complete internal view if a CCL API DTO cannot yet carry all fields.
@@ -366,3 +368,5 @@ Pin the Plutus reference in M0. Defer JuLC implementation until the independent 
 [eval]: https://github.com/IntersectMBO/plutus/blob/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi/Common/Eval.hs
 [contexts]: https://github.com/IntersectMBO/plutus/blob/59be1926a1d216e2e95fb64a74029624ada9d97e/plutus-ledger-api/src/PlutusLedgerApi/V4/Contexts.hs
 [txinfo]: https://github.com/IntersectMBO/cardano-ledger/blob/4c43974d0e1f6e8f7a1baf740ddf90f6afe16e13/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/TxInfo.hs
+[native-check]: https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs#L521-L532
+[native-guard]: https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Scripts.hs
