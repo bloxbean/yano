@@ -132,6 +132,34 @@ class JavaEngineFactoriesTest {
     }
 
     @Test
+    void inspectsNewPlutusProgramsUnderTheirDeclaringBody() {
+        String prefix = "0081825820" + "aa".repeat(32) + "000180";
+        String parent = "a3" + prefix + ONE_INPUT_FEE;
+        String nested = "a4" + prefix + TWO_INPUT_FEE + "178183a20081825820" + "bb".repeat(32) + "000180";
+        for (String key : new String[]{"03", "06", "07", "08"}) {
+            String malformed = "a1" + key + "814101";
+            assertSigned(parent, malformed, "UTXOW.MalformedScriptWitnesses");
+            assertPv12(nested + malformed + "f6", "SUBUTXOW.SubMalformedScriptWitnesses");
+        }
+        String ref = "a300581d60" + "00".repeat(28) + "011a001e848003d8184482044101";
+        assertPv12("a4" + prefix + ONE_INPUT_FEE + "10" + ref, "UTXOW.MalformedReferenceScripts");
+        String subOutput = "a40081825820" + "aa".repeat(32) + "000180021a0112a880178183a20081825820"
+                + "bb".repeat(32) + "000181" + ref + "a0f6";
+        assertPv12(subOutput, "SUBUTXOW.SubMalformedReferenceScripts");
+
+        var hex = HexFormat.of();
+        for (String program : new String[]{"4101", "46450102002499"}) {
+            String auxiliary = "d90103a10581" + program;
+            String hash = hex.formatHex(Blake2bUtil.blake2bHash256(hex.parseHex(auxiliary)));
+            assertAux("a4" + prefix + ONE_INPUT_FEE + "075820" + hash, auxiliary,
+                    program.equals("4101") ? "UTXOW.InvalidMetadata" : "ENGINE.EraNotSupported");
+            String childAux = "a4" + prefix + TWO_INPUT_FEE + "178183a30081825820" + "bb".repeat(32)
+                    + "000180075820" + hash + "a0" + auxiliary;
+            assertPv12(childAux, program.equals("4101") ? "SUBUTXOW.SubInvalidMetadata" : "ENGINE.EraNotSupported");
+        }
+    }
+
+    @Test
     void guardsHaveOneRepresentationAndUseScriptsProvidedByTheBatch() {
         String prefix = "0081825820" + "aa".repeat(32) + "000180";
         String parent = prefix + ONE_INPUT_FEE;
@@ -140,17 +168,18 @@ class JavaEngineFactoriesTest {
         assertPv12("a4" + parent + "0e82" + bare + "8200581c" + "13".repeat(28), "ENGINE.DecodingFailure");
         String keyGuard = "a4" + parent + "0e81" + bare;
         assertSigned(keyGuard, witness(keyGuard), "ENGINE.EraNotSupported");
-        byte[] ref = HexFormat.of().parseHex("82044101");
+        String program = "46450102002499";
+        byte[] ref = HexFormat.of().parseHex("8204" + program);
         assertThatThrownBy(() -> RawScript.fromScriptRef(ref)).hasMessageContaining("Conway");
         var v4 = RawScript.fromScriptRef(ref, Era.Dijkstra);
         assertThat(v4.languageName()).isEqualTo("PlutusV4");
         String script = "8201581c" + v4.hashHex();
         assertPv12("a4" + parent + "0e81" + script, "UTXOW.MissingScriptWitnessesUTXOW");
-        String child = "178183a20081825820" + "bb".repeat(32) + "000180a108814101f6";
+        String child = "178183a20081825820" + "bb".repeat(32) + "000180a10881" + program + "f6";
         String batch = "a6" + prefix + TWO_INPUT_FEE + "0e81" + script + child + "1818a1" + script;
         assertPv12(batch + "f6", "UTXOW.MalformedGuardDatums");
         assertPv12(batch + "01", "ENGINE.EraNotSupported");
-        String collateral = "10a300581d60" + "00".repeat(28) + "011a001e848003d8184482044101";
+        String collateral = "10a300581d60" + "00".repeat(28) + "011a001e848003d818498204" + program;
         String withReference = "a6" + parent + "0e81" + script + collateral + "1818a1" + script;
         assertPv12(withReference + "f6", "UTXOW.MalformedGuardDatums");
         assertPv12(withReference + "01", "ENGINE.EraNotSupported");
