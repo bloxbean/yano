@@ -270,7 +270,7 @@ public final class UtxowSubject {
         return redeemers;
     }
 
-    static SortedSet<String> difference(Set<String> a, Set<String> b) {
+    public static SortedSet<String> difference(Set<String> a, Set<String> b) {
         SortedSet<String> result = new TreeSet<>(a);
         result.removeAll(b);
         return result;

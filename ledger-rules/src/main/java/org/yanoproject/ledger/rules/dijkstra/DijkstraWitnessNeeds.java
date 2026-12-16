@@ -41,7 +41,8 @@ record DijkstraWitnessNeeds(Set<String> keys, Set<String> scripts) {
                 action.policyHash().map(HexUtil::encodeHexString).ifPresent(scripts::add);
         }
         for (var guard : body.guards().orElse(List.of())) {
-            if (guard.isScript()) scripts.add(HexUtil.encodeHexString(guard.hash()));
+            var target = guard.isScript() ? scripts : keys;
+            target.add(HexUtil.encodeHexString(guard.hash()));
         }
         for (var withdrawal : body.withdrawals()) {
             byte[] account = withdrawal.rewardAccount();
