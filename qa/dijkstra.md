@@ -248,12 +248,12 @@ print(f"{total} passed, no skips")
 PY
 ```
 
-On 2026-12-16 the combined JVM run at `d566c299a` passed 1,513 tests
+On 2026-12-16 the combined JVM run at `4c0f6f89d` passed 1,513 tests
 across 11 modules with zero skips. Both dependency checks passed. The
 catalog run `20261216-141310` passed Conway epoch crossing and 82 cases in
 the Dijkstra reference job. The catalog job requires every selected case
 including ten store tests. The combined run additionally requires the
-negotiated V16 responder. These runs preceded the 108-block UTxO check.
+negotiated V16 responder. The combined run included the 108-block UTxO comparison, restart and rollback. The catalog run targeted `d566c299a` before that opt-in check.
 
 The Haskell 11.2.0 transition uses a forced fork. It does not establish
 enacted PV12 or Yano parity. Archive the generated QA report and XML

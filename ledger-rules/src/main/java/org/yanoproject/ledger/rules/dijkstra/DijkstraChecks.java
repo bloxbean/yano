@@ -27,6 +27,7 @@ import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.conway.tx.VKeyWitness;
 import org.yanoproject.ledger.rules.conway.utxo.UtxoSubject.Collateral;
+import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
@@ -39,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -78,6 +80,7 @@ public final class DijkstraChecks {
                 }
                 failure = checkWitnesses(member, localGuards, scripts);
                 if (failure == null) failure = checkMetadata(member);
+                if (failure == null) failure = checkDeclarations(member);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
             }
             required.removeAll(guards);
@@ -146,10 +149,7 @@ public final class DijkstraChecks {
             for (var script : witnesses.scripts()) {
                 register(scripts, RawScript.accepted(script));
             }
-            // The collateral return supplies its script even when the output is never created.
-            Stream.concat(body.outputs().stream(), body.collateralReturn().stream())
-                    .flatMap(output -> output.scriptRef().stream())
-                    .forEach(script -> register(scripts, RawScript.accepted(script)));
+            createdScripts(tx).forEach(script -> register(scripts, script));
         }
         for (var ref : original.keySet()) {
             var entry = view.utxo(ref.outpoint()).orElseThrowUnavailable();
@@ -253,6 +253,39 @@ public final class DijkstraChecks {
             return ConwayPredicate.MISSING_TX_METADATA.failure(HexUtil.encodeHexString(declared));
         return ConwayPredicate.CONFLICTING_METADATA_HASH.failure("declared " + HexUtil.encodeHexString(declared)
                 + ", computed " + HexUtil.encodeHexString(computed));
+    }
+
+    private static Stream<RawScript> createdScripts(RawTx member) {
+        // The collateral return supplies its script even when the output is never created.
+        var body = member.body(Era.Dijkstra);
+        return Stream.concat(body.outputs().stream(), body.collateralReturn().stream())
+                .flatMap(output -> output.scriptRef().stream())
+                .map(RawScript::accepted);
+    }
+
+    // Inspect declarations where they occur. Previously committed reference inputs belong to the
+    // original ledger and are not new script declarations by this member.
+    private static LedgerFailure checkDeclarations(RawTx member) {
+        var auxiliary = member.auxData(Era.Dijkstra);
+        if (auxiliary.isPresent()) {
+            for (var script : auxiliary.get().scripts()) {
+                var failure = checkProgram(RawScript.accepted(script), ConwayPredicate.INVALID_METADATA);
+                if (failure != null) return failure;
+            }
+        }
+        for (var script : member.witnessSet(Era.Dijkstra).scripts()) {
+            var failure = checkProgram(RawScript.accepted(script), ConwayPredicate.MALFORMED_SCRIPT_WITNESSES);
+            if (failure != null) return failure;
+        }
+        return createdScripts(member)
+                .map(script -> checkProgram(script, ConwayPredicate.MALFORMED_REFERENCE_SCRIPTS))
+                .filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    private static LedgerFailure checkProgram(RawScript script, ConwayPredicate predicate) {
+        if (!script.isPlutus()) return null;
+        return PlutusScriptDecoder.check(script.language(), script.bytes(), 12)
+                .map(reason -> predicate.failure(script.hashHex() + " " + reason)).orElse(null);
     }
 
     private static LedgerFailure invalidSignature(byte[] id) {
