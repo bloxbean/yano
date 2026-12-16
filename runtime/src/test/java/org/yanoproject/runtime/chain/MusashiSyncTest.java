@@ -24,7 +24,6 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAge
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent.TxsBatch;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockRequest;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
-import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
 import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 import org.yanoproject.p2p.peer.PeerEndpoint;
 import org.yanoproject.p2p.connection.DefaultRelayConnectionManager;
@@ -79,10 +78,7 @@ final class MusashiSyncTest {
                 var point = new LeiosPoint(parent.slot(), parent.ebReferencesAnnouncement().orElseThrow().hash());
                 var refs = db.references(new MsgLeiosBlockRequest(point), 310_000);
                 digest.update(payload.digest(refs.getEndorserBlock().getCbor()));
-                var all = new MsgLeiosBlockTxsRequest(point, LeiosTxBitmap.firstN(count),
-                        MsgLeiosBlockTxsRequest.BitmapEncoding.BYTE_STRING);
-                var txs = db.transactions(all, 2_100_000).getTransactions();
-                assertThat(txs).hasSize(count);
+                var txs = MusashiLedgerReplay.endorsed(db, point, count);
                 txs.forEach(payload::update);
                 digest.update(payload.digest());
                 transactions += count;

@@ -307,7 +307,7 @@ The [qualification record](../qa/dijkstra.md#combined-w49-qualification) identif
 |---|---|---|
 | M0–M1 | Pinned W49 bytes and W49a genesis, header checks, capability stops, forced transition with a Conway control and independent W49a PV12 parameter captures | Repeat on release dependencies and compare the complete transition state |
 | M2–M3 | Upgrade overlays, proposal era persistence, pool keys, rewards, snapshots, child effects, projections and a [108-block UTxO and fee comparison](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-the-historical-utxo-comparison) | Match parameter, account, reward, UTxO, governance and committee state after multiple epochs, restart and rollback |
-| M4 and J | Account intervals, withdrawals, direct deposits, ordered certificate checks, W49 BLS proofs and pool key ownership, treasury, proposals and voter eligibility, batch and legacy parent balance, fee tiers, collateral and budgets, per-body key witnesses, datum scope, integrity and exact redeemer maps, batch script coverage, guard checks, native evaluation, V4 estimates, local V1–V4 execution with declared budgets and atomic replay effects | Qualify pool lifecycle, V1–V4 context parity and complete state transitions. Compare verdict order, encoded arguments and costs with the pinned ledger. Preserve exact ratios through the public snapshot and query paths |
+| M4 and J | Account intervals, withdrawals, direct deposits, ordered certificate checks, W49 BLS proofs and pool key ownership, treasury, proposals and voter eligibility, batch and legacy parent balance, fee tiers, collateral and budgets, per-body key witnesses, datum scope, integrity and exact redeemer maps, batch script coverage, guard checks, native evaluation, V4 estimates, local V1–V4 execution with declared budgets, atomic replay effects and independent checks of 32,521 epoch 30 transactions | Qualify pool lifecycle, V1–V4 context parity and complete state transitions. Compare verdict order, encoded arguments and costs with the pinned ledger. Preserve exact ratios through the public snapshot and query paths |
 | M5–M6 | Bounded fetch, storage, rewind, index reads and [historical BLST verification](../ledger-conformance/src/test/resources/dijkstra/README.md#historical-musashi-committee-evidence) at 14,499 and 31,396, including a pruned parent | Match the committee and ledger effects derived by Yano to the same reference point. Exercise failure during fetch, commit, subscriber replay and live peer replacement |
 | M7 | Body-aware evaluation, child conflicts and original submission bytes | Prove admission and eviction across forks, remote acceptance and revalidation against the selected state |
 | M8 | Four-field negotiation, live protocol 18 client and isolated retained protocol 18/19 replies | Complete unconfirmed offers and V16 submission, retention and query behavior, then prove two-way interoperability before changing the public ceiling |
@@ -387,9 +387,22 @@ Pin the Plutus reference in M0. Defer JuLC implementation until the independent 
 tips to isolate a same-epoch difference. Bootstrap only the original
 outputs consumed in the range. Require zero unresolved spends, compare
 the resulting output identities, values, addresses and datums and match
-the fee-pot change. Roll back and compare both ends again. This qualifies
-the UTxO projection given the reference verdicts. Retain the full
-validation and multi-epoch requirements above.
+the fee-pot change. Roll back and compare both ends again. The projection accepts chain verdicts.
+
+**Independent assessment.** In the [combined JVM run](../qa/dijkstra.md#combined-w49-qualification),
+also seed the unchanged reference and collateral inputs and registered
+script accounts from the immutable ledger. Replay certified transactions
+at the announcing slot before inline transactions at the ranking slot.
+Advance an isolated view only with effects from successful PV12 assessments.
+Require the observed validity flag to agree with execution. Compare surviving
+outputs, fees, the selected accounts, stake changes and issuer counts with
+the two Haskell snapshots before and after restart and rollback.
+
+The 108-block historical sample contains 2,053 transactions with 33,091
+successful Plutus V3 executions. It contains no invalid transactions,
+sub-transactions or epoch transitions. This evidence leaves public admission
+and the pre-application stop unchanged. Require negative verdicts, argument
+and cost comparisons, and cross-epoch state before activation.
 
 ### M7 — Admit, evaluate and diffuse transactions
 

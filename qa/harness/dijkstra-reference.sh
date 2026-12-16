@@ -28,7 +28,7 @@ if ! ./gradlew --console=plain :ledger-state:test --tests '*DijkstraAccountsTest
     --tests '*DijkstraPoolRewardsTest' --tests '*LeiosStakeSnapshotTest' \
     :ledger-rules:test --tests '*JavaEngineFactoriesTest' --tests '*ConwayRuleSetManifestTest' \
     --tests '*DijkstraWitnessNeedsTest' --tests '*ScriptIntegrityTest' --tests '*PlutusScriptDecoderTest' \
-    :runtime:test --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest' \
+    :runtime:test --tests '*MusashiDijkstraTest' --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest' \
     --tests '*LeiosVoteSignerTest' --tests '*ProtocolParamsMapperTest' "${store_filters[@]}" --tests '*LeiosCommitteeTest' \
     --tests '*EndorserCandidateTest.reproduceAnnouncementInExecutionOrder' \
     --tests '*EndorserCandidateTest.checksTheWholeEndorserExecutionBudgetBeforeCommittingReferences' \
@@ -51,7 +51,7 @@ for module, task, suites in [
     ("ledger-state", "test", ["DijkstraAccountsTest", "DijkstraPoolRewardsTest", "LeiosStakeSnapshotTest"]),
     ("ledger-rules", "test", ["JavaEngineFactoriesTest", "ConwayRuleSetManifestTest", "DijkstraWitnessNeedsTest",
                               "ScriptIntegrityTest", "PlutusScriptDecoderTest"]),
-    ("runtime", "test", ["DijkstraBlockTest", "EraBoundaryTest", "ProtocolParamsMapperTest", "EndorserStoreTest",
+    ("runtime", "test", ["MusashiDijkstraTest", "DijkstraBlockTest", "EraBoundaryTest", "ProtocolParamsMapperTest", "EndorserStoreTest",
                         "LeiosCommitteeTest", "LeiosVoteSignerTest", "EndorserCandidateTest", "ServeSubsystemTest", "DefaultUtxoStoreTest"]),
     ("testkit", "dijkstraDevnetTest", ["DijkstraDevnetTest"]),
 ]:

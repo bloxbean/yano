@@ -28,7 +28,7 @@ are offline.
 | Yano JVM Conway devnet | The existing producer crosses two short epochs | Native, Docker, consumer and public network regressions |
 | Haskell 11.2.0 local devnet | Conway control, forced transition at epoch 1, spend and replay rejection | Enacted PV12 and identical Yano state |
 | DijkstraNet, magic 6 | Ten-field header and unified body verification | Live independent validation |
-| Musashi w49, magic 164 | Twelve-field headers, 31,395 announcement, 31,396 companion, 236 ordered IDs and exact replies | Continuous failover and ledger replay |
+| Musashi w49, magic 164 | Twelve-field headers, 31,395 announcement, 31,396 companion, 236 ordered IDs and exact replies | Continuous failover and multi-epoch validation |
 
 ### Run evidence
 
@@ -52,7 +52,7 @@ investigating a discrepancy.
 
 | Role | Available evidence | Release blocker |
 |---|---|---|
-| Follower | Live V16 range with restart and rewind, complete reads, stake and reward fixtures, historical BLST proofs | Full ledger validation, live failover and independent state comparison |
+| Follower | Live V16 range with restart and rewind, independent transaction checks, historical BLST proofs | Multi-epoch ledger validation, live failover and independent full-state comparison |
 | Submission | Child conflict detection, body-aware JuLC estimates, original signed bytes, fee and collateral predicates | Admission overlays, complete purpose and context coverage, remote acceptance and rollback revalidation |
 | Relay | Public V15 ceiling, exact offline subsets and in-process V16 protocol 18 and 19 responders, live notification client | Unconfirmed offers, V16 transaction submission, live two-way interoperability, retention and query compatibility |
 | Producer | Isolated ordinary and empty certifying blocks, KES, generated voters, single-writer journal and aggregate verification | Operational vote safety, ledger availability and network timing, self-commit and multi-epoch acceptance by a reference peer |
@@ -117,15 +117,13 @@ the caller's resolved UTxO, then clears the scope. At synthetic unit prices,
 the guard consumes five memory units and five steps. This exercises estimation.
 Ledger validation requires independent contexts and real network budgets.
 
-The 2026-12-16 run passed 495 tests. Two Amaru loader cases were skipped.
-The table identifies the actual local JARs used for the run. Rebuilding a
-snapshot can change its digest.
+The table identifies local development builds. Rebuilding a snapshot can change its digest.
 
 | Local artifact | SHA-256 |
 | --- | --- |
 | `cardano-client-core-api` | `ec3de3187c4dbc2f1e514250a59109e4ae185b86cc3dbfc24faaf679ae644822` |
 | `cardano-client-ledger-cbor` | `eace925f44bf8e59b64536708d04a9f135211d62eaf18502fd177d85725fdf27` |
-| `julc-cardano-client-lib` | `b28f68f930815c471d0611627e553170cc65bf3d30e2f811d6c04728b6be09dd` |
+| `julc-cardano-client-lib` | `95d5f0a25327c3d1133a468a4cf4c02e251d42b4f4fc8e1ce6dc469d04d7ea82` |
 | `julc-vm-java` | `83c5b1c489cb61c85d1516150f8fa997f3ad3313e5b7e229615d9bec9b995bca` |
 
 These overrides require the exact artifacts in Maven Local. Leave them unset
@@ -156,9 +154,24 @@ The [UTxO replay](../ledger-conformance/src/test/resources/dijkstra/README.md#re
 checks all 108 blocks after 31,368, including 49 certificates, 30,864
 endorsed transactions and 1,657 inline transactions. It compares the
 independent UTxO difference and fee sum across restart, rollback and reapplication.
-This replay takes the selected chain and transaction validity flags as
-given. Full predicate evaluation, account and reward state comparisons,
-and sustained tip following remain open.
+The command above accepts the transaction validity flags for the projection.
+The combined command below adds a second replay with independent PV12 checks.
+Both runs use the selected chain. Neither starts a production follower.
+
+The second replay begins at 31,368 with the spent outputs, eleven unchanged
+inputs and seven registered script accounts. It requires successful execution
+of 33,091 Plutus V3 purposes in 2,053 transactions with positive measured CPU
+and memory. A failed assessment stops replay before applying that transaction.
+Compare each surviving output, the fee total, the seven account records, the
+stake change by credential and the issuer counts against the W49a exports.
+Repeat after restarting and rolling back. The selected sample contains only
+valid, top-level transactions within epoch 30. Keep the invalid, nested, V4,
+cost parity and cross-epoch checks separate.
+
+For an offline check, select `:runtime:test --tests '*MusashiDijkstraTest'`.
+It exercises the original 17-purpose transaction at slot 654650. Catalog
+builds must return `EraNotSupported`. The combined local dependencies and
+qualification flags must run all 17 scripts and spend all 11 regular inputs.
 
 ## Combined W49 qualification
 
@@ -223,7 +236,12 @@ import xml.etree.ElementTree as ET
 
 modules = ["cardano-api", "ledger-conformance", "testkit-ccl", "app", "runtime", "p2p",
            "ledger-state", "archive-modules/archive-core", "node-api", "ledger-rules", "script-evaluators"]
-required = {"liveOfferAndFetchOnOneConnection", "verifiesHistoricalEndorsementFromTheLiveRelay",
+required = {"checksHistoricalSpendAndRewardScriptsAgainstImmutableInputs",
+            "signedReferenceSpendChecksDeclaredBudgetAndTheBatchFlag",
+            "batchEffectsUseMemberIdsPreserveDatumBytesAndRollbackTogether",
+            "runsMintingProgramsAcrossAllFourLanguagesWithTheDeclaredModel",
+            "identicalPointersAreBoundToTheirOwnMemberBeforeExecution",
+            "liveOfferAndFetchOnOneConnection", "verifiesHistoricalEndorsementFromTheLiveRelay",
             "deadlineDuringDurableWriteBurnsTheSlotWithoutReleasingAVote",
             "eachDijkstraBodyCommitsToItsOwnOriginalAuxiliaryBytes",
             "serverSessionNegotiatesBeforeDispatchingProtocol19", "liveRangeRestartAndReplay",
@@ -266,7 +284,7 @@ outside the source tree and keep node credentials private.
 | `cardano-client-core-api` | `d99515b89576265d3009c749f9b48f748b6e37991eea6b10aec0d0af6f5b1f7f` |
 | `cardano-client-ledger-cbor` | `c00ebe451fe3e6c0e33203a135f4bffd0eb20d7c8024a5b0bf46e78ae63bb013` |
 | `cardano-client-transaction-spec` | `b336aab2ad6eaac0ee6d0a365b138f571f609538d8308bd87d0d96458b70e613` |
-| `julc-cardano-client-lib` | `b28f68f930815c471d0611627e553170cc65bf3d30e2f811d6c04728b6be09dd` |
+| `julc-cardano-client-lib` | `95d5f0a25327c3d1133a468a4cf4c02e251d42b4f4fc8e1ce6dc469d04d7ea82` |
 | `julc-vm-java` | `83c5b1c489cb61c85d1516150f8fa997f3ad3313e5b7e229615d9bec9b995bca` |
 
 **Live offer check.** Run `--tests '*LeiosNotifyTest'` with the same runtime

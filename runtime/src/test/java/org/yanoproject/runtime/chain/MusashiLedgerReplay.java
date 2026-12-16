@@ -1,0 +1,200 @@
+package org.yanoproject.runtime.chain;
+
+import com.bloxbean.cardano.client.address.Address;
+import com.bloxbean.cardano.client.address.AddressProvider;
+import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.common.cbor.CborSerializationUtil;
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.common.model.SlotConfig;
+import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.client.spec.NetworkId;
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.client.transaction.raw.RawHeader;
+import com.bloxbean.cardano.client.transaction.raw.RawOutput;
+import com.bloxbean.cardano.client.transaction.spec.Transaction;
+import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
+import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.ValidationEnv;
+import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
+import org.yanoproject.ledger.rules.phase2.DijkstraScript;
+import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
+import org.yanoproject.ledger.rules.phase2.ScriptPhaseResult;
+import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
+import org.yanoproject.ledger.rules.view.OverlayLedgerView;
+import org.yanoproject.ledger.rules.view.model.AccountState;
+import org.yanoproject.ledger.rules.view.model.CredentialKey;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
+import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
+import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
+import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
+import org.yanoproject.runtime.utxo.DefaultUtxoStore;
+import org.yanoproject.runtime.validation.UtxoConversions;
+
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** A second state machine starting at the immutable point. Only checked effects may advance its UTxO. */
+final class MusashiLedgerReplay {
+    private static final SlotConfig SLOTS = new SlotConfig(1000, 0, Instant.parse("2026-12-03T00:00:00Z").toEpochMilli());
+    private final Set<Outpoint> live = new HashSet<>();
+    private final ProtocolParams params;
+    private final ExecutionCounter evaluator = new ExecutionCounter();
+    private final Map<String, Integer> blocks = new TreeMap<>();
+    private final Map<CredentialKey, BigInteger> stake = new HashMap<>();
+    private final Set<AccountState> accounts = new HashSet<>();
+    private OverlayLedgerView view;
+    private BigInteger fees = BigInteger.ZERO;
+    private int count;
+
+    MusashiLedgerReplay(DefaultUtxoStore store) throws Exception {
+        String json = Files.readString(LeiosVoteFixture.parametersPath());
+        params = ProtocolParamsMapper.fromNodeProtocolParam(json);
+        params.setCostModelsRaw(ProtocolParamsMapper.fromNodeProtocolParamToCardanoClient(json, 30).getCostModelsRaw());
+        assertThat(params.getKeyDeposit()).isEqualTo("2000000");
+        assertThat(params.getProtocolMajorVer()).isEqualTo(12);
+        var base = InMemoryLedgerView.builder().protocolParams(params);
+        for (var area : InMemoryLedgerView.Area.values()) {
+            if (area != InMemoryLedgerView.Area.UTXO && area != InMemoryLedgerView.Area.PARAMS
+                    && area != InMemoryLedgerView.Area.ACCOUNTS) base.unavailable(area);
+        }
+        var hex = HexFormat.of();
+        var path = LeiosVoteFixture.checked("read-31368.cbor",
+                "8554d42b114472f807388ea6b7eb80db4340d805007689afabb8e57ff4b743a3");
+        var extra = CborSpan.of(Files.readAllBytes(path));
+        // Fixed collateral and references must survive. Never add them to the set allowed to be spent.
+        for (var item : extra.get(0).entries()) {
+            var key = item.getKey();
+            var point = new Outpoint(hex.formatHex(key.get(0).byteString()), Math.toIntExact(key.get(1).asLong()));
+            var raw = RawOutput.of(item.getValue());
+            var output = TransactionOutput.deserialize(CborSerializationUtil.deserialize(item.getValue().bytes()));
+            base.utxo(new UtxoEntry(point, output, raw.inlineDatumBytes().orElse(null)));
+        }
+        for (var item : extra.get(1).entries()) {
+            var credential = CredentialKey.script(hex.formatHex(item.getKey().byteString()));
+            accounts.add(AccountState.registered(credential, BigInteger.valueOf(item.getValue().asLong())));
+        }
+        accounts.forEach(base::account);
+        store.forEachUtxoRecord(utxo -> {
+            live.add(utxo.outpoint());
+            base.utxo(UtxoConversions.toEntry(utxo.outpoint(), utxo));
+        });
+        view = OverlayLedgerView.over(base.build());
+    }
+
+    static List<byte[]> endorsed(EndorserStore db, LeiosPoint point, int count) {
+        var all = new MsgLeiosBlockTxsRequest(point, LeiosTxBitmap.firstN(count),
+                MsgLeiosBlockTxsRequest.BitmapEncoding.BYTE_STRING);
+        var txs = db.transactions(all, 2_100_000).getTransactions();
+        assertThat(txs).hasSize(count);
+        return txs;
+    }
+
+    void apply(EndorserStore db, RawHeader parent, RawBlock block, int endorsedCount) {
+        var issuer = Blake2bUtil.blake2bHash224(block.rawHeader().issuerVkey());
+        blocks.merge(HexFormat.of().formatHex(issuer), 1, Integer::sum);
+        if (block.leiosCertificate().isPresent()) {
+            var point = new LeiosPoint(parent.slot(), parent.ebReferencesAnnouncement().orElseThrow().hash());
+            for (var tx : endorsed(db, point, endorsedCount)) apply(tx, parent.slot());
+        }
+        for (int i = 0; i < block.txCount(); i++) apply(block.transaction(i).bytes(), block.rawHeader().slot());
+    }
+
+    DijkstraChecks.Assessment assess(byte[] bytes, long slot) {
+        int epoch = LeiosVoteFixture.musashiEpoch(slot);
+        assertThat(epoch).isEqualTo(30);
+        var env = new ValidationEnv(slot, epoch, 12, 0, NetworkId.TESTNET, SLOTS, new byte[32]);
+        return DijkstraChecks.assess(bytes, env, view, params, evaluator);
+    }
+
+    private void apply(byte[] bytes, long slot) {
+        var result = assess(bytes, slot);
+        assertThat(result).as("transaction %s at slot %s", count, slot).isInstanceOf(DijkstraChecks.Applied.class);
+        var applied = (DijkstraChecks.Applied) result;
+        var effects = applied.effects();
+        for (var input : effects.consumed()) {
+            assertThat(live.remove(input)).as("consume %s", input).isTrue();
+            updateStake(view.utxo(input).require("spent output"), -1);
+        }
+        for (var output : effects.produced()) {
+            assertThat(live.add(output.outpoint())).isTrue();
+            updateStake(output, 1);
+        }
+        view = view.apply(effects);
+        fees = fees.add(applied.fee());
+        count++;
+    }
+
+    private void updateStake(UtxoEntry entry, int direction) {
+        var output = entry.output();
+        AddressProvider.getDelegationCredential(new Address(output.getAddress())).ifPresent(credential ->
+                stake.merge(CredentialKey.of(credential), output.getValue().getCoin().multiply(BigInteger.valueOf(direction)),
+                        BigInteger::add));
+    }
+
+    void checkExecutions(int transactions, int scripts) {
+        assertThat(evaluator.transactions).isEqualTo(transactions);
+        assertThat(evaluator.executions).isEqualTo(scripts);
+    }
+
+    void compare(DefaultUtxoStore store) throws Exception {
+        checkExecutions(2_053, 33_091);
+        var digest = MessageDigest.getInstance("SHA-256");
+        blocks.forEach((id, n) -> digest.update((id + " " + n + "\n").getBytes(StandardCharsets.US_ASCII)));
+        assertThat(HexFormat.of().formatHex(digest.digest()))
+                .isEqualTo("585ce0cdb4ac470079339f9be388ce143c69b5bbab16df01d36a0e10a21d00a8");
+        stake.values().removeIf(BigInteger.ZERO::equals);
+        assertThat(stake).isEqualTo(Map.of(
+                CredentialKey.key("a82c54a071d3b583ef5b14bc4601a50f0626aded2a96d96b9e2453e9"),
+                BigInteger.valueOf(-12_874_894_161L)));
+        for (var account : accounts) assertThat(view.account(account.credential()).require("account")).isEqualTo(account);
+        assertThat(count).isEqualTo(32_521);
+        assertThat(fees).isEqualTo(BigInteger.valueOf(34_942_263_446L));
+        assertThat(live).hasSize(22_632);
+        store.forEachUtxoRecord(utxo -> {
+            assertThat(live.remove(utxo.outpoint())).isTrue();
+            assertThat(view.utxo(utxo.outpoint()).require("live output")).isEqualTo(UtxoConversions.toEntry(utxo.outpoint(), utxo));
+        });
+        assertThat(live).isEmpty();
+    }
+
+    private static final class ExecutionCounter implements ScriptPhaseEvaluator {
+        private final JulcScriptPhaseEvaluator julc = new JulcScriptPhaseEvaluator();
+        private int transactions;
+        private int executions;
+
+        @Override
+        public ScriptPhaseResult evaluateDijkstra(byte[] bytes, List<DijkstraScript> scripts, List<UtxoEntry> inputs,
+                                                   ProtocolParams params, SlotConfig slots) {
+            var result = julc.evaluateDijkstra(bytes, scripts, inputs, params, slots);
+            if (result instanceof ScriptPhaseResult.Passed passed) {
+                assertThat(scripts).allMatch(task -> task.script().language() == 3);
+                assertThat(passed.scripts()).hasSize(scripts.size())
+                        .allMatch(outcome -> outcome.success() && outcome.mem() > 0 && outcome.steps() > 0);
+                executions += passed.scripts().size();
+                transactions++;
+            }
+            return result;
+        }
+
+        @Override
+        public ScriptPhaseResult evaluate(byte[] bytes, Transaction tx, Map<Outpoint, UtxoEntry> inputs,
+                                          ProtocolParams params, SlotConfig slots) {
+            throw new AssertionError("Unexpected Conway evaluator");
+        }
+    }
+}
