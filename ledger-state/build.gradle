@@ -2,6 +2,7 @@ dependencies {
     api project(':cardano-api')
     api libs.yaci.core
 
+    implementation libs.blst.java
     implementation libs.rocksdb
     implementation libs.cbor
     implementation libs.cardano.client.core

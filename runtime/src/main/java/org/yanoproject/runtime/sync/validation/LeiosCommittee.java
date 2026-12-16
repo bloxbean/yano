@@ -4,6 +4,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
+import org.yanoproject.ledgerstate.LeiosBls;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot.Candidate;
 import supranational.blst.BLST_ERROR;
@@ -22,7 +23,6 @@ import java.util.function.LongToIntFunction;
  * Stake includes all active pools, even if they cannot sign or fall outside the committee. */
 public final class LeiosCommittee {
     private static final String SIGN = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
-    private static final String PROOF = "BLS_POP_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
 
     private record Seat(BigInteger stake, P2_Affine key) {}
 
@@ -60,17 +60,7 @@ public final class LeiosCommittee {
         var since = pool.blsRegisteredIn();
         if (since == null || since < 0 || since > epoch) throw new IllegalArgumentException("Invalid key epoch");
         if (epoch - since >= maxAge) return null;
-        byte[] vk = HexUtil.decodeHexString(pool.blsPublicKey());
-        if (vk.length != 192 || pool.blsProof() == null) throw new IllegalArgumentException("Missing w49 key or proof");
-        byte[] proof = HexUtil.decodeHexString(pool.blsProof());
-        if (proof.length != 96) throw new IllegalArgumentException("Wrong proof length");
-        var key = new P2_Affine(vk);
-        var pop = new P1_Affine(proof);
-        if (!Arrays.equals(key.serialize(), vk) || !Arrays.equals(pop.serialize(), proof)
-                || key.is_inf() || !key.in_group() || pop.is_inf() || !pop.in_group()
-                || pop.core_verify(key, true, key.compress(), PROOF) != BLST_ERROR.BLST_SUCCESS)
-            throw new IllegalArgumentException("Invalid BLS proof of possession");
-        return key;
+        return LeiosBls.verifyPossession(pool.blsPublicKey(), pool.blsProof());
     }
 
     public void verify(RawBlock parent, RawBlock child, ProtocolParamUpdate params,

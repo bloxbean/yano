@@ -50,6 +50,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -277,6 +278,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      */
     public static final class BatchStateOverlay {
         private final Map<ByteArrayKey, byte[]> values = new HashMap<>();
+        private PoolKeyIndex poolKeys;
 
         boolean contains(byte[] key) {
             return values.containsKey(new ByteArrayKey(key));
@@ -291,6 +293,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
 
         void clear() {
+            poolKeys = null;
             values.clear();
         }
 
@@ -3489,21 +3492,28 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 Set<String> owners = params.getPoolOwners() != null ? params.getPoolOwners() : Set.of();
                 String vrfKeyHash = params.getVrfKeyHash();
 
+                if (era == Era.Dijkstra && blockStateOverlay.poolKeys == null)
+                    blockStateOverlay.poolKeys = loadPoolKeys(currentEpoch);
+                var keys = blockStateOverlay.poolKeys;
                 var bls = era == Era.Dijkstra ? params.getBlsKey() : null;
                 Integer registeredIn = null;
                 if (bls != null) {
-                    if (bls.getPublicKey() == null || bls.getProofOfPossession() == null) {
+                    if (bls.getPublicKey() == null || bls.getProofOfPossession() == null)
                         throw new IllegalArgumentException("Incomplete BLS pool registration");
-                    }
-                    // An unchanged key cannot renew its age by re-registering the same pool.
-                    var old = treatAsFreshRegistration ? null : AccountStateCborCodec.decodePoolRegistration(prev);
-                    registeredIn = old != null && bls.getPublicKey().equalsIgnoreCase(old.blsPublicKey())
-                            ? old.blsRegisteredIn() : currentEpoch;
+                    LeiosBls.verifyPossession(bls.getPublicKey(), bls.getProofOfPossession());
+                    // POOLUPDATE at E+1 dates a rotated key to the mark at E+2. Replacing
+                    // pending parameters with the active key must preserve its original age.
+                    var active = keys.active(poolHash);
+                    if (active != null && bls.getPublicKey().equalsIgnoreCase(active.blsPublicKey()))
+                        registeredIn = active.blsRegisteredIn();
+                    else registeredIn = treatAsFreshRegistration ? currentEpoch : Math.addExact(currentEpoch, 2);
                 }
                 var data = new AccountStateCborCodec.PoolRegistrationData(
                         lifecycleDeposit, marginNum, marginDen, cost, pledge, rewardAccount, owners, vrfKeyHash,
                         bls == null ? null : bls.getPublicKey(), bls == null ? null : bls.getProofOfPossession(),
                         registeredIn);
+                if (keys != null) keys.register(poolHash,
+                        prev == null ? null : AccountStateCborCodec.decodePoolRegistration(prev), data);
                 byte[] val = AccountStateCborCodec.encodePoolRegistration(data);
                 putStateWithDelta(key, val, batch, deltaOps, blockStateOverlay);
 
@@ -4927,29 +4937,45 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         return utxoBalances;
     }
 
+    private void forEachRegisteredPool(BiConsumer<String, byte[]> consumer) throws RocksDBException {
+        try (var it = db.newIterator(cfState)) {
+            it.seek(new byte[]{PREFIX_POOL_DEPOSIT});
+            while (it.isValid() && it.key()[0] == PREFIX_POOL_DEPOSIT) {
+                byte[] key = it.key();
+                if (key.length != 29) throw new IllegalStateException("Invalid registered pool key");
+                consumer.accept(HexUtil.encodeHexString(Arrays.copyOfRange(key, 1, key.length)), it.value());
+                it.next();
+            }
+            it.status();
+        }
+    }
+
+    private AccountStateCborCodec.PoolRegistrationData activePoolRegistration(String pool, int votingEpoch) {
+        return historicalPoolRegistration(pool, votingEpoch).orElseThrow(
+                () -> new IllegalStateException("Missing active registration for pool " + pool));
+    }
+
+    private PoolKeyIndex loadPoolKeys(int epoch) throws RocksDBException {
+        var index = new PoolKeyIndex();
+        int votingEpoch = Math.addExact(epoch, 2);
+        forEachRegisteredPool((id, latest) -> index.load(id, activePoolRegistration(id, votingEpoch),
+                AccountStateCborCodec.decodePoolRegistration(latest)));
+        return index;
+    }
+
     private LeiosStakeSnapshot leiosMark(int epoch, Set<String> retired, Map<String, BigInteger> stakes)
             throws RocksDBException {
         int markEpoch = Math.addExact(epoch, 1);
         int committeeSize = committeeSize(markEpoch);
         int votingEpoch = Math.addExact(markEpoch, 1);
         var pools = new ArrayList<LeiosStakeSnapshot.Candidate>();
-        try (var it = db.newIterator(cfState)) {
-            it.seek(new byte[]{PREFIX_POOL_DEPOSIT});
-            while (it.isValid() && it.key()[0] == PREFIX_POOL_DEPOSIT) {
-                byte[] key = it.key();
-                if (key.length != 29) throw new IllegalStateException("Invalid registered pool key");
-                var id = HexUtil.encodeHexString(Arrays.copyOfRange(key, 1, key.length));
-                if (!retired.contains(id)) {
-                    // Active-epoch history excludes pending replacements, which are effective one mark later.
-                    var registration = historicalPoolRegistration(id, votingEpoch).orElseThrow(
-                            () -> new IllegalStateException("Missing active registration for pool " + id));
-                    var amount = stakes.remove(id);
-                    pools.add(new LeiosStakeSnapshot.Candidate(id, amount == null ? BigInteger.ZERO : amount, registration));
-                }
-                it.next();
+        forEachRegisteredPool((id, latest) -> {
+            if (!retired.contains(id)) {
+                var amount = stakes.remove(id);
+                pools.add(new LeiosStakeSnapshot.Candidate(id, amount == null ? BigInteger.ZERO : amount,
+                        activePoolRegistration(id, votingEpoch)));
             }
-            it.status();
-        }
+        });
         if (!stakes.isEmpty()) throw new IllegalStateException("Leios stake without registered pool");
         return new LeiosStakeSnapshot(votingEpoch, LeiosStakeSnapshot.maxKeyAge(epochParamProvider),
                 committeeSize, pools);
