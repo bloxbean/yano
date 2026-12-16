@@ -488,7 +488,7 @@ public final class RawTransaction {
         private static List<TxInRef> inputs(List<RawInput> views) {
             List<TxInRef> result = new ArrayList<>(views.size());
             for (RawInput input : views) {
-                result.add(new TxInRef(HexUtil.encodeHexString(input.transactionId()), input.index()));
+                result.add(TxInRef.from(input));
             }
             return result;
         }
