@@ -73,72 +73,82 @@ silently to W49.
 
 ## Pinned W49 export
 
-[Regeneration and format](../../qa/haskell/README.md) · [Compressed JSON](../src/test/resources/dijkstra/w49-imp.json.gz)
+[Regeneration and format](../../qa/haskell/README.md) · [Manifest](../src/test/resources/dijkstra/w49-imp/manifest.json) · [Results by suite](dijkstra-imp-results.md)
 
-The pinned executable ran twice with seed 490012 and produced identical bytes.
-Every example passed its Haskell assertions. Each step starts from its own captured
-pre-state. The 172 setup transitions are included below.
+Two runs with seed 490012 produced identical suite digests. All 970 examples in
+42 registered suites and 70 examples across seven additional implementation
+suites and the Dijkstra-only POOL registration passed. Both maxPool properties
+passed 100 generated checks each in Haskell. They are separate from the Java counts.
 
-| Suite | Examples | LEDGER steps | Applied | Rejected |
-| --- | --- | --- | --- | --- |
-| SUBLEDGER | 5 | 15 | 12 | 3 |
-| SUBUTXO | 30 | 72 | 48 | 24 |
-| SUBUTXOW | 66 | 186 | 123 | 63 |
-| Total | 101 | 273 | 183 | 90 |
+| Source | LEDGER | NEWEPOCH | Total |
+| --- | ---: | ---: | ---: |
+| Formal hooks | 9730 | 859 | 10589 |
+| Implementation only | 705 | 87 | 792 |
+| Total | 10435 | 946 | 11381 |
 
-The upstream formal hook matched 183 normalized states and recorded 80 joint
-rejections. Ten steps diverged under explicit upstream exceptions. These cover
-the V4 integrity hash and malformed witness, and four languages each for malformed
-reference scripts and invalid metadata. See formal ledger issues
-[#1086](https://github.com/IntersectMBO/formal-ledger-specifications/issues/1086)
-and [#1287](https://github.com/IntersectMBO/formal-ledger-specifications/issues/1287).
-The other 12 steps with that flag were setup steps that agreed. No example was skipped.
-These suites did not cross an epoch boundary.
+The upstream formal hook reported 9,956 normalized states, 521 joint rejections
+and 112 differences under an expected-exception flag. Those differences remain
+visible independently of Java outcomes. The exact original 273 SUBLEDGER,
+SUBUTXO and SUBUTXOW steps remain in the new corpus, including their CBOR.
+
+Every step starts from its captured pre-state. The trace includes setup.
+The two ConwayLEDGERS examples alone contribute 3,546 setup transitions.
+The [results](dijkstra-imp-results.md) list all 30 examples without a hook,
+including protocol-conditional cases and direct assertions. A passing setup
+does not establish that Yano ran a block, certificate, mempool, snapshot,
+ratification or reward assertion. Direct rule signals require separate fixtures.
 
 ## Offline replay
 
-Run the [test](../src/test/java/org/yanoproject/ledger/conformance/blueprint/DijkstraImpTest.java)
-with Java 25 and cached dependencies. The [step report](dijkstra-imp-results.md)
-was generated with the local CCL and JuLC builds from the
-[combined qualification](../../qa/dijkstra.md#combined-w49-qualification).
+The [test](../src/test/java/org/yanoproject/ledger/conformance/blueprint/DijkstraImpTest.java)
+uses Java 25 and cached dependencies. For the local profile use the
+[W49 replay builds](../../qa/dijkstra.md#w49-ledger-replay).
+The catalog profile requires the exact missing engine at each pinned step.
+New or resolved exclusions fail the gate.
 
 ```sh
 ./gradlew --offline :ledger-conformance:test --tests '*DijkstraImpTest'
 
 ./gradlew --offline -PuseMavenLocal=true \
   -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
-  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4c223e5f-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-32f5dbf8-SNAPSHOT \
   -PlocalYaciVersion=0.5.0-pre18-f0ddc7e-SNAPSHOT -Dyano.qualifyJulcDijkstra=true \
   :ledger-conformance:test --tests '*DijkstraImpTest'
 ```
 
-The test checks the JSON and blob digests, decodes the step's own PV12 environment
-and state, and calls the same Dijkstra assessment as ledger replay. It compares each
-rejection's ordered rule names, constructors and script collection reasons. For
-successes it applies the effects to an overlay and compares the
-[blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
-plus fee and donation deltas. This includes UTxO, accounts, pool and DRep summaries,
-committee members and proposal summaries. The original state and rejection CBOR
-remain available for closer comparisons. Vote contents, full certificate and
-proposal data, aggregate deposits, stake snapshots, block limits, script argument
-bytes, costs and exact failure payloads are outside this comparison.
+The gate checks the patch, manifest and all suite digests. It compares ordered
+rule names, constructors, collection reasons, treasury and reference-script
+limit mismatches, and the coin delta on conservation failures. Successful
+transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
+plus fee, donation and deposit deltas. This includes UTxO, accounts, active
+and pending pool keys, DRep summaries, committee members and proposal summaries.
+The full results remain available in CBOR. Complete predicate payloads, exact
+vote and proposal data, script budgets, block limits and every ledger state
+field are outside this gate.
 
-| Build | Applied | Single failure | Multiple failures | Unsupported | Unexpected differences |
-| --- | --- | --- | --- | --- | --- |
-| Local CCL and JuLC | 183 | 58 | 32 | 0 | 0 |
-| Catalog | 179 | 52 | 32 | 10 | 0 |
+| Build | Applied | Single failure | Multiple failures | Epoch projections | Boundaries | Unexpected differences |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Local CCL and JuLC | 9859 | 481 | 79 | 946 | 16 | 0 |
+| Catalog | 9486 | 430 | 79 | 946 | 440 | 0 |
 
-The catalog lacks eight native-script evaluations and two JuLC evaluations for
-the invalid V3 parent and V4 guard. The test requires the exact step positions and
-engine explanations for each absent capability. A changed or resolved gap fails
-the gate for review. The ten formal discrepancies are a separate upstream result.
+The ConwayDELEG hard-fork example includes 13 PV10 and two PV13 steps.
+They must return `PV12 required`. ShelleyUTXOW constructs oversized metadata
+in memory. The encoded transaction must fail Yano's 64-byte wire limit.
+These 16 checks are excluded from LEDGER matches. The catalog also lacks
+[56 native](../src/test/resources/dijkstra/w49-native-unavailable.txt) and
+[368 JuLC](../src/test/resources/dijkstra/w49-julc-unavailable.txt) evaluations.
 
-The ledger-conformance workflow runs the catalog gate and uploads
-`ledger-conformance/build/conformance/dijkstra-imp.md`. Use the local builds
-for the full comparison before release. Regenerate the checked-in report with
-`:ledger-conformance:conformanceReport --tests '*DijkstraImpTest'` and the same
-local flags plus `-PamaruScenariosDir=<amaru checkout>`. The Haskell suite is
-only required to refresh the corpus.
+Each NEWEPOCH check compares the signal, epoch and slot, block counts, unchanged
+UTxO, cleared donations, fee and reserve changes against the completed reward
+update, pending pool key promotion, deposits and retirements. These are
+independent fixture invariants. Running the node's full epoch transition
+and comparing governance enactment, rewards and stake snapshots remains open.
+
+The CI report directory contains `dijkstra-imp.md` and `dijkstra-imp.tsv`.
+The trace identifies the suite and one-based example and step ordinals.
+To update the checked-in summary use the local flags above with
+`:ledger-conformance:conformanceReport --tests '*DijkstraImpTest'` and
+`-PamaruScenariosDir=<amaru checkout>`.
 
 ## SUBLEDGER pilot
 

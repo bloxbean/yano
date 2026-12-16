@@ -1,170 +1,178 @@
 package org.yanoproject.ledger.conformance.blueprint;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.luben.zstd.ZstdInputStream;
 import org.junit.jupiter.api.Test;
-import org.yanoproject.ledger.conformance.ConformanceSettings;
 import org.yanoproject.ledger.rules.LedgerFailure;
+import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
+import org.yanoproject.ledger.rules.effects.LedgerChange;
 import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder;
 import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder.State;
-import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import org.yanoproject.ledger.rules.view.OverlayLedgerView;
 import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
 
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import java.util.zip.GZIPInputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Differential replay of the W49 Haskell LEDGER steps. Each step gets its actual pre-state. */
 class DijkstraImpTest {
     private static final HexFormat HEX = HexFormat.of();
+    private static final Pattern AMOUNT = Pattern.compile("-?[0-9]+");
+    private static final Pattern COIN = Pattern.compile("Coin (-?[0-9]+)");
     private static final Pattern COLLECTION_REASON = Pattern.compile(
-            "NoRedeemer|UnsupportedScriptInSubTx PlutusV[123]|RedeemerPointerPointsToNothing");
+            "NoRedeemer|UnsupportedScriptInSubTx PlutusV[123]|RedeemerPointerPointsToNothing"
+                    + "|ScriptHashNotFoundForPurpose|ReferenceInputsNotDisjointFromInputs"
+                    + "|NoCostModel PlutusV[1234]|ByronTxOutInContext|InlineDatumsNotSupported|CertificateNotSupported"
+                    + "|CurrentTreasuryFieldNotSupported|VotingProceduresFieldNotSupported"
+                    + "|ProposalProceduresFieldNotSupported|TreasuryDonationFieldNotSupported");
     private static final String NATIVE = "ENGINE.EraNotSupported Dijkstra native evaluator unavailable";
     private static final String JULC = "ENGINE.EraNotSupported JuLC lacks PV12 arguments";
     private final JulcScriptPhaseEvaluator evaluator = new JulcScriptPhaseEvaluator();
 
-    record Corpus(String revision, String patch, int seed, List<Example> examples, Map<String, String> blobs) {}
-    record Example(List<String> path, String status, List<Step> steps) {}
-    record Step(String rule, String formal, boolean expectedException, String globals, List<String> failures, Map<String, String> cbor) {}
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String OUT_OF_ERA = "ENGINE.EraNotSupported PV12 required";
+    private static final String BAD_METADATA = "decode: bytes .size (0..64): bytestring exceeds 64 bytes";
+
+    record Corpus(String revision, String patch, int seed, List<Suite> suites) {}
+    record Suite(String suite, int examples, int steps, String sha256) {}
+    record Example(List<String> path, String status, int steps) {}
+    record Step(String rule, String formal, boolean expectedException, String globals,
+                List<String> failures, Map<String, Integer> cbor) {
+        String expected() {
+            return switch (rule) {
+                case "NEWEPOCH" -> "epoch projection";
+                case "LEDGER" -> failures.isEmpty() ? "apply" : failures.stream()
+                        .map(DijkstraImpTest::constructor).collect(Collectors.joining(", "));
+                default -> throw new IllegalArgumentException("Unexpected rule " + rule);
+            };
+        }
+    }
+
+    private InputStream resource(String name) throws IOException {
+        var in = getClass().getResourceAsStream("/dijkstra/" + name);
+        if (in == null) throw new IOException("Missing W49 resource " + name);
+        return in;
+    }
+
+    private Map<String, String> boundaries() throws IOException {
+        var gaps = new LinkedHashMap<String, String>();
+        // ConwayDELEG deliberately changes protocol version inside a Dijkstra scenario.
+        for (int index : List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 40, 41))
+            gaps.put("Imp-ConwayDELEG/15/" + index, OUT_OF_ERA);
+        // Shelley submits oversized metadata in memory. Yano must reject the corresponding wire bytes.
+        gaps.put("Imp-ShelleyUTXOW/9/1", BAD_METADATA);
+        if (!Boolean.getBoolean("yano.nativeGuardEvaluator")) addMissing(gaps, "native", NATIVE);
+        if (!Boolean.getBoolean("yano.qualifyJulcDijkstra")) addMissing(gaps, "julc", JULC);
+        return gaps;
+    }
+
+    private void addMissing(Map<String, String> gaps, String engine, String reason) throws IOException {
+        try (var in = resource("w49-" + engine + "-unavailable.txt")) {
+            for (var id : new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().toList())
+                assertThat(gaps.put(id, reason)).as(id).isNull();
+        }
+    }
 
     @Test
     void compareW49LedgerSteps() throws IOException, NoSuchAlgorithmException {
-        byte[] data;
-        try (var in = new GZIPInputStream(getClass().getResourceAsStream("/dijkstra/w49-imp.json.gz"))) {
-            data = in.readAllBytes();
-        }
         var hash = MessageDigest.getInstance("SHA-256");
-        assertThat(HEX.formatHex(hash.digest(data)))
-                .isEqualTo("212e6cd18d9af8b200db8483a49760f4bb75e192c76f5ab143c839c98f7b254b");
-        var corpus = new ObjectMapper().readValue(data, Corpus.class);
+        Corpus corpus;
+        try (var manifest = resource("w49-imp/manifest.json")) {
+            var bytes = manifest.readAllBytes();
+            assertThat(HEX.formatHex(hash.digest(bytes)))
+                    .isEqualTo("b8ae31cc28566beb311f99e5ae24610c00c20cdadd2d8ba32e06f5f9a70be80e");
+            corpus = JSON.readValue(bytes, Corpus.class);
+        }
         assertThat(corpus.revision()).isEqualTo("7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f");
-        try (var patch = getClass().getResourceAsStream("/dijkstra/w49-imp.patch")) {
+        try (var patch = resource("w49-imp.patch")) {
             assertThat(HEX.formatHex(hash.digest(patch.readAllBytes()))).isEqualTo(corpus.patch());
         }
         assertThat(corpus.seed()).isEqualTo(490012);
-        assertThat(corpus.examples()).hasSize(101);
-        var blobs = new LinkedHashMap<String, byte[]>();
-        corpus.blobs().forEach((id, hex) -> {
-            var bytes = HEX.parseHex(hex);
-            assertThat(HEX.formatHex(hash.digest(bytes))).isEqualTo(id);
-            blobs.put(id, bytes);
-        });
-        var report = new StringBuilder("| Example | Step | Rule | Haskell | Yano | Comparison | Formal check |\n")
-                .append("| --- | --- | --- | --- | --- | --- | --- |\n");
-        int steps = 0;
-        int accepted = 0;
-        int rejected = 0;
-        int multiple = 0;
-        int exceptions = 0;
-        int formalDifferences = 0;
-        // One-based positions in the pinned corpus, including setup. Require the exact missing engine.
-        var unavailable = new LinkedHashMap<Integer, String>();
-        if (!Boolean.getBoolean("yano.nativeGuardEvaluator")) {
-            for (int index : List.of(124, 126, 128, 129, 131, 132, 136, 138)) unavailable.put(index, NATIVE);
-        }
-        if (!Boolean.getBoolean("yano.qualifyJulcDijkstra")) {
-            unavailable.put(82, JULC); // phase-2 invalid parent
-            unavailable.put(173, JULC); // V4 top-level guard
-        }
-        int unsupported = 0;
-        var differences = new ArrayList<String>();
-        for (var example : corpus.examples()) {
-            String name = String.join(" / ", example.path().subList(3, example.path().size()));
-            if (!example.status().equals("Success") || example.steps().isEmpty()) {
-                differences.add(name + " has " + example.steps().size() + " captured steps and status " + example.status());
+        assertThat(corpus.suites()).hasSize(50);
+        var gaps = boundaries();
+        var report = new ImpReport();
+        for (var suite : corpus.suites()) {
+            String file = suite.suite().replace('/', '-');
+            hash.reset();
+            try (var raw = new ZstdInputStream(resource("w49-imp/" + file + ".bin.zst"));
+                 var in = new DataInputStream(new BufferedInputStream(new DigestInputStream(raw, hash)))) {
+                for (int i = 1; i <= suite.examples(); i++) {
+                    var example = JSON.readValue(read(in, in.readInt()), Example.class);
+                    var name = String.join(" / ", example.path().subList(4, example.path().size()));
+                    assertThat(example.status()).as(name).isEqualTo("Success");
+                    report.example(file + "/" + i, name, example.steps());
+                    for (int j = 1; j <= example.steps(); j++) {
+                        var step = JSON.readValue(read(in, in.readInt()), Step.class);
+                        String id = file + "/" + i + "/" + j;
+                        var fields = new LinkedHashMap<String, byte[]>();
+                        for (var part : step.cbor().entrySet()) fields.put(part.getKey(), read(in, part.getValue()));
+                        String actual;
+                        try {
+                            actual = replay(step, fields);
+                        } catch (TxDecodingException bad) {
+                            actual = "decode: " + bad.getMessage();
+                        } catch (RuntimeException problem) {
+                            throw new IllegalStateException(id + " " + name, problem);
+                        }
+                        report.record(id, name, step, actual, gaps.remove(id));
+                    }
+                }
+                assertThat(in.read()).isEqualTo(-1);
             }
-            int ordinal = 0;
-            for (var step : example.steps()) {
-                String expected = step.failures().isEmpty() ? "apply" : step.failures().stream()
-                        .map(DijkstraImpTest::constructor).collect(Collectors.joining(", "));
-                String actual;
-                try {
-                    actual = replay(step, blobs);
-                } catch (LedgerStateUnavailableException missing) {
-                    actual = "unavailable " + missing.getMessage();
-                } catch (RuntimeException bad) {
-                    actual = "replay failed " + bad;
-                }
-                steps++;
-                boolean match = expected.equals(actual);
-                String comparison;
-                String gap = unavailable.get(steps);
-                if (actual.equals(gap)) {
-                    unsupported++;
-                    comparison = "unsupported";
-                } else if (gap != null && match) {
-                    comparison = "review resolved gap";
-                    differences.add(name + " step " + (ordinal + 1) + " now matches, remove the outdated exception");
-                } else if (!match) {
-                    comparison = "difference";
-                    differences.add(name + " step " + (ordinal + 1) + " expected " + expected + " got " + actual);
-                } else if (step.failures().isEmpty()) {
-                    accepted++;
-                    comparison = "state, fees, donations";
-                } else if (step.failures().size() == 1) {
-                    rejected++;
-                    comparison = "constructor";
-                } else {
-                    multiple++;
-                    comparison = "ordered constructors";
-                }
-                if (step.expectedException()) exceptions++;
-                if (step.formal().equals("difference") || step.formal().equals("translation failed")) {
-                    formalDifferences++;
-                    assertThat(step.expectedException()).as(name).isTrue();
-                }
-                report.append("| ").append(name).append(" | ").append(++ordinal).append(" | ").append(step.rule())
-                        .append(" | ").append(expected).append(" | ").append(actual).append(" | ")
-                        .append(comparison).append(" | ").append(step.formal())
-                        .append(step.expectedException() ? " (exception enabled)" : "").append(" |\n");
-            }
+            assertThat(HEX.formatHex(hash.digest())).as(file).isEqualTo(suite.sha256());
+            report.finish(suite);
         }
-        String summary = """
-                # W49 Dijkstra Imp replay
-
-                Ledger revision `%s` with seed %d. The %d examples include %d transitions, counting setup.
-
-                | Applied with projected state | Rejected with matching constructor | Ordered multiple failures | Unsupported | Differences | Formal discrepancies |
-                | --- | --- | --- | --- | --- | --- |
-                | %d | %d | %d | %d | %d | %d |
-
-                The comparison uses Haskell results. It checks the blueprint state projection, fees and donations on success.
-                Failures are compared by rule and constructor in order, including the script collection reason.
-                Unsupported transitions do not count as matches. Full payloads remain available for review.
-                The formal hook observed %d discrepancies in the %d steps where upstream enabled
-                an expected exception. A joint rejection in that hook does not compare failure details.
-
-                """.formatted(corpus.revision(), corpus.seed(), corpus.examples().size(), steps,
-                accepted, rejected, multiple, unsupported, differences.size(), formalDifferences, formalDifferences, exceptions);
-        ConformanceSettings.write("dijkstra-imp.md", "conformance.dijkstra.file", summary + report);
-        assertThat(differences).isEmpty();
-        assertThat(steps).isEqualTo(273);
-        assertThat(unsupported).isEqualTo(unavailable.size());
+        report.write(corpus);
+        assertThat(gaps).as("Unvisited exceptions").isEmpty();
     }
 
-    private String replay(Step step, Map<String, byte[]> blobs) {
-        if (!step.rule().equals("LEDGER")) return "unsupported " + step.rule();
-        var refs = step.cbor();
-        var input = DijkstraLedgerDecoder.input(blobs.get(refs.get("env")));
-        State before = DijkstraLedgerDecoder.state(input, blobs.get(refs.get("before")), blobs.get(refs.get("utxo-before")));
-        var result = DijkstraChecks.assess(blobs.get(refs.get("signal")), input.env(), before.ledger().view(),
+    private static byte[] read(DataInputStream in, int length) throws IOException {
+        if (length <= 0 || length > 16 * 1024 * 1024) throw new IOException("Invalid fixture length " + length);
+        var bytes = new byte[length];
+        in.readFully(bytes);
+        return bytes;
+    }
+
+    private String replay(Step step, Map<String, byte[]> refs) {
+        if (step.rule().equals("NEWEPOCH")) return DijkstraEpochCheck.compare(refs);
+        var input = DijkstraLedgerDecoder.input(refs.get("env"));
+        State before = DijkstraLedgerDecoder.state(input, refs.get("before"), refs.get("utxo-before"));
+        var result = DijkstraChecks.assess(refs.get("signal"), input.env(), before.ledger().view(),
                 input.params(), evaluator);
         if (result instanceof DijkstraChecks.Rejected rejected)
             return rejected.failures().stream().map(DijkstraImpTest::observed).collect(Collectors.joining(", "));
         if (!step.failures().isEmpty()) return "apply";
         var applied = (DijkstraChecks.Applied) result;
-        var after = DijkstraLedgerDecoder.state(input, blobs.get(refs.get("after")), blobs.get(refs.get("utxo-after")));
+        var after = DijkstraLedgerDecoder.state(input, refs.get("after"), refs.get("utxo-after"));
+        var deposits = before.deposits();
+        for (LedgerChange change : applied.effects().changes()) {
+            deposits = deposits.add(switch (change) {
+                case LedgerChange.AccountRegistered c -> c.deposit();
+                case LedgerChange.AccountUnregistered c -> c.refund().negate();
+                case LedgerChange.DRepRegistered c -> c.deposit();
+                case LedgerChange.DRepUnregistered c -> c.refund().negate();
+                case LedgerChange.PoolRegistered c -> c.deposit();
+                case LedgerChange.ProposalSubmitted c -> c.proposal().deposit();
+                default -> BigInteger.ZERO;
+            });
+        }
+        if (!deposits.equals(after.deposits())) return "deposit difference";
         if (!after.fees().subtract(before.fees()).equals(applied.fee())) return "fee difference";
         if (!after.donation().subtract(before.donation()).equals(applied.donation())) return "donation difference";
         var touched = new FinalStateCheck.Touched();
@@ -178,14 +186,26 @@ class DijkstraImpTest {
     private static String observed(LedgerFailure failure) {
         String name = failure.qualifiedName();
         if (name.equals("ENGINE.EraNotSupported")) return name + " " + failure.detail();
-        return withCollectionReason(name, failure.detail());
+        return withDetail(name, failure.detail());
     }
 
-    private static String withCollectionReason(String name, String detail) {
+    private static String withDetail(String name, String detail) {
+        if (name.endsWith("TreasuryValueMismatch") || name.equals("LEDGER.DijkstraTxRefScriptsSizeTooBig")) {
+            var pair = AMOUNT.matcher(detail).results().map(match -> match.group()).toList();
+            if (pair.size() != 2) throw new IllegalArgumentException("Unexpected mismatch " + detail);
+            return name + " " + pair;
+        }
+        if (name.equals("UTXO.ValueNotConservedUTxO") || name.equals("UTXO.ValueNotConservedInLegacyMode")) {
+            // W49 reports consumed and produced values. The Java rule reports their difference.
+            var coins = COIN.matcher(detail).results().map(match -> new BigInteger(match.group(1))).toList();
+            if (coins.size() != (detail.contains("Mismatch") ? 2 : 1))
+                throw new IllegalArgumentException("Unexpected value mismatch " + detail);
+            return name + " delta " + (coins.size() == 1 ? coins.getFirst() : coins.getFirst().subtract(coins.getLast()));
+        }
         if (!name.equals("UTXOS.CollectErrors")) return name;
         String reasons = COLLECTION_REASON.matcher(detail).results().map(match -> match.group())
                 .collect(Collectors.joining(", "));
-        if (reasons.isEmpty()) throw new IllegalArgumentException("Unknown collection error " + detail);
+        if (reasons.isEmpty()) throw new IllegalArgumentException("Unrecognized collection error " + detail);
         return name + " (" + reasons + ")";
     }
 
@@ -194,6 +214,19 @@ class DijkstraImpTest {
         String rule = "LEDGER";
         for (String token : failure.split("[() ]+")) {
             switch (token) {
+                case "DijkstraEntitiesFailure" -> rule = "ENTITIES";
+                case "SubEntitiesFailure" -> rule = "SUBENTITIES";
+                case "CertsFailure", "CertFailure", "SubCertsFailure", "SubCertFailure",
+                     "DijkstraSubDelegPredFailure", "DijkstraSubPoolPredFailure", "DijkstraSubGovCertPredFailure",
+                     "DijkstraSubGovPredFailure" -> { }
+                case "DelegFailure" -> rule = "DELEG";
+                case "SubDelegFailure" -> rule = "SUBDELEG";
+                case "PoolFailure" -> rule = "POOL";
+                case "SubPoolFailure" -> rule = "SUBPOOL";
+                case "GovCertFailure" -> rule = "GOVCERT";
+                case "SubGovCertFailure" -> rule = "SUBGOVCERT";
+                case "DijkstraGovFailure" -> rule = "GOV";
+                case "SubGovFailure" -> rule = "SUBGOV";
                 case "DijkstraSubLedgersFailure" -> rule = "SUBLEDGERS";
                 case "SubLedgerFailure" -> rule = "SUBLEDGER";
                 case "SubUtxowFailure" -> rule = "SUBUTXOW";
@@ -201,7 +234,7 @@ class DijkstraImpTest {
                 case "DijkstraUtxowFailure" -> rule = "UTXOW";
                 case "UtxoFailure" -> rule = "UTXO";
                 case "UtxosFailure" -> rule = "UTXOS";
-                default -> { return withCollectionReason(rule + "." + token, failure); }
+                default -> { return withDetail(rule + "." + token, failure); }
             }
         }
         throw new IllegalArgumentException("Unrecognized failure " + failure);
