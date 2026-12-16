@@ -65,7 +65,8 @@ class LeiosNotifyTest {
                 }
             }
             @Override public void onDisconnect() {
-                onNotifyError(new IllegalStateException("Disconnected before LeiosNotify completed"));
+                // Session.start() resets agents through disconnected() before attaching the first channel.
+                if (accepted.isDone()) onNotifyError(new IllegalStateException("LeiosNotify disconnected"));
             }
             @Override public void onNotifyError(Throwable error) {
                 offered.completeExceptionally(error);
