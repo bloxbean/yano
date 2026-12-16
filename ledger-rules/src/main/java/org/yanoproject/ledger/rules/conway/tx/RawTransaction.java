@@ -3,7 +3,6 @@ package org.yanoproject.ledger.rules.conway.tx;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
 import com.bloxbean.cardano.client.spec.Era;
-import com.bloxbean.cardano.client.transaction.raw.RawExUnits;
 import com.bloxbean.cardano.client.transaction.raw.RawInput;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
@@ -530,9 +529,7 @@ public final class RawTransaction {
         private void readRedeemers(List<com.bloxbean.cardano.client.transaction.raw.RawRedeemer> views) {
             TreeMap<Long, RawRedeemer> byKey = new TreeMap<>();
             for (var view : views) {
-                RawExUnits units = view.units();
-                RawRedeemer redeemer = new RawRedeemer(view.tag(), view.index(), units.mem(), units.steps(),
-                        view.data());
+                RawRedeemer redeemer = RawRedeemer.from(view);
                 byKey.put(redeemer.key(), redeemer);
             }
             redeemers.addAll(byKey.values());

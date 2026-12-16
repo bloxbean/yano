@@ -256,25 +256,28 @@ public final class UtxowSubject {
      */
     public Redeemers redeemers() {
         if (redeemers == null) {
-            RawTransaction raw = ctx.raw();
-            Map<Long, NeededScript> neededKeys = new LinkedHashMap<>();
-            List<NeededScript> neededList = neededPlutus();
-            neededList.forEach(n -> neededKeys.putIfAbsent(n.key(), n));
-            Set<Long> present = new HashSet<>();
-            for (RawRedeemer r : raw.redeemers()) {
-                present.add(r.key());
-            }
-            List<String> extra = new ArrayList<>();
-            for (RawRedeemer r : raw.redeemers()) {
-                if (!neededKeys.containsKey(r.key())) {
-                    extra.add(WitnessNeeds.purposeName(r.tag()) + " (AsIx " + r.index() + ")");
-                }
-            }
-            List<String> missing = neededList.stream().filter(n -> !present.contains(n.key()))
-                    .map(NeededScript::toString).toList();
-            redeemers = new Redeemers(List.copyOf(extra), missing);
+            redeemers = compareRedeemers(neededPlutus(), ctx.raw().redeemers());
         }
         return redeemers;
+    }
+
+    /** Compare one body's Plutus purposes with its redeemers in ledger map order. */
+    public static Redeemers compareRedeemers(List<NeededScript> neededList, List<RawRedeemer> actual) {
+        Map<Long, NeededScript> neededKeys = new LinkedHashMap<>();
+        neededList.forEach(n -> neededKeys.putIfAbsent(n.key(), n));
+        Set<Long> present = new HashSet<>();
+        for (RawRedeemer r : actual) {
+            present.add(r.key());
+        }
+        List<String> extra = new ArrayList<>();
+        for (RawRedeemer r : actual) {
+            if (!neededKeys.containsKey(r.key())) {
+                extra.add(WitnessNeeds.purposeName(r.tag()) + " (AsIx " + r.index() + ")");
+            }
+        }
+        List<String> missing = neededList.stream().filter(n -> !present.contains(n.key()))
+                .map(NeededScript::toString).toList();
+        return new Redeemers(List.copyOf(extra), missing);
     }
 
     public static SortedSet<String> difference(Set<String> a, Set<String> b) {

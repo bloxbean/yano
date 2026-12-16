@@ -22,6 +22,7 @@ import org.yanoproject.ledger.rules.conway.tx.BootstrapWitness;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.conway.tx.RawOutput;
 import org.yanoproject.ledger.rules.conway.tx.RawParamUpdate;
+import org.yanoproject.ledger.rules.conway.tx.RawRedeemer;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
 import org.yanoproject.ledger.rules.conway.tx.RawTransaction;
 import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
@@ -37,6 +38,7 @@ import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -86,16 +88,19 @@ public final class DijkstraChecks {
                     if (failure != null) return failure;
                 }
                 var needs = DijkstraWitnessNeeds.resolve(member.body(Era.Dijkstra), resolved, view, tx.isValid());
-                scripts.require(needs.scripts());
+                var hashes = needs.scripts();
+                scripts.require(hashes);
                 var verified = new HashSet<String>();
                 failure = checkWitnesses(member, needs, verified);
-                var languages = scripts.languages(needs.scripts());
+                var languages = scripts.languages(hashes);
                 if (failure == null) failure = checkDatums(member, resolved, scripts, languages);
+                if (failure == null && member == tx) failure = checkRedeemers(member, needs, scripts);
                 if (failure == null) failure = checkMetadata(member);
                 if (failure == null) failure = checkDeclarations(member);
                 if (failure == null) failure = checkIntegrity(member, languages, params);
+                if (failure == null && member != tx) failure = checkRedeemers(member, needs, scripts);
                 if (failure != null) return member == tx ? failure : childFailure(failure);
-                failure = checkNativeScripts(member, needs, scripts, verified, localGuards);
+                failure = checkNativeScripts(member, hashes, scripts, verified, localGuards);
                 // Keep checking independent predicates when this build lacks the PV12 evaluator.
                 if (failure != null && failure.rule() == LedgerRuleName.ENGINE) unavailable = failure;
                 else if (failure != null) return member == tx ? failure : childFailure(failure);
@@ -238,10 +243,10 @@ public final class DijkstraChecks {
         return missing.isEmpty() ? null : ConwayPredicate.MISSING_VKEY_WITNESSES.failure(missing.toString());
     }
 
-    private static LedgerFailure checkNativeScripts(RawTx tx, DijkstraWitnessNeeds needs, BatchScripts scripts,
+    private static LedgerFailure checkNativeScripts(RawTx tx, Set<String> hashes, BatchScripts scripts,
                                                    Set<String> verifiedKeys, Set<Credential> guards) {
         var body = tx.body(Era.Dijkstra);
-        for (var hash : needs.scripts()) {
+        for (var hash : hashes) {
             var script = scripts.get(hash);
             if (script == null || !script.isNative()) continue;
             var result = script.evaluateDijkstra(verifiedKeys,
@@ -251,6 +256,20 @@ public final class DijkstraChecks {
             if (!result.get()) return new LedgerFailure(LedgerRuleName.UTXOW, "ScriptWitnessNotValidatingUTXOW",
                     LedgerFailure.Phase.PHASE_1, hash);
         }
+        return null;
+    }
+
+    private static LedgerFailure checkRedeemers(RawTx member, DijkstraWitnessNeeds needs, BatchScripts scripts) {
+        var needed = needs.purposes().stream().filter(purpose -> {
+            var script = scripts.get(purpose.hash());
+            return script != null && script.isPlutus();
+        }).toList();
+        var actual = member.witnessSet(Era.Dijkstra).redeemers().orElse(List.of()).stream()
+                .map(RawRedeemer::from).sorted(Comparator.comparingLong(RawRedeemer::key)).toList();
+        var difference = UtxowSubject.compareRedeemers(needed, actual);
+        if (!difference.extra().isEmpty()) return ConwayPredicate.EXTRA_REDEEMERS.failure(difference.extra().toString());
+        if (!difference.missing().isEmpty())
+            return ConwayPredicate.MISSING_REDEEMERS.failure(difference.missing().toString());
         return null;
     }
 

@@ -7,6 +7,7 @@ import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
+import org.yanoproject.ledger.rules.conway.utxow.WitnessNeeds.NeededScript;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
 import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
@@ -62,8 +63,40 @@ class DijkstraWitnessNeedsTest {
                 + withdrawal + mint + guard + reference + vote + proposal + deposit + "a0f5f6"));
         var needs = DijkstraWitnessNeeds.resolve(tx.body(Era.Dijkstra), Map.of(spend, entry), view, true);
         assertThat(needs.keys()).isEmpty();
+        assertThat(needs.purposes()).extracting(NeededScript::tag).containsExactly(0, 3, 2, 1, 4, 5, 6);
+        assertThat(needs.purposes()).extracting(NeededScript::index).containsOnly(0L);
         assertThat(needs.scripts()).containsExactlyInAnyOrder(HexFormat.of().formatHex(MutationWorld.ALWAYS_SUCCEEDS.getScriptHash()),
                 "41".repeat(28), "42".repeat(28), "43".repeat(28), "44".repeat(28), "45".repeat(28), "46".repeat(28));
+    }
+
+    @Test
+    void indexesTheFullCollectionBeforeSelectingScripts() {
+        var view = MutationWorld.view(12);
+        var key = new TxInRef("11".repeat(32), 0);
+        var spend = new TxInRef("22".repeat(32), 0);
+        var resolved = Map.of(key, view.utxo(key.outpoint()).orElseThrowUnavailable().orElseThrow(),
+                spend, view.utxo(spend.outpoint()).orElseThrowUnavailable().orElseThrow());
+        String inputs = "0082825820" + spend.txIdHex() + "00825820" + key.txIdHex() + "00";
+        String script = "8201581c" + OWNER;
+        String credential = "8200581c" + OPERATOR;
+        String certs = "04828307" + credential + "018307" + script + "01";
+        String rewards = "05a2581de0" + OPERATOR + "01581df0" + OWNER + "01";
+        String mint = "09a2581c" + OWNER + "a14001581c" + OPERATOR + "a14001";
+        String guards = "0e82" + credential + script;
+        String action = "a1825820" + "23".repeat(32) + "008201f6";
+        String votes = "13a38203581c" + OWNER + action + "8202581c" + OPERATOR + action
+                + "8200581c" + OPERATOR + action;
+        String anchor = "82605820" + "00".repeat(32);
+        String proposal = "8401581df0" + OWNER;
+        String proposals = "1482" + proposal + "8106" + anchor + proposal + "8302a1581de0" + OWNER
+                + "01581c" + OWNER + anchor;
+        var tx = RawTx.of(HexFormat.of().parseHex("84a9" + inputs + "01800201" + certs + rewards + mint
+                + guards + votes + proposals + "a0f5f6"));
+        var needs = DijkstraWitnessNeeds.resolve(tx.body(Era.Dijkstra), resolved, view, true);
+        assertThat(needs.purposes()).extracting(NeededScript::tag).containsExactly(0, 3, 2, 1, 1, 4, 5, 6);
+        assertThat(needs.purposes()).extracting(NeededScript::index).containsExactly(1L, 0L, 1L, 0L, 1L, 1L, 1L, 1L);
+        assertThat(needs.purposes().get(3).hash()).isEqualTo(OPERATOR);
+        assertThat(needs.purposes().get(4).hash()).isEqualTo(OWNER);
     }
 
     @Test
