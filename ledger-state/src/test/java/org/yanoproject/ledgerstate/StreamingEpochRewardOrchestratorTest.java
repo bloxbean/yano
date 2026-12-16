@@ -1,5 +1,7 @@
 package org.yanoproject.ledgerstate;
 
+import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
+import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.cardanofoundation.rewards.calculation.EpochCalculation;
 import org.cardanofoundation.rewards.calculation.config.NetworkConfig;
 import org.cardanofoundation.rewards.calculation.domain.Delegator;
@@ -46,14 +48,7 @@ class StreamingEpochRewardOrchestratorTest {
         Epoch epochInfo = Epoch.builder().number(8).fees(BigInteger.valueOf(1_000_000L))
                 .blockCount(100).nonOBFTBlockCount(80)
                 .activeStake(BigInteger.valueOf(1_000_000_000L)).build();
-        NetworkConfig network = NetworkConfig.builder()
-                .networkMagic(1).totalLovelace(BigInteger.valueOf(45_000_000_000_000_000L))
-                .poolDepositInLovelace(BigInteger.valueOf(500_000_000L))
-                .expectedSlotsPerEpoch(432_000).genesisConfigSecurityParameter(2_160)
-                .shelleyStartEpoch(0).allegraHardforkEpoch(0).vasilHardforkEpoch(0)
-                .bootstrapAddressAmount(BigInteger.ZERO).activeSlotCoefficient(0.05)
-                .shelleyInitialReserves(BigInteger.ZERO).shelleyInitialTreasury(BigInteger.ZERO)
-                .shelleyInitialUtxo(BigInteger.ZERO).build();
+        NetworkConfig network = postVasilNetwork();
         BigInteger reserves = BigInteger.valueOf(10_000_000_000_000_000L);
         BigInteger treasury = BigInteger.valueOf(1_000_000_000_000_000L);
         HashSet<String> empty = new HashSet<>();
@@ -67,7 +62,7 @@ class StreamingEpochRewardOrchestratorTest {
         var actual = StreamingEpochRewardOrchestrator.calculate(
                 10, reserves, treasury, parameters, epochInfo, Set.of(), empty, List.of(),
                 List.of(StreamingEpochRewardOrchestrator.PoolRewardInput.fromLegacy(pool)).iterator(),
-                empty, registered, registered, empty, empty, network,
+                empty, registered, registered, empty, empty, network, null,
                 null, BigInteger.ZERO, BigInteger.ZERO,
                 (input, poolResult, totals, replayed) -> streamedPools.add(poolResult));
 
@@ -91,7 +86,7 @@ class StreamingEpochRewardOrchestratorTest {
         var resumed = StreamingEpochRewardOrchestrator.calculate(
                 10, reserves, treasury, parameters, epochInfo, Set.of(), empty, List.of(),
                 List.of(StreamingEpochRewardOrchestrator.PoolRewardInput.fromLegacy(pool)).iterator(),
-                empty, registered, registered, empty, empty, network,
+                empty, registered, registered, empty, empty, network, null,
                 poolId, expected.getTotalDistributedRewards(),
                 expected.getPoolRewardCalculationResults().getFirst()
                         .getUnspendableEarnedRewards(),
@@ -172,7 +167,7 @@ class StreamingEpochRewardOrchestratorTest {
         var actual = StreamingEpochRewardOrchestrator.calculate(
                 10, reserves, treasury, parameters, epochInfo, Set.of(), deregistered,
                 List.of(), inputs.iterator(), lateDeregistered, registeredSince,
-                registeredUntil, empty, deregisteredOnBoundary, network,
+                registeredUntil, empty, deregisteredOnBoundary, network, null,
                 null, BigInteger.ZERO, BigInteger.ZERO,
                 (input, result, totals, replayed) ->
                         actualPools.put(result.getPoolId(), result));
@@ -197,6 +192,55 @@ class StreamingEpochRewardOrchestratorTest {
                     .isEqualTo(expectedPool.getOperatorReward());
             assertThat(memberRewardAmounts(actualPool))
                     .isEqualTo(memberRewardAmounts(expectedPool));
+        }
+    }
+
+    private static NetworkConfig postVasilNetwork() {
+        return NetworkConfig.builder()
+                .networkMagic(1).totalLovelace(BigInteger.valueOf(45_000_000_000_000_000L))
+                .poolDepositInLovelace(BigInteger.valueOf(500_000_000L))
+                .expectedSlotsPerEpoch(432_000).genesisConfigSecurityParameter(2_160)
+                .shelleyStartEpoch(0).allegraHardforkEpoch(0).vasilHardforkEpoch(0)
+                .bootstrapAddressAmount(BigInteger.ZERO).activeSlotCoefficient(0.05)
+                .shelleyInitialReserves(BigInteger.ZERO).shelleyInitialTreasury(BigInteger.ZERO)
+                .shelleyInitialUtxo(BigInteger.ZERO).build();
+    }
+
+    @Test
+    void dijkstraMaterializedAndStreamingFlagsAgreeOnPotsAndResumedTotals() {
+        var pool = pool("a1", credential("11"), credential("12"));
+        var parameters = ProtocolParameters.builder().decentralisation(BigDecimal.ZERO)
+                .treasuryGrowRate(new BigDecimal("0.2")).monetaryExpandRate(new BigDecimal("0.003"))
+                .optimalPoolCount(500).poolOwnerInfluence(new BigDecimal("0.3")).build();
+        var info = Epoch.builder().number(8).fees(BigInteger.valueOf(1_000_000L))
+                .blockCount(10).nonOBFTBlockCount(10).activeStake(pool.getActiveStake()).build();
+        var policy = new DijkstraPoolRewards(500, new NonNegativeInterval(BigInteger.valueOf(3), BigInteger.TEN),
+                new NonNegativeInterval(BigInteger.TWO, BigInteger.ONE), UnitInterval.fromString("1/10"),
+                ignored -> UnitInterval.fromString("1/20"));
+        var reserves = BigInteger.valueOf(10_000_000_000_000_000L);
+        var registered = new HashSet<>(Set.of(pool.getRewardAddress()));
+        var retired = new HashSet<>(Set.of(credential("12")));
+        var empty = new HashSet<String>();
+        var materialized = StreamingEpochRewardOrchestrator.PoolRewardInput.fromLegacy(pool);
+        var streaming = new StreamingEpochRewardOrchestrator.PoolRewardInput(pool, retired, empty);
+        List<StreamingEpochRewardOrchestrator.RunningTotals> totals = new ArrayList<>();
+        var baseline = StreamingEpochRewardOrchestrator.calculate(
+                10, reserves, BigInteger.ZERO, parameters, info, Set.of(), retired, List.of(),
+                List.of(materialized).iterator(), empty, registered, registered, empty, retired, postVasilNetwork(),
+                policy, null, BigInteger.ZERO, BigInteger.ZERO, (input, result, running, replayed) -> totals.add(running));
+        assertThat(totals.getFirst().distributed()).isPositive();
+        assertThat(totals.getFirst().unspendable()).isPositive();
+        for (boolean resume : List.of(false, true)) {
+            var actual = StreamingEpochRewardOrchestrator.calculate(
+                    10, reserves, BigInteger.ZERO, parameters, info, Set.of(), empty, List.of(),
+                    List.of(streaming).iterator(), empty, registered, registered, empty, retired, postVasilNetwork(),
+                    policy, resume ? pool.getPoolId() : null, resume ? totals.getFirst().distributed() : BigInteger.ZERO,
+                    resume ? totals.getFirst().unspendable() : BigInteger.ZERO,
+                    (input, result, running, replayed) -> {
+                        assertThat(replayed).isEqualTo(resume);
+                        assertThat(running).isEqualTo(totals.getFirst());
+                    });
+            assertThat(actual).usingRecursiveComparison().isEqualTo(baseline);
         }
     }
 

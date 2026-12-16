@@ -1,5 +1,6 @@
 package org.yanoproject.ledgerstate;
 
+import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.account.LedgerStateProvider;
@@ -483,7 +484,8 @@ public class EpochRewardCalculator {
                 .reduce(BigInteger.ZERO, BigInteger::add);
 
         // 3. Build pool states from snapshot (before epochInfo, needed for nonOBFTBlockCount)
-        var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch, PoolFloors.from(paramProvider, paramEpoch));
+        var floors = PoolFloors.from(paramProvider, paramEpoch);
+        var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch, floors);
         // cf-rewards param 9 is "poolsThatProducedBlocksInEpoch" — must only contain
         // pools that actually produced blocks, not ALL pools in the snapshot.
         var poolIds = poolStates.stream()
@@ -547,23 +549,24 @@ public class EpochRewardCalculator {
         // 9. Calculate
         EpochCalculationResult result;
         try {
-            result = EpochCalculation.calculateEpochRewardPots(
-                    epoch,
-                    prevReserves,
-                    prevTreasury,
-                    protocolParams,
-                    epochInfo,
-                    retiredPools,
-                    deregistered,
-                    mirCertificates,
-                    poolIds,
-                    poolStates,
-                    lateDeregistered,
-                    registeredSinceLast,
-                    registeredUntilNow,
-                    sharedPoolRewardAddresses,
-                    deregisteredOnBoundary,
-                    networkConfig);
+            var rewards = dijkstraRewards(paramProvider, paramEpoch, floors);
+            if (rewards == null) {
+                result = EpochCalculation.calculateEpochRewardPots(
+                        epoch, prevReserves, prevTreasury, protocolParams, epochInfo, retiredPools,
+                        deregistered, mirCertificates, poolIds, poolStates, lateDeregistered,
+                        registeredSinceLast, registeredUntilNow, sharedPoolRewardAddresses,
+                        deregisteredOnBoundary, networkConfig);
+            } else {
+                List<PoolRewardCalculationResult> results = new ArrayList<>();
+                var pools = poolStates.stream().map(StreamingEpochRewardOrchestrator.PoolRewardInput::fromLegacy);
+                result = StreamingEpochRewardOrchestrator.calculate(
+                        epoch, prevReserves, prevTreasury, protocolParams, epochInfo, retiredPools,
+                        deregistered, mirCertificates, pools.iterator(), lateDeregistered,
+                        registeredSinceLast, registeredUntilNow, sharedPoolRewardAddresses,
+                        deregisteredOnBoundary, networkConfig, rewards, null, BigInteger.ZERO, BigInteger.ZERO,
+                        (input, poolResult, totals, replayed) -> results.add(poolResult));
+                result.setPoolRewardCalculationResults(results);
+            }
         } catch (Exception e) {
             log.error("Reward calculation failed for epoch {}: {}", epoch, e.getMessage(), e);
             throw new RuntimeException("Reward calculation failed for epoch " + epoch, e);
@@ -648,15 +651,17 @@ public class EpochRewardCalculator {
                 SharedPoolRewardAddresses.getSharedAddressesWithoutReward(epoch, networkMagic));
         List<MirCertificate> mirCertificates = buildMirCertificates(feeEpoch);
 
+        var floors = PoolFloors.from(paramProvider, stakeEpoch);
         try (PreparedRewardFlags rewardFlags = prepareRewardCredentialFlags(snapshotKey, accounts);
              PoolMajorCursor pools = new PoolMajorCursor(snapshotKey, stakeEpoch, blockCounts,
-                     accounts, rewardFlags, PoolFloors.from(paramProvider, stakeEpoch))) {
+                     accounts, rewardFlags, floors)) {
             EpochCalculationResult result = StreamingEpochRewardOrchestrator.calculate(
                     epoch, previousReserves, previousTreasury, protocolParameters, epochInfo,
                     retiredPools, accounts.deregistered(), mirCertificates, pools,
                     accounts.lateDeregistered(), accounts.registeredSinceLast(),
                     accounts.registeredUntilNow(), sharedPoolRewardAddresses,
                     accounts.deregisteredOnBoundary(), networkConfig,
+                    dijkstraRewards(paramProvider, stakeEpoch, floors),
                     rewardResumeAfterPool, rewardResumeDistributed,
                     rewardResumeUnspendable,
                     (poolInput, poolResult, totals, replayed) -> {
@@ -994,16 +999,29 @@ public class EpochRewardCalculator {
 
     // Dijkstra Rewards.hs applies floors at reward time. Do not change active stake to
     // approximate a leverage cap. That cap only changes sigma-prime inside maxPool'.
-    record PoolFloors(BigInteger cost, BigDecimal margin) {
+    record PoolFloors(BigInteger cost, UnitInterval minimumMargin) {
         static PoolFloors from(EpochParamProvider params, int epoch) {
-            if (params.getProtocolMajor(epoch) < 12) return new PoolFloors(BigInteger.ZERO, BigDecimal.ZERO);
-            if (params.getMaxPledgeLeverage(epoch) != null) {
-                throw new UnsupportedOperationException("cf-rewards cannot apply Dijkstra pledge leverage");
-            }
+            if (params.getProtocolMajor(epoch) < 12) return new PoolFloors(BigInteger.ZERO, null);
             var margin = params.getMinPoolMargin(epoch);
             if (margin == null) throw new IllegalStateException("Missing Dijkstra minimum pool margin");
-            return new PoolFloors(params.getMinPoolCost(epoch), margin.safeRatio());
+            return new PoolFloors(params.getMinPoolCost(epoch), margin);
         }
+
+        BigDecimal margin() {
+            return minimumMargin == null ? BigDecimal.ZERO : minimumMargin.safeRatio();
+        }
+    }
+
+    private DijkstraPoolRewards dijkstraRewards(EpochParamProvider params, int epoch, PoolFloors floors) {
+        if (floors.minimumMargin() == null) return null;
+        return new DijkstraPoolRewards(params.getNOpt(epoch), params.getA0Interval(epoch),
+                params.getMaxPledgeLeverage(epoch), floors.minimumMargin(), pool -> {
+                    // PoolState's decimal margin passed through a double. Use the original fraction.
+                    if (accountStateStore == null) throw new IllegalStateException("Missing Dijkstra pool history");
+                    var data = accountStateStore.getPoolRegistrationDataAtEpoch(pool.getPoolId(), pool.getEpoch())
+                            .orElseThrow(() -> new IllegalStateException("Missing pool " + pool.getPoolId()));
+                    return new UnitInterval(data.marginNum(), data.marginDen());
+                });
     }
 
     private PoolState buildPoolState(String poolHash, HashSet<Delegator> delegators,
@@ -2181,7 +2199,8 @@ public class EpochRewardCalculator {
                 .map(AccountStateCborCodec.EpochDelegSnapshot::amount)
                 .reduce(BigInteger.ZERO, BigInteger::add);
 
-        var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch, PoolFloors.from(paramProvider, paramEpoch));
+        var floors = PoolFloors.from(paramProvider, paramEpoch);
+        var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch, floors);
         var rewardRules = resolveRewardRuleContext(epoch, stakeEpoch, protocolParams,
                 blockCounts, totalBlocks, networkConfig);
         protocolParams = rewardRules.protocolParameters();
