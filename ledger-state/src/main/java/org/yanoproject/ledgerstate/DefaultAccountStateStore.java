@@ -42,6 +42,7 @@ import org.yanoproject.api.genesis.ShelleyGenesisBootstrap;
 import org.yanoproject.api.utxo.StakeBalanceView;
 import org.yanoproject.api.utxo.StakeCredentialBalance;
 import org.yanoproject.api.utxo.UtxoState;
+import org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import org.rocksdb.*;
 import org.slf4j.Logger;
@@ -4704,6 +4705,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             throws RocksDBException {
         byte[] epochBytes = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(epoch).array();
         Map<String, BigInteger> leiosStake = isDijkstraOrLater(epoch) ? new HashMap<>() : null;
+        Map<RewardRestCredential, BigInteger> credits = leiosStake == null ? Map.of() : pendingGovernanceCredits();
         int count = 0;
         int skippedUnregistered = 0;
         int skippedZeroBalance = 0;
@@ -4880,34 +4882,24 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     }
                 }
 
-                // Compute stake amount = UTXO balance + withdrawable rewards
-                // reward_rest (proposal refunds, treasury withdrawals) is already credited to
-                // PREFIX_ACCT.reward in PostEpochTransition, so it's included in rewardBal.
-                java.math.BigInteger stakeAmount = java.math.BigInteger.ZERO;
-                if (orderedStake != null) {
-                    byte[] credentialHash = Arrays.copyOfRange(key, 2, key.length);
-                    java.math.BigInteger utxoBal = orderedStake.balanceFor(
-                            credType, credentialHash);
+                // Pool refunds are already in the account. W49 also includes this boundary's
+                // governance credits in SNAP, before the node commits those account changes.
+                BigInteger stakeAmount = BigInteger.ZERO;
+                if (orderedStake != null || utxoBalances != null) {
+                    stakeAmount = AccountStateCborCodec.decodeStakeAccount(acctVal).reward();
+                    if (orderedStake != null) {
+                        stakeAmount = stakeAmount.add(orderedStake.balanceFor(credType, Arrays.copyOfRange(key, 2, key.length)));
+                    }
                     if (utxoBalances != null) {
                         var credKey = new UtxoBalanceAggregator.CredentialKey(credType, credHash);
-                        utxoBal = utxoBal.add(utxoBalances.getOrDefault(
-                                credKey, java.math.BigInteger.ZERO));
+                        stakeAmount = stakeAmount.add(utxoBalances.getOrDefault(credKey, BigInteger.ZERO));
                     }
-                    var acctData = AccountStateCborCodec.decodeStakeAccount(acctVal);
-                    stakeAmount = utxoBal.add(acctData.reward());
+                    if (!credits.isEmpty()) {
+                        var account = new RewardRestCredential(credType, credHash);
+                        stakeAmount = stakeAmount.add(credits.getOrDefault(account, BigInteger.ZERO));
+                    }
+                    // Keep zero-balance owners for cf-rewards.
                     if (stakeAmount.signum() == 0) skippedZeroBalance++;
-                } else if (utxoBalances != null) {
-                    var credKey = new UtxoBalanceAggregator.CredentialKey(credType, credHash);
-                    java.math.BigInteger utxoBal = utxoBalances.getOrDefault(credKey, java.math.BigInteger.ZERO);
-                    var acctData = AccountStateCborCodec.decodeStakeAccount(acctVal);
-                    java.math.BigInteger rewardBal = acctData.reward();
-                    stakeAmount = utxoBal.add(rewardBal);
-
-                    // Include zero-balance delegators in the snapshot to match yaci-store's epoch_stake.
-                    // Zero-balance delegators may be pool owners, affecting ownerActiveStake in cf-rewards.
-                    if (stakeAmount.signum() == 0) {
-                        skippedZeroBalance++;
-                    }
                 }
 
                 // Build snapshot key: [epoch(4)][credType(1)][credHash(28)]
@@ -4982,6 +4974,26 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         forEachRegisteredPool((id, latest) -> index.load(id, activePoolRegistration(id, votingEpoch),
                 AccountStateCborCodec.decodePoolRegistration(latest)));
         return index;
+    }
+
+    private Map<RewardRestCredential, BigInteger> pendingGovernanceCredits() throws RocksDBException {
+        var processor = governanceBlockProcessor;
+        if (processor == null) return Map.of();
+        var governance = processor.getGovernanceStore();
+        var enacted = governance.getPendingEnactments();
+        var dropped = governance.getPendingDrops();
+        if (enacted.isEmpty() && dropped.isEmpty()) return Map.of();
+        var proposals = governance.getAllActiveProposals();
+        var refunds = GovernanceEpochProcessor.proposalRefunds(enacted, dropped, proposals, new HashSet<>());
+        var withdrawals = GovernanceEpochProcessor.aggregateTreasuryWithdrawals(enacted, proposals);
+        var credits = new HashMap<RewardRestCredential, BigInteger>();
+        for (var amounts : List.of(refunds, withdrawals)) {
+            amounts.forEach((address, amount) -> {
+                var credential = rewardRestCredential(address, amount);
+                if (credential != null) credits.merge(credential, amount, BigInteger::add);
+            });
+        }
+        return credits;
     }
 
     private LeiosStakeSnapshot leiosMark(int epoch, Set<String> retired, Map<String, BigInteger> stakes)

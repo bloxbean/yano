@@ -696,6 +696,17 @@ public class GovernanceEpochProcessor {
         return proposal;
     }
 
+    /** Preview the same deduplicated refunds as Phase 1 without writing any reward entries. */
+    public static Map<String, BigInteger> proposalRefunds(List<GovActionId> enactments, List<GovActionId> drops,
+                                                          Map<GovActionId, GovActionRecord> proposals,
+                                                          Set<GovActionId> removed) {
+        Map<String, BigInteger> refunds = new HashMap<>();
+        for (var step : planProposalRemovals(enactments, drops, proposals, new ProposalDropService())) {
+            claimForRemoval(step.id(), proposals, removed, refunds);
+        }
+        return refunds;
+    }
+
     /**
      * Sums the withdrawals of the enacted TreasuryWithdrawals actions per reward account, in
      * enactment order (the iteration order of the returned {@link java.util.HashMap} is therefore the

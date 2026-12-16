@@ -14,6 +14,8 @@ on:
     paths:
       - 'ledger-conformance/**'
       - 'ledger-rules/**'
+      - 'ledger-state/**'
+      - 'qa/tools/export_dijkstra_snap.py'
       - 'qa/haskell/w49-imp.patch'
       - 'qa/haskell/w49-direct.patch'
       - 'qa/tools/export_dijkstra_direct.py'
@@ -29,6 +31,8 @@ on:
     paths:
       - 'ledger-conformance/**'
       - 'ledger-rules/**'
+      - 'ledger-state/**'
+      - 'qa/tools/export_dijkstra_snap.py'
       - 'qa/haskell/w49-imp.patch'
       - 'qa/haskell/w49-direct.patch'
       - 'qa/tools/export_dijkstra_direct.py'
@@ -90,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew :ledger-conformance:test :runtime:test --tests '*DijkstraDirectTest' -PskipSigning=true --stacktrace \
+          ./gradlew :ledger-conformance:test :ledger-state:test --tests '*DijkstraSnapTest' :runtime:test --tests '*DijkstraDirectTest' -PskipSigning=true --stacktrace \
             -Pconformance.strict=true \
             -PamaruScenariosDir="$RUNNER_TEMP/amaru"
 

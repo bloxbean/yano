@@ -389,7 +389,9 @@ ledger pin update and before release qualification. Track gaps in #239.
 - [x] **A.8e.3** Check 946 boundary projections for distributed rewards, refunds, withdrawals, enactment, mark stake and set/go rotation. The checks consume upstream ratification and reward updates.
 - [x] **A.8e.4** [Export and check direct signals](../ledger-conformance/docs/dijkstra-imp.md#direct-w49-checks) for BBODY, EB, LEIOSCERT and LEDGERS. Compare 84 signals in 40 examples separately from setup transactions and check both genesis committees.
 - [x] **A.8e.5** Compare selected fields for each payload-bearing constructor in the 560 rejected W49 transactions. Check complete missing-account and datum sets.
-- [ ] **A.8e.6** Run the node epoch transition against reference states and extend nested predicate payload comparisons.
+- [x] **A.8e.6** [Replay 946 node boundaries](../ledger-conformance/docs/dijkstra-imp.md#node-boundary-replay) from the completed reward update. Compare mark, balances and surviving proposals through POOLREAP, SNAP, governance and spendable credits.
+- [ ] **A.8e.7** Compare SPO and DRep voting stake including active proposal deposits.
+- [ ] **A.8e.8** Independently recompute rewards and ratification, compare all resulting state and extend nested predicate payload comparisons.
 - [ ] **A.9** Recheck the Haskell and node-diversity pins during each review. Run Amaru and PRAGMA Dijkstra cases through their existing runners when available. Remove catalog gaps as the relevant dependencies ship.
 
 **Coverage and release decision.** Count each captured transition once. An upstream Hspec pass, a formal comparison, a Java ledger match and a projection check answer different questions. Require review for new, changed and resolved exclusions. Keep the live PV12 transition closed until the independent application and activation gates pass. The [replay report](../ledger-conformance/docs/dijkstra-imp-results.md) is evidence for M4.4A.

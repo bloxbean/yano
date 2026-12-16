@@ -6,6 +6,7 @@ dependencies {
     implementation libs.rocksdb
     implementation libs.cbor
     implementation libs.cardano.client.core
+    testImplementation libs.jackson.databind
     api(libs.cf.rewards.calculation) {
         // Exclude transitive google-collections which conflicts with guava in Quarkus
         exclude group: 'com.google.collections', module: 'google-collections'
