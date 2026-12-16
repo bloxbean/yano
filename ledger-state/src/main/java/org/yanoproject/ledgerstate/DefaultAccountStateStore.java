@@ -770,9 +770,10 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         this.eraProvider = eraProvider;
     }
 
-    /**
-     * Check if the given epoch is in the Conway era or later.
-     */
+    boolean isDijkstraOrLater(int epoch) {
+        return eraProvider != null && eraProvider.isEraOrLater(epoch, Era.Dijkstra.getValue());
+    }
+
     boolean isConwayOrLater(int epoch) {
         return eraProvider != null && eraProvider.isConwayOrLater(epoch);
     }
@@ -1467,6 +1468,10 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      */
     public Optional<AccountStateCborCodec.PoolRegistrationData> getPoolRegistrationDataAtEpoch(
             String poolHash, int epoch) {
+        return historicalPoolRegistration(poolHash, epoch).or(() -> getPoolRegistrationData(poolHash));
+    }
+
+    private Optional<AccountStateCborCodec.PoolRegistrationData> historicalPoolRegistration(String poolHash, int epoch) {
         try (RocksIterator it = db.newIterator(cfState)) {
             byte[] seekKey = poolParamsHistKey(poolHash, epoch);
             it.seekForPrev(seekKey);
@@ -1483,8 +1488,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 }
             }
         }
-        // Fall back to current params if no history entry found (pre-existing pools before history tracking)
-        return getPoolRegistrationData(poolHash);
+        return Optional.empty();
     }
 
     @Override
@@ -4668,12 +4672,14 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     org.yanoproject.api.archive.EpochArchiveStagingSink.StakeFact> archiveWriter)
             throws RocksDBException {
         byte[] epochBytes = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(epoch).array();
+        Map<String, BigInteger> leiosStake = isDijkstraOrLater(epoch) ? new HashMap<>() : null;
         int count = 0;
         int skippedUnregistered = 0;
         int skippedZeroBalance = 0;
         int skippedRetiredPool = 0;
 
-        // Build set of retired pool hashes (pools with retireEpoch <= snapshot epoch).
+        // Dijkstra reaps retiring pools before SNAP. Earlier eras snapshot before the reap.
+        int retirementCutoff = leiosStake == null ? epoch : Math.addExact(epoch, 1);
         // Delegations to retired pools must be excluded from the snapshot, matching
         // yaci-store's `NOT EXISTS (... p.status = 'RETIRED')` and Haskell node behavior.
         Set<String> retiredPools = new HashSet<>();
@@ -4684,7 +4690,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 if (rk.length < 2 || rk[0] != PREFIX_POOL_RETIRE) break;
                 long retireEpoch = AccountStateCborCodec.decodePoolRetirement(retireIt.value());
                 String poolHash = HexUtil.encodeHexString(Arrays.copyOfRange(rk, 1, rk.length));
-                if (retireEpoch <= epoch) {
+                if (retireEpoch <= retirementCutoff) {
                     retiredPools.add(poolHash);
                 }
                 retireIt.next();
@@ -4893,6 +4899,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 poolMajorKey[33] = (byte) credType;
                 System.arraycopy(key, 2, poolMajorKey, 34, 28);
                 writer.put(poolMajorKey, AccountStateCborCodec.encodePoolMajorStake(stakeAmount));
+                if (leiosStake != null) {
+                    if (orderedStake == null && utxoBalances == null)
+                        throw new IllegalStateException("Leios snapshot requires stake balances");
+                    leiosStake.merge(deleg.poolHash(), stakeAmount, BigInteger::add);
+                }
                 count++;
 
                 if (archiveWriter != null) archiveWriter.append(
@@ -4903,6 +4914,10 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 it.next();
             }
         }
+        if (leiosStake != null) {
+            var snapshot = leiosMark(epoch, retiredPools, leiosStake);
+            writer.put(LeiosStakeSnapshot.key(epoch), snapshot.encode());
+        }
         writer.setRowCount(count);
         log.info("Created delegation snapshot for epoch {} ({} delegations, amounts={}, skipped: {} unregistered, {} zero-balance, {} retired-pool, {} stale-delegation, {} dereg-after-deleg)",
                 epoch, count, orderedStake != null || utxoBalances != null,
@@ -4910,6 +4925,50 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 skippedStaleDelegation, skippedDeregAfterDeleg);
 
         return utxoBalances;
+    }
+
+    private LeiosStakeSnapshot leiosMark(int epoch, Set<String> retired, Map<String, BigInteger> stakes)
+            throws RocksDBException {
+        int markEpoch = Math.addExact(epoch, 1);
+        var params = paramTracker != null && paramTracker.isEnabled() ? paramTracker.getResolvedParams(markEpoch) : null;
+        if (params == null || params.getLeiosCommitteeSize() == null)
+            throw new IllegalStateException("Missing Leios parameters for epoch " + markEpoch);
+        int votingEpoch = Math.addExact(markEpoch, 1);
+        var pools = new ArrayList<LeiosStakeSnapshot.Candidate>();
+        try (var it = db.newIterator(cfState)) {
+            it.seek(new byte[]{PREFIX_POOL_DEPOSIT});
+            while (it.isValid() && it.key()[0] == PREFIX_POOL_DEPOSIT) {
+                byte[] key = it.key();
+                if (key.length != 29) throw new IllegalStateException("Invalid registered pool key");
+                var id = HexUtil.encodeHexString(Arrays.copyOfRange(key, 1, key.length));
+                if (!retired.contains(id)) {
+                    // Active-epoch history excludes pending replacements, which are effective one mark later.
+                    var registration = historicalPoolRegistration(id, votingEpoch).orElseThrow(
+                            () -> new IllegalStateException("Missing active registration for pool " + id));
+                    var amount = stakes.remove(id);
+                    pools.add(new LeiosStakeSnapshot.Candidate(id, amount == null ? BigInteger.ZERO : amount, registration));
+                }
+                it.next();
+            }
+            it.status();
+        }
+        if (!stakes.isEmpty()) throw new IllegalStateException("Leios stake without registered pool");
+        return new LeiosStakeSnapshot(votingEpoch, LeiosStakeSnapshot.maxKeyAge(epochParamProvider),
+                params.getLeiosCommitteeSize(), pools);
+    }
+
+    public LeiosStakeSnapshot leiosStakeForVotingEpoch(int votingEpoch) {
+        if (votingEpoch < 2) throw new IllegalArgumentException("No Leios set for epoch " + votingEpoch);
+        int sourceEpoch = votingEpoch - 2;
+        try {
+            if (!isSnapshotGenerationComplete(sourceEpoch))
+                throw new IllegalStateException("Missing completed stake snapshot for epoch " + sourceEpoch);
+            byte[] bytes = db.get(cfEpochSnapshot, LeiosStakeSnapshot.key(sourceEpoch));
+            if (bytes == null) throw new IllegalStateException("Missing Leios mark for epoch " + sourceEpoch);
+            return LeiosStakeSnapshot.decode(bytes, votingEpoch);
+        } catch (RocksDBException failure) {
+            throw new IllegalStateException("Failed to read Leios stake snapshot", failure);
+        }
     }
 
     private boolean isSnapshotGenerationComplete(int epoch) throws RocksDBException {

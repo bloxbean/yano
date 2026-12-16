@@ -6,7 +6,8 @@ import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
-import org.yanoproject.runtime.sync.validation.LeiosCommittee.Candidate;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot.Candidate;
 import supranational.blst.P1;
 import supranational.blst.P2;
 import supranational.blst.SecretKey;
@@ -48,6 +49,24 @@ class LeiosCommitteeTest {
                 .hasMessageContaining("ownership");
         assertThatThrownBy(() -> new LeiosCommittee(6, 2, 3, List.of(candidate("44", key1, key2))))
                 .hasMessageContaining("proof");
+    }
+
+    @Test
+    void rotatingKeysAreBoundToTheirOwnVotingSet() {
+        var oldKey = secret(1);
+        var newKey = secret(2);
+        var old = candidate("11", oldKey, oldKey);
+        var next = candidate("11", newKey, newKey);
+        var before = new LeiosCommittee(new LeiosStakeSnapshot(6, 4, 1, List.of(old)));
+        var after = new LeiosCommittee(new LeiosStakeSnapshot(7, 4, 1, List.of(next)));
+        byte[] signer = {(byte) 0x80};
+        byte[] message = new byte[32];
+        var previousVote = sign(message, oldKey).compress();
+        var newVote = sign(message, newKey).compress();
+        before.verifySigners(signer, previousVote, message, params);
+        after.verifySigners(signer, newVote, message, params);
+        assertThatThrownBy(() -> before.verifySigners(signer, newVote, message, params)).hasMessageContaining("signature");
+        assertThatThrownBy(() -> after.verifySigners(signer, previousVote, message, params)).hasMessageContaining("signature");
     }
 
     @Test

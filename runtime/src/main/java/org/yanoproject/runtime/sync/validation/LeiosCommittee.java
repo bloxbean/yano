@@ -4,6 +4,8 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot.Candidate;
 import supranational.blst.BLST_ERROR;
 import supranational.blst.P1_Affine;
 import supranational.blst.P2;
@@ -22,14 +24,17 @@ public final class LeiosCommittee {
     private static final String SIGN = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
     private static final String PROOF = "BLS_POP_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
 
-    public record Candidate(String poolId, BigInteger stake, PoolRegistrationData registration) {}
     private record Seat(BigInteger stake, P2_Affine key) {}
 
     private final int epoch;
     private final List<Seat> seats;
     private final BigInteger total;
 
-    public LeiosCommittee(int epoch, int maxKeyAge, int size, List<Candidate> active) {
+    public LeiosCommittee(LeiosStakeSnapshot snapshot) {
+        this(snapshot.votingEpoch(), snapshot.maxKeyAge(), snapshot.committeeSize(), snapshot.pools());
+    }
+
+    LeiosCommittee(int epoch, int maxKeyAge, int size, List<Candidate> active) {
         if (size < 0 || size > 65535 || maxKeyAge < 0 || epoch < 0)
             throw new IllegalArgumentException("Malformed committee");
         this.epoch = epoch;
