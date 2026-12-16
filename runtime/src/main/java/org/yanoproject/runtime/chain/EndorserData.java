@@ -136,10 +136,13 @@ final class EndorserData {
     }
 
     static Block assemble(byte[] child, byte[] data) {
-        var verified = decode(child, data);
-        var ref = new LeiosEndorserBlockRef(HexUtil.encodeHexString(verified.point.getEbHash()),
-                verified.point.getSlot(), verified.references.length, verified.transactions.size());
-        return BlockSerializer.withEndorserBlockTxs(BlockSerializer.INSTANCE.deserialize(child), ref, verified.transactions);
+        return decode(child, data).assemble(child);
+    }
+
+    private Block assemble(byte[] child) {
+        var ref = new LeiosEndorserBlockRef(HexUtil.encodeHexString(point.getEbHash()),
+                point.getSlot(), references.length, transactions.size());
+        return BlockSerializer.withEndorserBlockTxs(BlockSerializer.INSTANCE.deserialize(child), ref, transactions);
     }
 
     static EndorserData decode(byte[] child, byte[] data) {
@@ -174,12 +177,13 @@ final class EndorserData {
         return new EndorserData(parent, references, transactions);
     }
 
-    static void verifyEnvelope(byte[] child, byte[] data, LeiosCommittee committee, ProtocolParamUpdate params,
+    static Block verifyEnvelope(byte[] child, byte[] data, LeiosCommittee committee, ProtocolParamUpdate params,
                                long slotMs, LongToIntFunction epochAt) {
         var verified = decode(child, data);
         EndorserLimits.checkReferences(verified.references.length, params);
         EndorserLimits.checkTransactions(verified.transactions, params);
         committee.verify(verified.parent, RawBlock.of(child, Era.Dijkstra), params, slotMs, epochAt);
+        return verified.assemble(child);
     }
 
     private static byte[] read(ByteBuffer in, int size) {

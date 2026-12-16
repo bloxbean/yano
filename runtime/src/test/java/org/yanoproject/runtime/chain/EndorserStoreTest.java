@@ -23,6 +23,8 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.runtime.server.LeiosFetchResponder;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
+import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.api.util.StoredBlockUtil;
 import org.rocksdb.ColumnFamilyHandle;
 import org.rocksdb.RocksDB;
@@ -228,6 +230,8 @@ class EndorserStoreTest {
 
     @Test
     void pruneAndRestoreKeepCompanionWithItsCertifier(@TempDir Path dir) throws Exception {
+        var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
+        var params = LeiosVoteFixture.enactedParameters();
         var snapshot = dir.resolve("snapshot").toString();
         try (var db = new DirectRocksDBChainState(dir.resolve("chain").toString())) {
             seedParent(db);
@@ -236,6 +240,11 @@ class EndorserStoreTest {
             pruner.pruneOnce();
             assertThat(db.getBlock(parentHash)).isNull();
             check(db);
+            assertThat(db.readVerifiedEnvelope(hash, committee, params, 1000, LeiosVoteFixture::musashiEpoch)
+                    .getTransactionBodies()).hasSize(236);
+            var earlier = new LeiosCommittee(LeiosVoteFixture.epoch14Snapshot());
+            assertThatThrownBy(() -> db.readVerifiedEnvelope(hash, earlier, params, 1000, LeiosVoteFixture::musashiEpoch))
+                    .hasMessageContaining("epoch");
             db.createSnapshot(snapshot);
 
             byte[] next = new byte[32];
@@ -246,7 +255,11 @@ class EndorserStoreTest {
             assertThat(db.companion(hash)).isNull();
             assertThat(db.getBlockHeader(hash)).isNotNull();
             assertThatThrownBy(() -> db.references(request, 9000)).hasMessageContaining("Missing certifying block");
+            assertThatThrownBy(() -> db.readVerifiedEnvelope(hash, committee, params, 1000, LeiosVoteFixture::musashiEpoch))
+                    .hasMessageContaining("Missing certifying block");
             db.restoreFromSnapshot(snapshot);
+            assertThat(db.readVerifiedEnvelope(hash, committee, params, 1000, LeiosVoteFixture::musashiEpoch)
+                    .getTransactionBodies()).hasSize(236);
             assertThat(db.getTip().getBlockHash()).isEqualTo(hash);
             assertThat(db.getBlock(parentHash)).isNull();
             check(db);

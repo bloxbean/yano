@@ -40,25 +40,31 @@ public final class LeiosVoteFixture {
         }
     }
 
-    public static ProtocolParamUpdate epoch14Parameters() throws Exception {
-        return leiosParameters(14, "beaba8502b35adc9431e7181f8c3ac2883aea33a5543818256096a33403093c2");
+    public static ProtocolParamUpdate enactedParameters() throws Exception {
+        // The CLI returned byte-identical parameters in epochs 14 and 30.
+        var path = checked("parameters-14.json", "beaba8502b35adc9431e7181f8c3ac2883aea33a5543818256096a33403093c2");
+        return DijkstraGenesis.load(path.toString());
     }
 
     public static LeiosStakeSnapshot epoch14Snapshot() throws Exception {
-        return snapshot(14, epoch14Parameters().getLeiosCommitteeSize(),
+        return snapshot(14, enactedParameters().getLeiosCommitteeSize(),
                 "83838253b17ec56584343f495a53c2698332a2f86b9ee9fb40bda46c692ebcad");
     }
 
-    static LeiosStakeSnapshot snapshot(int epoch, int size, String digest) throws Exception {
+    public static int musashiEpoch(long slot) {
+        return Math.toIntExact(slot / 21_600);
+    }
+
+    public static LeiosStakeSnapshot epoch30Snapshot() throws Exception {
+        return snapshot(30, enactedParameters().getLeiosCommitteeSize(),
+                "6b674e88d5153d2f5300af4d6501b97d11f11233bae14995ffc8c1032dedf6e4");
+    }
+
+    private static LeiosStakeSnapshot snapshot(int epoch, int size, String digest) throws Exception {
         var path = checked("committee-" + epoch + ".json", digest);
         var pools = new ObjectMapper().readValue(path.toFile(), Pool[].class);
         // Musashi Shelley genesis gives ceil(62 KES evolutions * 129600 slots / 21600) + 2.
         return new LeiosStakeSnapshot(epoch, 374, size, Arrays.stream(pools).map(Pool::candidate).toList());
-    }
-
-    public static ProtocolParamUpdate leiosParameters(int epoch, String digest) throws Exception {
-        // The CLI exports the same Leios parameter names as the upgrade file.
-        return DijkstraGenesis.load(checked("parameters-" + epoch + ".json", digest).toString());
     }
 
     static RawBlock checkedBlock(int number, String digest) throws Exception {
