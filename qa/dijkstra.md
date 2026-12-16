@@ -52,10 +52,10 @@ investigating a discrepancy.
 
 | Role | Available evidence | Release blocker |
 |---|---|---|
-| Follower | Stop and recovery, ledger component tests, offline rollback and replay, generated BLS tests | Complete M1–M6, including enactment, reward and committee rotation, independent proofs, full ledger predicates, live failover and state comparison |
-| Submission | Revalidation preserves signed bytes, child spends evict conflicts | M7 overlays, per-body evaluation and remote acceptance. The catalog engines decline PV12. The local JuLC experiment below exercises the machine separately |
-| Relay | V15 ceiling and byte-exact offline subsets | M8 live protocols 18 and 19, V16 submission and handshake interoperability, retention and query compatibility |
-| Producer | Ordered 236-entry commitment and independent byte limits | M9 writer, KES and vote safety, isolated multi-epoch reference acceptance and operator review |
+| Follower | Live V16 range with restart and rewind, complete reads, stake and reward fixtures, synthetic BLST proofs | Enacted PV12 and epoch committee at the same point, full ledger validation, live failover and independent state comparison |
+| Submission | Child conflict detection, body-aware JuLC estimates, original signed bytes, fee and collateral predicates | Admission overlays, complete purpose and context coverage, remote acceptance and rollback revalidation |
+| Relay | Public V15 ceiling, exact offline subsets and an in-process V16 protocol 19 responder | LeiosNotify, V16 transaction submission, live two-way interoperability, retention and query compatibility |
+| Producer | Isolated ordinary and empty certifying blocks, KES, generated voters and aggregate verification | Durable vote safety, availability and deadlines, self-commit and multi-epoch acceptance by a reference peer |
 
 The production check is separate because the catalog CCL snapshot writes the wrong
 body. It emitted 93 bytes for the reference spend whose header commits to 97.
@@ -150,6 +150,129 @@ reopens RocksDB and follows from the durable body cursor. After rewind to
 first certificate. The test compares the full 31,399 companion and verifies
 that each stopped session releases its connection. This tests a bounded
 range. Stake signatures, ledger replay and sustained tip following remain open.
+
+## Combined W49 qualification
+
+This opt-in run targets the W49 wire format with the committed W49a
+network genesis kept separate. Preserve the [fixture hashes and provenance](../ledger-conformance/src/test/resources/dijkstra/README.md).
+A hash supplied via `yano.genesis.dijkstra-genesis-hash` must match the original
+file bytes. The pin authenticates the file against a trusted configuration.
+Only the enacted fork and subsequent updates determine the parameters at a point.
+
+Build [CCL #775 and JuLC #395](#live-musashi-and-local-dependencies) with the
+commands below that heading. Then publish [CCL #776](https://github.com/bloxbean/cardano-client-lib/pull/776)
+at `c98e21b7` with Java 17 and [Yaci #286](https://github.com/bloxbean/yaci/pull/286)
+at `f0ddc7e6` with Java 25, each in its own checkout.
+
+```sh
+# cardano-client-lib
+./gradlew -PskipSigning -Pversion=0.8.0-pre9-dijkstra-guards-SNAPSHOT publishToMavenLocal
+# yaci
+./gradlew -PskipSigning publishToMavenLocal
+```
+
+Use Java 25 in Yano. Point `AMARU_SCENARIOS_DIR` at the matching Amaru checkout
+with the 368-scenario corpus for the loader tests. The two Musashi tests require
+a reachable relay that retains the captured chain. Check the XML reports for
+skipped tests. The build also checks CCL alignment and ADR-064.
+
+```sh
+./gradlew -PuseMavenLocal=true -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-cf05186a-SNAPSHOT -Dyano.qualifyJulcDijkstra=true \
+  -Dyano.qualifyDijkstraWriter=true -PlocalYaciVersion=0.5.0-pre18-f0ddc7e-SNAPSHOT \
+  -Dyano.qualifyLeiosResponder=true -Dyano.musashi=true \
+  :ledger-rules:test \
+  :ledger-state:test \
+  :script-evaluators:test \
+  :ledger-conformance:test --tests '*DijkstraReferenceBlockTest' \
+  :cardano-api:test --tests '*StoredBlockUtilTest' --tests '*BlockTransactionsTest' \
+  :runtime:test --rerun --tests '*MusashiSyncTest' --tests '*Endorser*Test' \
+  --tests '*Dijkstra*Test' --tests '*Leios*Test' --tests '*BlockBuilder*Test' \
+  --tests '*BlockProducer*Test' --tests '*BlockSigner*Test' --tests '*BlockPrunerTest' \
+  --tests '*TransactionValidationServiceTest' --tests '*TxSubsystem*Test' \
+  --tests '*MemPool*Test' --tests '*Mempool*Test' --tests '*TransactionOutputProjector*Test' \
+  --tests '*TxProjection*Test' --tests '*ServeSubsystem*Test' --tests '*Wallet*Test' \
+  --tests '*UtxoAsyncReconcileTest' --tests '*DefaultUtxoStoreTest' \
+  --tests '*EraBoundary*Test' --tests '*PeerSession*Test' --tests '*ProtocolParamsMapperTest' \
+  :p2p:test --tests '*DefaultPeerClientFactoryTest' --tests '*DefaultTxDiffusionTest' \
+  :archive-modules:archive-core:test --tests '*DijkstraProjectionTest' \
+  --tests '*Yaci*Test' --tests '*ProjectionDifferentialParityTest' \
+  :node-api:test \
+  :app:test --tests '*YanoProducerTest' --tests '*TransactionResourceTest' \
+  --tests '*EvaluationResourceTest' \
+  :testkit-ccl:test --tests '*YanoBackendServiceTest' \
+  verifyCardanoClientLibAlignment \
+  verifyNoYanoXDependency -PmempoolBenchmark=true --continue
+```
+
+After a successful build, check the selected suites and required opt-in cases.
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+modules = ["cardano-api", "ledger-conformance", "testkit-ccl", "app", "runtime", "p2p",
+           "ledger-state", "archive-modules/archive-core", "node-api", "ledger-rules", "script-evaluators"]
+required = {"serverSessionNegotiatesBeforeDispatchingProtocol19", "liveRangeRestartAndReplay",
+            "supervisedPeerRestartAndReplay", "releasePricesReachEachGuardOnlyAfterTheEraTransition",
+            "releasePricesMatchGuardEstimationAndEnforceBothBudgetDimensions",
+            "cclMustReproduceAcceptedHaskellSpendBeforeEnablingProduction",
+            "chargesTheSameV4ReferenceOncePerBodyAndFloorsTheCombinedTierPrice"}
+total = 0
+for module in modules:
+    reports = list(Path(module, "build/test-results/test").glob("TEST-*.xml"))
+    if not reports:
+        raise SystemExit(f"Missing reports for {module}")
+    for report in reports:
+        suite = ET.parse(report).getroot()
+        if any(int(suite.get(k)) for k in ("skipped", "failures", "errors")):
+            raise SystemExit(f"Incomplete qualification in {report}")
+        required.difference_update(test.get("name").split("(")[0] for test in suite.findall("testcase"))
+        total += int(suite.get("tests"))
+if required:
+    raise SystemExit(f"Missing cases {sorted(required)}")
+print(f"{total} passed, no skips")
+PY
+```
+
+The combined JVM run at `7c4da8b27` on 2026-12-16 passed 1,501 selected tests
+across 11 modules with no skips. The suite included 460 ledger-rule tests,
+445 ledger-state tests and 397 selected runtime tests. Both dependency checks
+passed. The separate catalog run `20261216-133836` passed the Conway epoch
+crossing and all 72 cases in the Dijkstra reference job. The first catalog
+attempt included an opt-in Yaci test, so its strict evidence check rejected
+one skip. The rerun required all eight catalog store cases by name. The
+combined run above also requires the V16 responder negotiation.
+
+The Haskell 11.2.0 transition uses a forced fork. It does not establish
+enacted PV12 or Yano parity. Archive the generated QA report and XML
+outside the source tree and keep node credentials private.
+
+| Resolved local artifact | SHA-256 |
+| --- | --- |
+| `yaci-core` | `c8f61428c67ea777df94b5b7edd73266e3a6dce4ec36c4acebeaa21d67da53d0` |
+| `yaci-helper` | `912ae2dbcfa67b2bec4000aa8268483786ef296869d64b01b9c04aa500654fae` |
+| `cardano-client-core-api` | `d99515b89576265d3009c749f9b48f748b6e37991eea6b10aec0d0af6f5b1f7f` |
+| `cardano-client-ledger-cbor` | `c00ebe451fe3e6c0e33203a135f4bffd0eb20d7c8024a5b0bf46e78ae63bb013` |
+| `cardano-client-transaction-spec` | `b336aab2ad6eaac0ee6d0a365b138f571f609538d8308bd87d0d96458b70e613` |
+| `julc-cardano-client-lib` | `b28f68f930815c471d0611627e553170cc65bf3d30e2f811d6c04728b6be09dd` |
+| `julc-vm-java` | `83c5b1c489cb61c85d1516150f8fa997f3ad3313e5b7e229615d9bec9b995bca` |
+
+**Evidence boundaries.** The relay supplied the original references and
+transactions, including the 1,518-transaction companion at 31,399, after
+restart and rewind. The protocol 19 server test used a negotiated, in-process
+connection. BLST checked certificates built with generated committee keys.
+The real parent establishes the bytes being signed. Its epoch committee
+and the relay's ledger state were not independently verified.
+
+Epoch translation and the estimator used all 369 V4 prices. Each of three
+unit-return guards cost 500 memory units and 64,100 CPU steps. Either budget
+one unit short failed. The guard ignores the context fields, so independent
+argument bytes and traces still matter. The 236 captured transactions occupy
+307,036 bytes. Both pinned genesis files specify 260,000 bytes. Retrieve the
+actual protocol parameters at the capture point before interpreting that
+difference as a ledger verdict.
 
 ## Upgrade and recovery
 
