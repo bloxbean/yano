@@ -38,6 +38,19 @@ class ImpFailureTest {
                         b + "=Coin 8, " + a + "=Coin 9"));
     }
 
+    @Test
+    void collateralAssetsKeepNamesAndQuantities() {
+        String policy = "ab".repeat(28);
+        var expected = ImpFailure.expected("DijkstraUtxowFailure (UtxoFailure (CollateralContainsNonADA "
+                + "(MaryValue (Coin 5) (MultiAsset (fromList [(PolicyID {policyID = ScriptHash \"" + policy
+                + "\"},fromList [(\"\",1),(\"aa\",2)])])))))");
+        String value = "MaryValue (Coin 5) {" + policy + "={=1, aa=2}}";
+        String name = "CollateralContainsNonADA";
+        assertThat(expected).isEqualTo(observed(LedgerRuleName.UTXO, name, value))
+                .isNotEqualTo(observed(LedgerRuleName.UTXO, name, value.replace("aa", "bb")))
+                .isNotEqualTo(observed(LedgerRuleName.UTXO, name, value.replace("=1, aa=2", "=2, aa=1")));
+    }
+
     private static String observed(LedgerRuleName rule, String name, String detail) {
         return ImpFailure.observed(new LedgerFailure(rule, name, LedgerFailure.Phase.PHASE_1, detail));
     }

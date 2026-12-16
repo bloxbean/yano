@@ -3,6 +3,7 @@ package org.yanoproject.ledger.conformance.blueprint;
 import org.yanoproject.ledger.rules.LedgerFailure;
 
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
@@ -29,6 +30,13 @@ final class ImpFailure {
     private static final Pattern SLOT = Pattern.compile("SNothing|absent|[0-9]+");
     private static final Pattern NETWORK = Pattern.compile("Mainnet|Testnet");
     private static final Pattern COIN = Pattern.compile("Coin (-?[0-9]+)");
+    private static final Pattern OUTPUT_ADDRESS = Pattern.compile(
+            "Addr (Testnet|Mainnet) [(](KeyHashObj|ScriptHashObj).*?([0-9a-f]{56})"
+                    + "|(?<![0-9a-f])([0-7])([01])([0-9a-f]{56})[0-9a-f]* (?=MaryValue|Coin)");
+    private static final Pattern POLICY = Pattern.compile(
+            "policyID = ScriptHash \"([0-9a-f]{56})\"},fromList \\[([^]]+)]|([0-9a-f]{56})=\\{([^}]+)}");
+    private static final Pattern ASSET = Pattern.compile(
+            "[(]\"([0-9a-f]{0,64})\",(-?[0-9]+)[)]|([0-9a-f]{0,64})=(-?[0-9]+)");
     private static final Pattern COLLECTION_REASON = Pattern.compile(
             "NoRedeemer|UnsupportedScriptInSubTx PlutusV[123]|RedeemerPointerPointsToNothing"
                     + "|ScriptHashNotFoundForPurpose|ReferenceInputsNotDisjointFromInputs"
@@ -53,6 +61,34 @@ final class ImpFailure {
         var fields = pattern.matcher(detail).results().map(m -> m.group().replace("SNothing", "absent")).toList();
         if (fields.size() != expected) throw new IllegalArgumentException("Unexpected " + name + " " + detail);
         return name + " " + fields;
+    }
+
+    // Keep policy, name and quantity together, including the empty asset name.
+    private static List<String> assets(String detail) {
+        var result = new ArrayList<String>();
+        var policies = POLICY.matcher(detail);
+        while (policies.find()) {
+            boolean haskell = policies.group(1) != null;
+            String policy = policies.group(haskell ? 1 : 3);
+            var tokens = ASSET.matcher(policies.group(haskell ? 2 : 4));
+            int count = result.size();
+            while (tokens.find()) {
+                result.add(policy + "." + tokens.group(haskell ? 1 : 3) + "=" + tokens.group(haskell ? 2 : 4));
+            }
+            if (result.size() == count) throw new IllegalArgumentException("Unknown asset " + policies.group());
+        }
+        if (result.isEmpty()) throw new IllegalArgumentException("Missing multi-asset payload " + detail);
+        return result;
+    }
+
+    private static List<String> payments(String detail, int count) {
+        var addresses = OUTPUT_ADDRESS.matcher(detail).results().map(m -> {
+            if (m.group(1) != null) return (m.group(1).equals("Mainnet") ? "1" : "0")
+                    + (m.group(2).equals("KeyHashObj") ? "key" : "script") + m.group(3);
+            return m.group(5) + (Integer.parseInt(m.group(4)) % 2 == 0 ? "key" : "script") + m.group(6);
+        }).toList();
+        if (addresses.size() != count) throw new IllegalArgumentException("Unexpected output count " + detail);
+        return addresses;
     }
 
     private static String withDetail(String name, String detail) {
@@ -117,16 +153,23 @@ final class ImpFailure {
                 return fields(name, detail, VOTER, 1) + " " + inputs(detail) + " " + hashes(detail);
             }
             case "InvalidGuardrailsScriptHash" -> { return fields(name, detail, HASH, 2); }
-            case "CollateralContainsNonADA" -> { return fields(name, detail, COIN, 1) + " " + hashes(detail); }
+            case "CollateralContainsNonADA" -> { return fields(name, detail, COIN, 1) + " " + assets(detail); }
             case "BabbageOutputTooSmallUTxO" -> {
                 var amounts = COIN.matcher(detail).results().map(m -> m.group(1)).toList();
                 if (amounts.isEmpty() || amounts.size() % 2 != 0) throw new IllegalArgumentException("Missing minimum " + detail);
-                return name + " " + amounts;
+                return name + " " + amounts + " " + payments(detail, amounts.size() / 2);
             }
             case "OutputTooBigUTxO" -> {
-                var sizes = SIZE.matcher(detail).results().map(m -> m.group(1) + "/" + m.group(2)).toList();
+                var outputs = SIZE.matcher(detail).results().toList();
+                var sizes = outputs.stream().map(m -> m.group(1) + "/" + m.group(2)).toList();
                 if (sizes.isEmpty()) throw new IllegalArgumentException("Missing value sizes " + detail);
-                return name + " " + sizes;
+                var tokens = new ArrayList<List<String>>();
+                for (int i = 0; i < outputs.size(); i++) {
+                    int end = i + 1 < outputs.size() ? outputs.get(i + 1).start() : detail.length();
+                    tokens.add(assets(detail.substring(outputs.get(i).end(), end)));
+                }
+                return fields(name, detail, COIN, sizes.size()) + " " + sizes + " " + payments(detail, sizes.size())
+                        + " " + tokens;
             }
             case "OutputBootAddrAttrsTooBig", "WrongNetwork", "PtrPresentInCollateralReturn" -> {
                 var addresses = HASH28.matcher(detail).results().map(m -> m.group()).sorted().toList();

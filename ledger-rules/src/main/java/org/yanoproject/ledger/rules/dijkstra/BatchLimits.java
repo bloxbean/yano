@@ -35,11 +35,12 @@ final class BatchLimits {
         for (var output : Stream.concat(body.outputs().stream(), body.collateralReturn().stream()).toList()) {
             var value = LedgerValue.fromRaw(RawValue.of(output.value()));
             var minimum = UtxoRule.minUtxo(pp, output.span().length());
-            if (value.coin().compareTo(minimum) < 0 || !value.assetsNonNegative())
-                small.add("Coin " + value.coin() + " minimum Coin " + minimum);
-            if (BigInteger.valueOf(value.serializedSize()).compareTo(pp.maxValSize()) > 0)
-                large.add("(" + value.serializedSize() + "," + pp.maxValSize() + ")");
             byte[] address = output.addressBytes().orElseThrow();
+            if (value.coin().compareTo(minimum) < 0 || !value.assetsNonNegative())
+                small.add(HexUtil.encodeHexString(address) + " " + value + " minimum Coin " + minimum);
+            if (BigInteger.valueOf(value.serializedSize()).compareTo(pp.maxValSize()) > 0)
+                large.add("(" + value.serializedSize() + "," + pp.maxValSize() + ") "
+                        + HexUtil.encodeHexString(address) + " " + value);
             if (AddressBytes.isBootstrap(address)
                     && AddressBytes.bootstrapAttrsSize(address) > AddressBytes.MAX_BOOTSTRAP_ATTRS_SIZE)
                 bootstrap.add(HexUtil.encodeHexString(AddressBytes.bootstrapRoot(address)));
