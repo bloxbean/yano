@@ -159,9 +159,25 @@ The [UTxO replay](../ledger-conformance/src/test/resources/dijkstra/README.md#re
 checks all 108 blocks after 31,368, including 49 certificates, 30,864
 endorsed transactions and 1,657 inline transactions. It compares the
 independent UTxO difference and fee sum across restart, rollback and reapplication.
+The test then rolls the UTxO projection back to 31,368, removes the companion
+for 31,399 from the temporary RocksDB and calls the production reconciliation
+path. It must stop at 31,398. Restore the companion and reopen the database.
+The durable cursor must still be at 31,398. Reconcile twice to the frozen
+31,476 point and compare all 22,632 surviving outputs in this differential
+fixture after each run. Rewind again and compare all 21,812 original inputs.
+This exercises UTxO recovery from missing data. It does not establish atomic
+recovery of all ledger stores or a power loss during a write.
+
 The command above accepts the transaction validity flags for the projection.
 The combined command below adds a second replay with independent PV12 checks.
 Both runs use the selected chain. Neither starts a production follower.
+
+Expect a JuLC V3 price warning in this range. The W49a protocol parameter
+exports at epochs 12, 30, 56 and 57 contain 332 V1, 332 V2, 350 V3 and 369
+V4 prices. The PV12 V3 schema has 369 names. JuLC fills the 19 missing
+trailing prices with `Long.MAX_VALUE` during evaluation. Preserve the
+supplied vector for the language view and script integrity hash. This
+range does not establish costs for scripts using any missing price.
 
 The interruption test starts at 31,394 and routes one V16 connection through
 a loopback bridge. The bridge cuts a protocol 19 transaction segment in half.

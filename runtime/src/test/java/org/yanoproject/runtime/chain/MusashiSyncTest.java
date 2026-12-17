@@ -159,6 +159,10 @@ final class MusashiSyncTest {
             assertThat(db.companion(hash)).isEqualTo(companion);
             assertThat(verifyStored(db, hash, committee).getTransactionBodies()).hasSize(1518);
             MusashiUtxoReplay.verifyAfterRestart(db, committee);
+            MusashiUtxoReplay.interruptRecovery(db, hash);
+        }
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            MusashiUtxoReplay.resumeRecovery(db);
             long resumed = db.getTip().getBlockNumber() + 1;
             follow(db, resumed);
             db.rollbackTo(655242L);
