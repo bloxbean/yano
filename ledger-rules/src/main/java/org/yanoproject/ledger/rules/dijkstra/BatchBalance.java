@@ -27,7 +27,11 @@ final class BatchBalance {
     private ReferenceScriptParams referenceParams;
 
     void chargeReference(int size, int count) {
-        referenceBytes += (long) size * count;
+        referenceBytes = Math.addExact(referenceBytes, (long) size * count);
+    }
+
+    long referenceBytes() {
+        return referenceBytes;
     }
 
     LedgerFailure checkReferenceLimit(LedgerView view) {

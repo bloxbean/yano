@@ -25,7 +25,7 @@ final class DijkstraEffects {
     private DijkstraEffects() {}
 
     static DijkstraChecks.Applied derive(RawTx parent, List<RawTx> batch, IntraTxFold fold,
-                                         Map<TxInRef, UtxoEntry> collateral) {
+                                         Map<TxInRef, UtxoEntry> collateral, long referenceBytes) {
         TransactionBody decoded;
         try {
             decoded = Transaction.deserialize(parent.span().bytes(), Era.Dijkstra).getBody();
@@ -41,7 +41,7 @@ final class DijkstraEffects {
                     Outpoints.of(id, Math.min(top.outputs().size(), 0xffff)), decoded.getCollateralReturn(),
                     raw.inlineDatumBytes().orElse(null))));
             return new DijkstraChecks.Applied(new TxEffects(id, false, consumed, produced, List.of()),
-                    DijkstraChecks.collateral(parent, collateral).adaBalance(), BigInteger.ZERO);
+                    DijkstraChecks.collateral(parent, collateral).adaBalance(), BigInteger.ZERO, referenceBytes);
         }
         List<Outpoint> consumed = new ArrayList<>();
         BigInteger donation = BigInteger.ZERO;
@@ -59,6 +59,6 @@ final class DijkstraEffects {
             }
         }
         return new DijkstraChecks.Applied(new TxEffects(id, true, consumed, produced, fold.changes()),
-                top.fee().orElseThrow(), donation);
+                top.fee().orElseThrow(), donation, referenceBytes);
     }
 }

@@ -88,7 +88,7 @@ final class MusashiUtxoReplay {
             } else {
                 inline += raw.txCount();
             }
-            if (ledger != null) ledger.apply(db, parent, raw, block.getTransactionBodies().size());
+            if (ledger != null) ledger.apply(db, parent, raw, block.getTransactionBodies().size(), params);
             parent = header;
             for (var entry : BlockTransactions.effects(block, Era.Dijkstra)) {
                 if (entry.topLevel()) fees = fees.add(entry.fee());

@@ -71,7 +71,9 @@ public final class DijkstraChecks {
 
     /** Independent verification for differential replay. This does not issue a reusable admission token. */
     public sealed interface Assessment permits Applied, Rejected {}
-    public record Applied(TxEffects effects, BigInteger fee, BigInteger donation) implements Assessment {}
+    /** Reference bytes are charged per batch member against the original view, including phase-two failures. */
+    public record Applied(TxEffects effects, BigInteger fee, BigInteger donation, long referenceScriptBytes)
+            implements Assessment {}
     public record Rejected(List<LedgerFailure> failures) implements Assessment {
         public Rejected {
             failures = List.copyOf(failures);
@@ -201,7 +203,7 @@ public final class DijkstraChecks {
                 return new Rejected(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid True, FailedUnexpectedly " + failed.scripts()));
             if (result instanceof ScriptPhaseResult.Passed && !tx.isValid())
                 return new Rejected(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid False, PassedUnexpectedly"));
-            return DijkstraEffects.derive(tx, batch, entities.certState(), collateral);
+            return DijkstraEffects.derive(tx, batch, entities.certState(), collateral, balance.referenceBytes());
         } catch (CborRuntimeException | IllegalArgumentException e) {
             throw new TxDecodingException("Invalid Dijkstra transaction: " + e.getMessage(), e);
         }

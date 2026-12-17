@@ -3,13 +3,14 @@ package org.yanoproject.runtime.sync.validation;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.dijkstra.ExecutionUnitTotal;
 
 import java.math.BigInteger;
 import java.util.HashSet;
 import java.util.List;
 
-/** Context-free W49 limits. Referenced scripts require the UTxO at the announcing point. */
+/** W49 endorser limits. Only the reference-script check requires ledger assessment. */
 public final class EndorserLimits {
     private EndorserLimits() {}
 
@@ -17,6 +18,17 @@ public final class EndorserLimits {
         var limit = params.getMaxEndorserBlockReferencesSize();
         if (limit == null) throw new IllegalStateException("Missing endorser reference limit");
         if (length > limit) throw new IllegalArgumentException("Endorser reference byte limit");
+    }
+
+    /** EBLEDGERS checks the running total after each LEDGER step, before committing its effects. */
+    public static long addReferenceScripts(long previous, DijkstraChecks.Applied step, ProtocolParamUpdate params) {
+        var limit = params.getMaxRefScriptSizePerEndorserBlock();
+        if (limit == null) throw new IllegalStateException("Missing endorser reference script limit");
+        if (previous < 0 || step.referenceScriptBytes() < 0)
+            throw new IllegalArgumentException("Negative reference script size");
+        long total = Math.addExact(previous, step.referenceScriptBytes());
+        if (total > limit) throw new IllegalArgumentException("EbRefScriptsSizeTooBig");
+        return total;
     }
 
     public static void checkTransactions(List<byte[]> transactions, ProtocolParamUpdate params) {

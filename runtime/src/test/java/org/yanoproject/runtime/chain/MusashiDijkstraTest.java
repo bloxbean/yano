@@ -2,12 +2,14 @@ package org.yanoproject.runtime.chain;
 
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.runtime.chain.MusashiLedgerReplay.Cost;
+import org.yanoproject.runtime.sync.validation.EndorserLimits;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 
 import java.nio.file.Files;
@@ -16,6 +18,7 @@ import java.util.HexFormat;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 final class MusashiDijkstraTest {
     private record Mint(int language, String cborHex, Cost expected) {}
@@ -42,6 +45,14 @@ final class MusashiDijkstraTest {
                 assertThat(applied.fee()).isEqualTo(2_208_159);
                 assertThat(applied.effects().consumed()).hasSize(11);
                 ledger.checkExecutions(1, 17);
+                // Seven V3 payload lengths decoded independently from read-31368.cbor.
+                assertThat(applied.referenceScriptBytes()).isEqualTo(2228 + 3380 + 3128 + 4673 + 3259 + 6305 + 3255);
+                var limits = ProtocolParamUpdate.builder().maxRefScriptSizePerEndorserBlock(30_000L).build();
+                assertThat(EndorserLimits.addReferenceScripts(3_772, applied, limits)).isEqualTo(30_000);
+                assertThatThrownBy(() -> EndorserLimits.addReferenceScripts(3_773, applied, limits))
+                        .hasMessageContaining("EbRefScriptsSizeTooBig");
+                assertThatThrownBy(() -> EndorserLimits.addReferenceScripts(0, applied, ProtocolParamUpdate.builder().build()))
+                        .isInstanceOf(IllegalStateException.class);
                 var reference = LeiosVoteFixture.checked("costs-31368.json",
                         "ae0989410e9dde4d5d0f544e5993872352fdd0b34b094c7c052ead742e90d2a7");
                 var costs = new ObjectMapper().readValue(reference.toFile(), Costs.class);

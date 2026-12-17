@@ -15,6 +15,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawOutput;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
@@ -36,6 +37,7 @@ import org.yanoproject.ledger.rules.view.model.CredentialKey;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
 import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
+import org.yanoproject.runtime.sync.validation.EndorserLimits;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.validation.UtxoConversions;
@@ -114,14 +116,21 @@ final class MusashiLedgerReplay {
         return txs;
     }
 
-    void apply(EndorserStore db, RawHeader parent, RawBlock block, int endorsedCount) {
+    void apply(EndorserStore db, RawHeader parent, RawBlock block, int endorsedCount, ProtocolParamUpdate limits) {
         var issuer = Blake2bUtil.blake2bHash224(block.rawHeader().issuerVkey());
         blocks.merge(HexFormat.of().formatHex(issuer), 1, Integer::sum);
         if (block.leiosCertificate().isPresent()) {
             var point = new LeiosPoint(parent.slot(), parent.ebReferencesAnnouncement().orElseThrow().hash());
-            for (var tx : endorsed(db, point, endorsedCount)) apply(tx, parent.slot(), parent.slot() + 1);
+            long references = 0;
+            for (var tx : endorsed(db, point, endorsedCount)) {
+                var step = check(tx, parent.slot(), parent.slot() + 1);
+                references = EndorserLimits.addReferenceScripts(references, step, limits);
+                apply(step);
+            }
         }
-        for (int i = 0; i < block.txCount(); i++) apply(block.transaction(i).bytes(), block.rawHeader().slot(), parent.slot() + 1);
+        for (int i = 0; i < block.txCount(); i++) {
+            apply(check(block.transaction(i).bytes(), block.rawHeader().slot(), parent.slot() + 1));
+        }
     }
 
     DijkstraChecks.Assessment assess(byte[] bytes, long slot, long basis) {
@@ -131,10 +140,13 @@ final class MusashiLedgerReplay {
         return DijkstraChecks.assess(bytes, env, view, params, evaluator);
     }
 
-    private void apply(byte[] bytes, long slot, long basis) {
+    private DijkstraChecks.Applied check(byte[] bytes, long slot, long basis) {
         var result = assess(bytes, slot, basis);
         assertThat(result).as("transaction %s at slot %s", count, slot).isInstanceOf(DijkstraChecks.Applied.class);
-        var applied = (DijkstraChecks.Applied) result;
+        return (DijkstraChecks.Applied) result;
+    }
+
+    private void apply(DijkstraChecks.Applied applied) {
         var effects = applied.effects();
         for (var input : effects.consumed()) {
             assertThat(live.remove(input)).as("consume %s", input).isTrue();
