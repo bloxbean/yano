@@ -790,6 +790,10 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         return eraProvider != null && eraProvider.isEraOrLater(epoch, Era.Dijkstra.getValue());
     }
 
+    private boolean hasDijkstraUpgrade() {
+        return paramTracker != null && paramTracker.isEnabled() && paramTracker.hasDijkstraUpgrade();
+    }
+
     boolean isConwayOrLater(int epoch) {
         return eraProvider != null && eraProvider.isConwayOrLater(epoch);
     }
@@ -2719,10 +2723,13 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
         }
 
-        // Dijkstra adds active proposal deposits to SPO voting power only. Resolve the
-        // return credential against the frozen delegation, including zero-balance rows.
+        // W49 computeDRepDistr includes active deposits in pool voting power even for
+        // the PV11 fork vote. Keep reward and Leios stake snapshots unchanged.
         var processor = governanceBlockProcessor;
-        if (isDijkstraOrLater(epoch) && processor != null) {
+        int votingEpoch = Math.addExact(epoch, 1);
+        boolean w49Conway = isConwayOrLater(epoch) && hasDijkstraUpgrade()
+                && paramTracker.getProtocolMajor(epoch) == 11;
+        if (processor != null && (isDijkstraOrLater(votingEpoch) || w49Conway)) {
             for (var entry : processor.getGovernanceStore().activeProposalDeposits().entrySet()) {
                 var account = entry.getKey();
                 byte[] key = epochDelegSnapshotKey(epoch, account.credType(), account.credHash());
@@ -3116,8 +3123,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         if (!dijkstra && delegations.isEmpty()) return;
         var balances = aggregateGenesisStakeBalances(shelley.initialFunds());
         var stakes = new HashMap<String, BigInteger>();
-        boolean w49 = dijkstra || (era == Era.Conway && paramTracker != null
-                && paramTracker.isEnabled() && paramTracker.hasDijkstraUpgrade());
+        boolean w49 = dijkstra || (era == Era.Conway && hasDijkstraUpgrade());
         int first = w49 ? INITIAL_GO_SNAPSHOT_KEY : INITIAL_MARK_SNAPSHOT_KEY;
         for (var delegation : delegations) {
             if (delegation.stakeCredentialHash() == null || delegation.poolHash() == null) continue;
