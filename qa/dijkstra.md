@@ -168,8 +168,10 @@ a loopback bridge. The bridge cuts a protocol 19 transaction segment in half.
 The session must report the disconnect, release its connection and leave
 neither the body nor the companion for 31,395. A new connection directly to
 the same relay fetches both certificates and verifies 1,223 and 236 transactions
-respectively. The harness replaces the session. This does not exercise automatic
-selection of a different relay.
+respectively. `LeiosRangeSync` automatically selects the next configured endpoint
+after draining the previous session. The test verifies the body cursor at the
+second connection. Both endpoints reach one upstream node. Still exercise two
+independent upstreams and the long-running node recovery path.
 
 The assessed replay feeds original bytes to `DijkstraBlockTransition`. It checks
 the parent, header and body limits, certificate and companion, and runs each

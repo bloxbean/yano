@@ -105,6 +105,19 @@ class HeaderSyncManagerTest {
     }
 
     @Test
+    void stoppedPeerCannotResumeAfterReleasingItsEpochHold() throws Exception {
+        var hold = new AtomicBoolean(true);
+        headerSyncManager.setEpochBoundaryHold(hold::get);
+        var tip = new Tip(new Point(1000, "aa".repeat(32)), 500L);
+        headerSyncManager.rollforward(tip, createMockShelleyHeader(1000L, 500L, "bb".repeat(32)), new byte[]{1});
+        assertTrue(peerClient.chainSyncPaused);
+        headerSyncManager.stopBackpressure();
+        hold.set(false);
+        assertFalse(headerSyncManager.isPaused());
+        assertFalse(peerClient.chainSyncResumed);
+    }
+
+    @Test
     void rollforwardSignalsAfterHeaderStored() {
         long[] signaled = {-1L, -1L};
         HeaderSyncManager signaledManager = new HeaderSyncManager(
