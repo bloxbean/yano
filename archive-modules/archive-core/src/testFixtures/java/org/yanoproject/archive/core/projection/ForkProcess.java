@@ -1,4 +1,4 @@
-package org.yanoproject.runtime.ledger.canonical;
+package org.yanoproject.archive.core.projection;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.fail;
 
-/** Run a fork fixture in a disposable JVM so halting it leaves the database open. */
+/** Halt a disposable JVM without letting it close its storage handles. */
 public final class ForkProcess {
     private ForkProcess() {}
 

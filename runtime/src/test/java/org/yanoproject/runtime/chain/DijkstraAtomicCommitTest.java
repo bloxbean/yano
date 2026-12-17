@@ -25,11 +25,11 @@ import org.yanoproject.archive.api.projection.ProjectionIdentity;
 import org.yanoproject.archive.api.projection.ProjectionSectionType;
 import org.yanoproject.archive.core.dataset.TransactionFact;
 import org.yanoproject.archive.core.projection.CanonicalProjectionCollector;
+import org.yanoproject.archive.core.projection.ForkProcess;
 import org.yanoproject.archive.core.projection.ProjectionChunking;
 import org.yanoproject.archive.core.projection.ProjectionFactCodec;
 import org.yanoproject.archive.core.projection.ProjectionOutboxStore;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
-import org.yanoproject.runtime.ledger.canonical.ForkProcess;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 
 import java.math.BigInteger;
