@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.conway;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
+import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
@@ -37,7 +38,8 @@ import java.util.Optional;
  * <ul>
  *   <li><b>Scope</b>: Conway at protocol major version 9 (the bootstrap phase), 10 or 11 (invariant 7): the versions
  *       with a rule set ({@link ConwayRuleSets}, ADR-056 Phase 5c), which is selected from the ledger protocol major
- *       of the state validated against ({@link ValidationEnv#ledgerProtocolMajor}); anything else is
+ *       of the state validated against ({@link ValidationEnv#ledgerProtocolMajor}). Explicit Dijkstra sync
+ *       requests run the full PV12 batch transition with no reuse. Any other era is
  *       {@code ENGINE.EraNotSupported}, never "accept".</li>
  *   <li><b>Decoding</b>: the transaction is read from its original bytes ({@link RawTransaction}); bytes Haskell
  *       would not decode are {@code ENGINE.DecodingFailure}.</li>
@@ -140,11 +142,24 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         ValidationEnv env = request.env();
         ProtocolParams params = view.protocolParams().require("protocol parameters");
         int major = env.ledgerProtocolMajor(params);
+        boolean follower = request.rule() == TxValidationRequest.Rule.DIJKSTRA_LEDGER;
+        if (follower) {
+            if (request.origin() != TxValidationRequest.Origin.SYNC || major != 12 || env.protocolMajor() != 12)
+                return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported("PV12 required"));
+            if (params.getProtocolMajorVer() == null || !Objects.equals(params.getProtocolMinorVer(), env.protocolMinor()))
+                return TxValidationOutcome.Invalid.of(LedgerFailure.ledgerStateUnavailable(
+                        "Dijkstra protocol version missing or inconsistent with the ticked view"));
+        }
         if (major == 12) {
             var result = DijkstraChecks.assess(txCbor, env, view, params, evaluator, request.rule());
             if (result instanceof DijkstraChecks.Rejected rejected) return new TxValidationOutcome.Invalid(rejected.failures());
-            // ADR-066 keeps independent replay separate from live admission and application.
-            return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported("PV12 state transition is not activated"));
+            if (!follower) return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported(
+                    "PV12 requires an explicit Dijkstra follower request"));
+            var applied = (DijkstraChecks.Applied) result;
+            var effects = applied.effects();
+            var validated = new ValidatedTx(txCbor, HexUtil.decodeHexString(effects.txId()), major, env.currentEpoch(),
+                    env.phase2EnvDigest(), effects.phase2Valid(), request.origin());
+            return new TxValidationOutcome.Valid(effects, validated, false, applied);
         }
         Optional<ConwayRuleSet> rules = ConwayRuleSets.forProtocol(major);
         if (rules.isEmpty()) {

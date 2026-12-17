@@ -61,7 +61,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
-/** Partial PV12 predicates. Passing them is insufficient to issue a ValidatedTx. */
+/** PV12 batch checks and effects shared by sync and differential replay. */
 public final class DijkstraChecks {
     private DijkstraChecks() {}
 

@@ -5,8 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.luben.zstd.ZstdInputStream;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.api.utxo.StakeCredentialExtractor;
-import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
-import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
+import org.yanoproject.ledger.rules.TxValidationOutcome;
+import org.yanoproject.ledger.rules.TxValidationRequest;
+import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import org.yanoproject.ledger.rules.effects.LedgerChange;
 import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder;
 import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder.State;
@@ -47,7 +48,7 @@ class DijkstraImpTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String OUT_OF_ERA = "ENGINE.EraNotSupported PV12 required";
-    private static final String BAD_METADATA = "decode: bytes .size (0..64): bytestring exceeds 64 bytes";
+    private static final String BAD_METADATA = "ENGINE.DecodingFailure bytes .size (0..64): bytestring exceeds 64 bytes";
 
     record Corpus(String revision, String patch, int seed, List<Suite> suites) {}
     record Suite(String suite, int examples, int steps, String sha256) {}
@@ -133,8 +134,6 @@ class DijkstraImpTest {
                             if (plutus != null) plutus.begin(id, fields.get("signal"));
                             actual = replay(step, fields, evaluator);
                             if (plutus != null) plutus.end();
-                        } catch (TxDecodingException bad) {
-                            actual = "decode: " + bad.getMessage();
                         } catch (RuntimeException problem) {
                             throw new IllegalStateException(id + " " + name, problem);
                         }
@@ -162,12 +161,12 @@ class DijkstraImpTest {
         if (step.rule().equals("NEWEPOCH")) return DijkstraEpochCheck.compare(refs, step.globals());
         var input = DijkstraLedgerDecoder.input(refs.get("env"));
         State before = DijkstraLedgerDecoder.state(input, refs.get("before"), refs.get("utxo-before"));
-        var result = DijkstraChecks.assess(refs.get("signal"), input.env(), before.ledger().view(),
-                input.params(), evaluator);
-        if (result instanceof DijkstraChecks.Rejected rejected)
+        var result = new JavaLedgerValidationEngine(evaluator).validate(TxValidationRequest.dijkstraSync(
+                refs.get("signal"), before.ledger().view(), input.env()));
+        if (result instanceof TxValidationOutcome.Invalid rejected)
             return rejected.failures().stream().map(ImpFailure::observed).collect(Collectors.joining(", "));
         if (!step.failures().isEmpty()) return "apply";
-        var applied = (DijkstraChecks.Applied) result;
+        var applied = ((TxValidationOutcome.Valid) result).dijkstra();
         var after = DijkstraLedgerDecoder.state(input, refs.get("after"), refs.get("utxo-after"));
         var deposits = before.deposits();
         var votes = new LinkedHashMap<>(before.ledger().votes());
