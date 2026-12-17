@@ -67,6 +67,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** A second state machine starting at the immutable point. Only checked effects may advance its UTxO. */
 final class MusashiLedgerReplay {
     private static final SlotConfig SLOTS = new SlotConfig(1000, 0, Instant.parse("2026-12-03T00:00:00Z").toEpochMilli());
+    private final Map<Outpoint, UtxoEntry> fixed = new HashMap<>();
     private final Set<Outpoint> live = new HashSet<>();
     private final ProtocolParams params;
     private final ExecutionCounter evaluator = new ExecutionCounter();
@@ -91,16 +92,16 @@ final class MusashiLedgerReplay {
                     && area != InMemoryLedgerView.Area.ACCOUNTS) base.unavailable(area);
         }
         var hex = HexFormat.of();
-        var path = LeiosVoteFixture.checked("read-31368.cbor",
-                "8554d42b114472f807388ea6b7eb80db4340d805007689afabb8e57ff4b743a3");
-        var extra = CborSpan.of(Files.readAllBytes(path));
+        var extra = MusashiUtxoReplay.readOnlyFixture();
         // Fixed collateral and references must survive. Never add them to the set allowed to be spent.
         for (var item : extra.get(0).entries()) {
             var key = item.getKey();
             var point = new Outpoint(hex.formatHex(key.get(0).byteString()), Math.toIntExact(key.get(1).asLong()));
             var raw = RawOutput.of(item.getValue());
             var output = TransactionOutput.deserialize(CborSerializationUtil.deserialize(item.getValue().bytes()));
-            base.utxo(new UtxoEntry(point, output, raw.inlineDatumBytes().orElse(null)));
+            var entry = new UtxoEntry(point, output, raw.inlineDatumBytes().orElse(null));
+            fixed.put(point, entry);
+            base.utxo(entry);
         }
         for (var item : extra.get(1).entries()) {
             var credential = CredentialKey.script(hex.formatHex(item.getKey().byteString()));
@@ -108,6 +109,7 @@ final class MusashiLedgerReplay {
         }
         accounts.forEach(base::account);
         store.forEachUtxoRecord(utxo -> {
+            if (fixed.containsKey(utxo.outpoint())) return;
             live.add(utxo.outpoint());
             base.utxo(UtxoConversions.toEntry(utxo.outpoint(), utxo));
         });
@@ -120,6 +122,10 @@ final class MusashiLedgerReplay {
         var txs = db.transactions(all, 2_100_000).getTransactions();
         assertThat(txs).hasSize(count);
         return txs;
+    }
+
+    Map<Outpoint, UtxoEntry> fixedInputs() {
+        return Map.copyOf(fixed);
     }
 
     Map<String, BigInteger> scriptDeposits() {
@@ -137,23 +143,24 @@ final class MusashiLedgerReplay {
     Block apply(RawHeader parent, byte[] bytes, byte[] companion, ProtocolParamUpdate limits, LeiosCommittee committee) {
         var header = RawBlock.of(bytes).rawHeader();
         var transition = new DijkstraBlockTransition(engine, LeiosVoteFixture::musashiEpoch);
-        return recordBlock(header, transition.check(parent, bytes, companion, view, environment(header), limits, committee));
+        var checked = transition.check(parent, bytes, companion, view, environment(header), limits, committee);
+        recordBlock(header, checked.transactions());
+        assertThat(checked.after().layerCount()).isEqualTo(view.layerCount());
+        view = checked.after();
+        return checked.block();
     }
 
     void commit(RawHeader parent, byte[] bytes, byte[] companion, DirectRocksDBChainState chain,
                 DefaultAccountStateStore state, DefaultUtxoStore utxos) {
         var header = RawBlock.of(bytes).rawHeader();
         var transition = new DijkstraBlockTransition(engine, LeiosVoteFixture::musashiEpoch);
-        recordBlock(header, transition.checkAndCommit(chain, state, utxos, parent, bytes, companion, view, environment(header)));
+        recordBlock(header, transition.checkAndCommit(chain, state, utxos, parent, bytes, companion, environment(header)));
     }
 
-    private Block recordBlock(RawHeader header, DijkstraBlockTransition.Checked checked) {
+    private void recordBlock(RawHeader header, List<DijkstraChecks.Applied> transactions) {
         var issuer = Blake2bUtil.blake2bHash224(header.issuerVkey());
         blocks.merge(HexFormat.of().formatHex(issuer), 1, Integer::sum);
-        for (var step : checked.transactions()) apply(step);
-        assertThat(checked.after().layerCount()).isEqualTo(view.layerCount());
-        view = checked.after();
-        return checked.block();
+        for (var step : transactions) apply(step);
     }
 
     DijkstraChecks.Assessment assess(byte[] bytes, long slot, long basis) {
@@ -208,6 +215,7 @@ final class MusashiLedgerReplay {
         assertThat(fees).isEqualTo(BigInteger.valueOf(34_942_263_446L));
         assertThat(live).hasSize(22_632);
         store.forEachUtxoRecord(utxo -> {
+            if (fixed.containsKey(utxo.outpoint())) return;
             assertThat(live.remove(utxo.outpoint())).isTrue();
             assertThat(view.utxo(utxo.outpoint()).require("live output")).isEqualTo(UtxoConversions.toEntry(utxo.outpoint(), utxo));
         });
