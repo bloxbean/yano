@@ -182,12 +182,21 @@ range does not establish costs for scripts using any missing price.
 The interruption test starts at 31,394 and routes one V16 connection through
 a loopback bridge. The bridge cuts a protocol 19 transaction segment in half.
 The session must report the disconnect, release its connection and leave
-neither the body nor the companion for 31,395. A new connection directly to
-the same relay fetches both certificates and verifies 1,223 and 236 transactions
+neither the body nor the companion for 31,395. Resolve the relay DNS name
+once, require two distinct addresses and connect the bridge to the first.
+The second address supplies both certificates and 1,223 and 236 transactions
 respectively. `LeiosRangeSync` automatically selects the next configured endpoint
 after draining the previous session. The test verifies the body cursor at the
-second connection. Both endpoints reach one upstream node. Still exercise two
-independent upstreams and the long-running node recovery path.
+second connection. Distinct addresses under one DNS name do not establish
+independent operators or sustained recovery.
+
+With `-Dyano.qualifyLeiosResponder=true`, the loopback test serves the
+retained 31,395–31,396 pair from RocksDB using the Yaci V16 responder.
+It uses a real TCP socket and the same client as the public probe. Require
+both notifications, the references, a sparse last-transaction fetch and a
+clean quit on one connection. The public probe sends keep-alives while it
+waits up to four minutes for a matching offer pair. An idle interval still
+fails the live test. A loopback pass cannot replace live evidence.
 
 ### Checked block commit
 

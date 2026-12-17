@@ -22,6 +22,7 @@ import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,11 +34,16 @@ class LeiosNotifyTest {
     @Test
     @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
     void liveOfferAndFetchOnOneConnection() throws Exception {
+        verifyOffer("leios-node.play.dev.cardano.org", 3001, 240);
+    }
+
+    static LeiosPoint verifyOffer(String host, int port, int waitSeconds) throws Exception {
         var handshake = new HandshakeAgent(N2NVersionTableConstant.forLeiosFetch(164));
         var notifications = new LeiosNotifyAgent();
         var fetch = new PipelinedLeiosFetchAgent();
-        var client = new TCPNodeClient("leios-node.play.dev.cardano.org", 3001,
-                DefaultPeerClientFactory.supervisedNodeClientConfig(), handshake, new KeepAliveAgent(), notifications, fetch);
+        var keepAlive = new KeepAliveAgent();
+        var client = new TCPNodeClient(host, port,
+                DefaultPeerClientFactory.supervisedNodeClientConfig(), handshake, keepAlive, notifications, fetch);
         var accepted = new CompletableFuture<Long>();
         var offered = new CompletableFuture<Offer>();
         var done = new CompletableFuture<Void>();
@@ -76,11 +82,13 @@ class LeiosNotifyTest {
                 if (after == LeiosNotifyState.StDone) done.complete(null);
             }
         });
-        try {
+        try (var timer = Executors.newSingleThreadScheduledExecutor()) {
             client.start();
             assertThat(accepted.get(20, TimeUnit.SECONDS)).isEqualTo(16L);
+            // A quiet relay can take several slots to advertise a matching pair.
+            timer.scheduleWithFixedDelay(keepAlive::sendNextMessage, 10, 10, TimeUnit.SECONDS);
             notifications.start();
-            var offer = offered.get(100, TimeUnit.SECONDS);
+            var offer = offered.get(waitSeconds, TimeUnit.SECONDS);
             assertThat(offer.size()).isBetween(1L, 1_000_000L);
             var references = fetch.fetchBlock(offer.point(), offer.size()).get(20, TimeUnit.SECONDS).getCbor();
             assertThat(references.length).isEqualTo(offer.size());
@@ -97,6 +105,7 @@ class LeiosNotifyTest {
             assertThat(Blake2bUtil.blake2bHash256(txs.getFirst())).isEqualTo(entry.txHash());
             notifications.shutdown();
             done.get(10, TimeUnit.SECONDS);
+            return offer.point();
         } finally {
             client.shutdown();
         }
