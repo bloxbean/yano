@@ -414,6 +414,27 @@ This includes unsigned PV12 slot bounds, language-specific reference input
 translation and pointer addresses. Pass `-Dyano.qualifyJulcDijkstra=true` to
 run the independent W49 argument, trace and budget comparisons. The historical Musashi and combined results retain their original pins.
 
+### JuLC V4 execution
+
+Use [JuLC #400](https://github.com/bloxbean/julc/pull/400) at `4380d2ff`
+and the local CCL guards snapshot above. From the JuLC checkout run
+
+```sh
+./gradlew --offline -PuseMavenLocal=true \
+  -PcardanoClientLibVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
+  :julc-vm-java:test --tests '*DijkstraEvaluationTest' \
+  --tests '*PlutusConformanceTest.dijkstraBatch7*' \
+  :julc-cardano-client-lib:test --tests '*LedgerParityTest'
+```
+
+On 17 December all 369 Java VM and 31 client library checks passed.
+The [batch 7 inputs](https://github.com/bloxbean/julc/tree/4380d2ff/julc-vm-java/src/test/resources/conformance-pv12)
+use the Plutus development pin. The separate [W49 replay](../ledger-conformance/docs/dijkstra-imp.md#offline-replay)
+compares arguments, execution order, declared budgets, logs, verdicts
+and successful consumption against Haskell. From Yano use that command
+with the local profile, adding `:script-evaluators:test --tests '*JulcDijkstraTest'`
+to verify activation, model switching, unit results and both budget limits.
+
 ## Combined W49 qualification
 
 This opt-in run targets the W49 wire format with the committed W49a
