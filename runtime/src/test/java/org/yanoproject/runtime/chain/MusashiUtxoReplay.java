@@ -79,7 +79,9 @@ final class MusashiUtxoReplay {
             var header = raw.rawHeader();
             assertThat(header.blockNumber()).isEqualTo(n);
             assertThat(HEX.formatHex(header.prevHash().orElseThrow())).isEqualTo(previous);
-            var block = raw.leiosCertificate().isPresent()
+            var block = ledger != null
+                    ? ledger.apply(parent, bytes, db.companion(header.hash()), params, committee)
+                    : raw.leiosCertificate().isPresent()
                     ? db.readVerifiedEnvelope(header.hash(), committee, params, 1000, LeiosVoteFixture::musashiEpoch)
                     : EndorserStore.decodeCompleteBlock(db, bytes);
             if (raw.leiosCertificate().isPresent()) {
@@ -88,7 +90,6 @@ final class MusashiUtxoReplay {
             } else {
                 inline += raw.txCount();
             }
-            if (ledger != null) ledger.apply(db, parent, raw, block.getTransactionBodies().size(), params);
             parent = header;
             for (var entry : BlockTransactions.effects(block, Era.Dijkstra)) {
                 if (entry.topLevel()) fees = fees.add(entry.fee());
