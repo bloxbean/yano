@@ -403,7 +403,7 @@ ledger pin update and before release qualification. Track gaps in #239.
 - [x] **A.8e.16** Report all malformed guard credentials for a Dijkstra body. Check complete credential sets and key versus script identity in eight W49 guard failures.
 - [x] **A.8e.17** Check the original inline datum CBOR on W49 UTxO entries alongside the decoded outputs. Reject re-encoding of an equivalent value.
 - [x] **A.8e.18** Compare all 17 W49 integrity failure payloads including the exact preimage or its absence. Check instant stake after LEDGER and the last EB announcement across LEDGER and NEWEPOCH.
-- [ ] **A.8e.19** Compare the serialized script arguments, interpreter traces and per-purpose budgets from Haskell with JuLC.
+- [x] **A.8e.19** Compare 370 ordered Haskell V1–V4 executions with JuLC across 334 W49 transactions. Check serialized arguments, limits, logs and outcomes, plus exact consumed units on 296 successes. Failed evaluations have no Haskell consumption result.
 - [ ] **A.8e.20** Compare complete state through the fork, across multiple epochs and after recovery. Keep the seeded projections separate from continuous validation.
 - [ ] **A.9** Recheck the Haskell and node-diversity pins during each review. Run Amaru and PRAGMA Dijkstra cases through their existing runners when available. Remove catalog gaps as the relevant dependencies ship.
 

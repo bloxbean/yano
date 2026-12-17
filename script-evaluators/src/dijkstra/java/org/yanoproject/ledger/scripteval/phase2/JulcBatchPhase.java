@@ -77,16 +77,16 @@ final class JulcBatchPhase {
             var version = ScriptCollection.plutusCoreVersionError(script.language(), script.bytes(), 12);
             if (version.isPresent()) {
                 outcomes.add(new ScriptOutcome(purpose, (int) r.index(), false, 0, 0, List.of(), version.get()));
-                return new ScriptPhaseResult.Failed(outcomes);
+                continue;
             }
             var result = machine.run(script.hashHex(), script.language(), script.bytes(), 12, params.getProtocolMinorVer(),
                     ScriptCollection.costModel(params, script.language()), prepared.get(task).arguments(),
                     ScriptCollection.budget(r.mem()), ScriptCollection.budget(r.steps()));
             outcomes.add(new ScriptOutcome(purpose, (int) r.index(), result.success(), result.mem(), result.steps(),
                     result.logs(), result.error()));
-            if (!result.success()) return new ScriptPhaseResult.Failed(outcomes);
         }
-        return new ScriptPhaseResult.Passed(outcomes);
+        return outcomes.stream().allMatch(ScriptOutcome::success)
+                ? new ScriptPhaseResult.Passed(outcomes) : new ScriptPhaseResult.Failed(outcomes);
     }
 
     private static Utxo utxo(UtxoEntry entry) {

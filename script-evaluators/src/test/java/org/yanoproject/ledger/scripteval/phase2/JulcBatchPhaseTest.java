@@ -170,6 +170,36 @@ class JulcBatchPhaseTest {
         assertThat(run(bytes, wrong)).isInstanceOf(ScriptPhaseResult.Rejected.class);
     }
 
+    // Source port of the child-required parent guard in UtxowSpec at b6c4842.
+    @Test
+    void childSuppliesTheDatumForTheOnlyGuardInTheParent() {
+        String credential = "8201581c" + V4.hashHex();
+        String child = "83a3008001801818a1" + credential + "08a0f6";
+        var bytes = HexUtil.decodeHexString("84a50080018002000ed9010281" + credential
+                + "1781" + child + "a105a18206008207820505f5f6");
+        var parent = task(RawTx.of(bytes), OptionalInt.empty());
+        var result = (ScriptPhaseResult.Passed) run(bytes, List.of(parent));
+        assertThat(result.scripts()).singleElement().satisfies(outcome -> {
+            assertThat(outcome.purpose()).isEqualTo(parent.bodyId() + "/guarding");
+            assertThat(outcome.mem()).isEqualTo(5);
+            assertThat(outcome.steps()).isEqualTo(5);
+        });
+    }
+
+    @Test
+    void failingFirstPurposeStillCollectsTheRemainingScriptResults() {
+        String credential = "8201581c" + V4.hashHex();
+        String guards = "0ed9010281" + credential;
+        String child = "83a300800180" + guards + "a105a18206008207820505f6";
+        var bytes = HexUtil.decodeHexString("84a5008001800200" + guards + "1781" + child
+                + "a105a18206008207820405f5f6");
+        var parent = RawTx.of(bytes);
+        var sub = parent.body(Era.Dijkstra).subTransactions().getFirst();
+        var tasks = List.of(task(parent, OptionalInt.empty()), task(sub, OptionalInt.of(0)));
+        var result = (ScriptPhaseResult.Failed) run(bytes, tasks);
+        assertThat(result.scripts()).extracting(outcome -> outcome.success()).containsExactly(false, true);
+    }
+
     private ScriptPhaseResult run(byte[] bytes, List<DijkstraScript> tasks) {
         return evaluator.evaluateDijkstra(bytes, tasks, List.of(), parameters(), MutationWorld.env(12).slotConfig());
     }

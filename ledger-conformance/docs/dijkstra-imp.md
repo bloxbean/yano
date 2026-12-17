@@ -113,7 +113,7 @@ New or resolved exclusions fail the gate.
 
 ./gradlew --offline -PuseMavenLocal=true \
   -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
-  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-32f5dbf8-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4380d2ff-SNAPSHOT \
   -PlocalYaciVersion=0.5.0-pre18-f0ddc7e-SNAPSHOT -Dyano.qualifyJulcDijkstra=true \
   :ledger-conformance:test --tests '*DijkstraImpTest'
 ```
@@ -148,7 +148,22 @@ cases. Compare the exact concatenated redeemers, datums and language views in
 bytes it reports. An equivalent CBOR value with different bytes fails this check.
 
 Unknown constructors fail the gate. A match covers those fields only.
-For example, script failure direction does not check interpreter traces.
+The separate [Plutus export](../../qa/haskell/README.md#w49-plutus-executions)
+checks 370 calls in 334 transactions on the local profile. At the JuLC machine
+boundary, compare script hash, execution order, encoded arguments, declared
+limits, ordered logs and verdict. Compare exact consumed memory and CPU on all
+296 successes. Haskell supplies no consumed units for the 74 failures, of
+which 62 have non-empty logs. The language counts are 33 V1, 38 V2, 210 V3
+and 89 V4. The traces include two UTXO transactions whose catalog replay
+stops earlier at a missing native evaluator.
+
+The W49 collector reverses the scripts needed by each member, then concatenates
+the parent and its children in order. This ordering applies to execution.
+Certificate effects still process children first. Pointer addresses in V1–V3
+use the normalized staking pointer. Comparing raw contexts exposed 19 wrong
+arguments even though the original verdicts matched. [JuLC #400](https://github.com/bloxbean/julc/pull/400)
+corrects them and reports a V4 pointer as a collection error.
+
 Successful transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
 plus fee, donation and deposit deltas. This includes UTxO, accounts, active
 and pending pool keys and terms, DRep summaries, committee members and proposals.
@@ -184,8 +199,8 @@ key without the registration proof.
 For each application the replay also checks every choice by action, voter role
 and credential. Apply replacement votes and clear a retiring DRep’s choices.
 ConwayGOV/15/6 and SUBGOV/45/8 exercise deregistration in a parent and a child.
-The full results remain available in CBOR. Complete predicate payloads, script budgets, block limits and every ledger state
-field are outside this gate.
+The full results remain available in CBOR. The checks do not establish equality of every predicate field, block limit or
+ledger-state field. See the separate Plutus measurements above.
 
 | Build | Applied | Single failure | Multiple failures | Epoch projections | Boundaries | Unexpected differences |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

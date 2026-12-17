@@ -32,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * model) gets its own provider, configured once before it is published and never reconfigured; evaluation itself
  * creates a fresh machine per call. Thread-safe.</p>
  */
-final class JulcMachine {
+class JulcMachine {
 
     /** One evaluation. */
     record Outcome(boolean success, long mem, long steps, List<String> logs, String error) {

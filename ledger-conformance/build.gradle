@@ -63,7 +63,10 @@ def corpusPin = { String name -> (file('node-diversity/corpora.env').text =~ /(?
 def strict = providers.gradleProperty('conformance.strict').getOrElse('true')
 
 tasks.named('processTestResources') {
-    from(rootProject.file('qa/haskell/w49-imp.patch')) { into 'dijkstra' }
+    from(rootProject.file('qa/haskell')) {
+        include 'w49-imp.patch', 'w49-plutus.patch'
+        into 'dijkstra'
+    }
 }
 
 tasks.withType(Test).configureEach {
