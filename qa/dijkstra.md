@@ -282,8 +282,14 @@ because 9,727 is empty. The deposit obligation goes from 128,136,000,000
 to 28,136,000,000 lovelace as the hard-fork deposit is refunded.
 
 Continue using the checked Dijkstra block transition through the last
-epoch before endorsements. Reopen after block 12,501. For independent
-exports, follow [the archive instructions](#frozen-musashi-tip-on-17-december-2026)
+epoch before endorsements. Reopen after block 12,501 and check the
+first 348 certificates using the voting stake and parameters derived by
+the replay. Read references and transactions from the read-only
+`history/leios.imm.db`. Require complete availability before handing the
+companion to the checked transition. Of 86,669 transactions in epoch 12,
+67,084 came from endorser blocks.
+
+For independent exports, follow [the archive instructions](#frozen-musashi-tip-on-17-december-2026)
 with each immutable prefix below.
 
 | Epoch | Chunks | Last block | Transactions checked in range | UTxOs | Accounts |
@@ -292,9 +298,16 @@ with each immutable prefix below.
 | 9 | 200 | 10,780 | 185 | 11,557 | 594 |
 | 10 | 220 | 11,550 | 28,755 | 131,230 | 605 |
 | 11 | 240 | 12,501 | 24,423 | 127,998 | 617 |
+| 12 | 260 | 13,430 | 86,669 | 128,000 | 622 |
+
+For epoch 12 also copy the `ebs` table schema and rows with
+`ebSlot < 280800` from the frozen `leios.imm.db` into a fresh database of
+the same name alongside the 260 chunks. Run the reference node offline.
+Require tip hash `45e22cd2a3f553f2ec3bec3e7798ff298b3c68b60f0f46b5f842962bb86d72aa`
+before and after the export.
 
 Require matching tip hashes, reserves, treasury and deposit obligations.
-For epochs 9–11 the epoch fees equal the CLI fee pot plus the signed
+For epochs 9–12 the epoch fees equal the CLI fee pot plus the signed
 `possibleRewardUpdate.deltaF`. Run `report` in
 [`musashi_utxo.py`](tools/musashi_utxo.py) over each whole CLI UTxO map.
 The epoch 10 map includes 67 reference scripts. Include the unwrapped
@@ -467,12 +480,14 @@ outside the source tree and keep node credentials private.
 | `julc-vm-java` | `83c5b1c489cb61c85d1516150f8fa997f3ad3313e5b7e229615d9bec9b995bca` |
 
 **Live offer check.** Run `--tests '*LeiosNotifyTest'` with the same runtime
-flags and an active Musashi relay. The client waits up to 100 seconds for
+flags and an active Musashi relay. The client waits up to 240 seconds for
 matching protocol 18 block and transaction offers. It fetches the references
 and the last transaction on protocol 19, verifies both hashes and closes the
 notification exchange with Quit and Done. At slot 1,144,359 the offer
 contained 48,806 bytes and 1,319 entries. This samples current availability.
-It cannot establish certification or authorize serving data.
+It cannot establish certification or authorize serving data. On 17 December
+2026 a quiet interval timed out. A later probe succeeded in 2.2 seconds
+after announcements resumed near block 59,928.
 
 **Historical envelope check.** The live test at 14,498 → 14,499 fetches
 1,533 transactions (1,994,332 bytes) and checks the original commitment,

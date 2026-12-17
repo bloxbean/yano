@@ -72,7 +72,9 @@ import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.sql.PreparedStatement;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -94,7 +96,7 @@ import static org.yanoproject.runtime.sync.validation.LeiosVoteFixture.musashiEp
 /** Opt-in W49a archive replay. Use CLI stake and committee captures only as comparison targets. */
 @EnabledIfEnvironmentVariable(named = "YANO_MUSASHI_HISTORY", matches = ".+")
 class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
-    private static final String ENDORSER = "SELECT body, txs, txWritten FROM ebs WHERE ebSlot=? AND ebHashBytes=?";
+    static final String ENDORSER = "SELECT body, txs, txWritten FROM ebs WHERE ebSlot=? AND ebHashBytes=?";
     private final Path root = Path.of(System.getenv("YANO_MUSASHI_HISTORY"));
     private final ObjectMapper mapper = new ObjectMapper();
     private final Map<TxInRef, byte[]> utxo = new HashMap<>();
@@ -193,8 +195,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         var tip = mapper.readTree(root.resolve("tip.json").toFile());
         long height = tip.required("block").longValue();
         var history = root.resolve("history");
-        String url = "jdbc:sqlite:" + history.resolve("leios.imm.db").toUri() + "?mode=ro&immutable=1";
-        try (var db = DriverManager.getConnection(url);
+        try (var db = openArchive(history.resolve("leios.imm.db"));
              var eb = db.prepareStatement(ENDORSER)) {
             boolean complete = readImmutable(history, (bytes, hash, slot) -> {
                 apply(bytes, hash, slot, eb);
@@ -381,8 +382,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
             tail.add(bytes);
             hash = encodeHexString(RawBlock.of(bytes).rawHeader().prevHash().orElseThrow());
         }
-        String url = "jdbc:sqlite:" + history.resolve("leios.vol.db").toUri() + "?mode=ro&immutable=1";
-        try (var db = DriverManager.getConnection(url);
+        try (var db = openArchive(history.resolve("leios.vol.db"));
              var eb = db.prepareStatement(ENDORSER)) {
             for (var bytes : tail.reversed()) {
                 var header = RawBlock.of(bytes).rawHeader();
@@ -537,6 +537,29 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         }
     }
 
+    static Connection openArchive(Path file) throws SQLException {
+        return DriverManager.getConnection("jdbc:sqlite:" + file.toUri() + "?mode=ro&immutable=1");
+    }
+
+    record Endorsement(byte[] references, List<byte[]> transactions) {}
+
+    static Endorsement readEndorser(PreparedStatement eb, RawHeader parent, ProtocolParamUpdate params)
+            throws SQLException {
+        eb.setLong(1, parent.slot());
+        eb.setBytes(2, parent.ebReferencesAnnouncement().orElseThrow().hash());
+        try (var row = eb.executeQuery()) {
+            assertTrue(row.next());
+            var refs = row.getBytes(1);
+            EndorserLimits.checkReferences(refs.length, params);
+            var txs = EndorserData.readTransactions(parent, refs, ByteBuffer.wrap(row.getBytes(2)));
+            var available = row.getBytes(3);
+            assertEquals(txs.size(), available.length);
+            for (byte flag : available) assertEquals(1, flag);
+            EndorserLimits.checkTransactions(txs, params);
+            return new Endorsement(refs, txs);
+        }
+    }
+
     private void apply(byte[] bytes, byte[] hash, long slot, PreparedStatement eb) throws Exception {
         var block = RawBlock.of(bytes);
         assertEquals(slot, block.rawHeader().slot());
@@ -545,20 +568,9 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         if (block.era() == Era.Dijkstra && block.leiosCertificate().isPresent()) {
             if (committee == null) loadCommittee();
             committee.verify(previous, block, params, 1000, LeiosVoteFixture::musashiEpoch);
-            eb.setLong(1, previous.slot());
-            eb.setBytes(2, previous.ebReferencesAnnouncement().orElseThrow().hash());
-            try (var row = eb.executeQuery()) {
-                assertTrue(row.next());
-                var refs = row.getBytes(1);
-                EndorserLimits.checkReferences(refs.length, params);
-                var txs = EndorserData.readTransactions(previous, refs, ByteBuffer.wrap(row.getBytes(2)));
-                var available = row.getBytes(3);
-                assertEquals(txs.size(), available.length);
-                for (byte flag : available) assertEquals(1, flag);
-                EndorserLimits.checkTransactions(txs, params);
-                for (var tx : txs) apply(RawTx.of(tx), block.era(), previous.slot());
-                certificates++;
-            }
+            var data = readEndorser(eb, previous, params);
+            for (var tx : data.transactions()) apply(RawTx.of(tx), block.era(), previous.slot());
+            certificates++;
         }
         advance(block, bytes);
     }
