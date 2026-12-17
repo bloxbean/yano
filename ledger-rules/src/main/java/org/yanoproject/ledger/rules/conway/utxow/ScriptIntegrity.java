@@ -3,6 +3,7 @@ package org.yanoproject.ledger.rules.conway.utxow;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.raw.WitnessSetField;
 import org.yanoproject.ledger.rules.conway.tx.Hashes;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
@@ -49,10 +50,15 @@ public final class ScriptIntegrity {
     }
 
     /**
-     * @param languages the languages used (1–3)
+     * @param languages the languages used (1–4)
      * @return the preimage, or empty when Haskell's {@code mkScriptIntegrity} is {@code SNothing}
      */
     static Optional<byte[]> preimage(RawTransaction raw, Set<Integer> languages, ProtocolParams params) {
+        return preimage(raw.rawTx(), languages, params);
+    }
+
+    /** Original witness bytes for one PV12 batch member, including its own language views. */
+    public static Optional<byte[]> preimage(RawTx raw, Set<Integer> languages, ProtocolParams params) {
         CborSpan redeemers = field(raw, WitnessSetField.REDEEMERS_FIELD).orElse(null);
         CborSpan datums = field(raw, WitnessSetField.PLUTUS_DATA).orElse(null);
         if (redeemers == null && datums == null && languages.isEmpty()) {
@@ -67,8 +73,8 @@ public final class ScriptIntegrity {
         return Optional.of(out.toByteArray());
     }
 
-    private static Optional<CborSpan> field(RawTransaction raw, WitnessSetField field) {
-        return raw.rawTx().witnessField((int) field.key());
+    private static Optional<CborSpan> field(RawTx raw, WitnessSetField field) {
+        return raw.witnessField((int) field.key());
     }
 
     /** @return blake2b-256 of the preimage */

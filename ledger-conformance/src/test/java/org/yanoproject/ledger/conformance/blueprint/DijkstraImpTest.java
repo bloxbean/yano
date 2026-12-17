@@ -4,6 +4,7 @@ import com.bloxbean.cardano.client.spec.Era;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.luben.zstd.ZstdInputStream;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.api.utxo.StakeCredentialExtractor;
 import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.effects.LedgerChange;
@@ -11,6 +12,9 @@ import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder;
 import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder.State;
 import org.yanoproject.ledger.rules.fixtures.blueprint.NewEpochStateDecoder.Ballot;
 import org.yanoproject.ledger.rules.view.OverlayLedgerView;
+import org.yanoproject.ledger.rules.view.model.CredentialKey;
+import org.yanoproject.ledger.rules.view.model.CredentialType;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import org.yanoproject.ledger.rules.view.model.Voter;
 import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
 
@@ -23,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -175,11 +180,27 @@ class DijkstraImpTest {
         if (!deposits.equals(after.deposits())) return "deposit difference";
         if (!after.fees().subtract(before.fees()).equals(applied.fee())) return "fee difference";
         if (!after.donation().subtract(before.donation()).equals(applied.donation())) return "donation difference";
+        if (!before.announcement().equals(after.announcement())) return "LEDGER changed EB announcement";
+        var instant = new HashMap<>(before.instant());
+        for (var ref : applied.effects().consumed())
+            changeStake(instant, before.ledger().view().utxo(ref).require("spent input"), false);
+        for (var entry : applied.effects().produced()) changeStake(instant, entry, true);
+        if (!instant.equals(after.instant())) return "instant stake difference";
         var touched = new FinalStateCheck.Touched();
         touched.add(before.ledger().keys());
         touched.add(applied.effects());
         var actual = OverlayLedgerView.over(before.ledger().view()).apply(applied.effects());
         var differences = FinalStateCheck.compare(after.ledger(), actual, touched, Era.Dijkstra);
         return differences.isEmpty() ? "apply" : String.join(", ", differences);
+    }
+
+    private static void changeStake(Map<CredentialKey, BigInteger> instant, UtxoEntry entry, boolean add) {
+        var stake = StakeCredentialExtractor.extractNonPointer(entry.output().getAddress());
+        if (stake == null) return;
+        var type = CredentialType.fromTag(stake.credentialType());
+        var key = new CredentialKey(type, HEX.formatHex(stake.credentialHash()));
+        var coin = entry.output().getValue().getCoin();
+        var balance = instant.merge(key, add ? coin : coin.negate(), BigInteger::add);
+        if (balance.signum() == 0) instant.remove(key);
     }
 }
