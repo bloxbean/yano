@@ -400,7 +400,8 @@ ledger pin update and before release qualification. Track gaps in #239.
 - [x] **A.8e.13** Compare W49 pool and registered DRep delegator sets against the accounts after each applied LEDGER transition. Check stale and missing credentials independently of forward delegations.
 - [x] **A.8e.14** Compare Dijkstra proposal and DRep anchor URLs and hashes through ledger effects, shadow reads and the 946 RocksDB epoch transitions. Exercise DRep anchor replacement and removal separately.
 - [x] **A.8e.15** Compare the pool, 192-byte BLS key and 96-byte proof in 33 POOL and SUBPOOL failures across 31 rejected transactions. Check the Haskell binary failure wrappers and preserve ordering.
-- [ ] **A.8e.16** Track remaining guard and datum contents, script traces and whole-state parity.
+- [x] **A.8e.16** Report all malformed guard credentials for a Dijkstra body. Check complete credential sets and key versus script identity in eight W49 guard failures.
+- [ ] **A.8e.17** Track remaining datum contents, script traces and whole-state parity.
 - [ ] **A.9** Recheck the Haskell and node-diversity pins during each review. Run Amaru and PRAGMA Dijkstra cases through their existing runners when available. Remove catalog gaps as the relevant dependencies ship.
 
 **Coverage and release decision.** Count each captured transition once. An upstream Hspec pass, a formal comparison, a Java ledger match and a projection check answer different questions. Require review for new, changed and resolved exclusions. Keep the live PV12 transition closed until the independent application and activation gates pass. The [replay report](../ledger-conformance/docs/dijkstra-imp-results.md) is evidence for M4.4A.

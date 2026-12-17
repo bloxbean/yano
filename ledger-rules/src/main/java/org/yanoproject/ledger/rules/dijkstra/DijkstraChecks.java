@@ -40,6 +40,7 @@ import org.yanoproject.ledger.rules.phase2.ScriptCollection;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseResult;
 import org.yanoproject.ledger.rules.view.LedgerView;
+import org.yanoproject.ledger.rules.view.model.CredentialKey;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.math.BigInteger;
@@ -599,11 +600,12 @@ public final class DijkstraChecks {
     }
 
     private static String guardDetail(Credential guard) {
-        return guard.getType() + " " + HexUtil.encodeHexString(guard.getBytes());
+        return CredentialKey.of(guard).toString();
     }
 
     private static LedgerFailure checkGuardDatums(RawTx tx, Set<Credential> required, BatchScripts scripts) {
         var body = tx.body(Era.Dijkstra);
+        var malformed = new TreeSet<String>();
         for (var entry : body.requiredTopLevelGuards()) {
             var guard = credential(entry.credential());
             required.add(guard);
@@ -611,9 +613,9 @@ public final class DijkstraChecks {
                     ? scripts.get(HexUtil.encodeHexString(guard.getBytes())) : null;
             if (guard.getType() == CredentialType.Script && script == null) continue;
             if ((script != null && script.isPlutus()) != (entry.data() != null))
-                return new LedgerFailure(LedgerRuleName.UTXOW, "MalformedGuardDatums",
-                        LedgerFailure.Phase.PHASE_1, guardDetail(guard));
+                malformed.add(guardDetail(guard));
         }
-        return null;
+        return malformed.isEmpty() ? null : new LedgerFailure(LedgerRuleName.UTXOW, "MalformedGuardDatums",
+                LedgerFailure.Phase.PHASE_1, malformed.toString());
     }
 }

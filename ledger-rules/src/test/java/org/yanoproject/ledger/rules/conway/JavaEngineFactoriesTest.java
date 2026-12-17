@@ -512,6 +512,25 @@ class JavaEngineFactoriesTest {
     }
 
     @Test
+    void malformedGuardDatumsReportAllCredentialsIncludingEqualKeyAndScriptHashes() {
+        var params = replayParams();
+        var base = MutationWorld.builder(params)
+                .utxo(PARENT_INPUT, 0, nativeInput(true)).utxo(CHILD_INPUT, 0, nativeInput(true)).build();
+        String script = "820180";
+        String hash = nativeHash(script);
+        String requirements = "1818a28200581c" + hash + "01" + nativeCredential(script) + "02";
+        String child = "a30081825820" + CHILD_INPUT + "000180" + requirements;
+        String parent = "a40081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + "178183" + child + "a0f6";
+        var bytes = HexFormat.of().parseHex("84" + parent + "a10181" + script + "f5f6");
+        var assessment = DijkstraChecks.assess(bytes, MutationWorld.env(12), base, params, null);
+        assertThat(assessment).isInstanceOf(DijkstraChecks.Rejected.class);
+        assertThat(((DijkstraChecks.Rejected) assessment).failures()).singleElement().satisfies(failure -> {
+            assertThat(failure.qualifiedName()).isEqualTo("SUBUTXOW.SubMalformedGuardDatums");
+            assertThat(failure.detail()).isEqualTo("[key:" + hash + ", script:" + hash + "]");
+        });
+    }
+
+    @Test
     void childWitnessFailuresKeepTheirRuleAndMissingScriptsRemainBatchScoped() {
         String credential = "8200581c" + TestKey.DEV_42.keyHash();
         String prefix = "a40081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE

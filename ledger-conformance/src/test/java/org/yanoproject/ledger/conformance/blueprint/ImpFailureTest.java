@@ -43,6 +43,23 @@ class ImpFailureTest {
     }
 
     @Test
+    void guardFailureChecksTheCompleteTypedSetRegardlessOfEncodingOrder() {
+        var hash = "42".repeat(28);
+        var key = "8200581c" + hash;
+        var script = "8201581c" + hash;
+        var failure = List.of("DijkstraUtxowFailure (MalformedGuardDatums credentials)");
+        var prefix = "8182018214d9010282";
+        var expected = ImpFailure.expected(failure, HexFormat.of().parseHex(prefix + script + key));
+        var name = "MalformedGuardDatums";
+        assertThat(expected)
+                .isEqualTo(observed(LedgerRuleName.UTXOW, name, "[key:" + hash + ", script:" + hash + "]"))
+                .isNotEqualTo(observed(LedgerRuleName.UTXOW, name, "[key:" + hash + "]"))
+                .isNotEqualTo(observed(LedgerRuleName.UTXOW, name, "[script:" + hash + "]"));
+        assertThatThrownBy(() -> ImpFailure.expected(failure, HexFormat.of().parseHex(prefix + key + key)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void keepDatumSetsSeparate() {
         String a = "ab".repeat(32);
         String b = "cd".repeat(32);
