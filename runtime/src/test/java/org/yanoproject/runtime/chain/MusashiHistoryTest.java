@@ -6,6 +6,7 @@ import co.nstant.in.cbor.model.UnsignedInteger;
 import com.bloxbean.cardano.client.address.Address;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.client.exception.CborDeserializationException;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.CertKind;
 import com.bloxbean.cardano.client.transaction.raw.GovActionKind;
@@ -15,6 +16,8 @@ import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawInput;
 import com.bloxbean.cardano.client.transaction.raw.RawOutput;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
+import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
+import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockHeaderSerializer;
@@ -24,20 +27,31 @@ import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.RocksDB;
 import org.rocksdb.RocksDBException;
 import org.yanoproject.api.genesis.GenesisUtxos;
 import org.yanoproject.api.utxo.StakeCredentialExtractor;
+import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.fixtures.blueprint.CborReader;
+import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
+import org.yanoproject.ledger.rules.view.OverlayLedgerView;
+import org.yanoproject.ledger.rules.view.model.AccountState;
+import org.yanoproject.ledger.rules.view.model.CredentialKey;
+import org.yanoproject.ledger.rules.view.model.DRepState;
+import org.yanoproject.ledger.rules.view.model.DRepTarget;
+import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledgerstate.EpochParamTracker;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.ledgerstate.RewardReplay.Pool;
 import org.yanoproject.ledgerstate.RewardReplay.Ratio;
 import org.yanoproject.ledgerstate.RewardReplay;
 import org.yanoproject.runtime.blockproducer.EpochNonceState;
+import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
 import org.yanoproject.runtime.config.DefaultEpochParamProvider;
 import org.yanoproject.runtime.config.NetworkGenesisConfig;
 import org.yanoproject.runtime.genesis.DijkstraGenesis;
@@ -60,13 +74,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static com.bloxbean.cardano.client.util.HexUtil.encodeHexString;
@@ -82,7 +99,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
     private final ObjectMapper mapper = new ObjectMapper();
     private final Map<TxInRef, byte[]> utxo = new HashMap<>();
     private record Registration(String key, String proof, Integer since, String vrf, BigInteger pledge, BigInteger cost,
-                                Ratio margin, Set<String> owners, String reward) {}
+                                Ratio margin, Set<String> owners, String reward, PoolRegistration registration) {}
     private record Snapshot(Map<String, Registration> pools, Map<String, Map<String, BigInteger>> members) {
         BigInteger stake(String pool) {
             return members.getOrDefault(pool, Map.of()).values().stream().reduce(BigInteger.ZERO, BigInteger::add);
@@ -106,6 +123,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
     private Snapshot voting = mark;
     private Snapshot go = mark;
     private RawHeader previous;
+    private byte[] lastBlock;
     private EpochNonceState nonce;
     private HeaderValidationPipeline praos;
     private final Map<String, Long> counters = new HashMap<>();
@@ -123,11 +141,16 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
     private Map<String, Integer> priorBlocks;
 
     @Test
+    @Timeout(value = 60, unit = TimeUnit.MINUTES)
     void fromGenesisThroughReferencePoint(@TempDir Path temp) throws Exception {
         RocksDB.loadLibrary();
         try (var db = RocksDB.open(temp.resolve("votes").toString())) {
             governance = new MusashiGovernance(root.resolve("conway-genesis.json"), db);
             replay();
+            if (Boolean.getBoolean("yano.musashi")) {
+                var cache = System.getenv("YANO_MUSASHI_RELAY_DB");
+                followRelay(cache == null ? temp.resolve("relay") : Path.of(cache));
+            }
         }
     }
 
@@ -155,7 +178,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
             active.put(pool.poolHash(), new Registration(null, null, null, pool.vrfKeyHash(), pool.pledge(), pool.cost(),
                     new Ratio(pool.marginNumerator(), pool.marginDenominator()),
                     pool.owners().stream().map(k -> "keyHash-" + k).collect(Collectors.toSet()),
-                    rewardAccount(HexUtil.decodeHexString(pool.rewardAccount()))));
+                    rewardAccount(HexUtil.decodeHexString(pool.rewardAccount())), null));
         }
         for (var delegation : genesis.bootstrap().delegations()) {
             var key = "keyHash-" + delegation.stakeCredentialHash();
@@ -198,6 +221,11 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
                 }
             }
         }
+        compareReference(root, tip);
+    }
+
+    private void compareReference(Path directory, JsonNode tip) throws IOException {
+        long height = tip.required("block").longValue();
         assertEquals(tip.required("hash").asText(), encodeHexString(previous.hash()));
         assertEquals(tip.required("slot").longValue(), previous.slot());
         assertTrue(certificates > 0);
@@ -207,13 +235,15 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         assertEquals(epoch, tip.required("epoch").intValue());
         assertEquals(9, dijkstraEpoch);
         int count = utxo.size();
+        var unverified = new HashSet<>(utxo.keySet());
         var stake = new HashMap<String, BigInteger>();
-        var reader = new CborReader(Files.readAllBytes(root.resolve("utxo.cbor")));
+        var reader = new CborReader(Files.readAllBytes(directory.resolve("utxo.cbor")));
         long size = reader.readMap();
         for (int i = 0; reader.hasNext(size, i); i++) {
             var input = TxInRef.from(RawInput.of(CborSpan.of(reader.readRaw())));
             var expected = RawOutput.of(CborSpan.of(reader.readRaw()));
-            var bytes = utxo.remove(input);
+            assertTrue(unverified.remove(input), input::toString);
+            var bytes = utxo.get(input);
             assertNotNull(bytes, input::toString);
             var output = RawOutput.of(CborSpan.of(bytes));
             // The CLI can serialize a map output in the compact legacy array form.
@@ -235,8 +265,8 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
             }
         }
         assertTrue(reader.atEnd());
-        assertEquals(0, utxo.size());
-        var ledger = mapper.readTree(root.resolve("ledger.json").toFile());
+        assertTrue(unverified.isEmpty());
+        var ledger = mapper.readTree(directory.resolve("ledger.json").toFile());
         assertEquals(epoch, ledger.required("lastEpoch").intValue());
         assertEquals(ledger.required("blocksBefore"), mapper.valueToTree(priorBlocks));
         assertEquals(ledger.required("blocksCurrent"), mapper.valueToTree(blocks));
@@ -275,8 +305,19 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         var deposits = BigInteger.valueOf(genesis.poolDeposit()).multiply(BigInteger.valueOf(active.size()))
                 .add(checkDeposits(accounts, registered)).add(checkDeposits(representatives, dreps));
         assertEquals(utxoState.required("deposited").bigIntegerValue(), deposits);
-        accounts.keySet().forEach(key ->
-                assertEquals(registered.required(key).required("spool").asText(null), delegations.get(key), key));
+        accounts.keySet().forEach(key -> {
+            var account = registered.required(key);
+            assertEquals(account.required("spool").asText(null), delegations.get(key), key);
+            var drep = governance.voteDelegation(key);
+            String target = drep == null ? null : switch (drep.drepType()) {
+                case 0 -> "drep-keyHash-" + drep.drepHash();
+                case 1 -> "drep-scriptHash-" + drep.drepHash();
+                case 2 -> "drep-alwaysAbstain";
+                case 3 -> "drep-alwaysNoConfidence";
+                default -> throw new IllegalArgumentException(drep.toString());
+            };
+            assertEquals(account.required("drep").asText(null), target, key);
+        });
         assertEquals(state.required("esSnapshots").required("feeSS").longValue(), priorFees);
         assertEquals(utxoState.required("fees").longValue(), Math.addExact(priorFees, fees));
         var credentials = utxoState.required("stake").required("credentials");
@@ -339,14 +380,140 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         }
     }
 
-    private void apply(byte[] bytes, byte[] hash, long slot, PreparedStatement eb) throws Exception {
-        var block = RawBlock.of(bytes);
+    private static CredentialKey credentialKey(String key) {
+        var parts = key.split("-");
+        return switch (parts[0]) {
+            case "scriptHash" -> CredentialKey.script(parts[1]);
+            case "keyHash" -> CredentialKey.key(parts[1]);
+            default -> throw new IllegalArgumentException(key);
+        };
+    }
+
+    private PoolState poolState(String id, Registration pool) {
+        var next = pending.get(id);
+        return new PoolState(new PoolId(id), BigInteger.valueOf(genesis.poolDeposit()), pool.vrf(),
+                retirements.get(id), pool.registration(), next == null ? null : next.registration());
+    }
+
+    private AccountState accountState(String key, BigInteger deposit) {
+        var credential = credentialKey(key);
+        var account = AccountState.registered(credential, deposit)
+                .withRewardBalance(balances.getOrDefault(key, BigInteger.ZERO));
+        if (delegations.containsKey(key)) account = account.withDelegatedPool(new PoolId(delegations.get(key)));
+        var target = governance.voteDelegation(key);
+        if (target != null) account = account.withDRepDelegation(switch (target.drepType()) {
+            case 0 -> DRepTarget.credential(CredentialKey.key(target.drepHash()));
+            case 1 -> DRepTarget.credential(CredentialKey.script(target.drepHash()));
+            case 2 -> DRepTarget.ALWAYS_ABSTAIN;
+            case 3 -> DRepTarget.ALWAYS_NO_CONFIDENCE;
+            default -> throw new IllegalArgumentException(target.toString());
+        });
+        return account;
+    }
+
+    private OverlayLedgerView checkedBase() throws Exception {
+        var file = root.resolve("reference/e" + epoch + "/protocol-parameters.json");
+        var snapshot = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(Files.readString(file), epoch);
+        var base = InMemoryLedgerView.builder().protocolParams(ProtocolParamsMapper.fromSnapshot(snapshot))
+                .referenceScripts(snapshot.referenceScripts()).treasury(treasury);
+        for (var area : List.of(InMemoryLedgerView.Area.COMMITTEE, InMemoryLedgerView.Area.PROPOSALS,
+                InMemoryLedgerView.Area.GOVERNANCE))
+            base.unavailable(area);
+        for (var entry : utxo.entrySet()) base.utxo(MusashiLedgerReplay.toEntry(entry.getKey().outpoint(), entry.getValue()));
+        active.forEach((id, pool) -> base.pool(poolState(id, pool)));
+        representatives.forEach((key, deposit) ->
+                base.drep(new DRepState(credentialKey(key), deposit, governance.expiry(key))));
+        accounts.forEach((key, deposit) -> base.account(accountState(key, deposit)));
+        return OverlayLedgerView.over(base.build());
+    }
+
+    /** Continue the compared epoch 57 ledger with a fixed V16 suffix from the public relay. */
+    private void followRelay(Path path) throws Exception {
+        assertEquals(59003, previous.blockNumber(), "Live extension requires the frozen epoch 57 reference");
+        assertEquals("da9163efb4abf90b01918f5916dcb4343136a52bbcf82938d8b594ed9a4c6152", encodeHexString(previous.hash()));
+        long target = 59752;
+        int prior = certificates;
+        var evaluator = new MusashiLedgerReplay.ExecutionCounter();
+        var transition = new DijkstraBlockTransition(new JavaLedgerValidationEngine(evaluator), LeiosVoteFixture::musashiEpoch);
+        var view = checkedBase();
+        var live = utxo.keySet().stream().map(TxInRef::outpoint).collect(Collectors.toSet());
+        long start = transactions;
+        long checkedTransactions = 0;
+        long initialFees = fees;
+        long checkedFees = initialFees;
+        int announcements = 0;
+        try (var db = new DirectRocksDBChainState(path.toString())) {
+            var seed = RawBlock.of(lastBlock);
+            assertTrue(seed.leiosCertificate().isEmpty());
+            if (db.getTip() == null && db.getHeaderTip() == null) {
+                db.forceStoreBlockHeader(previous.hash(), previous.blockNumber(), previous.slot(), seed.header().bytes());
+                db.forceStoreBlock(previous.hash(), previous.blockNumber(), previous.slot(), lastBlock);
+            }
+            assertArrayEquals(lastBlock, db.getBlockByNumber(previous.blockNumber()), "Wrong Musashi relay checkpoint");
+            MusashiSyncTest.follow(db, target, Duration.ofMinutes(15));
+        }
+        try (var db = new DirectRocksDBChainState(path.toString())) {
+            for (long n = previous.blockNumber() + 1; n <= target; n++) {
+                var bytes = db.getBlockByNumber(n);
+                var raw = RawBlock.of(bytes);
+                var header = raw.rawHeader();
+                assertEquals(epoch, musashiEpoch(header.slot()));
+                verifyBlock(raw, bytes);
+                if (header.ebReferencesAnnouncement().isPresent()) announcements++;
+                var companion = db.companion(header.hash());
+                if (raw.leiosCertificate().isPresent() && committee == null) loadCommittee();
+                var checked = transition.check(previous, bytes, companion, view,
+                        MusashiLedgerReplay.environment(header), params, committee);
+                view = checked.after();
+                checkedTransactions += checked.transactions().size();
+                for (var step : checked.transactions()) {
+                    checkedFees = Math.addExact(checkedFees, step.fee().longValueExact());
+                    for (var input : step.effects().consumed()) assertTrue(live.remove(input), input::toString);
+                    for (var output : step.effects().produced())
+                        assertTrue(live.add(output.outpoint()), output::toString);
+                }
+                if (companion != null) {
+                    var data = EndorserData.decode(bytes, companion);
+                    for (var tx : data.transactions()) apply(RawTx.of(tx), raw.era(), previous.slot());
+                    certificates++;
+                }
+                if (n % 50 == 0) System.out.printf("Checked through %d: %d transactions%n", n, checkedTransactions);
+                advance(raw, bytes);
+                assertEquals(transactions - start, checkedTransactions);
+                assertEquals(fees, checkedFees);
+                assertEquals(utxo.size(), live.size());
+            }
+        }
+        assertEquals("454017670a294bf1f634ed14a8f8614750fd4312e617faa97e5c27671ba00d5a", encodeHexString(previous.hash()));
+        assertEquals(492, announcements);
+        assertEquals(249, certificates - prior);
+        assertEquals(1_143_951, checkedTransactions);
+        assertEquals(1_073_571_633_284L, checkedFees - initialFees);
+        for (var entry : utxo.entrySet()) {
+            assertTrue(live.remove(entry.getKey().outpoint()), entry.getKey()::toString);
+            var expected = MusashiLedgerReplay.toEntry(entry.getKey().outpoint(), entry.getValue());
+            assertEquals(expected, view.utxo(entry.getKey().outpoint()).require("relay output"), entry.getKey()::toString);
+        }
+        assertTrue(live.isEmpty());
+        for (var entry : accounts.entrySet()) {
+            var expected = accountState(entry.getKey(), entry.getValue());
+            assertEquals(expected, view.account(expected.credential()).require("stake account"), entry.getKey());
+        }
+        for (var entry : active.entrySet()) {
+            var expected = poolState(entry.getKey(), entry.getValue());
+            assertEquals(expected, view.pool(expected.id()).require("pool registration"), entry.getKey());
+        }
+        System.out.printf("Checked relay transactions %d, scripts %d%n", checkedTransactions, evaluator.executions());
+        var reference = root.resolve("relay");
+        compareReference(reference, mapper.readTree(reference.resolve("tip.json").toFile()));
+    }
+
+    private void verifyBlock(RawBlock block, byte[] bytes) throws Exception {
         var header = block.rawHeader();
         assertEquals(previous == null ? 0 : previous.blockNumber() + 1, header.blockNumber());
         assertArrayEquals(previous == null ? null : previous.hash(), header.prevHash().orElse(null));
-        assertEquals(slot, header.slot());
+        long slot = header.slot();
         assertTrue(previous == null || previous.slot() < slot);
-        assertArrayEquals(hash, header.hash());
         if (header.blockNumber() == 9727) assertEquals(Era.Dijkstra, block.era());
         if (epoch != musashiEpoch(slot)) enterEpoch(header);
         assertEquals(epoch >= dijkstraEpoch ? Era.Dijkstra : Era.Conway, block.era());
@@ -356,25 +523,39 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
             assertTrue(digest.hashMatches() && digest.sizeMatches());
         } else {
             DijkstraBody.read(block).verifiedHeader();
-            if (block.leiosCertificate().isPresent()) {
-                if (committee == null) loadCommittee();
-                committee.verify(previous, block, params, 1000, LeiosVoteFixture::musashiEpoch);
-                eb.setLong(1, previous.slot());
-                eb.setBytes(2, previous.ebReferencesAnnouncement().orElseThrow().hash());
-                try (var row = eb.executeQuery()) {
-                    assertTrue(row.next());
-                    var refs = row.getBytes(1);
-                    EndorserLimits.checkReferences(refs.length, params);
-                    var txs = EndorserData.readTransactions(previous, refs, ByteBuffer.wrap(row.getBytes(2)));
-                    var available = row.getBytes(3);
-                    assertEquals(txs.size(), available.length);
-                    for (byte flag : available) assertEquals(1, flag);
-                    EndorserLimits.checkTransactions(txs, params);
-                    for (var tx : txs) apply(RawTx.of(tx), block.era(), previous.slot());
-                    certificates++;
-                }
+        }
+    }
+
+    private void apply(byte[] bytes, byte[] hash, long slot, PreparedStatement eb) throws Exception {
+        var block = RawBlock.of(bytes);
+        assertEquals(slot, block.rawHeader().slot());
+        assertArrayEquals(hash, block.rawHeader().hash());
+        verifyBlock(block, bytes);
+        if (block.era() == Era.Dijkstra && block.leiosCertificate().isPresent()) {
+            if (committee == null) loadCommittee();
+            committee.verify(previous, block, params, 1000, LeiosVoteFixture::musashiEpoch);
+            eb.setLong(1, previous.slot());
+            eb.setBytes(2, previous.ebReferencesAnnouncement().orElseThrow().hash());
+            try (var row = eb.executeQuery()) {
+                assertTrue(row.next());
+                var refs = row.getBytes(1);
+                EndorserLimits.checkReferences(refs.length, params);
+                var txs = EndorserData.readTransactions(previous, refs, ByteBuffer.wrap(row.getBytes(2)));
+                var available = row.getBytes(3);
+                assertEquals(txs.size(), available.length);
+                for (byte flag : available) assertEquals(1, flag);
+                EndorserLimits.checkTransactions(txs, params);
+                for (var tx : txs) apply(RawTx.of(tx), block.era(), previous.slot());
+                certificates++;
             }
         }
+        advance(block, bytes);
+    }
+
+    private void advance(RawBlock block, byte[] bytes) throws RocksDBException, CborDeserializationException {
+        var header = block.rawHeader();
+        var slot = header.slot();
+        lastBlock = bytes;
         for (int i = 0; i < block.txCount(); i++) apply(block.tx(i), block.era(), slot);
         previous = header;
     }
@@ -487,7 +668,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
                 epoch, header.blockNumber(), transactions, utxo.size());
     }
 
-    private void apply(RawTx tx, Era era, long slot) throws RocksDBException {
+    private void apply(RawTx tx, Era era, long slot) throws RocksDBException, CborDeserializationException {
         transactions++;
         var body = tx.body(era);
         String id = encodeHexString(tx.txId());
@@ -529,7 +710,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         if (utxo.putIfAbsent(ref, bytes) != null) fail("Duplicate " + ref);
     }
 
-    private void apply(RawCertificate cert, Era era) {
+    private void apply(RawCertificate cert, Era era) throws CborDeserializationException {
         governance.certificate(cert, epoch);
         switch (cert.kind()) {
             case STAKE_REGISTRATION -> register(accounts, cert, keyDeposit);
@@ -571,7 +752,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
                     encodeHexString(cert.vrfKeyHash()), cert.pledge(), cert.cost(),
                     new Ratio(cert.margin().getNumerator(), cert.margin().getDenominator()),
                     cert.poolOwners().stream().map(k -> "keyHash-" + encodeHexString(k)).collect(Collectors.toSet()),
-                    rewardAccount(cert.rewardAccount()));
+                    rewardAccount(cert.rewardAccount()), (PoolRegistration) Certificate.from(cert));
             if (active.putIfAbsent(pool, registration) != null) pending.put(pool, registration);
         }
     }

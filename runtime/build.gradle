@@ -194,7 +194,7 @@ tasks.named('processTestResources') {
 // ADR-066 production qualification. The pinned CCL snapshot still writes the parallel layout.
 tasks.named('test') {
     if (System.getenv('YANO_MUSASHI_HISTORY')) {
-        maxHeapSize = '2g'
+        maxHeapSize = Boolean.getBoolean('yano.musashi') ? '4g' : '2g'
         outputs.upToDateWhen { false }
         outputs.doNotCacheIf('External Musashi archive') { true }
     }

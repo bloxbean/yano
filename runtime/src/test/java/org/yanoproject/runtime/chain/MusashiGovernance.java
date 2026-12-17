@@ -72,6 +72,15 @@ final class MusashiGovernance {
         });
     }
 
+    DRepDistKey voteDelegation(String credential) {
+        return delegations.get(credential);
+    }
+
+    int expiry(String credential) {
+        var parts = credential.split("-");
+        return expiry.get(new DRepDistKey(parts[0].equals("keyHash") ? 0 : 1, parts[1]));
+    }
+
     void certificate(RawCertificate cert, int epoch) {
         switch (cert.kind()) {
             case AUTH_COMMITTEE_HOT_CERT, RESIGN_COMMITTEE_COLD_CERT -> {
