@@ -43,6 +43,7 @@ import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
 import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
+import org.yanoproject.ledgerstate.DefaultAccountStateStore;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.validation.UtxoConversions;
 
@@ -121,12 +122,32 @@ final class MusashiLedgerReplay {
         return txs;
     }
 
+    Map<String, BigInteger> scriptDeposits() {
+        var result = new HashMap<String, BigInteger>();
+        accounts.forEach(account -> result.put(account.credential().hashHex(), account.deposit()));
+        assertThat(result).hasSize(7);
+        return result;
+    }
+
+    private static ValidationEnv environment(RawHeader header) {
+        return new ValidationEnv(header.slot(), LeiosVoteFixture.musashiEpoch(header.slot()), 12, 0,
+                NetworkId.TESTNET, SLOTS, new byte[32]);
+    }
+
     Block apply(RawHeader parent, byte[] bytes, byte[] companion, ProtocolParamUpdate limits, LeiosCommittee committee) {
         var header = RawBlock.of(bytes).rawHeader();
-        var env = new ValidationEnv(header.slot(), LeiosVoteFixture.musashiEpoch(header.slot()), 12, 0,
-                NetworkId.TESTNET, SLOTS, new byte[32]);
         var transition = new DijkstraBlockTransition(engine, LeiosVoteFixture::musashiEpoch);
-        var checked = transition.check(parent, bytes, companion, view, env, limits, committee);
+        return recordBlock(header, transition.check(parent, bytes, companion, view, environment(header), limits, committee));
+    }
+
+    void commit(RawHeader parent, byte[] bytes, byte[] companion, DirectRocksDBChainState chain,
+                DefaultAccountStateStore state, DefaultUtxoStore utxos) {
+        var header = RawBlock.of(bytes).rawHeader();
+        var transition = new DijkstraBlockTransition(engine, LeiosVoteFixture::musashiEpoch);
+        recordBlock(header, transition.checkAndCommit(chain, state, utxos, parent, bytes, companion, view, environment(header)));
+    }
+
+    private Block recordBlock(RawHeader header, DijkstraBlockTransition.Checked checked) {
         var issuer = Blake2bUtil.blake2bHash224(header.issuerVkey());
         blocks.merge(HexFormat.of().formatHex(issuer), 1, Integer::sum);
         for (var step : checked.transactions()) apply(step);

@@ -37,8 +37,8 @@ final class MusashiUtxoReplay {
     static final long FIRST = 31368;
     static final long LAST = 31476;
     private static final HexFormat HEX = HexFormat.of();
-    private static final String INPUTS = "85fa4b37f029eff5762a5a81d994244dc6bb0b547b2bc6f13ca95d08664c7960";
-    private static final String OUTPUTS = "dbe0a15e9fa26b323098e6d53f11743835958c9c8ba5374167783815300f94a7";
+    static final String INPUTS = "85fa4b37f029eff5762a5a81d994244dc6bb0b547b2bc6f13ca95d08664c7960";
+    static final String OUTPUTS = "dbe0a15e9fa26b323098e6d53f11743835958c9c8ba5374167783815300f94a7";
 
     private MusashiUtxoReplay() {}
 
@@ -178,7 +178,7 @@ final class MusashiUtxoReplay {
         }
     }
 
-    private static void compare(DefaultUtxoStore store, long block, int expected, String digest) throws Exception {
+    static void compare(DefaultUtxoStore store, long block, int expected, String digest) throws Exception {
         var hash = MessageDigest.getInstance("SHA-256");
         var assets = Comparator.comparing(AssetAmount::policyId).thenComparing(AssetAmount::assetName);
         var count = new int[1];

@@ -189,6 +189,27 @@ after draining the previous session. The test verifies the body cursor at the
 second connection. Both endpoints reach one upstream node. Still exercise two
 independent upstreams and the long-running node recovery path.
 
+### Checked block commit
+
+With both qualification flags set, the supervised test also builds a separate
+ledger database at 31,368. Stage the selected header independently. Verify the
+block against the ticked ledger, read the enacted limits and voting snapshot
+from the account store, then commit the body, companion, UTxO, accounts,
+issuer counts, checked fees and rollback data in one RocksDB write batch.
+Hold the canonical write lock until the write returns. Discard the batch on
+a staging error. Keep the epoch journal separate and require a completed tick.
+
+Reject a pending boundary before 31,369 and a damaged companion at 31,399.
+Retry the valid data. Reopen at 31,476 and check all seven script accounts,
+108 issuer credits, 34,942,263,446 lovelace in new fees and the UTxO digest.
+Rewind to 31,368 and verify the input digest and empty fee and issuer deltas.
+`DijkstraAtomicCommitTest` also forces failure after staging the body and
+accounts by requiring a missing input. Reopen before retrying to check
+that no partial write survived. This is an injected failure before the
+database write. Process interruption across a fork still needs a separate run.
+
+### Execution against the ledger
+
 The assessed replay feeds original bytes to `DijkstraBlockTransition`. It checks
 the parent, header and body limits, certificate and companion, and runs each
 transaction through the Java engine against the preceding overlay. A failure

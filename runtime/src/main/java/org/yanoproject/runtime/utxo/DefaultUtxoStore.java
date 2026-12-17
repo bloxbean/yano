@@ -1401,6 +1401,22 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
     public synchronized void applyBlock(BlockAppliedEvent e) {
         if (!enabled) return;
         if (e.block() == null) return; // header-only or EBB
+        try (var batch = new WriteBatch()) {
+            applyBlock(e, batch, false);
+        }
+    }
+
+    /** Commit the caller's staged chain and account updates together with the UTxO and index deltas. */
+    public synchronized void applyDijkstraBlock(RocksDB database, WriteBatch batch, ChainPoint parent,
+                                                BlockAppliedEvent event) {
+        if (!enabled || database != db || event.era() != Era.Dijkstra || filterChain != null && !filterChain.isEmpty())
+            throw new IllegalStateException("Expected complete Dijkstra UTxOs in the chain database");
+        if (!parent.equals(appliedChainPoint()))
+            throw new IllegalStateException("UTxO cursor does not match the ranking block parent");
+        applyBlock(event, batch, true);
+    }
+
+    private void applyBlock(BlockAppliedEvent e, WriteBatch batch, boolean checked) {
         freezeIndexContributors();
         ChainPoint previousPoint = indexes.registry().enabled() ? appliedChainPoint() : null;
         UtxoChangeBuilder changes = new UtxoChangeBuilder(indexes.registry().enabled(), indexes.registry().requirements());
@@ -1445,7 +1461,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
             }
         }
 
-        try (WriteBatch batch = new WriteBatch(); WriteOptions wo = new WriteOptions(); UtxoProcessor.ApplyContext ctx = processor.prepare(e, cfUnspent)) {
+        try (WriteOptions wo = new WriteOptions(); UtxoProcessor.ApplyContext ctx = processor.prepare(e, cfUnspent)) {
             long slot = e.slot();
             long blockNo = e.blockNumber();
             String blockHash = e.blockHash();
@@ -1507,6 +1523,8 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                             } else {
                                 intraBlockOutputs.remove(intraKey);
                             }
+                            if (prev == null && checked)
+                                throw new IllegalStateException("Missing checked input " + intraKey);
                             if (prev == null && !deliberatelyRemoved) {
                                 observeShelleyUnresolvedInput(e, in.getTransactionId(), in.getIndex());
                             }
@@ -1614,6 +1632,8 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                             } else {
                                 intraBlockOutputs.remove(intraKey);
                             }
+                            if (prev == null && checked)
+                                throw new IllegalStateException("Missing checked input " + intraKey);
                             if (prev == null && !deliberatelyRemoved) {
                                 observeShelleyUnresolvedInput(e, in.getTransactionId(), in.getIndex());
                             }

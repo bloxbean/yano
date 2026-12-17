@@ -612,17 +612,7 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
             // Use write batch for atomic updates
             try (WriteBatch batch = new WriteBatch();
                  WriteOptions writeOptions = new WriteOptions()) {
-                // Store block
-                batch.put(blocksHandle, blockHash, block);
-                if (data != null) batch.put(metadataHandle, EndorserData.key(blockHash), data);
-
-                // IMPORTANT: Do NOT update indices here - only headers should manage indices
-                // This prevents body sync from overwriting header mappings during forks
-                // updateChainState(batch, blockHash, blockNumber, slot); // REMOVED
-
-                // Update tip if this is a newer block
-                updateTip(batch, blockHash, blockNumber, slot);
-
+                stageBody(batch, blockHash, blockNumber, slot, block, data);
                 // Write batch atomically
                 db.write(writeOptions, batch);
 
@@ -633,6 +623,14 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
             log.error("Failed to store block: slot={}, blockNumber={}", slot, blockNumber, e);
             throw new RuntimeException("Failed to store block", e);
         }
+    }
+
+    // Only headers manage the selected height and slot indexes.
+    void stageBody(WriteBatch batch, byte[] hash, long number, long slot, byte[] block, byte[] companion)
+            throws RocksDBException {
+        batch.put(blocksHandle, hash, block);
+        if (companion != null) batch.put(metadataHandle, EndorserData.key(hash), companion);
+        updateTip(batch, hash, number, slot);
     }
 
     @Override

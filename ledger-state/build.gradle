@@ -11,6 +11,7 @@ dependencies {
     implementation libs.cbor
     implementation libs.cardano.client.core
     testFixturesImplementation libs.jackson.databind
+    testFixturesImplementation libs.rocksdb
     testImplementation libs.jackson.databind
     api(libs.cf.rewards.calculation) {
         // Exclude transitive google-collections which conflicts with guava in Quarkus
