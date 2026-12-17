@@ -140,7 +140,11 @@ each kind. Check both indexes against the accounts after applying Yano's
 effects, including credentials found only in the indexes. Virtual DReps have
 no registered credential. Their forward account assignments are still checked.
 Compare the exact governance action CBOR from each W49 state with the applied
-proposal along with its return address and parameter keys. The Dijkstra decoder
+proposal along with its return address, parameter keys and metadata anchor.
+Read the URL and hash directly from the Haskell proposal procedure and optional
+DRep state. Compare these values with the effects from the submitted CCL
+proposal or certificate. Expiry refreshes preserve a DRep anchor. A DRep
+update can replace it or clear it. The Dijkstra decoder
 uses the fixture era even in cases that deliberately vary the protocol version.
 Check pledge, fixed cost, margin, reward account, owners, relays and metadata for
 both registrations and re-registrations. Follow the pending terms through
@@ -149,8 +153,7 @@ key without the registration proof.
 For each application the replay also checks every choice by action, voter role
 and credential. Apply replacement votes and clear a retiring DRep’s choices.
 ConwayGOV/15/6 and SUBGOV/45/8 exercise deregistration in a parent and a child.
-The full results remain available in CBOR. Complete predicate payloads, proposal
-anchors, script budgets, block limits and every ledger state
+The full results remain available in CBOR. Complete predicate payloads, script budgets, block limits and every ledger state
 field are outside this gate.
 
 | Build | Applied | Single failure | Multiple failures | Epoch projections | Boundaries | Unexpected differences |
@@ -195,7 +198,12 @@ to registered accounts, then resume
 at POOLREAP, take the delegation and Leios snapshots, commit governance
 changes and credit spendable rewards. Compare nonzero stake by credential and
 pool, all pool totals including zero, mark epoch, committee size, maximum key
-age, surviving proposal IDs and all account reward balances. Require that no
+age, surviving proposal IDs and anchors, and all account reward balances.
+The 946 inputs contain 998 proposal occurrences with 191 distinct anchors.
+All 742 survivors must match the Haskell post-state by ID, URL and hash.
+All 591 registered DRep occurrences at these boundaries have absent anchors.
+The exporter checks that the boundary preserves them. Separate tests cover
+present anchors, updates, clearing and shadow replay. Require that no
 spendable credits remain. These checks add no new transitions to the totals.
 
 W49 includes governance refunds and treasury withdrawals in mark. For example,

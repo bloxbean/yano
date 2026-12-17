@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.Lookup;
@@ -185,11 +186,21 @@ public final class ViewReadCodec {
         }
     }
 
+    private static void putAnchor(ObjectNode node, GovernanceAnchor anchor) {
+        if (anchor != null) node.putObject("anchor").put("url", anchor.url()).put("dataHash", anchor.dataHash());
+    }
+
+    private static GovernanceAnchor anchor(JsonNode node) {
+        var value = node.get("anchor");
+        return value == null ? null : new GovernanceAnchor(value.get("url").asText(), value.get("dataHash").asText());
+    }
+
     private static ObjectNode drep(DRepState drep) {
         ObjectNode node = JSON.objectNode();
         node.put("credential", drep.credential().toString());
         node.put("deposit", drep.deposit().toString());
         node.put("expiryEpoch", drep.expiryEpoch());
+        putAnchor(node, drep.anchor());
         return node;
     }
 
@@ -209,6 +220,7 @@ public final class ViewReadCodec {
     private static ObjectNode proposal(ProposalState proposal) {
         ObjectNode node = JSON.objectNode();
         node.put("id", proposal.id().toString());
+        putAnchor(node, proposal.anchor());
         node.put("type", proposal.type().name());
         if (proposal.sourceEra() != Era.Conway || proposal.originalActionHex() != null) {
             node.put("sourceEra", proposal.sourceEra().name());
@@ -282,7 +294,7 @@ public final class ViewReadCodec {
             }
             case RecordingLedgerView.POOL_BY_VRF -> new PoolId(value.asText());
             case RecordingLedgerView.DREP -> new DRepState(credential(value.get("credential").asText()),
-                    new BigInteger(value.get("deposit").asText()), value.get("expiryEpoch").asLong());
+                    new BigInteger(value.get("deposit").asText()), value.get("expiryEpoch").asLong(), anchor(value));
             case RecordingLedgerView.COMMITTEE_BY_COLD -> decodeMember(value);
             case RecordingLedgerView.COMMITTEE_BY_HOT, RecordingLedgerView.COMMITTEE_MEMBERS -> {
                 List<CommitteeMemberState> members = new ArrayList<>();
@@ -380,7 +392,7 @@ public final class ViewReadCodec {
                 value.get("proposedEpoch").asLong(), value.get("expiresAfterEpoch").asLong(),
                 new BigInteger(value.get("deposit").asText()),
                 value.hasNonNull("returnAddress") ? value.get("returnAddress").asText() : null, keys,
-                era, value.has("sourceEra") ? hex : null);
+                era, value.has("sourceEra") ? hex : null, anchor(value));
     }
 
     private static GovActionId actionId(JsonNode node, String field) {

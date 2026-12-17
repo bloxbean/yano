@@ -7,6 +7,7 @@ import com.bloxbean.cardano.yaci.core.model.governance.actions.GovAction;
 import com.bloxbean.cardano.yaci.core.model.serializers.governance.GovActionSerializer;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.governance.GovernanceProposalStatus;
 import org.yanoproject.api.governance.GovernanceProposalStatusReason;
 import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
@@ -28,7 +29,8 @@ public final class GovernanceCborCodec {
 
     // --- GovActionRecord (prefix 0x60) ---
     // {0: deposit, 1: returnAddress, 2: proposedInEpoch, 3: expiresAfterEpoch,
-    //  4: actionType, 5: prevActionTxHash, 6: prevActionIndex, 7: action CBOR, 8: proposalSlot, 9: source era, 10: Dijkstra effect index}
+    //  4: actionType, 5: prevActionTxHash, 6: prevActionIndex, 7: action CBOR, 8: proposalSlot, 9: source era, 10: Dijkstra effect index,
+    //  11: proposal anchor [URL, data hash]}
 
     public static byte[] encodeGovAction(GovActionRecord rec) {
         Map map = new Map();
@@ -50,6 +52,10 @@ public final class GovernanceCborCodec {
             map.put(new UnsignedInteger(9), new UnicodeString(rec.sourceEra().name()));
         }
         map.put(new UnsignedInteger(8), new UnsignedInteger(rec.proposalSlot()));
+        if (rec.anchor() != null) {
+            map.put(new UnsignedInteger(11), new Array().add(new UnicodeString(rec.anchor().url()))
+                    .add(new ByteString(HexUtil.decodeHexString(rec.anchor().dataHash()))));
+        }
         if (rec.effectIndex() != 0) map.put(new UnsignedInteger(10), new UnsignedInteger(rec.effectIndex()));
         return CborSerializationUtil.serialize(map, true);
     }
@@ -82,9 +88,17 @@ public final class GovernanceCborCodec {
 
         DataItem index = map.get(new UnsignedInteger(10));
         int effectIndex = index == null ? 0 : CborSerializationUtil.toInt(index);
+        DataItem metadata = map.get(new UnsignedInteger(11));
+        GovernanceAnchor anchor = null;
+        if (metadata != null) {
+            var fields = ((Array) metadata).getDataItems();
+            if (fields.size() != 2) throw new IllegalArgumentException("Invalid proposal anchor");
+            anchor = new GovernanceAnchor(((UnicodeString) fields.get(0)).getString(),
+                    HexUtil.encodeHexString(((ByteString) fields.get(1)).getBytes()));
+        }
         return new GovActionRecord(deposit, returnAddress, proposedInEpoch, expiresAfterEpoch,
                 actionType, prevActionTxHash, prevActionIndex, govAction, proposalSlot, effectIndex, era,
-                source != null && original != null ? HexUtil.encodeHexString(original) : null);
+                source != null && original != null ? HexUtil.encodeHexString(original) : null, anchor);
     }
 
     // --- ProposalLifecycleRecord (prefix 0x71) ---

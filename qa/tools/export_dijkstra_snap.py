@@ -111,6 +111,11 @@ def ratification(before, after):
                 ratified=[action_id(p[0]) for p in result[1]], expired=sorted(map(action_id, result[2])))
 
 
+def anchor(value):
+    url, data_hash = value
+    return dict(url=url, dataHash=data_hash.hex())
+
+
 def project(name, globals_text, before, after):
     if "maxLovelaceSupply = 45000000000000000," not in globals_text or "unActiveSlotVal = 1 % 5," not in globals_text:
         raise ValueError("Review changed Imp reward globals")
@@ -120,7 +125,10 @@ def project(name, globals_text, before, after):
         accounts.append(dict(kind=cred[0], hash=cred[1].hex(), deposit=deposit, reward=balance,
                              pool=pool.hex() if pool else None, stake=utxo[4].get(cred, 0),
                              drep=drep[0] if drep else None, delegate=drep[1].hex() if drep and len(drep) > 1 else None))
-    dreps = [dict(kind=k[0], hash=k[1].hex(), expiry=v[0], deposit=v[2]) for k, v in certs[0][0].items()]
+    dreps = [dict(kind=k[0], hash=k[1].hex(), expiry=v[0], deposit=v[2],
+                  anchor=anchor(v[1][0]) if v[1] else None) for k, v in certs[0][0].items()]
+    if {k: v[1] for k, v in certs[0][0].items()} != {k: v[1] for k, v in after[1][0][0][0].items()}:
+        raise ValueError("DRep anchors changed at boundary " + name)
 
     # POOLREAP returns a deposit to the latest registered reward address.
     _, active, pending, retiring, _ = certs[1]
@@ -136,11 +144,11 @@ def project(name, globals_text, before, after):
     gov = utxo[3]
     _, enacted, expired, _ = gov[-1][1]
     proposals = []
-    for ident, _, _, _, (deposit, address, action, _), start, end in gov[0][1]:
+    for ident, _, _, _, (deposit, address, action, metadata), start, end in gov[0][1]:
         prev = action[1] if action[0] in (0, 1, 3, 4, 5) else None
         proposals.append(dict(tx=ident[0].hex(), index=ident[1], deposit=deposit, address=address.hex(),
                               prev=prev[0].hex() if prev else None, prevIndex=prev[1] if prev else None,
-                              start=start, end=end, action=cbor2.dumps(action, canonical=True).hex(),
+                              start=start, end=end, anchor=anchor(metadata), action=cbor2.dumps(action, canonical=True).hex(),
                               enactOrder=next((i for i, p in enumerate(enacted) if ident == p[0]), None), drop=tuple(ident) in expired))
 
     def param(key):
@@ -152,7 +160,7 @@ def project(name, globals_text, before, after):
     spo_votes = {k.hex(): v for k, v in voting[3].items() if v}
     mark = after[2][0]
     balances = {str(k[0]) + k[1].hex(): v[0] for k, v in after[1][0][2][0].items()}
-    remaining = sorted(p[0][0].hex() + "#" + str(p[0][1]) for p in after[1][1][3][0][1])
+    remaining = {action_id(p[0]): anchor(p[4][3]) for p in after[1][1][3][0][1]}
     stake = {str(k[0]) + k[1].hex(): [v[0], v[1].hex()] for k, v in mark[0][0].items()}
     totals = {k.hex(): v[0] for k, v in mark[0][1].items()}
     return dict(name=name, update=reward_update(before), governance=ratification(before, after),

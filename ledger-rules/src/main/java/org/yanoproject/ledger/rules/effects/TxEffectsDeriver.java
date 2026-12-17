@@ -1,6 +1,7 @@
 package org.yanoproject.ledger.rules.effects;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.transaction.spec.governance.Anchor;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
@@ -36,6 +37,7 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.NoConfide
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.ParameterChangeAction;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCommittee;
 
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.TxIdentity;
 import org.yanoproject.ledger.rules.ValidationEnv;
@@ -251,6 +253,11 @@ public final class TxEffectsDeriver {
      */
     public static List<LedgerChange> certificateChanges(LedgerView state, Certificate cert, ProtocolParams pp,
                                                         ValidationEnv env) {
+        return certificateChanges(state, cert, pp, env, Era.Conway);
+    }
+
+    public static List<LedgerChange> certificateChanges(LedgerView state, Certificate cert, ProtocolParams pp,
+                                                        ValidationEnv env, Era era) {
         return switch (cert) {
             // Legacy and Conway registration both record ppKeyDeposit (Conway/Rules/Deleg.hs:233-239).
             case StakeRegistration c -> List.of(register(CredentialKey.of(c.getStakeCredential()), pp));
@@ -286,7 +293,7 @@ public final class TxEffectsDeriver {
             case RegDRepCert c -> {
                 long expiry = drepExpiryVersioned(pp, env, state);
                 yield List.of(new DRepRegistered(CredentialKey.of(c.getDrepCredential()),
-                        requireCoin(pp.getDrepDeposit(), "drepDeposit"), expiry));
+                        requireCoin(pp.getDrepDeposit(), "drepDeposit"), expiry, anchor(era, c.getAnchor())));
             }
             // ConwayUnRegDRep: the refund is the recorded deposit (GovCert.hs:234-255).
             case UnregDRepCert c -> {
@@ -295,7 +302,8 @@ public final class TxEffectsDeriver {
             }
             // ConwayUpdateDRep always uses computeDRepExpiry (GovCert.hs:256-272).
             case UpdateDRepCert c -> List.of(new DRepUpdated(CredentialKey.of(c.getDrepCredential()),
-                    drepExpiry(pp, env.currentEpoch(), state.dormantEpochs().require("dormant epochs"))));
+                    drepExpiry(pp, env.currentEpoch(), state.dormantEpochs().require("dormant epochs")),
+                    anchor(era, c.getAnchor())));
             case AuthCommitteeHotCert c -> List.of(new CommitteeHotAuthorized(
                     CredentialKey.of(c.getCommitteeColdCredential()), CredentialKey.of(c.getCommitteeHotCredential())));
             case ResignCommitteeColdCert c ->
@@ -368,12 +376,19 @@ public final class TxEffectsDeriver {
         return changes;
     }
 
+    private static GovernanceAnchor anchor(Era era, Anchor anchor) {
+        return era == Era.Dijkstra && anchor != null
+                ? new GovernanceAnchor(anchor.getAnchorUrl(), HexUtil.encodeHexString(anchor.getAnchorDataHash()))
+                : null;
+    }
+
     private static ProposalSubmitted submitted(String id, int index, ProposalProcedure proposal, long epoch,
                                                long lifetime, RawParamUpdate update, Era era, String actionHex) {
         GovAction action = Objects.requireNonNull(proposal.getGovAction(), "govAction");
         return new ProposalSubmitted(new ProposalState(new GovActionId(id, index), action.getType(), action,
                 prevActionId(action), epoch, epoch + lifetime, Objects.requireNonNull(proposal.getDeposit(),
-                "proposal deposit"), proposal.getRewardAccount(), update == null ? null : update.keys(), era, actionHex));
+                "proposal deposit"), proposal.getRewardAccount(), update == null ? null : update.keys(), era, actionHex,
+                anchor(era, proposal.getAnchor())));
     }
 
     private static GovActionId prevActionId(GovAction action) {

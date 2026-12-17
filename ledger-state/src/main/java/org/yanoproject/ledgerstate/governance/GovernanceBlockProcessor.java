@@ -11,6 +11,7 @@ import com.bloxbean.cardano.yaci.core.model.certs.*;
 import com.bloxbean.cardano.yaci.core.model.governance.*;
 import com.bloxbean.cardano.yaci.core.model.governance.actions.*;
 import org.yanoproject.api.EpochParamProvider;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.BatchStateOverlay;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.DeltaOp;
 import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
@@ -121,6 +122,8 @@ public class GovernanceBlockProcessor {
                 prevIndex = prevId.getGov_action_index();
             }
 
+            var original = originals.isEmpty() ? null : RawProposal.of(originals.get(idx), sourceEra);
+            var metadata = sourceEra == Era.Dijkstra && original != null ? original.anchor() : null;
             GovActionRecord record = new GovActionRecord(
                     pp.getDeposit() != null ? pp.getDeposit() : BigInteger.ZERO,
                     pp.getRewardAccount() != null ? pp.getRewardAccount() : "",
@@ -130,8 +133,8 @@ public class GovernanceBlockProcessor {
                     prevTxHash,
                     prevIndex,
                     action, slot, sourceEra == Era.Dijkstra ? effectIndex : 0, sourceEra,
-                    originals.isEmpty() ? null : HexUtil.encodeHexString(
-                            RawProposal.of(originals.get(idx), sourceEra).govAction().span().bytes())
+                    original == null ? null : HexUtil.encodeHexString(original.govAction().span().bytes()),
+                    metadata == null ? null : new GovernanceAnchor(metadata.url(), HexUtil.encodeHexString(metadata.dataHash()))
             );
 
             GovActionId id = new GovActionId(tx.getTxHash(), idx);

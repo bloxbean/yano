@@ -1,5 +1,6 @@
 package org.yanoproject.ledger.rules.conway.certs;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.spec.NetworkId;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 
@@ -84,9 +85,13 @@ public final class CertState {
      * @param changesState false when Haskell's transition returns its input state for this certificate
      */
     public static void advance(CertificateContext ctx, Certificate certificate, boolean changesState) {
+        advance(ctx, certificate, changesState, Era.Conway);
+    }
+
+    public static void advance(CertificateContext ctx, Certificate certificate, boolean changesState, Era era) {
         IntraTxFold fold = ctx.certState();
         List<LedgerChange> changes = changesState
-                ? TxEffectsDeriver.certificateChanges(fold.current(), certificate, ctx.params(), ctx.env())
+                ? TxEffectsDeriver.certificateChanges(fold.current(), certificate, ctx.params(), ctx.env(), era)
                 : List.of();
         ctx.certState(fold.step(changes));
     }

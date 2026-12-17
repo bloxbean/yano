@@ -10,6 +10,7 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCommittee;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
 import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
@@ -379,7 +380,14 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
             if (record.isEmpty()) {
                 return Lookup.unavailable("registered DRep " + credential + " has no governance record");
             }
-            return Lookup.present(new DRepState(credential, deposit.get(), record.get().expiryEpoch()));
+            var drep = record.get();
+            var params = state.protocolParams();
+            GovernanceAnchor anchor = null;
+            if (params != null && params.protocolMajorVer() != null && params.protocolMajorVer() >= 12
+                    && drep.anchorUrl() != null) {
+                anchor = new GovernanceAnchor(drep.anchorUrl(), drep.anchorHash());
+            }
+            return Lookup.present(new DRepState(credential, deposit.get(), drep.expiryEpoch(), anchor));
         });
     }
 
@@ -696,7 +704,7 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
                 .valueOf(record.actionType().name());
         return new ProposalState(new GovActionId(stored.txHash(), stored.index()), type, decodeAction(stored), prev,
                 record.proposedInEpoch(), record.expiresAfterEpoch(), record.deposit(), record.returnAddress(),
-                paramUpdateKeys(stored), record.sourceEra(), record.originalActionHex());
+                paramUpdateKeys(stored), record.sourceEra(), record.originalActionHex(), record.anchor());
     }
 
     /**

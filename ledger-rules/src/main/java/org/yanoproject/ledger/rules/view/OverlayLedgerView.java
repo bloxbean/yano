@@ -619,10 +619,11 @@ public final class OverlayLedgerView implements LedgerView {
                     pools.put(c.pool(), Lookup.present(pool.withRetiringEpoch(c.epoch())));
                 }
                 case DRepRegistered c -> dreps.put(c.credential(),
-                        Lookup.present(new DRepState(c.credential(), c.deposit(), c.expiryEpoch())));
+                        Lookup.present(new DRepState(c.credential(), c.deposit(), c.expiryEpoch(), c.anchor())));
                 case DRepUpdated c -> {
                     DRepState drep = readDRep(c.credential()).require("drep " + c.credential());
-                    dreps.put(c.credential(), Lookup.present(drep.withExpiryEpoch(c.expiryEpoch())));
+                    dreps.put(c.credential(), Lookup.present(
+                            new DRepState(c.credential(), drep.deposit(), c.expiryEpoch(), c.anchor())));
                 }
                 case DRepUnregistered c -> unregisterDRep(c.credential());
                 case DRepActivityUpdated c -> readDRep(c.credential()).orElseThrowUnavailable().ifPresent(d ->

@@ -10,6 +10,7 @@ import com.bloxbean.cardano.yaci.core.model.governance.actions.ParameterChangeAc
 import com.bloxbean.cardano.yaci.core.model.serializers.governance.GovActionSerializer;
 import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.ledger.rules.shadow.ViewReadCodec;
 import org.yanoproject.ledger.rules.view.Lookup;
 import org.yanoproject.ledger.rules.view.RecordingLedgerView;
@@ -38,7 +39,7 @@ class CanonicalParamUpdateKeysTest {
         byte[] bytes = HexUtil.decodeHexString(hex);
         var unordered = List.of(2, 1).stream().map(i -> {
             var record = new GovActionRecord(BigInteger.ONE, "e0" + "11".repeat(28), 10, 16,
-                    GovActionType.INFO_ACTION, null, null, new InfoAction(), 1234L, i, Era.Dijkstra, hex);
+                    GovActionType.INFO_ACTION, null, null, new InfoAction(), 1234L, i, Era.Dijkstra, hex, null);
             return new StoredProposal(i == 1 ? TX : "00".repeat(32), 0, record, bytes);
         }).toList();
         var proposals = CanonicalLedgerView.activeProposals(unordered).require("proposals");
@@ -51,12 +52,15 @@ class CanonicalParamUpdateKeysTest {
         byte[] bytes = HexUtil.decodeHexString(hex);
         var record = new GovActionRecord(BigInteger.ONE, "e0" + "11".repeat(28), 10, 16,
                 GovActionType.PARAMETER_CHANGE_ACTION, null, null,
-                GovActionSerializer.INSTANCE.deserialize(bytes, Era.Dijkstra), 1234L, 2, Era.Dijkstra, hex);
+                GovActionSerializer.INSTANCE.deserialize(bytes, Era.Dijkstra), 1234L, 2, Era.Dijkstra, hex,
+                new GovernanceAnchor("https://example.org/proposal", "12".repeat(32)));
         var state = CanonicalLedgerView.toProposalState(new StoredProposal(TX, 0, record, bytes));
         var read = new RecordingLedgerView.Read(RecordingLedgerView.PROPOSAL, TX + "#0", Lookup.present(state));
         var encoded = ViewReadCodec.encode(read);
         var replay = ViewReadCodec.decode(encoded);
         var decoded = (ProposalState) replay.result().require("proposal");
+        assertThat(decoded.anchor()).isEqualTo(record.anchor());
+        assertThat(decoded.withParamUpdateKeys(Set.of(38)).anchor()).isEqualTo(record.anchor());
         assertThat(decoded.originalActionHex()).isEqualTo(hex);
         assertThat(decoded.sourceEra()).isEqualTo(Era.Dijkstra);
         assertThat(decoded.paramUpdateKeys()).containsExactlyInAnyOrder(34, 38, 53);
