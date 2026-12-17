@@ -221,9 +221,12 @@ database write. The following test interrupts separate JVMs around a fork.
 Run `./gradlew :runtime:test --tests '*DijkstraForkRecoveryTest'` with the
 dependency overrides above. The first child JVM halts at the durable
 post-rewards marker for epoch 9. The second recovers the tick, enacts a
-pending PV12 action, commits the first Dijkstra block and halts. Neither
-child closes RocksDB. Reopen and check the protocol version, epoch marker,
-voting snapshot, tip and ledger cursors. Roll back to the last Conway block.
+pending PV12 action, commits the first Dijkstra block and halts. A third
+child checks the protocol version, epoch marker, voting snapshot, tip and
+ledger cursors. It rolls the chain back to the last Conway block and halts
+before either ledger projection rewinds. None of the children closes RocksDB.
+Reopen with both cursors still on the Dijkstra block. Use the existing
+account and UTxO reconciliation paths to recover the Conway ledger.
 Require the pending action to return, the finalized epoch 9 parameters and
 committee snapshot to disappear and the issuer count to rewind. Reopen
 again and repeat the transition.
@@ -231,7 +234,7 @@ again and repeat the transition.
 The two original blocks contain no transactions. The fixture supplies a
 sparse parent, era schedule, pending action and completed rewards step.
 The test isolates crash recovery from Praos and full-history calculation.
-It does not interrupt a rollback or simulate a storage device losing writes.
+The halts test process loss with an intact disk. Storage loss is outside this test.
 
 ### Execution against the ledger
 

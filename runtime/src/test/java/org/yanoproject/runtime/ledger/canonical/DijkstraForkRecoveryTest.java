@@ -12,9 +12,11 @@ import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.model.governance.actions.HardForkInitiationAction;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
+import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
+import org.yanoproject.api.ChainBlockReader;
 import org.yanoproject.api.archive.EpochArchiveStagingSink;
 import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
@@ -146,6 +148,17 @@ class DijkstraForkRecoveryTest {
                     commit(node, store);
                     Runtime.getRuntime().halt(42);
                 }
+                case "rollback" -> {
+                    assertThat(node.gate.tip().blockHash()).isEqualTo(CHILD);
+                    assertThat(store.getLastAppliedBlock()).isEqualTo(9727);
+                    assertThat(node.accounts.getLatestAppliedSlot()).isEqualTo(194421);
+                    assertThat(node.tracker.getProtocolMajor(9)).isEqualTo(12);
+                    assertThat(node.accounts.getBoundaryStep(9)).isEqualTo(EpochBoundaryProcessor.STEP_COMPLETE);
+                    assertThat(node.accounts.leiosStakeForVotingEpoch(10).committeeSize()).isPositive();
+                    assertThat(node.governance.isPendingEnactment(FORK)).isFalse();
+                    node.gate.runWrite(() -> node.chain.rollbackTo(POINT));
+                    Runtime.getRuntime().halt(43);
+                }
                 default -> throw new IllegalArgumentException(args[1]);
             }
         }
@@ -170,18 +183,21 @@ class DijkstraForkRecoveryTest {
         var db = path.resolve("chain");
         interrupt(db, "tick", 41);
         interrupt(db, "commit", 42);
+        interrupt(db, "rollback", 43);
         try (var node = open(db); var store = utxos(node)) {
-            assertThat(node.gate.tip().blockHash()).isEqualTo(CHILD);
-            assertThat(store.getLastAppliedBlock()).isEqualTo(9727);
+            assertThat(node.gate.tip().blockHash()).isEqualTo(PARENT);
             assertThat(node.accounts.getLatestAppliedSlot()).isEqualTo(194421);
-            assertThat(node.tracker.getProtocolMajor(9)).isEqualTo(12);
-            assertThat(node.accounts.getBoundaryStep(9)).isEqualTo(EpochBoundaryProcessor.STEP_COMPLETE);
-            assertThat(node.accounts.leiosStakeForVotingEpoch(10).committeeSize()).isPositive();
-            assertThat(node.governance.isPendingEnactment(FORK)).isFalse();
+            assertThat(store.getLastAppliedBlock()).isEqualTo(9727);
+            // A chain-first rollback can only rewind these projections. A forward read
+            // would reapply transactions from a branch we already abandoned.
+            var reader = new ChainBlockReader() {
+                @Override public ChainTip getLocalTip() { return node.chain.getTip(); }
+                @Override public byte[] getBlockByNumber(long number) { throw new AssertionError(number); }
+                @Override public Era getBlockEra(long number) { throw new AssertionError(number); }
+            };
             node.gate.runWrite(() -> {
-                node.accounts.rollbackToSlot(POINT.getSlot());
-                store.rollbackToPoint(POINT);
-                node.chain.rollbackTo(POINT);
+                node.accounts.reconcile(reader);
+                store.reconcile(node.chain);
             });
             assertThat(node.gate.tip().blockHash()).isEqualTo(PARENT);
             assertThat(store.getLastAppliedBlock()).isEqualTo(9726);
