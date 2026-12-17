@@ -194,7 +194,7 @@ interruptions. The replacement sessions intersected at slots 655187,
 655242 and 655339. Check the range through 31,432 against its frozen
 digest with 17 certificates and 10,485 endorsed transactions. This
 checks repeated recovery at distinct IPs under the advertised hostname.
-The topology and pool snapshot identify a single relay name, so the
+The bootstrap topology and initial peer snapshot identify a single relay name, so the
 runs cannot establish independent operators or long-duration availability.
 
 With `-Dyano.qualifyLeiosResponder=true`, the loopback test serves the
@@ -951,6 +951,37 @@ and [relay extension](#epoch-57-relay-extension) above. Both points matched
 the Haskell treasury, reserves, deposits, fees, live outputs and registered
 reward balances and pool delegations. The replay does not establish sustained
 live following across independent peers. Public PV12 activation stays gated.
+
+### Pool relay handover
+
+First populate `YANO_MUSASHI_RELAY_DB` and check it with the
+[epoch 57 relay extension](#epoch-57-relay-extension). Close the cache
+before reusing it. Run the same command with
+`--tests '*MusashiSyncTest.followPoolRelays'`. The test starts a fresh
+store at the cached 59,003 hash. Only the seed comes from that cache.
+The comparison reads the cache again after network recovery.
+
+The W49a `relay/ledger.json` pool registrations at
+`stateBefore.esLState.delegationState.pstate.stakePools` include relay names
+beyond the bootstrap snapshot. The test uses three explicit endpoints.
+It does not dial arbitrary entries from the ledger. After each threshold
+truncate a protocol 19 transaction response, drain the failed connection
+and require intersection at the exact durable hash and slot.
+
+| Peer | Start on 18 December 2026 | Interrupt at or after |
+|---|---|---|
+| `leios-node.play.dev.cardano.org:3001` | 59,003 | 59,100 |
+| `musashi.nimuepool.io:2772` | 59,102 | 59,280 |
+| `ncoding.li:3010` | 59,280 | 59,450 |
+| `leios-node.play.dev.cardano.org:3001` | 59,450 | Finish at 59,752 |
+
+The first trial exhausted the short test's four-minute peer budget at
+59,398. With twelve minutes per peer, all three handovers completed.
+The 749 ranking blocks and all 249 certified companions matched the
+checked cache byte for byte. The long test took 885.6 seconds and the
+short interruption regression took 30.1 seconds. Peer availability varies.
+These are distinct advertised relay endpoints. Operator independence
+and continuous ledger execution while following a moving tip remain open.
 
 ### Musashi reward parity
 
