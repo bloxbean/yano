@@ -3,11 +3,13 @@ package org.yanoproject.ledger.conformance.blueprint;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.fixtures.blueprint.CborReader;
+import org.yanoproject.ledger.rules.fixtures.blueprint.NewEpochStateDecoder;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -202,7 +204,7 @@ final class ImpFailure {
             case "ConflictingMetadataHash", "VRFKeyHashAlreadyRegistered" -> { return fields(name, detail, HASH, 2); }
             case "MissingVKeyWitnessesUTXOW", "MissingScriptWitnessesUTXOW", "ExtraneousScriptWitnessesUTXOW",
                  "ScriptWitnessNotValidatingUTXOW", "MalformedScriptWitnesses", "MalformedReferenceScripts",
-                 "MissingRequiredGuards", "MalformedGuardDatums", "StakeKeyNotRegisteredDELEG",
+                 "StakeKeyNotRegisteredDELEG",
                  "DelegateeStakePoolNotRegisteredDELEG", "DelegateeDRepNotRegisteredDELEG", "DelegAccountAlreadyRegistered",
                  "StakePoolNotRegisteredOnKeyPOOL",
                  "DijkstraDRepNotRegistered", "DijkstraDRepAlreadyRegistered", "DijkstraCommitteeIsUnknown",
@@ -212,6 +214,7 @@ final class ImpFailure {
                 if (hashes.isEmpty()) throw new IllegalArgumentException("Missing hashes " + detail);
                 return name + " " + hashes;
             }
+            case "MissingRequiredGuards", "MalformedGuardDatums" -> { return name + " " + detail; }
             case "BlsKeyInvalidProofOfPossession", "BlsKeyAlreadyRegistered" -> {
                 if (!BLS.matcher(detail).matches()) throw new IllegalArgumentException("Incomplete BLS failure " + name);
                 return name + " " + detail;
@@ -256,21 +259,47 @@ final class ImpFailure {
         return String.join(", ", results);
     }
 
-    // W49 Show prints the internal BLS point representation. Use the ledger's serialized key and proof.
-    private static String blsDetail(String rule, String kind, CborSpan encoded) {
+    private static CborReader payload(String rule, CborSpan encoded, int arity, int constructor) {
+        if (encoded == null) throw new IllegalArgumentException("Missing " + rule + " failure CBOR");
         var r = new CborReader(encoded.bytes());
         int[] path = switch (rule) {
             case "POOL" -> new int[]{2, 0, 1, 2};
             case "SUBPOOL" -> new int[]{6, 2, 0, 2};
-            default -> throw new IllegalArgumentException("Unexpected BLS rule " + rule);
+            case "UTXOW" -> new int[]{1};
+            case "SUBUTXOW" -> new int[]{6, 1};
+            default -> throw new IllegalArgumentException("Unexpected failure rule " + rule);
         };
         for (int tag : path) {
-            r.readArray(2, "BLS failure wrapper");
+            r.readArray(2, "W49 failure wrapper");
             if (r.readInt() != tag) throw new IllegalArgumentException("Unexpected W49 " + rule + " failure path");
         }
-        r.readArray(3, kind);
-        if (r.readInt() != (kind.equals("BlsKeyAlreadyRegistered") ? 8 : 7))
-            throw new IllegalArgumentException("Unexpected W49 " + kind + " tag");
+        r.readArray(arity, rule);
+        if (r.readInt() != constructor) throw new IllegalArgumentException("Unexpected W49 " + rule + " tag");
+        return r;
+    }
+
+    private static String guards(String rule, String kind, CborSpan encoded) {
+        int tag = switch (rule + "." + kind) {
+            case "UTXOW.MissingRequiredGuards" -> 19;
+            case "UTXOW.MalformedGuardDatums" -> 20;
+            case "SUBUTXOW.SubMalformedGuardDatums" -> 17;
+            default -> throw new IllegalArgumentException("Unexpected guard failure " + rule + "." + kind);
+        };
+        var r = payload(rule, encoded, 2, tag);
+        if (r.readTag() != 258) throw new IllegalArgumentException("Expected a W49 guard set");
+        var guards = new TreeSet<String>();
+        long size = r.readArray();
+        for (long i = 0; r.hasNext(size, i); i++) {
+            if (!guards.add(NewEpochStateDecoder.credential(r).toString()))
+                throw new IllegalArgumentException("Duplicate W49 guard credential");
+        }
+        if (guards.isEmpty() || !r.atEnd()) throw new IllegalArgumentException("Invalid W49 guard set");
+        return guards.toString();
+    }
+
+    // W49 Show prints the internal BLS point representation. Use the ledger's serialized key and proof.
+    private static String blsDetail(String rule, String kind, CborSpan encoded) {
+        var r = payload(rule, encoded, 3, kind.equals("BlsKeyAlreadyRegistered") ? 8 : 7);
         String pool = r.readBytesHex();
         r.readArray(2, "BlsKey");
         String key = r.readBytesHex();
@@ -308,8 +337,10 @@ final class ImpFailure {
                 case "DijkstraUtxowFailure" -> rule = "UTXOW";
                 case "UtxoFailure" -> rule = "UTXO";
                 case "UtxosFailure" -> rule = "UTXOS";
+                case "MissingRequiredGuards", "MalformedGuardDatums", "SubMalformedGuardDatums" -> {
+                    return withDetail(rule + "." + token, guards(rule, token, encoded));
+                }
                 case "BlsKeyAlreadyRegistered", "BlsKeyInvalidProofOfPossession" -> {
-                    if (encoded == null) throw new IllegalArgumentException("Missing BLS failure CBOR");
                     return withDetail(rule + "." + token, blsDetail(rule, token, encoded));
                 }
                 default -> { return withDetail(rule + "." + token, failure); }

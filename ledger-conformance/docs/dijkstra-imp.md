@@ -135,6 +135,12 @@ Read the serialized points from the Haskell failure CBOR because the text
 representation contains internal point coordinates. Check wrapper tags, field
 lengths and failure order. BLST still makes the possession check.
 
+Read typed credentials from Haskell CBOR for both missing-guard failures and
+all six malformed-datum failures, including the three in SUBUTXOW. A malformed
+guard failure covers all offending credentials in one body. A key and a script
+can have identical hash bytes and must still appear separately. The W49
+predicate reports credentials, without the offending datum bytes.
+
 Unknown constructors fail the gate. A match covers those fields only.
 For example, script failure direction does not check interpreter traces.
 Successful transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
