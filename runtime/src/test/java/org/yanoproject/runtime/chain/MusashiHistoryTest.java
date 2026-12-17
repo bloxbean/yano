@@ -8,14 +8,18 @@ import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.CertKind;
+import com.bloxbean.cardano.client.transaction.raw.GovActionKind;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawCertificate;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawInput;
 import com.bloxbean.cardano.client.transaction.raw.RawOutput;
+import com.bloxbean.cardano.client.transaction.raw.RawProposal;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.model.governance.actions.ParameterChangeAction;
+import com.bloxbean.cardano.yaci.core.model.serializers.governance.GovActionSerializer;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,8 +29,15 @@ import org.yanoproject.api.genesis.GenesisUtxos;
 import org.yanoproject.api.utxo.StakeCredentialExtractor;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.fixtures.blueprint.CborReader;
+import org.yanoproject.ledgerstate.EpochParamTracker;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
+import org.yanoproject.ledgerstate.RewardReplay.Pool;
+import org.yanoproject.ledgerstate.RewardReplay.Ratio;
+import org.yanoproject.ledgerstate.RewardReplay;
+import org.yanoproject.runtime.config.DefaultEpochParamProvider;
+import org.yanoproject.runtime.config.NetworkGenesisConfig;
 import org.yanoproject.runtime.genesis.DijkstraGenesis;
+import org.yanoproject.runtime.genesis.ShelleyGenesisData;
 import org.yanoproject.runtime.genesis.ShelleyGenesisParser;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.EndorserLimits;
@@ -35,6 +46,7 @@ import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.runtime.validation.shadowsync.SyncBlock;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -46,19 +58,35 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static com.bloxbean.cardano.client.util.HexUtil.encodeHexString;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.yanoproject.runtime.sync.validation.LeiosVoteFixture.musashiEpoch;
 
-/** Opt-in W49a archive replay. Stake distribution and enacted parameters come from cardano-cli. */
+/** Opt-in W49a archive replay. Use CLI stake and committee captures only as comparison targets. */
 @EnabledIfEnvironmentVariable(named = "YANO_MUSASHI_HISTORY", matches = ".+")
 class MusashiHistoryTest {
     private static final String ENDORSER = "SELECT body, txs, txWritten FROM ebs WHERE ebSlot=? AND ebHashBytes=?";
     private final Path root = Path.of(System.getenv("YANO_MUSASHI_HISTORY"));
     private final ObjectMapper mapper = new ObjectMapper();
     private final Map<TxInRef, byte[]> utxo = new HashMap<>();
-    private record Registration(String key, String proof, Integer since, String vrf, BigInteger pledge, BigInteger cost) {}
+    private record Registration(String key, String proof, Integer since, String vrf, BigInteger pledge, BigInteger cost,
+                                Ratio margin, Set<String> owners, String reward) {}
+    private record Snapshot(Map<String, Registration> pools, Map<String, Map<String, BigInteger>> members) {
+        BigInteger stake(String pool) {
+            return members.getOrDefault(pool, Map.of()).values().stream().reduce(BigInteger.ZERO, BigInteger::add);
+        }
+    }
+    private ShelleyGenesisData genesis;
+    private final Map<Integer, RawProposal> refunds = new HashMap<>();
+    private int dijkstraEpoch = Integer.MAX_VALUE;
+    private BigInteger treasury = BigInteger.ZERO;
+    private BigInteger donations = BigInteger.ZERO;
+    private BigInteger reserves;
+    private final Map<String, BigInteger> balances = new HashMap<>();
     private final Map<String, Registration> active = new HashMap<>();
     private final Map<String, Registration> pending = new HashMap<>();
     private final Map<String, BigInteger> accounts = new HashMap<>();
@@ -66,11 +94,13 @@ class MusashiHistoryTest {
     private final Map<String, String> delegations = new HashMap<>();
     private BigInteger keyDeposit;
     private final Map<String, Long> retirements = new HashMap<>();
-    private Map<String, Registration> mark = Map.of();
-    private Map<String, Registration> voting;
+    private Snapshot mark = new Snapshot(Map.of(), Map.of());
+    private Snapshot voting = mark;
+    private Snapshot go = mark;
     private RawHeader previous;
     private LeiosCommittee committee;
     private ProtocolParamUpdate params;
+    private EpochParamTracker tracker;
     private int epoch = -1;
     private long transactions;
     private int certificates;
@@ -81,11 +111,23 @@ class MusashiHistoryTest {
 
     @Test
     void fromGenesisThroughReferencePoint() throws Exception {
-        var genesis = ShelleyGenesisParser.parse(root.resolve("shelley-genesis.json").toFile());
+        genesis = ShelleyGenesisParser.parse(root.resolve("shelley-genesis.json").toFile());
         assertEquals(164, genesis.networkMagic());
+        assertEquals(21_600, genesis.epochLength());
+        assertEquals(108, genesis.securityParam());
+        assertEquals(45_000_000_000_000_000L, genesis.maxLovelaceSupply());
         keyDeposit = BigInteger.valueOf(genesis.keyDeposit());
+        reserves = BigInteger.valueOf(genesis.maxLovelaceSupply()).subtract(
+                genesis.initialFunds().values().stream().reduce(BigInteger.ZERO, BigInteger::add));
+        var network = NetworkGenesisConfig.fromInMemory(genesis, null, null);
+        tracker = new EpochParamTracker(DefaultEpochParamProvider.fromNetworkGenesisConfig(network, 0), true);
+        params = DijkstraGenesis.load(Path.of(getClass().getResource("/dijkstra/musashi-w49a-genesis.json")
+                .toURI()).toString());
         for (var pool : genesis.bootstrap().pools()) {
-            active.put(pool.poolHash(), new Registration(null, null, null, pool.vrfKeyHash(), pool.pledge(), pool.cost()));
+            active.put(pool.poolHash(), new Registration(null, null, null, pool.vrfKeyHash(), pool.pledge(), pool.cost(),
+                    new Ratio(pool.marginNumerator(), pool.marginDenominator()),
+                    pool.owners().stream().map(k -> "keyHash-" + k).collect(Collectors.toSet()),
+                    rewardAccount(HexUtil.decodeHexString(pool.rewardAccount()))));
         }
         for (var delegation : genesis.bootstrap().delegations()) {
             var key = "keyHash-" + delegation.stakeCredentialHash();
@@ -133,6 +175,7 @@ class MusashiHistoryTest {
         assertTrue(certificates > 0);
         assertEquals(height, previous.blockNumber());
         assertEquals(epoch, tip.required("epoch").intValue());
+        assertEquals(9, dijkstraEpoch);
         int count = utxo.size();
         var stake = new HashMap<String, BigInteger>();
         var reader = new CborReader(Files.readAllBytes(root.resolve("utxo.cbor")));
@@ -168,6 +211,9 @@ class MusashiHistoryTest {
         assertEquals(ledger.required("blocksBefore"), mapper.valueToTree(priorBlocks));
         assertEquals(ledger.required("blocksCurrent"), mapper.valueToTree(blocks));
         var state = ledger.required("stateBefore");
+        var pots = state.required("esChainAccountState");
+        assertEquals(pots.required("reserves").bigIntegerValue(), reserves, "reserves");
+        assertEquals(pots.required("treasury").bigIntegerValue(), treasury, "treasury");
         var ledgerState = state.required("esLState");
         var delegationState = ledgerState.required("delegationState");
         var poolState = delegationState.required("pstate");
@@ -190,7 +236,10 @@ class MusashiHistoryTest {
         retirements.forEach((id, e) -> assertEquals(e.longValue(), poolState.required("retiring").required(id).longValue()));
         var utxoState = ledgerState.required("utxoState");
         var registered = delegationState.required("dstate").required("accounts");
+        accounts.keySet().forEach(key -> assertEquals(registered.required(key).required("balance").bigIntegerValue(),
+                balances.getOrDefault(key, BigInteger.ZERO), key));
         var dreps = delegationState.required("vstate").required("dreps");
+        assertTrue(refunds.isEmpty(), "Unreturned governance deposits");
         assertEquals(0, utxoState.required("ppups").required("proposals").size(),
                 "The Musashi deposit comparison needs a point with no outstanding proposal deposits");
         var deposits = BigInteger.valueOf(genesis.poolDeposit()).multiply(BigInteger.valueOf(active.size()))
@@ -268,29 +317,9 @@ class MusashiHistoryTest {
         assertEquals(slot, header.slot());
         assertTrue(previous == null || previous.slot() < slot);
         assertArrayEquals(hash, header.hash());
-        assertEquals(header.blockNumber() < 9727 ? Era.Conway : Era.Dijkstra, block.era());
-        if (epoch != musashiEpoch(slot)) {
-            epoch = musashiEpoch(slot);
-            // W49 EPOCH reaps retiring pools before SNAP and promotes replacements afterwards.
-            retirements.entrySet().removeIf(entry -> {
-                if (entry.getValue() != epoch) return false;
-                active.remove(entry.getKey());
-                delegations.values().removeIf(entry.getKey()::equals);
-                pending.remove(entry.getKey());
-                return true;
-            });
-            voting = mark;
-            mark = Map.copyOf(active);
-            active.putAll(pending);
-            pending.clear();
-            committee = null;
-            priorFees = fees;
-            fees = 0;
-            priorBlocks = blocks;
-            blocks = new HashMap<>();
-            System.out.printf("Musashi epoch %d, height %d, %d transactions, %d UTxOs%n",
-                    epoch, header.blockNumber(), transactions, utxo.size());
-        }
+        if (header.blockNumber() == 9727) assertEquals(Era.Dijkstra, block.era());
+        if (epoch != musashiEpoch(slot)) enterEpoch(header);
+        assertEquals(epoch >= dijkstraEpoch ? Era.Dijkstra : Era.Conway, block.era());
         blocks.merge(encodeHexString(Blake2bUtil.blake2bHash224(header.issuerVkey())), 1, Integer::sum);
         if (block.era() == Era.Conway) {
             var digest = SyncBlock.parse(bytes).body();
@@ -320,6 +349,52 @@ class MusashiHistoryTest {
         previous = header;
     }
 
+    private void enterEpoch(RawHeader header) {
+        epoch = musashiEpoch(header.slot());
+        if (epoch >= 2) rewards();
+        treasury = treasury.add(donations);
+        donations = BigInteger.ZERO;
+        // W49 EPOCH reaps retiring pools before SNAP and promotes replacements afterwards.
+        retirements.entrySet().removeIf(entry -> {
+            if (entry.getValue() != epoch) return false;
+            var pool = active.remove(entry.getKey());
+            credit(pool.reward(), BigInteger.valueOf(genesis.poolDeposit()));
+            delegations.values().removeIf(entry.getKey()::equals);
+            pending.remove(entry.getKey());
+            return true;
+        });
+        go = voting;
+        voting = mark;
+        var refund = refunds.remove(epoch);
+        tracker.finalizeEpoch(epoch);
+        if (epoch == dijkstraEpoch) {
+            tracker.applyEnactedParamChange(epoch, params);
+            tracker.applyEnactedParamChange(epoch, ProtocolParamUpdate.builder().protocolMajorVer(12).protocolMinorVer(0).build());
+        }
+        if (refund != null && refund.govAction().kind() == GovActionKind.PARAMETER_CHANGE) {
+            var action = (ParameterChangeAction) GovActionSerializer.INSTANCE.read(refund.govAction());
+            tracker.applyEnactedParamChange(epoch, action.getProtocolParamUpdate());
+        }
+        // Dijkstra EPOCH includes the refund in this mark. Conway SNAP precedes the refund.
+        if (epoch >= dijkstraEpoch && refund != null) credit(rewardAccount(refund.rewardAccount()), refund.deposit());
+        mark = snapshot();
+        if (epoch == 0) {
+            voting = mark;
+            go = mark;
+        }
+        if (epoch < dijkstraEpoch && refund != null) credit(rewardAccount(refund.rewardAccount()), refund.deposit());
+        if (epoch >= dijkstraEpoch) params = tracker.getResolvedParams(epoch);
+        active.putAll(pending);
+        pending.clear();
+        committee = null;
+        priorFees = fees;
+        fees = 0;
+        priorBlocks = blocks;
+        blocks = new HashMap<>();
+        System.out.printf("Musashi epoch %d, height %d, %d transactions, %d UTxOs%n",
+                epoch, header.blockNumber(), transactions, utxo.size());
+    }
+
     private void apply(RawTx tx, Era era) {
         transactions++;
         var body = tx.body(era);
@@ -329,7 +404,31 @@ class MusashiHistoryTest {
             if (era == Era.Dijkstra) {
                 for (var child : body.subTransactions()) apply(child, era);
             }
+            for (var debit : body.withdrawals())
+                balances.merge(rewardAccount(debit.rewardAccount()), debit.coin().negate(), BigInteger::add);
             for (var cert : body.certificates()) apply(cert, era);
+            if (era == Era.Dijkstra) {
+                for (var deposit : body.directDeposits())
+                    balances.merge(rewardAccount(deposit.rewardAccount()), deposit.coin(), BigInteger::add);
+            }
+            // Pinned enactment schedule. Ratification itself is checked separately by the Imp suite.
+            for (var proposal : body.proposalProcedures().orElse(List.of())) {
+                var action = proposal.govAction();
+                if (action.kind() == GovActionKind.HARD_FORK_INITIATION) {
+                    assertEquals(7, epoch);
+                    assertEquals(12, action.protocolVersion().major());
+                    assertEquals(BigInteger.ZERO, action.protocolVersion().minor());
+                    dijkstraEpoch = epoch + 2;
+                } else if (action.kind() == GovActionKind.PARAMETER_CHANGE) {
+                    assertEquals(Era.Dijkstra, era);
+                    assertTrue(epoch == 12 || epoch == 55, "Unexpected Musashi parameter proposal");
+                } else {
+                    assertEquals(GovActionKind.NEW_CONSTITUTION, action.kind());
+                    assertEquals(0, epoch);
+                }
+                assertNull(refunds.put(epoch + 2, proposal));
+            }
+            donations = donations.add(body.donation().orElse(BigInteger.ZERO));
         }
         long collateral = 0;
         for (var input : valid ? body.inputs() : body.collateral().orElse(List.of())) {
@@ -369,6 +468,8 @@ class MusashiHistoryTest {
                 assertNotNull(deposit);
                 if (cert.kind() == CertKind.UNREG_CERT) assertEquals(deposit, cert.coin());
                 delegations.remove(credential(cert));
+                assertEquals(BigInteger.ZERO, balances.getOrDefault(credential(cert), BigInteger.ZERO));
+                balances.remove(credential(cert));
             }
             case REG_DREP_CERT -> register(representatives, cert, cert.coin());
             case UNREG_DREP_CERT -> assertEquals(representatives.remove(credential(cert)), cert.coin());
@@ -390,7 +491,10 @@ class MusashiHistoryTest {
                 else since = key.equals(current.key()) ? current.since() : epoch + 2;
             }
             var registration = new Registration(key, proof, since,
-                    encodeHexString(cert.vrfKeyHash()), cert.pledge(), cert.cost());
+                    encodeHexString(cert.vrfKeyHash()), cert.pledge(), cert.cost(),
+                    new Ratio(cert.margin().getNumerator(), cert.margin().getDenominator()),
+                    cert.poolOwners().stream().map(k -> "keyHash-" + encodeHexString(k)).collect(Collectors.toSet()),
+                    rewardAccount(cert.rewardAccount()));
             if (active.putIfAbsent(pool, registration) != null) pending.put(pool, registration);
         }
     }
@@ -405,10 +509,79 @@ class MusashiHistoryTest {
         assertNull(deposits.putIfAbsent(key, amount), key);
     }
 
+    private static String rewardAccount(byte[] address) {
+        return ((address[0] & 0x10) == 0 ? "keyHash-" : "scriptHash-") + encodeHexString(address).substring(2);
+    }
+
+    private static Ratio ratio(BigDecimal n) {
+        return new Ratio(n.unscaledValue(), BigInteger.TEN.pow(n.scale()));
+    }
+
+    private void credit(String key, BigInteger coin) {
+        if (accounts.containsKey(key)) balances.merge(key, coin, BigInteger::add);
+        else treasury = treasury.add(coin);
+    }
+
+    private Snapshot snapshot() {
+        var amounts = new HashMap<>(balances);
+        for (var bytes : utxo.values()) {
+            var output = RawOutput.of(CborSpan.of(bytes));
+            var credential = StakeCredentialExtractor.extractNonPointer(new Address(output.addressBytes().orElseThrow()));
+            if (credential == null) continue;
+            var prefix = credential.credentialType() == 0 ? "keyHash-" : "scriptHash-";
+            amounts.merge(prefix + encodeHexString(credential.credentialHash()),
+                    output.amount().orElseThrow().coin(), BigInteger::add);
+        }
+        var members = new HashMap<String, Map<String, BigInteger>>();
+        delegations.forEach((key, pool) -> {
+            if (active.containsKey(pool)) members.computeIfAbsent(pool, ignored -> new HashMap<>())
+                    .put(key, amounts.getOrDefault(key, BigInteger.ZERO));
+        });
+        return new Snapshot(Map.copyOf(active), members);
+    }
+
+    private void rewards() {
+        var pools = new ArrayList<Pool>();
+        priorBlocks.forEach((id, count) -> {
+            var p = go.pools().get(id);
+            if (p != null) pools.add(new Pool(id, count, p.owners(), p.pledge(), p.cost(), p.margin(), p.reward(),
+                    go.members().getOrDefault(id, Map.of())));
+        });
+        var stake = go.members().keySet().stream().map(go::stake).reduce(BigInteger.ZERO, BigInteger::add);
+        int count = priorBlocks.values().stream().mapToInt(Integer::intValue).sum();
+        var floor = params.getMinPoolMargin();
+        boolean dijkstra = epoch > dijkstraEpoch;
+        var update = new RewardReplay(treasury, reserves, BigInteger.valueOf(priorFees), count, stake,
+                pools, dijkstra ? 12 : 11, genesis.nOpt(), ratio(genesis.a0()), ratio(genesis.rho()),
+                ratio(genesis.tau()), dijkstra ? BigInteger.valueOf(genesis.minPoolCost()) : BigInteger.ZERO, null,
+                new Ratio(floor.getNumerator(), floor.getDenominator()));
+        var network = RewardReplay.network(Math.toIntExact(genesis.networkMagic()),
+                Math.toIntExact(genesis.epochLength()), genesis.activeSlotsCoeff());
+        var result = update.calculate(epoch - 1, Set.of(), accounts.keySet(), network);
+        treasury = result.treasury();
+        reserves = result.reserves();
+        result.credits().forEach(this::credit);
+        // Early checkpoints from independent W49a immutable-prefix replays, before the first certificate.
+        if (epoch == 2) {
+            assertEquals(BigInteger.valueOf(14_990_999_102_468_368L), reserves);
+            assertEquals(BigInteger.valueOf(9_000_500_149_784L), treasury);
+        }
+        if (epoch == 11) {
+            assertEquals(BigInteger.valueOf(14_911_392_368_130_623L), reserves);
+            assertEquals(BigInteger.valueOf(88_365_003_838_267L), treasury);
+        }
+    }
+
     private void loadCommittee() throws IOException {
         var dir = root.resolve("reference/e" + epoch);
         assertEquals(epoch, mapper.readTree(dir.resolve("tip.json").toFile()).required("epoch").intValue());
-        params = DijkstraGenesis.load(dir.resolve("protocol-parameters.json").toString());
+        var source = dir.resolve("protocol-parameters.json");
+        assertThat(params).usingRecursiveComparison().ignoringExpectedNullFields()
+                .isEqualTo(DijkstraGenesis.load(source.toString()));
+        var enacted = mapper.readTree(source.toFile());
+        assertEquals(12, enacted.required("protocolVersion").required("major").intValue());
+        assertEquals(mapper.readTree(params.getCostModels().get(3)),
+                enacted.required("costModels").required("PlutusV4"));
         var pools = mapper.readTree(dir.resolve("stake-snapshot.json").toFile()).required("pools");
         var seats = mapper.readTree(dir.resolve("leios-committee.json").toFile()).required("currentLeiosCommittee");
         var stake = new HashMap<String, BigInteger>();
@@ -416,11 +589,18 @@ class MusashiHistoryTest {
             var amount = entry.getValue().required("stakeSet").bigIntegerValue();
             if (amount.signum() > 0) stake.put(entry.getKey(), amount);
         });
-        var total = stake.values().stream().reduce(BigInteger.ZERO, BigInteger::add);
-        assertTrue(voting.keySet().containsAll(stake.keySet()));
-        var candidates = voting.entrySet().stream().map(entry -> {
+        var derived = new HashMap<String, BigInteger>();
+        voting.pools().keySet().forEach(id -> {
+            var amount = voting.stake(id);
+            if (amount.signum() > 0) derived.put(id, amount);
+        });
+        for (var entry : stake.entrySet())
+            assertEquals(entry.getValue(), derived.get(entry.getKey()), "stake " + epoch + " " + entry.getKey());
+        assertEquals(stake.size(), derived.size());
+        var total = derived.values().stream().reduce(BigInteger.ZERO, BigInteger::add);
+        var candidates = voting.pools().entrySet().stream().map(entry -> {
             var pool = entry.getValue();
-            var amount = stake.getOrDefault(entry.getKey(), BigInteger.ZERO);
+            var amount = derived.getOrDefault(entry.getKey(), BigInteger.ZERO);
             return new LeiosVoteFixture.Pool(entry.getKey(), amount, pool.key(), pool.since(), pool.proof()).candidate();
         }).toList();
         var selected = LeiosVoteFixture.selected(candidates, params.getLeiosCommitteeSize());
@@ -433,6 +613,8 @@ class MusashiHistoryTest {
             assertEquals(total.multiply(weight.required("numerator").bigIntegerValue()),
                     candidate.stake().multiply(weight.required("denominator").bigIntegerValue()));
         }
-        committee = new LeiosCommittee(new LeiosStakeSnapshot(epoch, 374, params.getLeiosCommitteeSize(), candidates));
+        int maxAge = Math.toIntExact(Math.ceilDiv(genesis.maxKESEvolutions() * genesis.slotsPerKESPeriod(),
+                genesis.epochLength())) + 2;
+        committee = new LeiosCommittee(new LeiosStakeSnapshot(epoch, maxAge, params.getLeiosCommitteeSize(), candidates));
     }
 }
