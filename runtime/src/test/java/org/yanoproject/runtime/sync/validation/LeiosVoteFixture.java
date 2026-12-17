@@ -4,6 +4,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
@@ -36,6 +37,12 @@ public final class LeiosVoteFixture {
     public static byte[] bytes(int n) throws IOException {
         try (var stream = LeiosVoteFixture.class.getResourceAsStream("/dijkstra/musashi-w49/block-" + n + ".cbor")) {
             return stream.readAllBytes();
+        }
+    }
+
+    public static byte[] references31396() throws IOException {
+        try (var in = LeiosVoteFixture.class.getResourceAsStream("/dijkstra/musashi-w49/msg-leios-block-d0a14566.cbor")) {
+            return ((MsgLeiosBlock) LeiosFetchStateBase.deserialize(in.readAllBytes())).getEndorserBlock().getCbor();
         }
     }
 

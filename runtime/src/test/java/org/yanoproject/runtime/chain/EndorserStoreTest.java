@@ -13,10 +13,7 @@ import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.AcceptVersion;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.N2NVersionData;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgClientDone;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent;
-import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
-import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockRequest;
-import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
@@ -89,10 +86,8 @@ class EndorserStoreTest {
             RawBlock.of(parent).rawHeader().ebReferencesAnnouncement().orElseThrow().hash());
     private final MsgLeiosBlockRequest request = new MsgLeiosBlockRequest(point);
     private final byte[] hash = RawBlock.of(child).rawHeader().hash();
-    private final byte[] references = ((MsgLeiosBlock) LeiosFetchStateBase.deserialize(
-            fixture("msg-leios-block-d0a14566"))).getEndorserBlock().getCbor();
-    private final ArrayList<byte[]> txs = new ArrayList<>(((MsgLeiosBlockTxs) LeiosFetchStateBase.deserialize(
-            fixture("msg-leios-block-txs-d0a14566"))).getTransactions());
+    private final byte[] references = LeiosVoteFixture.references31396();
+    private final ArrayList<byte[]> txs = new ArrayList<>(LeiosVoteFixture.transactions31396());
 
     EndorserStoreTest() throws IOException {}
 

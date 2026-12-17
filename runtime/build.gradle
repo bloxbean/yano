@@ -27,6 +27,7 @@ dependencies {
 
     testImplementation libs.project.reactor.test
     testImplementation project(':script-evaluators')
+    testImplementation project(':archive-modules:archive-core')
     // ADR-056 Phase 6a: the mempool gates validate real Conway transactions with the java engine
     testImplementation testFixtures(project(':ledger-rules'))
     testImplementation testFixtures(project(':ledger-state'))
