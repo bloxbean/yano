@@ -16,7 +16,9 @@ import org.yanoproject.ledger.rules.view.model.CredentialKey;
 import org.yanoproject.ledger.rules.view.model.CredentialType;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import org.yanoproject.ledger.rules.view.model.Voter;
+import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
+import org.yanoproject.ledger.scripteval.phase2.W49Plutus;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
@@ -41,7 +43,7 @@ class DijkstraImpTest {
     private static final HexFormat HEX = HexFormat.of();
     private static final String NATIVE = "ENGINE.EraNotSupported Dijkstra native evaluator unavailable";
     private static final String JULC = "ENGINE.EraNotSupported JuLC lacks PV12 arguments";
-    private final JulcScriptPhaseEvaluator evaluator = new JulcScriptPhaseEvaluator();
+
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String OUT_OF_ERA = "ENGINE.EraNotSupported PV12 required";
@@ -102,6 +104,13 @@ class DijkstraImpTest {
         }
         assertThat(corpus.seed()).isEqualTo(490012);
         assertThat(corpus.suites()).hasSize(50);
+        W49Plutus plutus = null;
+        if (Boolean.getBoolean("yano.qualifyJulcDijkstra")) {
+            try (var data = resource("w49-plutus.json.gz"); var patch = resource("w49-plutus.patch")) {
+                plutus = new W49Plutus(data, patch, corpus.revision(), corpus.seed());
+            }
+        }
+        ScriptPhaseEvaluator evaluator = plutus == null ? new JulcScriptPhaseEvaluator() : plutus;
         var gaps = boundaries();
         var report = new ImpReport();
         for (var suite : corpus.suites()) {
@@ -121,7 +130,9 @@ class DijkstraImpTest {
                         for (var part : step.cbor().entrySet()) fields.put(part.getKey(), read(in, part.getValue()));
                         String actual;
                         try {
-                            actual = replay(step, fields);
+                            if (plutus != null) plutus.begin(id, fields.get("signal"));
+                            actual = replay(step, fields, evaluator);
+                            if (plutus != null) plutus.end();
                         } catch (TxDecodingException bad) {
                             actual = "decode: " + bad.getMessage();
                         } catch (RuntimeException problem) {
@@ -136,6 +147,7 @@ class DijkstraImpTest {
             report.finish(suite);
         }
         report.write(corpus);
+        if (plutus != null) plutus.finish();
         assertThat(gaps).as("Unvisited exceptions").isEmpty();
     }
 
@@ -146,7 +158,7 @@ class DijkstraImpTest {
         return bytes;
     }
 
-    private String replay(Step step, Map<String, byte[]> refs) {
+    private String replay(Step step, Map<String, byte[]> refs, ScriptPhaseEvaluator evaluator) {
         if (step.rule().equals("NEWEPOCH")) return DijkstraEpochCheck.compare(refs, step.globals());
         var input = DijkstraLedgerDecoder.input(refs.get("env"));
         State before = DijkstraLedgerDecoder.state(input, refs.get("before"), refs.get("utxo-before"));

@@ -436,11 +436,16 @@ public final class DijkstraChecks {
         }
         if (!actual.isEmpty()) {
             String id = HexUtil.encodeHexString(member.txId());
-            var byPointer = new HashMap<Long, RawScript>();
-            for (var purpose : needed)
-                byPointer.put(RawRedeemer.key(purpose.tag(), purpose.index()), scripts.get(purpose.hash()));
-            for (var redeemer : actual)
-                programs.add(new DijkstraScript(id, child, redeemer, byPointer.get(redeemer.key())));
+            // W49 collects each member in reverse scripts-needed order, then evaluates
+            // the parent before the children (Dijkstra/UTxO, Alonzo/Plutus/Evaluate).
+            var byPointer = new HashMap<Long, RawRedeemer>();
+            for (var redeemer : actual) byPointer.put(redeemer.key(), redeemer);
+            var local = new ArrayList<DijkstraScript>(needed.size());
+            for (var purpose : needed.reversed()) {
+                var redeemer = byPointer.get(RawRedeemer.key(purpose.tag(), purpose.index()));
+                local.add(new DijkstraScript(id, child, redeemer, scripts.get(purpose.hash())));
+            }
+            programs.addAll(child.isPresent() ? programs.size() : 0, local);
         }
         return null;
     }

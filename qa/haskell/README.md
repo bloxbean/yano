@@ -61,6 +61,28 @@ both sides rejecting. It does not establish predicate payload equality or run
 a separate phase-2 interpreter. The Java replay uses Haskell's outcome as its
 reference and runs scripts through JuLC.
 
+## W49 Plutus executions
+
+Start from the checkout with only the Imp patch. The additional hook observes the
+ledger's collected scripts and repeats each evaluation in verbose mode with the
+original execution limit. It leaves the original Haskell result intact. The driver
+walks all suites and selects successful LEDGER transitions and validity-tag
+mismatches with a collected context. Phase-one failures never count as executions.
+
+```sh
+git -C "$ledger" apply "$PWD/qa/haskell/w49-plutus.patch"
+python3 -B qa/tools/export_dijkstra_plutus.py "$ledger" "$work/w49-plutus.json.gz"
+cmp ledger-conformance/src/test/resources/dijkstra/w49-plutus.json.gz "$work/w49-plutus.json.gz"
+git -C "$ledger" apply -R "$PWD/qa/haskell/w49-plutus.patch"
+```
+
+Each step includes a SHA-256 of the transaction signal and its ordered runs. The
+first raw CBOR tuple carries the script hash, zero-based language and arguments.
+V1/V2 wrap the arguments in an array. V3/V4 carry one context. The second tuple
+contains the limit, ordered trace text and optional actual ExUnits. Haskell
+returns an error in place of consumed units on failure. The Java test pins the
+uncompressed payload and the instrumentation patch.
+
 ## Direct blocks and genesis
 
 Use the same checkout with only the Imp patch applied. Install `cbor2==5.8.0`

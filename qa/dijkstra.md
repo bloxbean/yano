@@ -179,13 +179,14 @@ for that transaction and four isolated V1–V4 minting programs.
 
 To reproduce the [expanded replay](../ledger-conformance/docs/dijkstra-imp.md#offline-replay)
 use the CCL guards and Yaci builds from the combined run below. For this replay
-publish [JuLC #399](https://github.com/bloxbean/julc/pull/399) at `32f5dbf8`
+publish [JuLC #400](https://github.com/bloxbean/julc/pull/400) at `4380d2ff`
 using the [JuLC module list above](#live-musashi-and-local-dependencies) with
 `-PcardanoClientLibVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT`. The Gradle build
 inserts the revision into the snapshot name. Use
-`-PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-32f5dbf8-SNAPSHOT` in Yano.
-This adds unsigned PV12 slot bounds and language-specific reference input
-translation. The historical Musashi and combined results retain their original pins.
+`-PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4380d2ff-SNAPSHOT` in Yano.
+This includes unsigned PV12 slot bounds, language-specific reference input
+translation and pointer addresses. Pass `-Dyano.qualifyJulcDijkstra=true` to
+run the independent W49 argument, trace and budget comparisons. The historical Musashi and combined results retain their original pins.
 
 ## Combined W49 qualification
 

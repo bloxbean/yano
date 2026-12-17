@@ -114,11 +114,11 @@ def manifest(output, results):
     (output / "manifest.json").write_text(json.dumps(data, indent=2) + "\n")
 
 
-def build(ledger, expected):
+def build(ledger, expected, base="HEAD"):
     if git(ledger, "rev-parse", "HEAD") != PIN:
         raise ValueError("Check out the pinned W49 ledger first")
     diff = git(ledger, "diff", "--no-color", "--no-ext-diff", "--abbrev=10",
-               "--src-prefix=a/", "--dst-prefix=b/", "-U3", "HEAD")
+               "--src-prefix=a/", "--dst-prefix=b/", "-U3", base)
     if "\n".join(line.rstrip() for line in diff.splitlines()) != expected.strip():
         raise ValueError("Expected only the W49 export patch in the ledger checkout")
     flags = ["--disable-optimization", "--disable-benchmarks", "--ghc-options=-Wwarn"]
