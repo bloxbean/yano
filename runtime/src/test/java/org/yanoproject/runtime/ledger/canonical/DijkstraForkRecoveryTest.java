@@ -168,11 +168,14 @@ class DijkstraForkRecoveryTest {
         var log = dir.resolveSibling(phase + ".log");
         var java = Path.of(System.getProperty("java.home"), "bin", "java");
         var classpath = System.getProperty("yano.test.runtime-classpath", System.getProperty("java.class.path"));
-        var child = new ProcessBuilder(java.toString(), "-cp", classpath, DijkstraForkRecoveryTest.class.getName(),
-                dir.toString(), phase).directory(dir.getParent().toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        var child = new ProcessBuilder(java.toString(), "-Xmx512m", "-XX:ActiveProcessorCount=2",
+                "-cp", classpath, DijkstraForkRecoveryTest.class.getName(), dir.toString(), phase)
+                .directory(dir.getParent().toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
-            assertThat(child.waitFor(90, TimeUnit.SECONDS)).isTrue();
-            if (child.exitValue() != expected) fail("Child exit " + child.exitValue() + "\n" + Files.readString(log));
+            if (!child.waitFor(90, TimeUnit.SECONDS))
+                fail("Child timed out during " + phase + "\n" + Files.readString(log));
+            if (child.exitValue() != expected)
+                fail("Child exit " + child.exitValue() + " during " + phase + "\n" + Files.readString(log));
         } finally {
             if (child.isAlive()) child.destroyForcibly().waitFor();
         }
