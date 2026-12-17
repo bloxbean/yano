@@ -450,6 +450,7 @@ ledger pin update and before release qualification. Track gaps in #239.
 - [ ] **5.2** Implement the D3 companion write, complete read and offline assembly in both stores. Include recovery cursors, pruning, archive export, restore, startup migration and sparse replay.
 - [ ] **5.3** Inject missing, corrupt, oversized and reordered data, duplicate callbacks, slow peers and disconnects. Crash before and after the chain batch and during each subscriber update. Test two forks at the same slot with different announcements.
 - [x] **5.3a** [Interrupt the Dijkstra archive outbox](../qa/dijkstra.md#dijkstra-archive-recovery) during staging and immediately after commit. Check the ledger and projection cursors after restart and verify duplicate delivery and rollback of the 236 endorsed IDs at 31,396.
+- [x] **5.3b** [Interrupt DuckLake publication](../qa/dijkstra.md#dijkstra-archive-recovery) while streaming rows and after the receipt commits. Verify atomic visibility and idempotent retry across process restarts with a fixed archive identity.
 
 **Exit** — Replay 31,396 from its prepared parent without a network and recover the exact ordered 236 IDs. Roll back to 31,395 and apply again exactly once. A broken companion never yields an empty successful block.
 

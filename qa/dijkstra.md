@@ -346,7 +346,8 @@ Run the following with the same snapshot overrides.
 
 ```sh
 ./gradlew :runtime:test --tests '*DijkstraAtomicCommitTest' \
-  :archive-modules:archive-core:test --tests '*ProjectionOutboxConsumerTest'
+  :archive-modules:archive-core:test --tests '*ProjectionOutboxConsumerTest' \
+  :archive-modules:archive-store-ducklake:test --tests '*DuckLakeProjectionSinkTest.publicationSurvivesHaltsBeforeAndAfterReceiptCommit'
 ```
 
 The atomic commit test uses a synthetic Dijkstra block with a nested
@@ -360,8 +361,14 @@ checks all 236 transaction hashes in wire order after duplicate delivery,
 rollback and reapplication.
 
 The consumer suite covers a crash after sink commit but before local
-acknowledgement using a test sink. A process halt during publication to
-an external backend and recovery of other subscribers remain separate checks.
+acknowledgement using a test sink. The DuckLake test uses its real catalog
+and data files. Halt halfway through streaming a synthetic batch sized
+like block 31,396. A second process opens the same archive identity and
+must find no transaction rows, input rows or receipt. Commit the batch
+and halt before acknowledging it. Reopen and retry, requiring one receipt,
+236 transaction rows and 236 inputs. This exercises the publication
+boundary separately from the canonical outbox and the original wire data.
+Other subscribers and power loss remain outside these tests.
 
 ### Execution against the ledger
 

@@ -20,6 +20,7 @@ import org.yanoproject.api.ChainBlockReader;
 import org.yanoproject.api.archive.EpochArchiveStagingSink;
 import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
+import org.yanoproject.archive.core.projection.ForkProcess;
 import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import org.yanoproject.ledger.rules.phase2.ForecastHorizon;
