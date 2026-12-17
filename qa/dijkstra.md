@@ -305,15 +305,17 @@ with each immutable prefix below.
 | 10 | 220 | 11,550 | 28,755 | 131,230 | 605 |
 | 11 | 240 | 12,501 | 24,423 | 127,998 | 617 |
 | 12 | 260 | 13,430 | 86,669 | 128,000 | 622 |
+| 13 | 280 | 14,439 | 51,596 | 128,002 | 633 |
+| 14 | 300 | 15,470 | 579,501 | 127,984 | 636 |
 
-For epoch 12 also copy the `ebs` table schema and rows with
-`ebSlot < 280800` from the frozen `leios.imm.db` into a fresh database of
-the same name alongside the 260 chunks. Run the reference node offline.
-Require tip hash `45e22cd2a3f553f2ec3bec3e7798ff298b3c68b60f0f46b5f842962bb86d72aa`
+For epochs 12–14 also copy the `ebs` table schema and rows with
+`ebSlot < 21600 * (epoch + 1)` from the frozen `leios.imm.db` into a fresh
+database of the same name alongside each immutable prefix. Run the reference node offline.
+For epoch 12 require tip hash `45e22cd2a3f553f2ec3bec3e7798ff298b3c68b60f0f46b5f842962bb86d72aa`
 before and after the export.
 
 Require matching tip hashes, reserves, treasury and deposit obligations.
-For epochs 9–12 the epoch fees equal the CLI fee pot plus the signed
+For epochs 9–14 the epoch fees equal the CLI fee pot plus the signed
 `possibleRewardUpdate.deltaF`. Run `report` in
 [`musashi_utxo.py`](tools/musashi_utxo.py) over each whole CLI UTxO map.
 The epoch 10 map includes 67 reference scripts. Include the unwrapped
@@ -321,6 +323,23 @@ tag-24 bytes as lowercase hex after `s=`.
 For accounts, sort by credential and SHA-256 the ASCII rows
 `type:hash balance pool` with one LF each. Use types 0 for keys and 1 for
 scripts, lowercase hex hashes, integer lovelace and `-` for no delegation.
+
+The first parameter change is action
+`faa8f006157bccfe73534337594fab0116a4eb666db349e640a935c79757546d#0`.
+At 14,439 check the proposal and the next ratification state. At 15,470
+require that the action is the last enacted parameter change and the
+pending queue is empty. Its return account increases from 200,000 ADA
+to 300,000 ADA. The deposit obligation also includes unrelated stake and
+pool changes, so check the full obligation separately.
+
+| Endorser limit | Epoch 13 | Epoch 14 |
+|---|---|---|
+| Reference bytes | 40,000 | 308,000 |
+| Transaction bytes | 260,000 | 2,000,000 |
+| Reference script bytes | 4,000,000 | 12,000,000 |
+| Execution memory | 720,000,000 | 2,160,000,000 |
+| Execution steps | 200,000,000,000 | 600,000,000,000 |
+
 This checks the ledger publishers. Other subscribers and external archive
 publication have their own recovery requirements.
 

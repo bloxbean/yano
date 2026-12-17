@@ -5,6 +5,8 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.config.YaciConfig;
 import com.bloxbean.cardano.yaci.core.model.Era;
+import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
+import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.events.api.Event;
@@ -12,6 +14,7 @@ import com.bloxbean.cardano.yaci.events.api.EventMetadata;
 import com.bloxbean.cardano.yaci.events.api.PublishOptions;
 import com.bloxbean.cardano.yaci.events.api.SubscriptionOptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
@@ -54,7 +57,9 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.yanoproject.runtime.sync.validation.LeiosVoteFixture.musashiEpoch;
@@ -65,6 +70,8 @@ class MusashiForkTest {
     private static final String PARENT = "9a546f98215433f49e13d09b70f0146a82670f57256c07ef0cb414757e1c3c94";
     private static final String CHILD = "70632ec964aec93cbb5dc3bf117d55653271b026fab4aaa9546b938cf1d679de";
     private static final String OUTPUTS = "80f21db2528c84947755aab8e9b64fe0e0f9adfecefbc9b152d8dbc7d3c7c171";
+    private static final String LIMIT_PROPOSAL = "faa8f006157bccfe73534337594fab0116a4eb666db349e640a935c79757546d";
+    private static final String RETURN_KEY = "50041011720526d2ca0a92284ddf363061b7746685b8365ffcbd3ff3";
     private static final Path ROOT = Path.of(System.getenv("YANO_MUSASHI_HISTORY"));
 
     private static final class Node implements AutoCloseable {
@@ -290,9 +297,55 @@ class MusashiForkTest {
                     transactions += applyDijkstra(bytes, eb);
                     assertArrayEquals(hash, chain.getTip().getBlockHash());
                     assertEquals(slot, chain.getTip().getSlot());
-                    return chain.getTip().getBlockNumber() == 13430;
+                    long height = chain.getTip().getBlockNumber();
+                    if (height == 13430) checkFirstEndorsements();
+                    if (height == 14439) checkRatification();
+                    return height == 15470;
                 }));
             }
+            assertEquals(990, certificates);
+            assertEquals(657_156, endorsed);
+            assertEquals(717_766, transactions);
+            checkEpochEnd("940dbc029cdd54672512e2805dd880abfa432b5fab655499958fcbb4b78ffd8d",
+                    62_772_000_000L, 570_994_543_584L, 110_332_579_702_208L, 14_889_329_872_935_059L);
+            MusashiUtxoReplay.compare(utxo, 15470, 127984, "52dbf0d7ae5bdb109539e128059b83cbae4c5afd1156e94236af58e4e504165d");
+            checkAccounts(636, "b09a4d1799eb80165a9fd2537789c367def8413ff33ab18f4f8bf2e851e16ec6");
+            var governance = accounts.getGovernanceBlockProcessor().getGovernanceStore();
+            assertTrue(governance.getPendingEnactments().isEmpty());
+            assertTrue(governance.getAllActiveProposals().isEmpty());
+            var action = governance.getLastEnactedAction(GovActionType.PARAMETER_CHANGE_ACTION).orElseThrow();
+            assertEquals(LIMIT_PROPOSAL, action.txHash());
+            assertEquals(0, action.govActionIndex());
+            assertEquals(BigInteger.valueOf(300_000_000_000L), accounts.getRewardBalance(0, RETURN_KEY).orElseThrow());
+            checkLimits(308_000, 2_000_000, 12_000_000, 2_160_000_000L, 600_000_000_000L);
+        }
+
+        void checkLimits(long references, long transactions, long scripts, long memory, long steps) {
+            var params = accounts.getParamTracker().getResolvedParams(epoch);
+            assertEquals(references, params.getMaxEndorserBlockReferencesSize());
+            assertEquals(transactions, params.getMaxEndorserBlockTxsSize());
+            assertEquals(scripts, params.getMaxRefScriptSizePerEndorserBlock());
+            assertEquals(BigInteger.valueOf(memory), params.getMaxEndorserBlockExMem());
+            assertEquals(BigInteger.valueOf(steps), params.getMaxEndorserBlockExSteps());
+        }
+
+        void checkRatification() throws Exception {
+            assertEquals(554, certificates);
+            assertEquals(105_780, endorsed);
+            assertEquals(138_265, transactions);
+            checkEpochEnd("96974685bd59afe4659fcb6fcfd778f403af44c6b19e854de76f008a8193d5e8",
+                    161_266_000_000L, 51_560_007_937L, 102_626_723_268_971L, 14_897_038_224_979_201L);
+            MusashiUtxoReplay.compare(utxo, 14439, 128002, "f110dab75221829c93d8ba81033be2e9e73d56ee513d925085b5e5684f634561");
+            checkAccounts(633, "2f9b698576df6e114d83392cffdb26909a8ef55546acef719e67837683ddbfd1");
+            var governance = accounts.getGovernanceBlockProcessor().getGovernanceStore();
+            var action = new GovActionId(LIMIT_PROPOSAL, 0);
+            assertEquals(List.of(action), governance.getPendingEnactments());
+            assertEquals(Set.of(action), governance.getAllActiveProposals().keySet());
+            assertEquals(BigInteger.valueOf(200_000_000_000L), accounts.getRewardBalance(0, RETURN_KEY).orElseThrow());
+            checkLimits(40_000, 260_000, 4_000_000, 720_000_000, 200_000_000_000L);
+        }
+
+        void checkFirstEndorsements() throws Exception {
             assertEquals(348, certificates);
             assertEquals(67_084, endorsed);
             assertEquals(86_669, transactions);
@@ -360,6 +413,7 @@ class MusashiForkTest {
     }
 
     @Test
+    @Timeout(value = 30, unit = TimeUnit.MINUTES)
     void replayThroughFork(@TempDir Path root) throws Exception {
         var path = root.resolve("chain");
         ForkProcess.interrupt(MusashiForkTest.class, path, "publish", 51);
