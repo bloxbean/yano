@@ -6,6 +6,8 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawOutput;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
+import org.rocksdb.ColumnFamilyHandle;
+import org.rocksdb.RocksDB;
 import org.slf4j.LoggerFactory;
 import org.yanoproject.api.bootstrap.BootstrapAsset;
 import org.yanoproject.api.bootstrap.BootstrapUtxo;
@@ -27,6 +29,7 @@ import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Independent W49a immutable → volatile UTxO difference, excluding entries unchanged across the two points. */
 final class MusashiUtxoReplay {
@@ -59,6 +62,46 @@ final class MusashiUtxoReplay {
             compare(store, FIRST, 21_812, INPUTS);
             apply(store, db, committee);
             // Put the projection behind the separate peer rewind before dropping ranking blocks.
+            store.rollbackToPoint(START);
+            compare(store, FIRST, 21_812, INPUTS);
+        }
+    }
+
+    /** Simulate a projection catching up with durable ranking blocks while an EB is unavailable. */
+    static void interruptRecovery(DirectRocksDBChainState db, byte[] hash) throws Exception {
+        // The last protocol batch can extend beyond the frozen comparison point.
+        if (db.getTip().getBlockNumber() > LAST) {
+            var end = RawBlock.of(db.getBlockByNumber(LAST)).rawHeader();
+            db.rollbackTo(new Point(end.slot(), HEX.formatHex(end.hash())));
+        }
+        var rocks = (RocksDB) db.getDb();
+        var metadata = (ColumnFamilyHandle) db.getColumnFamilyHandle("metadata");
+        var key = EndorserData.key(hash);
+        var saved = db.companion(hash);
+        assertThat(saved).isNotEmpty();
+        try (var store = open(db)) {
+            rocks.delete(metadata, key);
+            try {
+                assertThatThrownBy(() -> store.reconcile(db))
+                        .hasMessageContaining("31399")
+                        .hasRootCauseMessage("Missing certified block or companion");
+                assertThat(store.getLastAppliedBlock()).isEqualTo(31398);
+                var parent = RawBlock.of(db.getBlockByNumber(31398L)).rawHeader();
+                assertThat(store.getLastAppliedSlot()).isEqualTo(parent.slot());
+            } finally {
+                rocks.put(metadata, key, saved);
+            }
+        }
+    }
+
+    /** Restart from the last complete block. Repeated reconciliation must leave the same point and outputs. */
+    static void resumeRecovery(DirectRocksDBChainState db) throws Exception {
+        try (var store = open(db)) {
+            assertThat(store.getLastAppliedBlock()).isEqualTo(31398);
+            store.reconcile(db);
+            compare(store, LAST, 22_632, OUTPUTS);
+            store.reconcile(db);
+            compare(store, LAST, 22_632, OUTPUTS);
             store.rollbackToPoint(START);
             compare(store, FIRST, 21_812, INPUTS);
         }
