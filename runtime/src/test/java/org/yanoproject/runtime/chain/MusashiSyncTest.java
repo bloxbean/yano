@@ -271,9 +271,13 @@ final class MusashiSyncTest {
     private static final PeerEndpoint RELAY = new PeerEndpoint("leios-node.play.dev.cardano.org", 3001, 164);
 
     private void follow(DirectRocksDBChainState db, long target) throws Exception {
-        var manager = new DefaultRelayConnectionManager(10, 5, LoggerFactory.getLogger(getClass()));
+        follow(db, target, Duration.ofMinutes(4));
+    }
+
+    static void follow(DirectRocksDBChainState db, long target, Duration budget) throws Exception {
+        var manager = new DefaultRelayConnectionManager(10, 5, LoggerFactory.getLogger(MusashiSyncTest.class));
         LeiosRangeSync.fetch(db, target, List.of(RELAY),
-                manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios()), Duration.ofMinutes(4));
+                manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios()), budget);
         assertThat(manager.snapshot().outboundConnectionCount()).isZero();
         assertThat(db.getTip().getBlockNumber()).isGreaterThanOrEqualTo(target);
     }

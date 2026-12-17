@@ -5,7 +5,8 @@ Track [issue 239](https://github.com/bloxbean/yano/issues/239) and
 Dijkstra operation. Retain the existing Byron through Conway release checks.
 
 The [frozen Musashi tip](#frozen-musashi-tip-on-17-december-2026) covers the
-chain from genesis through epoch 57. See the [reward comparisons](#musashi-reward-parity)
+chain from genesis through epoch 57. The [relay extension](#epoch-57-relay-extension)
+continues from there to a second Haskell checkpoint. See the [reward comparisons](#musashi-reward-parity)
 for four real boundaries and the [W49 Imp coverage](../ledger-conformance/docs/dijkstra-imp.md)
 for independent rule execution. These are distinct checks.
 
@@ -689,6 +690,74 @@ python3 qa/tools/musashi_history.py export /absolute/path/to/capture
 
 Then stop the node and copy its checkpointed database and Shelley genesis
 as described in [Musashi archive replay](#musashi-archive-replay).
+
+### Epoch 57 relay extension
+
+Start with the frozen 59,003 archive above. Keep that checkpoint unchanged.
+On a separate copy of the W49a node database, resume the non-producing
+reference node with `--shutdown-on-block-synced 59752`. W49a can
+apply several blocks before observing that limit. The original run
+requested 59,675 and stopped at 59,752. Preserve the matching capture
+for repeats. Restart offline and check that the volatile tip is block **59,752**, slot **1249973**, epoch
+**57**, hash
+`454017670a294bf1f634ed14a8f8614750fd4312e617faa97e5c27671ba00d5a`.
+Capture `tip.json`, `ledger.json` and `utxo.cbor` as above under `relay/`
+in the archive directory. Check the tip again after both exports. Reject
+a different point even if its block number agrees.
+
+Run the archive test with live mode enabled. Use a dedicated disposable
+directory for the relay database. It may retain unverified network bytes.
+Omit `YANO_MUSASHI_RELAY_DB` for a fresh temporary store. A populated store
+resumes at its durable point. Once complete it allows a repeat without
+contacting the relay.
+
+```sh
+YANO_MUSASHI_HISTORY=/absolute/path/to/capture \
+YANO_MUSASHI_RELAY_DB=/absolute/path/to/scratch-db \
+./gradlew -PuseMavenLocal=true \
+  -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4380d2ff-SNAPSHOT \
+  -PlocalYaciVersion=0.5.0-pre18-f0ddc7e-SNAPSHOT \
+  -Dyano.musashi=true -Dyano.qualifyLeiosResponder=true \
+  -Dyano.qualifyDijkstraWriter=true -Dyano.qualifyJulcDijkstra=true \
+  :runtime:test --tests '*MusashiHistoryTest' --info
+```
+
+The test retains the genesis-derived nonce, voting stake, committee and
+UTxOs after the first comparison. It uses the epoch 57 CLI protocol
+parameters for transaction validation. After reopening the V16 store it
+checks each header, body and certified companion in order. It runs the
+Java engine with JuLC and compares the resulting fee total, transaction
+count and live output count after every block against a second application
+using recorded validity. At the end every surviving output, stake account
+and pool registration must agree. The same CLI comparison runs at both
+endpoints.
+
+On 17 December the pinned range comprised 749 blocks with 492 announcements
+and 249 certificates. It included one stake registration, one pool registration,
+two stake delegations and one vote delegation. The Haskell fee pot rose from
+428,247,185,847 to 1,501,818,819,131 lovelace. The deposit pot rose by
+502,000,000 lovelace. Reserves and treasury were unchanged.
+
+The Java engine checked 1,143,951 transactions, including 18,049 V3 script
+executions with JuLC. At 59,752 the test matched all 149,836 UTxOs, 684
+instant stake balances, 679 stake accounts, their pool and vote delegations,
+148 pools, one DRep and the pots above. All 59,753 headers passed Praos and
+18,090 certificates passed BLST verification across both portions.
+A repeat with the complete relay store took 7m 49s including Gradle. That
+time excludes fetching the blocks, Haskell sync and CLI export.
+
+| W49a offline export at 59,752 | SHA-256 |
+|---|---|
+| `ledger.json` | `3996761082f1570c42e64c5eef46c56de1bc44675f268cd284fae9f3d420e0be` |
+| `utxo.cbor` | `21629d4c1129eea32ed0f413a997ef4b501da1a0e1a23cc7422e33e4f199f915` |
+
+This is a single-epoch test. The prefix through 59,003 uses recorded validity.
+The transaction view includes accounts, vote delegations, DReps and active
+and pending pool registrations. Committee, proposal and governance queries
+fail closed in this fixture. The suffix uses V3 scripts with the
+W49a price vector described above. Public activation still requires a
+continuous checked follower, durable state recovery and independent peers.
 
 ### Musashi reward parity
 

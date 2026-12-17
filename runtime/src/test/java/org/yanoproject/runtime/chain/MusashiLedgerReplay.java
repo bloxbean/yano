@@ -97,9 +97,7 @@ final class MusashiLedgerReplay {
         for (var item : extra.get(0).entries()) {
             var key = item.getKey();
             var point = new Outpoint(hex.formatHex(key.get(0).byteString()), Math.toIntExact(key.get(1).asLong()));
-            var raw = RawOutput.of(item.getValue());
-            var output = TransactionOutput.deserialize(CborSerializationUtil.deserialize(item.getValue().bytes()));
-            var entry = new UtxoEntry(point, output, raw.inlineDatumBytes().orElse(null));
+            var entry = toEntry(point, item.getValue().bytes());
             fixed.put(point, entry);
             base.utxo(entry);
         }
@@ -114,6 +112,12 @@ final class MusashiLedgerReplay {
             base.utxo(UtxoConversions.toEntry(utxo.outpoint(), utxo));
         });
         view = OverlayLedgerView.over(base.build());
+    }
+
+    static UtxoEntry toEntry(Outpoint point, byte[] bytes) throws Exception {
+        var output = TransactionOutput.deserialize(CborSerializationUtil.deserialize(bytes));
+        var raw = RawOutput.of(CborSpan.of(bytes));
+        return new UtxoEntry(point, output, raw.inlineDatumBytes().orElse(null));
     }
 
     static List<byte[]> endorsed(EndorserStore db, LeiosPoint point, int count) {
@@ -135,7 +139,7 @@ final class MusashiLedgerReplay {
         return result;
     }
 
-    private static ValidationEnv environment(RawHeader header) {
+    static ValidationEnv environment(RawHeader header) {
         return new ValidationEnv(header.slot(), LeiosVoteFixture.musashiEpoch(header.slot()), 12, 0,
                 NetworkId.TESTNET, SLOTS, new byte[32]);
     }
@@ -244,13 +248,15 @@ final class MusashiLedgerReplay {
         return new Cost(script.hashHex(), outcome.mem(), outcome.steps());
     }
 
-    private static final class ExecutionCounter implements ScriptPhaseEvaluator {
+    static final class ExecutionCounter implements ScriptPhaseEvaluator {
         // W49a Shelley genesis has k=108, f=0.05 and 21,600 slots per epoch.
         private final JulcScriptPhaseEvaluator julc = new JulcScriptPhaseEvaluator(
                 ForecastHorizon.of(() -> 6_480, new EpochSlotCalc(21_600, 21_600, 0)));
         private int transactions;
         private int executions;
         private final List<Cost> lastCosts = new ArrayList<>();
+
+        int executions() { return executions; }
 
         @Override
         public long forecastHorizonSlot(long basisSlot) {
