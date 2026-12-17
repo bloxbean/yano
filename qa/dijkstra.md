@@ -450,7 +450,9 @@ Store `tip.json`, `protocol-parameters.json`, `stake-snapshot.json` and
 `leios-committee.json` under `reference/e<EPOCH>/`, using the command of the
 same name without the suffix. Use `--all-stake-pools` for stake-snapshot.
 Check the epoch before and after the queries. Include every epoch starting
-with 12. Copy the Musashi `shelley-genesis.json` to the root.
+with 12. Copy W49a's `shelley-genesis.json` and `conway-genesis.json` to the
+root. The SHA-256 of the Conway file used here is
+`e2cb1e34a6e0ec07f06e7fcf5495271f5a24a162d2a988c46ddd4836e013bfea`.
 
 Stop and restart the reference node offline. At the root capture `tip.json`,
 `ledger.json` and `utxo.cbor` with the [volatile CLI commands](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-the-historical-utxo-comparison).
@@ -481,11 +483,30 @@ possession and BLST aggregates. For UTxOs compare the address, coin, each
 asset quantity, datum hash, inline bytes and reference script bytes because
 the CLI may change the container or asset order.
 
-The archive uses recorded validity flags and assumes that all four proposals
-enacted two boundaries after submission. It reads the actual deposits and
-return addresses. The constitution, PV12 fork and two parameter changes take
-effect in epochs 2, 9, 14 and 57. The Conway refund follows SNAP. Dijkstra
-includes the refund in the new mark. Independent ratification, Praos checks,
+The archive reads committee authorizations, vote delegations, proposals and
+votes from transactions marked valid. It stores votes in temporary RocksDB
+and passes the committee, DRep and pool distributions to Yano's
+`RatificationEngine`. Each successful decision enacts at the next boundary.
+The schedule below is an assertion. W49a has one voting DRep, a fixed
+committee and one open proposal at a time. This fixture rejects overlapping
+proposals. The broader Imp cases cover ordering, expiration and competing actions.
+
+| Action | Submitted | Ratified | Enacted | Votes |
+|---|---:|---:|---:|---:|
+| Constitution | 0 | 1 | 2 | 4 |
+| PV12 hard fork | 7 | 8 | 9 | 17 |
+| Dijkstra limits | 12 | 13 | 14 | 17 |
+| Dijkstra limits | 55 | 56 | 57 | 17 |
+
+For epochs 8 and 56, group the CLI MARK balances by pool, add the open
+proposal deposit to the return credential's delegated pool, then sum the
+pools voting yes. These two independent checks use the epoch 8 immutable
+prefix and epoch 56 opening ledger exports. The fork received
+42,352,491,252,213 of 51,456,966,660,348 lovelace. The last change received
+299,600,263,794,667 of 458,091,199,304,364 before excluding abstentions.
+Conway refunds follow SNAP. Dijkstra includes the refund in the new mark.
+The test compares the final action IDs by purpose, DRep expiry and dormant
+epochs with the reference. It uses recorded validity flags. Praos checks,
 full transaction execution and live recovery remain separate qualification steps.
 
 ### Frozen Musashi tip on 17 December 2026
