@@ -111,6 +111,15 @@ class DijkstraBlockTest {
         assertThat(SyncBlock.parse(bytes).body().hashMatches()).isFalse();
     }
 
+    @Test
+    void announcedCertificateCannotBeMissingEvenWithAValidInlineBody() throws IOException {
+        var bytes = fixture(INLINE);
+        var header = CborSpan.of(bytes).get(1).get(0).get(0);
+        assertThat(header.get(10).asBoolean()).isFalse();
+        bytes[header.get(10).offset()] = (byte) 0xf5;
+        assertThatThrownBy(() -> SyncBlock.parse(bytes)).hasMessageContaining("flag");
+    }
+
     // BbodySpec records the latest announcement, including a new one carried by a certifying block.
     @Test
     void successorAnnouncesItsOwnReferencesAndAnInlineBlockCanClearTheAnnouncement() throws Exception {

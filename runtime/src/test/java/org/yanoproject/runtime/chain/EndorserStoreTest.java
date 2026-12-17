@@ -67,6 +67,23 @@ class EndorserStoreTest {
 
     EndorserStoreTest() throws IOException {}
 
+    // Source ports of the EB reference integrity examples added after W49.
+    @Test
+    void transactionBytesMustMatchTheAnnouncedCountSizeAndHash() {
+        var first = txs.getFirst();
+        var changed = first.clone();
+        changed[changed.length - 1] ^= 1;
+        txs.set(0, changed);
+        assertThatThrownBy(() -> EndorserData.prepare(parent, child, references, txs))
+                .hasMessageContaining("incorrect endorser transaction 0");
+        txs.set(0, new byte[first.length - 1]);
+        assertThatThrownBy(() -> EndorserData.prepare(parent, child, references, txs))
+                .hasMessageContaining("transaction length");
+        txs.removeFirst();
+        assertThatThrownBy(() -> EndorserData.prepare(parent, child, references, txs))
+                .hasMessageContaining("transaction count");
+    }
+
     @Test
     void exactV16RepliesAndSparseWindows() throws Exception {
         var data = EndorserData.decode(child, EndorserData.prepare(parent, child, references, txs));

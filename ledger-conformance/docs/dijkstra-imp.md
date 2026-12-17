@@ -48,6 +48,27 @@ EB reference integrity, pool re-registration and SubOutsideForecast examples for
 pin. The conformance runner also moved to Dijkstra/Imp.hs. Do not apply these changes
 silently to W49.
 
+### Upstream review on 17 December 2026
+
+[Ledger b6c4842](https://github.com/IntersectMBO/cardano-ledger/compare/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f...b6c4842dfca8dd6c95662dc4660a7aa8e1d544be)
+still registers 42 conformance suites. The implementation inventory has eight.
+These are source comparisons. They do not change the W49 corpus or its counts.
+
+| New or changed case | Yano evidence and remaining checks |
+| --- | --- |
+| BBODY certificate flag and short circuit | DijkstraBlockTest mutates both directions on real wire envelopes. Validation rejects the flag mismatch before transaction evaluation. Keep the unsigned W49 direct fixtures on their original flag convention. |
+| EB reference integrity | EndorserStoreTest changes one transaction without changing its size, then independently shortens it and removes it. All three fail against the authentic announcement. |
+| EbBuilder | EndorserCandidateTest compares ordered bytes and checks transaction, reference and execution limits. The new incremental builder’s empty finalization, validation cache across major versions, spent inputs and cumulative reference-script limit still need producer qualification. |
+| Forecast | DijkstraWitnessNeedsTest covers the last admitted slot and the horizon on a child and a parent guard. W49 reports a translation error. Requalify the later SubOutsideForecast constructor at the next pin. |
+| Required parent guard | JulcBatchPhaseTest runs the only purpose on the parent using the child's required datum. Its constant-unit budget is a source port. The newer purpose-sensitive estimate and resubmission still need an upstream export. |
+| POOL and EPOCH | Preserve W49 pending-key and retirement cases. Compare the new active-parameter retirement, registration and reuse cases when updating the pin. |
+| Vesting | Export the new time, withdrawal, balance interval, authorization, delegation and unregistration scenarios at the next pin. Existing component checks do not establish this script’s lifecycle. |
+
+The [Amaru transaction schema](https://github.com/pragma-org/amaru/blob/bfefd548217fd2402220f3c109f48dde8fa881c1/crates/amaru-ledger/tests/data/transaction/schema.json)
+and [PRAGMA ledger fixtures](https://github.com/pragma-org/node-diversity-conformance/blob/3b43c2a9da842b44c60ba6981c621cabb06a0286/scenarios/ledger-rules/fixtures/schema.json)
+end at Conway. Dijkstra CBOR reports do not provide ledger-rule scenarios.
+Repeat both checks on pin changes and before release.
+
 ## Export and replay contract
 
 1. Run the pinned Hspec suites with a fixed seed and record the complete example path,
