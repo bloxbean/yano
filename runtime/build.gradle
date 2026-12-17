@@ -30,6 +30,7 @@ dependencies {
     // ADR-056 Phase 6a: the mempool gates validate real Conway transactions with the java engine
     testImplementation testFixtures(project(':ledger-rules'))
     testImplementation libs.netty
+    if (System.getenv('YANO_MUSASHI_HISTORY')) testRuntimeOnly libs.sqlite.jdbc
 
     // Generate @DomainEventListener bindings at build time
     annotationProcessor libs.yaci.events.processor
@@ -191,6 +192,11 @@ tasks.named('processTestResources') {
 
 // ADR-066 production qualification. The pinned CCL snapshot still writes the parallel layout.
 tasks.named('test') {
+    if (System.getenv('YANO_MUSASHI_HISTORY')) {
+        maxHeapSize = '2g'
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf('External Musashi archive') { true }
+    }
     systemProperty 'yano.qualifyJulcDijkstra', providers.systemProperty('yano.qualifyJulcDijkstra').getOrElse('false')
     systemProperty 'yano.qualifyLeiosResponder', providers.systemProperty('yano.qualifyLeiosResponder').getOrElse('false')
     systemProperty 'yano.qualifyDijkstraWriter', providers.systemProperty('yano.qualifyDijkstraWriter').getOrElse('false')

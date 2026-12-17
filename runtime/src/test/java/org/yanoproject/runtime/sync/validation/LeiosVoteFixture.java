@@ -41,12 +41,16 @@ public final class LeiosVoteFixture {
         }
     }
 
-    record Pool(String poolId, BigInteger stake, String key, Integer registered, String proof) {
-        Candidate candidate() {
+    public record Pool(String poolId, BigInteger stake, String key, Integer registered, String proof) {
+        public Candidate candidate() {
             // Only key material and its registration epoch participate in voting.
             return new Candidate(poolId, stake, new PoolRegistrationData(ZERO, ZERO, ONE, ZERO, ZERO, "",
                     Set.of(), null, key, proof, registered));
         }
+    }
+
+    public static List<Candidate> selected(List<Candidate> candidates, int size) {
+        return LeiosCommittee.select(candidates, size).toList();
     }
 
     public static ProtocolParamUpdate enactedParameters() throws Exception {
