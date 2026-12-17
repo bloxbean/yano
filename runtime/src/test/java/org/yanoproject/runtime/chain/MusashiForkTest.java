@@ -50,6 +50,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -76,6 +78,8 @@ class MusashiForkTest {
         final SyncBlockValidator conway = new SyncBlockValidator();
         int epoch;
         int transactions;
+        int certificates;
+        int endorsed;
 
         Node(Path dir) throws Exception {
             var log = LoggerFactory.getLogger(MusashiForkTest.class);
@@ -221,12 +225,13 @@ class MusashiForkTest {
         }
 
         void commit() throws Exception {
-            assertEquals(0, applyDijkstra(LeiosVoteFixture.bytes(9727)));
+            assertEquals(0, applyDijkstra(LeiosVoteFixture.bytes(9727), null));
             checkPoint(true);
         }
 
-        int applyDijkstra(byte[] bytes) {
-            var parent = RawBlock.of(chain.getBlockByNumber(chain.getTip().getBlockNumber())).rawHeader();
+        int applyDijkstra(byte[] bytes, PreparedStatement eb) throws SQLException {
+            var previous = chain.getBlockByNumber(chain.getTip().getBlockNumber());
+            var parent = RawBlock.of(previous).rawHeader();
             var raw = RawBlock.of(bytes);
             var header = raw.rawHeader();
             int next = musashiEpoch(header.slot());
@@ -234,17 +239,29 @@ class MusashiForkTest {
                 chain.canonicalStateGate().runWrite(() -> cross(next, header.slot(), header.blockNumber(),
                         HexUtil.encodeHexString(header.hash())));
             }
+            byte[] companion = null;
+            int count = raw.txCount();
+            if (raw.leiosCertificate().isPresent()) {
+                assertNotNull(eb, "Unexpected certificate before the first endorsement epoch");
+                var data = MusashiHistoryTest.readEndorser(eb, parent, accounts.getParamTracker().getResolvedParams(epoch));
+                companion = EndorserData.prepare(previous, bytes, data.references(), data.transactions());
+                count = data.transactions().size();
+                certificates++;
+                endorsed += count;
+            }
             chain.storeBlockHeader(header.hash(), header.blockNumber(), header.slot(), raw.header().bytes());
-            var checked = transition.checkAndCommit(chain, accounts, utxo, parent, bytes, null,
+            var checked = transition.checkAndCommit(chain, accounts, utxo, parent, bytes, companion,
                     MusashiLedgerReplay.environment(header));
-            assertEquals(raw.txCount(), checked.size());
+            assertEquals(count, checked.size());
             return checked.size();
         }
 
         void replayDijkstra() throws Exception {
             assertTrue(MusashiHistoryTest.readImmutable(ROOT.resolve("history"), (bytes, hash, slot) -> {
                 if (slot <= 194421) return false;
-                transactions += applyDijkstra(bytes);
+                transactions += applyDijkstra(bytes, null);
+                assertArrayEquals(hash, chain.getTip().getBlockHash());
+                assertEquals(slot, chain.getTip().getSlot());
                 long height = chain.getTip().getBlockNumber();
                 if (height == 10780) {
                     assertEquals(185, transactions);
@@ -262,6 +279,27 @@ class MusashiForkTest {
                 return height == 12501;
             }));
             assertEquals(53_363, transactions);
+        }
+
+        void firstEndorsements() throws Exception {
+            var history = ROOT.resolve("history");
+            try (var db = MusashiHistoryTest.openArchive(history.resolve("leios.imm.db"));
+                 var eb = db.prepareStatement(MusashiHistoryTest.ENDORSER)) {
+                assertTrue(MusashiHistoryTest.readImmutable(history, (bytes, hash, slot) -> {
+                    if (slot <= 259176) return false;
+                    transactions += applyDijkstra(bytes, eb);
+                    assertArrayEquals(hash, chain.getTip().getBlockHash());
+                    assertEquals(slot, chain.getTip().getSlot());
+                    return chain.getTip().getBlockNumber() == 13430;
+                }));
+            }
+            assertEquals(348, certificates);
+            assertEquals(67_084, endorsed);
+            assertEquals(86_669, transactions);
+            checkEpochEnd("45e22cd2a3f553f2ec3bec3e7798ff298b3c68b60f0f46b5f842962bb86d72aa",
+                    156_244_000_000L, 86_647_413_396L, 94_747_372_812_605L, 14_904_979_996_982_108L);
+            MusashiUtxoReplay.compare(utxo, 13430, 128000, "b365e963c14b1bdb5b8879b2046db8e26a8f15ae0bf1a510b5527dd0202de4ab");
+            checkAccounts(622, "17d735fbae06188790d1118c658519d910c7581677b0aad8ab64d5c0fa8f1435");
         }
 
         void checkEpochEnd(String hash, long deposits, long fees, long treasury, long reserves) {
@@ -330,19 +368,26 @@ class MusashiForkTest {
         ForkProcess.interrupt(MusashiForkTest.class, path, "rollback", 54);
         var returnCbor = YaciConfig.INSTANCE.isReturnTxBodyCbor();
         YaciConfig.INSTANCE.setReturnTxBodyCbor(true);
+        try {
+            replayAfterRollback(path);
+        } finally {
+            YaciConfig.INSTANCE.setReturnTxBodyCbor(returnCbor);
+        }
+    }
+
+    private void replayAfterRollback(Path path) throws Exception {
         try (var node = new Node(path)) {
             node.checkPoint(false);
             node.tick();
             node.commit();
             node.replayDijkstra();
-        } finally {
-            YaciConfig.INSTANCE.setReturnTxBodyCbor(returnCbor);
         }
         try (var reopened = new Node(path)) {
             reopened.checkEpochEnd("b886898d95a22d14ac8c4d94b6f64dadb76f9235eabfc15b4c3dc33dad5d0454",
                     54_734_000_000L, 22_763_456_469L, 88_365_003_838_267L, 14_911_392_368_130_623L);
             MusashiUtxoReplay.compare(reopened.utxo, 12501, 127998, "54beee35703b0d46ba793893fefa0316ee20455fec73a81d9adf7e7811083590");
             reopened.checkAccounts(617, "4f0911993e577d1b74ecb7898708de4036d583c489031ba20e2e9269c2e3e6b6");
+            reopened.firstEndorsements();
         }
     }
 }
