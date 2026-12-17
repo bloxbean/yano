@@ -104,6 +104,36 @@ class CanonicalLedgerViewLookupTest {
     }
 
     @Test
+    void dijkstraKeepsActiveAndPendingRegistrationCertificatesUntilTheNextEpoch() {
+        open(true);
+        setTip(11);
+        applyRegistration(10, VRF_1, "61");
+        applyRegistration(11, VRF_2, "62");
+
+        PoolState pool = read(v -> v.pool(new PoolId(POOL))).require("pool");
+        assertThat(pool.params().getVrfKeyHash()).isEqualTo(HexUtil.decodeHexString(VRF_1));
+        assertThat(pool.params().getPoolMetadataUrl()).isEqualTo("a");
+        assertThat(pool.futureParams().getVrfKeyHash()).isEqualTo(HexUtil.decodeHexString(VRF_2));
+        assertThat(pool.futureParams().getPoolMetadataUrl()).isEqualTo("b");
+
+        setTip(12);
+        PoolState promoted = read(v -> v.pool(new PoolId(POOL))).require("pool");
+        assertThat(promoted.params()).isEqualTo(pool.futureParams());
+        assertThat(promoted.futureParams()).isNull();
+    }
+
+    private void applyRegistration(int epoch, String vrf, String url) {
+        long number = ++blockNumber;
+        String cert = "8b03581c" + POOL + "5820" + vrf + "f6011a1443fd00d81e820001581de0" + CRED
+                + "d9010281581c" + CRED + "808261" + url + "5820" + TX;
+        var tx = TransactionBody.builder().txHash(String.format("%064x", number))
+                .cbor("a104d9010281" + cert).certificates(List.of(poolRegistration(vrf))).build();
+        var block = Block.builder().transactionBodies(List.of(tx)).build();
+        stores.gate.runWrite(() -> stores.accounts.applyBlock(
+                new BlockAppliedEvent(Era.Dijkstra, slot(epoch), number, "hash" + number, block)));
+    }
+
+    @Test
     void firstPoolRegistrationIsAbsentThenPresentWithActiveVrf() {
         open(true);
         setTip(11);
