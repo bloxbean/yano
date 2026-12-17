@@ -89,7 +89,15 @@ public final class AccountStateCborCodec {
 
     public record PoolRegistrationData(BigInteger deposit, BigInteger marginNum, BigInteger marginDen,
                                 BigInteger cost, BigInteger pledge, String rewardAccount, Set<String> owners,
-                                String vrfKeyHash, String blsPublicKey, String blsProof, Integer blsRegisteredIn) {
+                                String vrfKeyHash, String blsPublicKey, String blsProof, Integer blsRegisteredIn,
+                                String certificateCbor) {
+        public PoolRegistrationData(BigInteger deposit, BigInteger marginNum, BigInteger marginDen,
+                                    BigInteger cost, BigInteger pledge, String rewardAccount, Set<String> owners,
+                                    String vrfKeyHash, String blsPublicKey, String blsProof, Integer blsRegisteredIn) {
+            this(deposit, marginNum, marginDen, cost, pledge, rewardAccount, owners, vrfKeyHash,
+                    blsPublicKey, blsProof, blsRegisteredIn, null);
+        }
+
         public PoolRegistrationData(BigInteger deposit, BigInteger marginNum, BigInteger marginDen,
                                     BigInteger cost, BigInteger pledge, String rewardAccount, Set<String> owners,
                                     String vrfKeyHash) {
@@ -126,6 +134,9 @@ public final class AccountStateCborCodec {
             map.put(new UnsignedInteger(8), new ByteString(HexUtil.decodeHexString(data.blsPublicKey())));
             map.put(new UnsignedInteger(9), new ByteString(HexUtil.decodeHexString(data.blsProof())));
             map.put(new UnsignedInteger(10), new UnsignedInteger(data.blsRegisteredIn()));
+        }
+        if (data.certificateCbor() != null) {
+            map.put(new UnsignedInteger(11), new ByteString(HexUtil.decodeHexString(data.certificateCbor())));
         }
         return CborSerializationUtil.serialize(map, true);
     }
@@ -171,7 +182,8 @@ public final class AccountStateCborCodec {
         return new PoolRegistrationData(deposit, marginNum, marginDen, cost, pledge,
                 rewardAccount, owners, vrfKeyHash, bls == null ? null : HexUtil.encodeHexString(bls.getBytes()),
                 proof == null ? null : HexUtil.encodeHexString(proof.getBytes()),
-                epoch == null ? null : CborSerializationUtil.toInt(epoch));
+                epoch == null ? null : CborSerializationUtil.toInt(epoch),
+                map.get(new UnsignedInteger(11)) instanceof ByteString cert ? HexUtil.encodeHexString(cert.getBytes()) : null);
     }
 
     /** Legacy decode: returns only the deposit from pool registration data (backward-compatible). */

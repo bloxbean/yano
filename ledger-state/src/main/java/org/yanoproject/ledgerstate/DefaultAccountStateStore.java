@@ -1,5 +1,6 @@
 package org.yanoproject.ledgerstate;
 
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.model.ReferenceScriptParams;
@@ -3392,7 +3393,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     if (certs != null) {
                         for (int certIdx = 0; certIdx < certs.size(); certIdx++) {
                             totalDepositedDelta = totalDepositedDelta.add(
-                                    processCertificate(certs.get(certIdx), slot, currentEpoch,
+                                    processCertificate(tx, certs.get(certIdx), slot, currentEpoch,
                                             txIdx, certIdx, event.era(), batch, deltaOps,
                                             blockStateOverlay));
                         }
@@ -3469,7 +3470,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
     }
 
-    private BigInteger processCertificate(Certificate cert, long slot, int currentEpoch,
+    private BigInteger processCertificate(TransactionBody tx, Certificate cert, long slot, int currentEpoch,
                                           int txIdx, int certIdx, Era era,
                                           WriteBatch batch, List<DeltaOp> deltaOps,
                                           BatchStateOverlay blockStateOverlay) throws RocksDBException {
@@ -3578,10 +3579,16 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                         registeredIn = active.blsRegisteredIn();
                     else registeredIn = treatAsFreshRegistration ? currentEpoch : Math.addExact(currentEpoch, 2);
                 }
+                // Dijkstra compares the whole latest registration, including relay variants and metadata.
+                String original = null;
+                if (tx.getCbor() != null && (era == Era.Dijkstra || (era == Era.Conway && hasDijkstraUpgrade()))) {
+                    var certificates = CborSpan.of(HexUtil.decodeHexString(tx.getCbor())).field(4).orElseThrow();
+                    original = HexUtil.encodeHexString(certificates.untagIf(258).items().get(certIdx).bytes());
+                }
                 var data = new AccountStateCborCodec.PoolRegistrationData(
                         lifecycleDeposit, marginNum, marginDen, cost, pledge, rewardAccount, owners, vrfKeyHash,
                         bls == null ? null : bls.getPublicKey(), bls == null ? null : bls.getProofOfPossession(),
-                        registeredIn);
+                        registeredIn, original);
                 if (keys != null) keys.register(poolHash,
                         prev == null ? null : AccountStateCborCodec.decodePoolRegistration(prev), data);
                 byte[] val = AccountStateCborCodec.encodePoolRegistration(data);

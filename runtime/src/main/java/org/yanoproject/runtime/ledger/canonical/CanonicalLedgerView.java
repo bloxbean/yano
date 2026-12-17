@@ -1,11 +1,17 @@
 package org.yanoproject.runtime.ledger.canonical;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.exception.CborDeserializationException;
 import com.bloxbean.cardano.client.plutus.spec.PlutusData;
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawCertificate;
 import com.bloxbean.cardano.client.transaction.spec.Asset;
 import com.bloxbean.cardano.client.transaction.spec.MultiAsset;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.client.transaction.spec.Value;
+import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
+import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCommittee;
 import com.bloxbean.cardano.client.util.HexUtil;
@@ -77,8 +83,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>Mapping notes (what Yano stores versus what the view model expects):</p>
  * <ul>
  *   <li><b>Pools.</b> The live registration record holds the <em>latest</em> parameters and the
- *       lifecycle deposit, but not relays or metadata, so {@link PoolState#params()} and
- *       {@link PoolState#futureParams()} are {@code null}. The active VRF key hash comes from the
+ *       lifecycle deposit. On Dijkstra-enabled chains the original certificate supplies relays
+ *       and metadata. Older records lack that certificate. The active VRF key hash comes from the
  *       pool-parameter history row active at the ledger epoch {@code E} (rows are keyed registration
  *       epoch + 2 for fresh registrations and + 3 for re-registrations, so the newest row keyed
  *       {@code <= E+2} is the parameter set Haskell treats as active). A pool without such a row
@@ -247,12 +253,23 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
         if (live.isEmpty()) {
             return Lookup.absent();
         }
-        Lookup<String> vrf = activeVrf(ledger, hash, live.get(), epoch);
-        if (!(vrf instanceof Lookup.Present<String> present)) {
-            return Lookup.unavailable(((Lookup.Unavailable<String>) vrf).reason());
+        var active = activeParams(ledger, hash, live.get(), epoch);
+        if (active instanceof Lookup.Unavailable<PoolRegistrationData> missing) {
+            return Lookup.unavailable(missing.reason());
         }
+        var current = active.require("active pool parameters");
         Long retiring = ledger.poolRetirementEpoch(hash).orElse(null);
-        return Lookup.present(new PoolState(poolId, live.get().deposit(), present.value(), retiring, null, null));
+        var params = registration(current);
+        var future = live.get().certificateCbor() != null && ledger.hasPoolParamsHistoryAfter(hash, epoch + 2)
+                ? registration(live.get()) : null;
+        return Lookup.present(new PoolState(poolId, live.get().deposit(), current.vrfKeyHash(), retiring, params, future));
+    }
+
+    private static PoolRegistration registration(PoolRegistrationData data) throws CborDeserializationException {
+        if (data.certificateCbor() == null) return null;
+        var span = CborSpan.of(HexUtil.decodeHexString(data.certificateCbor()));
+        // The Dijkstra wire form has eleven fields including the optional BLS key.
+        return (PoolRegistration) Certificate.from(RawCertificate.of(span, span.size() == 11 ? Era.Dijkstra : Era.Conway));
     }
 
     /** The VRF key hash of the parameters active at ledger epoch {@code epoch} (see the class doc). */
