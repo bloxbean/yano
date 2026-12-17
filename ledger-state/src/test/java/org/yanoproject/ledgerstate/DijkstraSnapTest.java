@@ -166,7 +166,7 @@ class DijkstraSnapTest {
         }
         var registered = new HashSet<String>();
         for (var a : row.accounts()) registered.add(a.kind() + a.hash());
-        var calculated = update.calculate(row.epoch(), retiring, registered);
+        var calculated = update.calculate(row.epoch(), retiring, registered, DijkstraRewardUpdate.IMP);
         pots.storeAdaPot(row.epoch(), new AccountStateCborCodec.AdaPot(update.treasury(), update.reserves(),
                 ZERO, update.fees(), ZERO, ZERO, ZERO, ZERO));
         pots.storeAdaPot(row.epoch() + 1, new AccountStateCborCodec.AdaPot(calculated.treasury(),

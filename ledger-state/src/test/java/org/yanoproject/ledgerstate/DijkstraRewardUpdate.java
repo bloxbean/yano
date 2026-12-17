@@ -30,12 +30,16 @@ record DijkstraRewardUpdate(BigInteger treasury, BigInteger reserves, BigInteger
                             Map<String, BigInteger> earned, BigInteger deltaTreasury,
                             BigInteger spentReserves, BigInteger spentFees) {
 
-    private static final NetworkConfig IMP = NetworkConfig.builder()
-            .networkMagic(1).totalLovelace(BigInteger.valueOf(45_000_000_000_000_000L))
-            .expectedSlotsPerEpoch(4320).genesisConfigSecurityParameter(108)
-            .shelleyStartEpoch(0).allegraHardforkEpoch(0).vasilHardforkEpoch(0)
-            .bootstrapAddressAmount(ZERO).activeSlotCoefficient(0.2)
-            .shelleyInitialReserves(ZERO).shelleyInitialTreasury(ZERO).shelleyInitialUtxo(ZERO).build();
+    static final NetworkConfig IMP = network(1, 4320, 0.2);
+
+    static NetworkConfig network(int magic, int length, double activeSlots) {
+        return NetworkConfig.builder()
+                .networkMagic(magic).totalLovelace(BigInteger.valueOf(45_000_000_000_000_000L))
+                .expectedSlotsPerEpoch(length).genesisConfigSecurityParameter(108)
+                .shelleyStartEpoch(0).allegraHardforkEpoch(0).vasilHardforkEpoch(0)
+                .bootstrapAddressAmount(ZERO).activeSlotCoefficient(activeSlots)
+                .shelleyInitialReserves(ZERO).shelleyInitialTreasury(ZERO).shelleyInitialUtxo(ZERO).build();
+    }
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record Ratio(BigInteger numerator, BigInteger denominator) {
@@ -60,7 +64,8 @@ record DijkstraRewardUpdate(BigInteger treasury, BigInteger reserves, BigInteger
 
     record Calculated(Map<String, BigInteger> credits, BigInteger treasury, BigInteger reserves) {}
 
-    Calculated calculate(int previousEpoch, Set<RetiredPool> retiring, HashSet<String> registered) {
+    Calculated calculate(int previousEpoch, Set<RetiredPool> retiring, HashSet<String> registered,
+                         NetworkConfig network) {
         int stakeEpoch = previousEpoch - 1;
         var parameters = ProtocolParameters.builder().decentralisation(BigDecimal.ZERO)
                 .monetaryExpandRate(rho.decimal()).treasuryGrowRate(tau.decimal())
@@ -82,7 +87,7 @@ record DijkstraRewardUpdate(BigInteger treasury, BigInteger reserves, BigInteger
         // The node includes unclaimed pool deposits in the treasury before governance.
         var result = StreamingEpochRewardOrchestrator.calculate(previousEpoch + 1, reserves, treasury,
                 parameters, info, retiring, empty, List.of(), inputs.iterator(), empty, registered, registered,
-                empty, empty, IMP, policy, null, ZERO, ZERO, (input, reward, running, replayed) -> {
+                empty, empty, network, policy, null, ZERO, ZERO, (input, reward, running, replayed) -> {
                     var pool = input.pool();
                     add(payouts, credits, 1, pool.getPoolId(), pool.getRewardAddress(), reward.getOperatorReward());
                     for (var member : reward.getMemberRewards()) {
