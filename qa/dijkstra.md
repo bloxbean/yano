@@ -386,11 +386,59 @@ A separate read-only V16 ChainSync probe on magic 164 reached the relay's
 advertised block 57,473 at slot 1,201,665
 (`cc2f6de0dfa200ea7e0cfe9047ee4bfcb3d591eed7bd648b6e61e34078c2d52e`).
 From origin, `ShelleyHeaderView.from` compared original bytes and Yaci fields.
-The probe checked all 57,474 PV12 header hashes, previous links, consecutive
+The probe checked all 57,474 header hashes, previous links, consecutive
 heights and increasing slots, including a reconnect at slot 775,690.
 There were 33,536 EB announcements and 17,146 certificate flags. This count
 does not verify the certificates. Only the separate live range tests fetched
 bodies and checked historical endorsements. The role gates remain in force.
+
+### Musashi archive replay
+
+The W49a archive on magic 164 starts in Conway at PV11. The first Dijkstra
+envelope is block 9,727 at slot 194421 in epoch 9. The header version alone
+does not determine the enacted era.
+
+On 17 December the replay reached block 31,476 at slot 656761, hash
+`9e02bd20884e0c1b887f4ae6fff55a90a0d095f53f951e80896795064bb135f4`.
+It applied 6,924,203 transaction bodies and verified 5,907 certificates.
+All 208,895 outputs, 649 instant stake balances, 142 active pools' key and
+economic fields, issuer counts for two epochs, the fee snapshot (287,984,879,842)
+and the fee pot (528,377,081,692 lovelace) agreed with the independent CLI.
+The local Gradle invocation took 49 seconds with the archive already on disk.
+This excludes network transfer, Haskell sync and CLI export.
+
+Use an isolated W49a reference node and a fresh directory. During sync, capture
+`cardano-cli dijkstra query` on magic 164 for every epoch with endorsements.
+Store `tip.json`, `protocol-parameters.json`, `stake-snapshot.json` and
+`leios-committee.json` under `reference/e<EPOCH>/`, using the command of the
+same name without the suffix. Use `--all-stake-pools` for stake-snapshot.
+Check the epoch before and after the queries. Include every epoch starting
+with 12. Copy the Musashi `shelley-genesis.json` to the root.
+
+Stop and restart the reference node offline. At the root capture `tip.json`,
+`ledger.json` and `utxo.cbor` with the [volatile CLI commands](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-the-historical-utxo-comparison).
+Check the same tip hash again. Shut down cleanly and copy the database's
+`immutable/`, `volatile/`, `leios.imm.db` and `leios.vol.db` into `history/`.
+Require checkpointed SQLite files with no outstanding WAL. The reader assumes
+W49a's 56-byte secondary index and walks the volatile tail backwards from the CLI hash
+to exclude forks. Keep the database outside Git.
+
+```sh
+YANO_MUSASHI_HISTORY=/absolute/path/to/capture ./gradlew -PuseMavenLocal=true \
+  -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4380d2ff-SNAPSHOT \
+  -PlocalYaciVersion=0.5.0-pre18-f0ddc7e-SNAPSHOT \
+  :runtime:test --tests '*MusashiHistoryTest' --info
+```
+
+The replay checks block and EB commitments, references, limits, proof of possession
+and BLST aggregates. It derives committee keys from the chain, including pending
+registration promotion after SNAP and zero-stake seats. The CLI supplies the
+enacted parameters and stake distribution. Its seat list is an expected result.
+The CLI can change the output container or asset order, so compare address, coin,
+all asset quantities, datum hash, inline bytes and reference script bytes.
+The replay trusts the recorded transaction validity flags. It does not verify
+Praos, independently execute every script or qualify public PV12 ledger sync.
 
 ## Upgrade and recovery
 

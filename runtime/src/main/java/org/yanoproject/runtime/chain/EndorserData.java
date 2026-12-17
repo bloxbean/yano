@@ -162,6 +162,12 @@ final class EndorserData {
         int size = in.getInt();
         if (size != announcement.size()) throw new IllegalArgumentException("Wrong reference size");
         var references = read(in, size);
+        return new EndorserData(parent, references, readTransactions(parent, references, in));
+    }
+
+    static List<byte[]> readTransactions(RawHeader parent, byte[] references, ByteBuffer in) {
+        var announcement = parent.ebReferencesAnnouncement().orElseThrow();
+        if (references.length != announcement.size()) throw new IllegalArgumentException("Wrong reference size");
         var refs = RawEbReferences.of(references);
         if (!Arrays.equals(refs.hash(), announcement.hash())) throw new IllegalArgumentException("Wrong reference hash");
         var transactions = new ArrayList<byte[]>();
@@ -174,7 +180,7 @@ final class EndorserData {
             transactions.add(tx);
         }
         if (in.hasRemaining()) throw new IllegalArgumentException("Trailing companion data");
-        return new EndorserData(parent, references, transactions);
+        return transactions;
     }
 
     static Block verifyEnvelope(byte[] child, byte[] data, LeiosCommittee committee, ProtocolParamUpdate params,
