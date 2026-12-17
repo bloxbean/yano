@@ -82,6 +82,8 @@ final class MusashiSyncTest {
             if (block.leiosCertificate().isPresent()) {
                 var verified = verifyStored(db, header.hash(), committee);
                 int count = verified.getTransactionBodies().size();
+                if (number == 31395) assertThat(count).isEqualTo(1223);
+                if (number == 31396) assertThat(count).isEqualTo(236);
                 var point = new LeiosPoint(parent.slot(), parent.ebReferencesAnnouncement().orElseThrow().hash());
                 var refs = db.references(new MsgLeiosBlockRequest(point), 310_000);
                 digest.update(payload.digest(refs.getEndorserBlock().getCbor()));
@@ -196,48 +198,66 @@ final class MusashiSyncTest {
     @EnabledIfSystemProperty(named = "yano.localYaci", matches = "true")
     void replacePeerDuringEndorserReply(@TempDir Path dir) throws Exception {
         var first = LeiosVoteFixture.read(31395).rawHeader();
-        var relays = Arrays.stream(InetAddress.getAllByName(RELAY.host())).distinct().limit(2).toList();
-        assertThat(relays).as("two different Musashi relay addresses").hasSize(2);
-        var fallback = new PeerEndpoint(relays.getLast().getHostAddress(), RELAY.port(), RELAY.protocolMagic());
+        var relays = Arrays.stream(InetAddress.getAllByName(RELAY.host())).distinct().limit(4).toList();
+        assertThat(relays).as("distinct Musashi relay addresses").hasSizeGreaterThanOrEqualTo(2);
         try (var db = new DirectRocksDBChainState(dir.toString());
-             var proxy = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+             var firstBridge = bridge();
+             var secondBridge = bridge();
+             var thirdBridge = bridge()) {
             new Session().run(db, START, 0);
-            var interrupted = new CompletableFuture<Void>();
-            Thread.startVirtualThread(() -> {
-                try {
-                    truncateReply(proxy, relays.getFirst());
-                    interrupted.complete(null);
-                } catch (Throwable failure) {
-                    interrupted.completeExceptionally(failure);
-                }
-            });
-            var endpoint = new PeerEndpoint(proxy.getInetAddress().getHostAddress(), proxy.getLocalPort(), 164);
+            var bridges = List.of(firstBridge, secondBridge, thirdBridge);
+            var thresholds = List.of(31394L, 31396L, 31408L);
+            var peers = new ArrayList<PeerEndpoint>();
+            for (var socket : bridges) {
+                peers.add(new PeerEndpoint(socket.getInetAddress().getHostAddress(), socket.getLocalPort(), 164));
+            }
+            peers.add(new PeerEndpoint(relays.get(bridges.size() % relays.size()).getHostAddress(), RELAY.port(), RELAY.protocolMagic()));
             var manager = new DefaultRelayConnectionManager(10, 5, LoggerFactory.getLogger(getClass()));
             var factory = manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios());
             var attempts = new ArrayList<PeerEndpoint>();
-            LeiosRangeSync.fetch(db, 31396, List.of(endpoint, fallback), (peer, start) -> {
+            var interruptions = new ArrayList<CompletableFuture<Void>>();
+            LeiosRangeSync.fetch(db, 31432, peers, (peer, start) -> {
+                int attempt = attempts.size();
                 attempts.add(peer);
-                if (peer.equals(fallback)) {
-                    assertThat(manager.snapshot().outboundConnectionCount()).isZero();
-                    assertThat(db.getTip().getBlockNumber()).isEqualTo(31394);
+                assertThat(manager.snapshot().outboundConnectionCount()).isZero();
+                var tip = db.getTip();
+                assertThat(start).isEqualTo(new Point(tip.getSlot(), HexUtil.encodeHexString(tip.getBlockHash())));
+                if (attempt > 0) assertThat(tip.getBlockNumber()).isGreaterThanOrEqualTo(thresholds.get(attempt - 1));
+                if (attempt == 1) {
                     assertThat(start).isEqualTo(START);
                     assertThat(db.getBlock(first.hash())).isNull();
                     assertThat(db.companion(first.hash())).isNull();
                 }
+                if (attempt < bridges.size()) {
+                    assertThat(tip.getBlockNumber()).isLessThanOrEqualTo(thresholds.get(attempt));
+                    var interrupted = new CompletableFuture<Void>();
+                    interruptions.add(interrupted);
+                    Thread.startVirtualThread(() -> {
+                        try {
+                            truncateReply(bridges.get(attempt), relays.get(attempt % relays.size()), db, thresholds.get(attempt));
+                            interrupted.complete(null);
+                        } catch (Throwable failure) {
+                            interrupted.completeExceptionally(failure);
+                        }
+                    });
+                }
                 return factory.create(peer, start);
             }, Duration.ofMinutes(4));
-            interrupted.get(30, TimeUnit.SECONDS);
-            assertThat(attempts).containsExactly(endpoint, fallback);
+            for (var interrupted : interruptions) interrupted.get(30, TimeUnit.SECONDS);
+            assertThat(attempts).containsExactlyElementsOf(peers);
             assertThat(manager.snapshot().outboundConnectionCount()).isZero();
             var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
-            assertThat(verifyStored(db, first.hash(), committee).getTransactionBodies()).hasSize(1223);
-            var second = LeiosVoteFixture.read(31396).rawHeader();
-            assertThat(verifyStored(db, second.hash(), committee).getTransactionBodies()).hasSize(236);
+            verifyRange(db, committee);
         }
     }
 
-    // Cut the response inside the first MsgLeiosBlockTxs segment, after the references arrived.
-    private static void truncateReply(ServerSocket listener, InetAddress upstream) throws IOException {
+    private static ServerSocket bridge() throws IOException {
+        return new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+    }
+
+    // Cut a transaction segment only once the preceding range is durable.
+    private static void truncateReply(ServerSocket listener, InetAddress upstream,
+                                      EndorserStore db, long threshold) throws IOException {
         listener.setSoTimeout(30_000);
         try (var client = listener.accept();
              var relay = new Socket(upstream, RELAY.port())) {
@@ -259,7 +279,9 @@ final class MusashiSyncTest {
                 byte[] payload = new byte[Short.toUnsignedInt(segment.getShort(6))];
                 in.readFully(payload);
                 out.write(header);
-                if (protocol == LeiosProtocolConstants.LEIOS_FETCH_PROTOCOL_ID && payload.length > 2 && payload[0] == (byte) 0x82 && payload[1] == 4) {
+                if (protocol == LeiosProtocolConstants.LEIOS_FETCH_PROTOCOL_ID && payload.length > 2
+                        && payload[0] == (byte) 0x82 && payload[1] == 4
+                        && db.getTip().getBlockNumber() >= threshold) {
                     out.write(payload, 0, payload.length / 2);
                     return;
                 }

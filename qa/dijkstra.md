@@ -180,16 +180,22 @@ trailing prices with `Long.MAX_VALUE` during evaluation. Preserve the
 supplied vector for the language view and script integrity hash. This
 range does not establish costs for scripts using any missing price.
 
-The interruption test starts at 31,394 and routes one V16 connection through
-a loopback bridge. The bridge cuts a protocol 19 transaction segment in half.
-The session must report the disconnect, release its connection and leave
-neither the body nor the companion for 31,395. Resolve the relay DNS name
-once, require two distinct addresses and connect the bridge to the first.
-The second address supplies both certificates and 1,223 and 236 transactions
-respectively. `LeiosRangeSync` automatically selects the next configured endpoint
-after draining the previous session. The test verifies the body cursor at the
-second connection. Distinct addresses under one DNS name do not establish
-independent operators or sustained recovery.
+The interruption test starts at 31,394. Resolve the public Musashi name
+once and use up to four distinct addresses, requiring at least two.
+Route the first three sessions through separate loopback bridges. Cut a
+protocol 19 transaction reply in half after each durable threshold at
+31,394, 31,396 and 31,408. The first failure must leave neither the body
+nor the companion for 31,395. At each handover, require no outstanding
+connection and an intersection at the exact durable body hash and slot.
+`LeiosRangeSync` must select the next peer without manual intervention.
+
+On 17 December 2026 two consecutive live runs completed all three
+interruptions. The replacement sessions intersected at slots 655187,
+655242 and 655339. Check the range through 31,432 against its frozen
+digest with 17 certificates and 10,485 endorsed transactions. This
+checks repeated recovery at distinct IPs under the advertised hostname.
+The topology and pool snapshot identify a single relay name, so the
+runs cannot establish independent operators or long-duration availability.
 
 With `-Dyano.qualifyLeiosResponder=true`, the loopback test serves the
 retained 31,395–31,396 pair from RocksDB using the Yaci V16 responder.
