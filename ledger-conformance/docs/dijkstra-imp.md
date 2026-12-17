@@ -141,6 +141,12 @@ guard failure covers all offending credentials in one body. A key and a script
 can have identical hash bytes and must still appear separately. The W49
 predicate reports credentials, without the offending datum bytes.
 
+All 17 integrity mismatches carry a declared hash, computed hash and optional
+preimage. Decode the Haskell failure wrappers for eight UTXOW and nine SUBUTXOW
+cases. Compare the exact concatenated redeemers, datums and language views in
+16 cases and the absent preimage in the remaining child. Yano hashes the same
+bytes it reports. An equivalent CBOR value with different bytes fails this check.
+
 Unknown constructors fail the gate. A match covers those fields only.
 For example, script failure direction does not check interpreter traces.
 Successful transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
@@ -152,6 +158,12 @@ wrapper. Yano carries the bytes from the submitted output, including child
 outputs and collateral returns. The regression encodes 23 as both `1817` and
 `17`. The decoded outputs compare equal while the Dijkstra check rejects the
 changed encoding.
+
+For each successful LEDGER step, update the captured instant stake by subtracting
+spent outputs and adding produced outputs by typed delegation credential. Include
+collateral consumption and return on invalid transactions. Compare the full
+resulting map and check that neither LEDGER nor NEWEPOCH mutates the last EB
+announcement. BBODY is responsible for replacing it.
 
 Read the delegator sets that W49 stores under each active pool and registered
 DRep independently of the stake accounts. Reject duplicate membership within

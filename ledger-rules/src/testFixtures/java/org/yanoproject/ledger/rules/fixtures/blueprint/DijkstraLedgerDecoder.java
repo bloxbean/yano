@@ -5,10 +5,14 @@ import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.spec.NetworkId;
 import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.ledger.rules.ValidationEnv;
+import org.yanoproject.ledger.rules.view.model.CredentialKey;
 
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 
 /** The W49 Imp LEDGER environment and the state projection used by the Dijkstra suites. */
 public final class DijkstraLedgerDecoder {
@@ -20,7 +24,19 @@ public final class DijkstraLedgerDecoder {
     public record Input(ValidationEnv env, ProtocolParams params, BigInteger treasury,
                         ReferenceScriptParams referenceScripts) {}
 
-    public record State(NewEpochStateDecoder.Decoded ledger, BigInteger deposits, BigInteger fees, BigInteger donation) {}
+    public record State(NewEpochStateDecoder.Decoded ledger, BigInteger deposits, BigInteger fees, BigInteger donation,
+                        Map<CredentialKey, BigInteger> instant, ByteBuffer announcement) {}
+
+    public static Map<CredentialKey, BigInteger> amounts(CborReader r) {
+        var amounts = new HashMap<CredentialKey, BigInteger>();
+        long count = r.readMap();
+        for (long i = 0; r.hasNext(count, i); i++) {
+            var key = NewEpochStateDecoder.credential(r);
+            if (amounts.put(key, r.readBigInteger()) != null)
+                throw new IllegalArgumentException("Duplicate amount for " + key);
+        }
+        return amounts;
+    }
 
     public static Input input(byte[] environment) {
         var r = new CborReader(environment);
@@ -56,11 +72,12 @@ public final class DijkstraLedgerDecoder {
         var deposits = r.readBigInteger();
         var fees = r.readBigInteger();
         byte[] governance = r.readRaw();
-        r.skip(); // instant stake
+        var instant = amounts(r);
         var donation = r.readBigInteger();
-        r.skip(); // last EB announcement
+        var announcement = ByteBuffer.wrap(r.readRaw()).asReadOnlyBuffer();
         if (!r.atEnd()) throw new IllegalArgumentException("Trailing LedgerState data");
 
-        return new State(NewEpochStateDecoder.dijkstraView(input, certificates, governance, utxo), deposits, fees, donation);
+        return new State(NewEpochStateDecoder.dijkstraView(input, certificates, governance, utxo),
+                deposits, fees, donation, instant, announcement);
     }
 }

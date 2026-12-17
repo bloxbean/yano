@@ -1,6 +1,7 @@
 package org.yanoproject.ledger.conformance.blueprint;
 
 import org.yanoproject.ledger.rules.fixtures.blueprint.CborReader;
+import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder;
 import org.yanoproject.ledger.rules.fixtures.blueprint.NewEpochStateDecoder;
 import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
@@ -30,7 +31,7 @@ final class DijkstraEpochCheck {
                          Map<PoolId, PoolState> pools, BigInteger treasury, BigInteger deposits,
                          Map<CredentialKey, AccountState> accounts, Map<CredentialKey, BigInteger> instant,
                          Governance governance, Snapshots snapshots, BigInteger treasuryDelta,
-                         Map<CredentialKey, BigInteger> rewards) {}
+                         Map<CredentialKey, BigInteger> rewards, ByteBuffer announcement) {}
 
     private record Refund(CredentialKey recipient, BigInteger deposit) {}
     private record Enacted(ByteBuffer committee, ByteBuffer constitution, ByteBuffer params, ByteBuffer roots) {}
@@ -105,6 +106,7 @@ final class DijkstraEpochCheck {
             if (pool != null && !expected.containsKey(pool)) entry.setValue(entry.getValue().withDelegatedPool(null));
         }
         if (!balances.equals(after.accounts())) return "reward distribution or delegation";
+        if (!before.announcement().equals(after.announcement())) return "epoch changed EB announcement";
         if (!before.instant().equals(after.instant())) return "UTxO stake changed";
         return snapshots(before, after, globals);
     }
@@ -182,9 +184,9 @@ final class DijkstraEpochCheck {
         var deposits = r.readBigInteger();
         var fees = r.readBigInteger();
         var governance = governance(r);
-        var instant = amounts(r, false);
+        var instant = DijkstraLedgerDecoder.amounts(r);
         var donations = r.readBigInteger();
-        r.skip(); // last EB
+        var announcement = ByteBuffer.wrap(r.readRaw());
         r.readArray(4, "SnapShots");
         r.readArray(4, "mark");
         var mark = ByteBuffer.wrap(r.readRaw());
@@ -210,25 +212,21 @@ final class DijkstraEpochCheck {
             treasuryDelta = r.readBigInteger();
             // The W49 wire representation negates the reserves and fees deltas.
             reserveDelta = r.readBigInteger();
-            rewards = amounts(r, true);
+            rewards = rewards(r);
             feeDelta = r.readBigInteger();
             r.skip();
         }
         r.skip(); // stashed AVVM
         if (!r.atEnd()) throw new IllegalArgumentException("Trailing NewEpochState data");
         return new Epoch(slot, epoch, previous, current, reserves, fees, donations, reserveDelta, feeDelta, pools,
-                treasury, deposits, accounts, instant, governance, snapshots, treasuryDelta, rewards);
+                treasury, deposits, accounts, instant, governance, snapshots, treasuryDelta, rewards, announcement);
     }
 
-    private static Map<CredentialKey, BigInteger> amounts(CborReader r, boolean rewardSets) {
+    private static Map<CredentialKey, BigInteger> rewards(CborReader r) {
         var result = new HashMap<CredentialKey, BigInteger>();
         long count = r.readMap();
         for (long i = 0; r.hasNext(count, i); i++) {
             var key = NewEpochStateDecoder.credential(r);
-            if (!rewardSets) {
-                result.put(key, r.readBigInteger());
-                continue;
-            }
             r.readOptionalTag();
             long size = r.readArray();
             for (long j = 0; r.hasNext(size, j); j++) {
@@ -269,7 +267,7 @@ final class DijkstraEpochCheck {
         var params = ByteBuffer.wrap(r.readRaw());
         r.skip(); // previous parameters
         r.skip(); // treasury
-        var withdrawals = amounts(r, false);
+        var withdrawals = DijkstraLedgerDecoder.amounts(r);
         var next = new Enacted(committee, constitution, params, ByteBuffer.wrap(r.readRaw()));
         for (int i = 0; i < 3; i++) r.skip(); // enacted, expired, delayed
         return new Governance(current, previous, next, proposals, withdrawals);

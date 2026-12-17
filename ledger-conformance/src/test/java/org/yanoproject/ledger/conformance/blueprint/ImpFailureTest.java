@@ -60,6 +60,21 @@ class ImpFailureTest {
     }
 
     @Test
+    void integrityMismatchComparesOriginalBytesAndDistinguishesAbsentPayloads() {
+        var name = "ScriptIntegrityHashMismatch";
+        var hash = "cd".repeat(32);
+        var failure = List.of("DijkstraUtxowFailure (" + name + " mismatch)");
+        var bytes = "81820183128280815820" + hash + "8142a0a0";
+        var expected = ImpFailure.expected(failure, HexFormat.of().parseHex(bytes));
+        var detail = "Declared absent, computed " + hash + ", preimage ";
+        assertThat(expected).isEqualTo(observed(LedgerRuleName.UTXOW, name, detail + "a0a0"))
+                .isNotEqualTo(observed(LedgerRuleName.UTXOW, name, detail + "a0bfff"))
+                .isNotEqualTo(observed(LedgerRuleName.UTXOW, name, detail + "absent"));
+        assertThatThrownBy(() -> ImpFailure.expected(failure, HexFormat.of().parseHex(bytes.replace("8312", "8310"))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void keepDatumSetsSeparate() {
         String a = "ab".repeat(32);
         String b = "cd".repeat(32);

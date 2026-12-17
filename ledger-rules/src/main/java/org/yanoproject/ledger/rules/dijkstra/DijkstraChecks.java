@@ -21,6 +21,7 @@ import org.yanoproject.ledger.rules.conway.mempool.MempoolRule;
 import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
 import org.yanoproject.ledger.rules.conway.tx.BootstrapWitness;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
+import org.yanoproject.ledger.rules.conway.tx.Hashes;
 import org.yanoproject.ledger.rules.conway.tx.RawOutput;
 import org.yanoproject.ledger.rules.conway.tx.RawRedeemer;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
@@ -526,13 +527,14 @@ public final class DijkstraChecks {
 
     // Scripts may be supplied by any member, but language views and original witness bytes are local.
     private static LedgerFailure checkIntegrity(RawTx member, Set<Integer> languages, ProtocolParams params) {
-        var views = ScriptIntegrity.languageViews(languages, params);
-        var computed = member.scriptDataHash(Era.Dijkstra, views).orElse(null);
+        var preimage = ScriptIntegrity.preimage(member, languages, params);
+        var computed = preimage.map(Hashes::blake2b256).orElse(null);
         var declared = member.body(Era.Dijkstra).scriptDataHash().orElse(null);
         if (Arrays.equals(declared, computed)) return null;
         return ConwayPredicate.SCRIPT_INTEGRITY_HASH_MISMATCH.failure(
                 "Declared " + (declared == null ? "absent" : HexUtil.encodeHexString(declared))
-                        + ", computed " + (computed == null ? "absent" : HexUtil.encodeHexString(computed)));
+                        + ", computed " + (computed == null ? "absent" : HexUtil.encodeHexString(computed))
+                        + ", preimage " + preimage.map(HexUtil::encodeHexString).orElse("absent"));
     }
 
     // W49 SUBUTXOW injects local witness failures. Missing scripts are checked across the whole batch.

@@ -31,7 +31,6 @@ final class ImpFailure {
     private static final Pattern ADDRESS = Pattern.compile("aaNetworkId = (Mainnet|Testnet).*?(KeyHashObj|ScriptHashObj).*?([a-f0-9]{56})"
             + "|([ef][01][a-f0-9]{56})");
     private static final Pattern INPUT = Pattern.compile("([0-9a-f]{64})(?:#|.*?un(?:TxIx|GovActionIx) = )([0-9]+)");
-    private static final Pattern HASH_OR_EMPTY = Pattern.compile("SNothing|absent|[a-f0-9]{64}");
     private static final Pattern SLOT = Pattern.compile("SNothing|absent|[0-9]+");
     private static final Pattern NETWORK = Pattern.compile("Mainnet|Testnet");
     private static final Pattern COIN = Pattern.compile("Coin (-?[0-9]+)");
@@ -194,10 +193,7 @@ final class ImpFailure {
                 if (inputs.isEmpty()) throw new IllegalArgumentException("Missing input or action " + detail);
                 return name + " " + inputs;
             }
-            case "ScriptIntegrityHashMismatch" -> {
-                int end = detail.indexOf('}');
-                return fields(name, end < 0 ? detail : detail.substring(0, end), HASH_OR_EMPTY, 2);
-            }
+            case "ScriptIntegrityHashMismatch" -> { return name + " " + detail; }
             case "MissingTxMetadata", "MissingTxBodyMetadataHash", "InvalidWitnessesUTXOW" -> {
                 return fields(name, detail, HASH, 1);
             }
@@ -278,6 +274,16 @@ final class ImpFailure {
         return r;
     }
 
+    private static String integrity(String rule, CborSpan encoded) {
+        var r = payload(rule, encoded, 3, rule.equals("UTXOW") ? 18 : 16);
+        r.readArray(2, "integrity hash mismatch");
+        String declared = r.readStrictMaybeHeader() ? r.readBytesHex() : "absent";
+        String computed = r.readStrictMaybeHeader() ? r.readBytesHex() : "absent";
+        String preimage = r.readStrictMaybeHeader() ? r.readBytesHex() : "absent";
+        if (!r.atEnd()) throw new IllegalArgumentException("Trailing integrity failure data");
+        return "Declared " + declared + ", computed " + computed + ", preimage " + preimage;
+    }
+
     private static String guards(String rule, String kind, CborSpan encoded) {
         int tag = switch (rule + "." + kind) {
             case "UTXOW.MissingRequiredGuards" -> 19;
@@ -337,6 +343,9 @@ final class ImpFailure {
                 case "DijkstraUtxowFailure" -> rule = "UTXOW";
                 case "UtxoFailure" -> rule = "UTXO";
                 case "UtxosFailure" -> rule = "UTXOS";
+                case "ScriptIntegrityHashMismatch", "SubScriptIntegrityHashMismatch" -> {
+                    return withDetail(rule + "." + token, integrity(rule, encoded));
+                }
                 case "MissingRequiredGuards", "MalformedGuardDatums", "SubMalformedGuardDatums" -> {
                     return withDetail(rule + "." + token, guards(rule, token, encoded));
                 }
