@@ -61,6 +61,10 @@ class MusashiHistoryTest {
     private record Registration(String key, String proof, Integer since, String vrf, BigInteger pledge, BigInteger cost) {}
     private final Map<String, Registration> active = new HashMap<>();
     private final Map<String, Registration> pending = new HashMap<>();
+    private final Map<String, BigInteger> accounts = new HashMap<>();
+    private final Map<String, BigInteger> representatives = new HashMap<>();
+    private final Map<String, String> delegations = new HashMap<>();
+    private BigInteger keyDeposit;
     private final Map<String, Long> retirements = new HashMap<>();
     private Map<String, Registration> mark = Map.of();
     private Map<String, Registration> voting;
@@ -79,6 +83,15 @@ class MusashiHistoryTest {
     void fromGenesisThroughReferencePoint() throws Exception {
         var genesis = ShelleyGenesisParser.parse(root.resolve("shelley-genesis.json").toFile());
         assertEquals(164, genesis.networkMagic());
+        keyDeposit = BigInteger.valueOf(genesis.keyDeposit());
+        for (var pool : genesis.bootstrap().pools()) {
+            active.put(pool.poolHash(), new Registration(null, null, null, pool.vrfKeyHash(), pool.pledge(), pool.cost()));
+        }
+        for (var delegation : genesis.bootstrap().delegations()) {
+            var key = "keyHash-" + delegation.stakeCredentialHash();
+            accounts.put(key, keyDeposit);
+            delegations.put(key, delegation.poolHash());
+        }
         genesis.initialFunds().forEach((address, coin) -> {
             var entry = GenesisUtxos.shelley(address, coin, 164, 0, 0, "");
             put(new TxInRef(entry.txHash(), 0), CborSerializationUtil.serialize(
@@ -156,11 +169,13 @@ class MusashiHistoryTest {
         assertEquals(ledger.required("blocksCurrent"), mapper.valueToTree(blocks));
         var state = ledger.required("stateBefore");
         var ledgerState = state.required("esLState");
-        var poolState = ledgerState.required("delegationState").required("pstate");
+        var delegationState = ledgerState.required("delegationState");
+        var poolState = delegationState.required("pstate");
         var registrations = poolState.required("stakePools");
         assertEquals(active.size(), registrations.size());
         active.forEach((id, pool) -> {
             var entry = registrations.required(id);
+            assertEquals(genesis.poolDeposit(), entry.required("spsDeposit").longValue());
             assertEquals(pool.vrf(), entry.required("spsVrf").asText());
             assertEquals(pool.pledge(), entry.required("spsPledge").bigIntegerValue());
             assertEquals(pool.cost(), entry.required("spsCost").bigIntegerValue());
@@ -174,6 +189,15 @@ class MusashiHistoryTest {
         assertEquals(retirements.size(), poolState.required("retiring").size());
         retirements.forEach((id, e) -> assertEquals(e.longValue(), poolState.required("retiring").required(id).longValue()));
         var utxoState = ledgerState.required("utxoState");
+        var registered = delegationState.required("dstate").required("accounts");
+        var dreps = delegationState.required("vstate").required("dreps");
+        assertEquals(0, utxoState.required("ppups").required("proposals").size(),
+                "The Musashi deposit comparison needs a point with no outstanding proposal deposits");
+        var deposits = BigInteger.valueOf(genesis.poolDeposit()).multiply(BigInteger.valueOf(active.size()))
+                .add(checkDeposits(accounts, registered)).add(checkDeposits(representatives, dreps));
+        assertEquals(utxoState.required("deposited").bigIntegerValue(), deposits);
+        accounts.keySet().forEach(key ->
+                assertEquals(registered.required(key).required("spool").asText(null), delegations.get(key), key));
         assertEquals(state.required("esSnapshots").required("feeSS").longValue(), priorFees);
         assertEquals(utxoState.required("fees").longValue(), Math.addExact(priorFees, fees));
         var credentials = utxoState.required("stake").required("credentials");
@@ -181,6 +205,13 @@ class MusashiHistoryTest {
         stake.forEach((key, coin) -> assertEquals(credentials.required(key).bigIntegerValue(), coin, key));
         System.out.printf("Musashi through %d: %d certs, %d transactions, %d UTxOs%n",
                 height, certificates, transactions, count);
+    }
+
+    private static BigInteger checkDeposits(Map<String, BigInteger> deposits, JsonNode records) {
+        assertEquals(records.size(), deposits.size());
+        deposits.forEach((key, deposit) -> assertEquals(records.required(key).required("deposit").bigIntegerValue(),
+                deposit, key));
+        return deposits.values().stream().reduce(BigInteger.ZERO, BigInteger::add);
     }
 
     private static Map<String, BigInteger> assets(RawOutput output) {
@@ -244,6 +275,7 @@ class MusashiHistoryTest {
             retirements.entrySet().removeIf(entry -> {
                 if (entry.getValue() != epoch) return false;
                 active.remove(entry.getKey());
+                delegations.values().removeIf(entry.getKey()::equals);
                 pending.remove(entry.getKey());
                 return true;
             });
@@ -323,6 +355,25 @@ class MusashiHistoryTest {
     }
 
     private void apply(RawCertificate cert, Era era) {
+        switch (cert.kind()) {
+            case STAKE_REGISTRATION -> register(accounts, cert, keyDeposit);
+            case REG_CERT, VOTE_REG_DELEG_CERT -> register(accounts, cert, cert.coin());
+            case STAKE_REG_DELEG_CERT, STAKE_VOTE_REG_DELEG_CERT -> {
+                register(accounts, cert, cert.coin());
+                delegations.put(credential(cert), encodeHexString(cert.poolKeyHash()));
+            }
+            case STAKE_DELEGATION, STAKE_VOTE_DELEG_CERT ->
+                    delegations.put(credential(cert), encodeHexString(cert.poolKeyHash()));
+            case STAKE_DEREGISTRATION, UNREG_CERT -> {
+                var deposit = accounts.remove(credential(cert));
+                assertNotNull(deposit);
+                if (cert.kind() == CertKind.UNREG_CERT) assertEquals(deposit, cert.coin());
+                delegations.remove(credential(cert));
+            }
+            case REG_DREP_CERT -> register(representatives, cert, cert.coin());
+            case UNREG_DREP_CERT -> assertEquals(representatives.remove(credential(cert)), cert.coin());
+            default -> { }
+        }
         if (cert.kind() == CertKind.POOL_RETIREMENT) {
             retirements.put(encodeHexString(cert.poolKeyHash()), cert.epoch());
         } else if (cert.kind() == CertKind.POOL_REGISTRATION) {
@@ -342,6 +393,16 @@ class MusashiHistoryTest {
                     encodeHexString(cert.vrfKeyHash()), cert.pledge(), cert.cost());
             if (active.putIfAbsent(pool, registration) != null) pending.put(pool, registration);
         }
+    }
+
+    private static String credential(RawCertificate cert) {
+        var credential = cert.credential();
+        return (credential.isScript() ? "scriptHash-" : "keyHash-") + encodeHexString(credential.hash());
+    }
+
+    private static void register(Map<String, BigInteger> deposits, RawCertificate cert, BigInteger amount) {
+        var key = credential(cert);
+        assertNull(deposits.putIfAbsent(key, amount), key);
     }
 
     private void loadCommittee() throws IOException {
