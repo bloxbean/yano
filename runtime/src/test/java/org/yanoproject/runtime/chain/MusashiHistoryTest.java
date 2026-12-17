@@ -17,6 +17,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawOutput;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.model.serializers.BlockHeaderSerializer;
 import com.bloxbean.cardano.yaci.core.model.governance.actions.ParameterChangeAction;
 import com.bloxbean.cardano.yaci.core.model.serializers.governance.GovActionSerializer;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
@@ -36,6 +37,7 @@ import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.ledgerstate.RewardReplay.Pool;
 import org.yanoproject.ledgerstate.RewardReplay.Ratio;
 import org.yanoproject.ledgerstate.RewardReplay;
+import org.yanoproject.runtime.blockproducer.EpochNonceState;
 import org.yanoproject.runtime.config.DefaultEpochParamProvider;
 import org.yanoproject.runtime.config.NetworkGenesisConfig;
 import org.yanoproject.runtime.genesis.DijkstraGenesis;
@@ -43,6 +45,9 @@ import org.yanoproject.runtime.genesis.ShelleyGenesisData;
 import org.yanoproject.runtime.genesis.ShelleyGenesisParser;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.EndorserLimits;
+import org.yanoproject.runtime.sync.validation.HeaderValidationLedgerViewProvider;
+import org.yanoproject.runtime.sync.validation.HeaderValidationPipeline;
+import org.yanoproject.runtime.sync.validation.ShelleyHeaderView;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.runtime.validation.shadowsync.SyncBlock;
@@ -60,6 +65,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -70,7 +76,7 @@ import static org.yanoproject.runtime.sync.validation.LeiosVoteFixture.musashiEp
 
 /** Opt-in W49a archive replay. Use CLI stake and committee captures only as comparison targets. */
 @EnabledIfEnvironmentVariable(named = "YANO_MUSASHI_HISTORY", matches = ".+")
-class MusashiHistoryTest {
+class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
     private static final String ENDORSER = "SELECT body, txs, txWritten FROM ebs WHERE ebSlot=? AND ebHashBytes=?";
     private final Path root = Path.of(System.getenv("YANO_MUSASHI_HISTORY"));
     private final ObjectMapper mapper = new ObjectMapper();
@@ -100,6 +106,11 @@ class MusashiHistoryTest {
     private Snapshot voting = mark;
     private Snapshot go = mark;
     private RawHeader previous;
+    private EpochNonceState nonce;
+    private HeaderValidationPipeline praos;
+    private final Map<String, Long> counters = new HashMap<>();
+    private BigInteger leaderTotal;
+    private final Map<String, BigInteger> leaderStake = new HashMap<>();
     private LeiosCommittee committee;
     private ProtocolParamUpdate params;
     private EpochParamTracker tracker;
@@ -126,6 +137,13 @@ class MusashiHistoryTest {
         assertEquals(21_600, genesis.epochLength());
         assertEquals(108, genesis.securityParam());
         assertEquals(45_000_000_000_000_000L, genesis.maxLovelaceSupply());
+        nonce = new EpochNonceState(genesis.epochLength(), genesis.securityParam(), genesis.activeSlotsCoeff());
+        nonce.setShelleyStartSlot(0);
+        nonce.initFromGenesis(Files.readAllBytes(root.resolve("shelley-genesis.json")));
+        assertEquals("a0aac062aed85247f04533125d9863e8a1d6c919626b4c8689cde7ca9363a79b",
+                encodeHexString(nonce.getEpochNonce()));
+        praos = HeaderValidationPipeline.forProfile(HeaderValidationPipeline.PROFILE_PRAOS_LEDGER,
+                genesis.slotsPerKESPeriod(), genesis.maxKESEvolutions(), slot -> nonce.getEpochNonce(), this);
         keyDeposit = BigInteger.valueOf(genesis.keyDeposit());
         reserves = BigInteger.valueOf(genesis.maxLovelaceSupply()).subtract(
                 genesis.initialFunds().values().stream().reduce(BigInteger.ZERO, BigInteger::add));
@@ -184,6 +202,8 @@ class MusashiHistoryTest {
         assertEquals(tip.required("slot").longValue(), previous.slot());
         assertTrue(certificates > 0);
         assertEquals(height, previous.blockNumber());
+        assertEquals(height + 1, praos.snapshot().acceptedHeaders());
+        assertEquals(0, praos.snapshot().rejectedHeaders());
         assertEquals(epoch, tip.required("epoch").intValue());
         assertEquals(9, dijkstraEpoch);
         int count = utxo.size();
@@ -330,7 +350,7 @@ class MusashiHistoryTest {
         if (header.blockNumber() == 9727) assertEquals(Era.Dijkstra, block.era());
         if (epoch != musashiEpoch(slot)) enterEpoch(header);
         assertEquals(epoch >= dijkstraEpoch ? Era.Dijkstra : Era.Conway, block.era());
-        blocks.merge(encodeHexString(Blake2bUtil.blake2bHash224(header.issuerVkey())), 1, Integer::sum);
+        validateHeader(block, header);
         if (block.era() == Era.Conway) {
             var digest = SyncBlock.parse(bytes).body();
             assertTrue(digest.hashMatches() && digest.sizeMatches());
@@ -357,6 +377,48 @@ class MusashiHistoryTest {
         }
         for (int i = 0; i < block.txCount(); i++) apply(block.tx(i), block.era(), slot);
         previous = header;
+    }
+
+    private void validateHeader(RawBlock block, RawHeader header) {
+        var era = block.era() == Era.Dijkstra ? com.bloxbean.cardano.yaci.core.model.Era.Dijkstra
+                : com.bloxbean.cardano.yaci.core.model.Era.Conway;
+        nonce.advanceEpochIfNeeded(header.slot(), null, era);
+        var bytes = block.header().bytes();
+        var inner = new ByteString(bytes);
+        inner.setTag(24);
+        var result = praos.validateShelley(BlockHeaderSerializer.INSTANCE.deserializeDI(inner), bytes);
+        assertTrue(result.accepted(), () -> "Praos at block " + header.blockNumber() + " " + result);
+        assertEquals(7, result.acceptedStages().size());
+        nonce.onBlockObserved(header.slot(), header.prevHash().orElse(null), header.vrfResult().orElseThrow().output(), era);
+        var issuer = issuer(header.issuerVkey());
+        counters.put(issuer, header.sequenceNumber());
+        blocks.merge(issuer, 1, Integer::sum);
+    }
+
+    private static String issuer(byte[] key) {
+        return encodeHexString(Blake2bUtil.blake2bHash224(key));
+    }
+
+    @Override
+    public Optional<LeaderStakeView> leaderStakeFor(ShelleyHeaderView header) {
+        var id = issuer(header.issuerVkey());
+        var pool = voting.pools().get(id);
+        if (pool == null) return Optional.empty();
+        return Optional.of(new LeaderStakeView(id, pool.vrf(), leaderStake.getOrDefault(id, BigInteger.ZERO), leaderTotal,
+                BigDecimal.valueOf(genesis.activeSlotsCoeff())));
+    }
+
+    @Override
+    public Optional<ProtocolView> protocolViewFor(ShelleyHeaderView header) {
+        // This W49a producer set advertises version 12 from genesis, including its Conway headers.
+        // The separate enactment check still requires Conway until the fork takes effect.
+        return Optional.of(new ProtocolView(epoch, 12, 0, genesis.maxBlockHeaderSize()));
+    }
+
+    @Override
+    public Optional<OpCertStateView> opCertStateFor(ShelleyHeaderView header) {
+        var id = issuer(header.issuerVkey());
+        return Optional.of(new OpCertStateView(id, counters.getOrDefault(id, 0L)));
     }
 
     private void enterEpoch(RawHeader header) throws RocksDBException {
@@ -410,6 +472,12 @@ class MusashiHistoryTest {
         active.forEach((pool, registration) -> poolRewards.put(pool, registration.reward()));
         governance.ratify(epoch, epoch >= dijkstraEpoch ? 12 : 11, amounts, poolStake, poolRewards,
                 delegations, treasury);
+        leaderStake.clear();
+        voting.pools().keySet().forEach(id -> {
+            var amount = voting.stake(id);
+            if (amount.signum() > 0) leaderStake.put(id, amount);
+        });
+        leaderTotal = leaderStake.values().stream().reduce(BigInteger.ZERO, BigInteger::add);
         committee = null;
         priorFees = fees;
         fees = 0;
@@ -602,18 +670,10 @@ class MusashiHistoryTest {
             var amount = entry.getValue().required("stakeSet").bigIntegerValue();
             if (amount.signum() > 0) stake.put(entry.getKey(), amount);
         });
-        var derived = new HashMap<String, BigInteger>();
-        voting.pools().keySet().forEach(id -> {
-            var amount = voting.stake(id);
-            if (amount.signum() > 0) derived.put(id, amount);
-        });
-        for (var entry : stake.entrySet())
-            assertEquals(entry.getValue(), derived.get(entry.getKey()), "stake " + epoch + " " + entry.getKey());
-        assertEquals(stake.size(), derived.size());
-        var total = derived.values().stream().reduce(BigInteger.ZERO, BigInteger::add);
+        assertEquals(stake, leaderStake, "SET stake " + epoch);
         var candidates = voting.pools().entrySet().stream().map(entry -> {
             var pool = entry.getValue();
-            var amount = derived.getOrDefault(entry.getKey(), BigInteger.ZERO);
+            var amount = leaderStake.getOrDefault(entry.getKey(), BigInteger.ZERO);
             return new LeiosVoteFixture.Pool(entry.getKey(), amount, pool.key(), pool.since(), pool.proof()).candidate();
         }).toList();
         var selected = LeiosVoteFixture.selected(candidates, params.getLeiosCommitteeSize());
@@ -623,7 +683,7 @@ class MusashiHistoryTest {
             var seat = seats.get(i);
             assertEquals(seat.required("seatVKey").asText(null), candidate.registration().blsPublicKey(), candidate.poolId());
             var weight = seat.required("seatWeight");
-            assertEquals(total.multiply(weight.required("numerator").bigIntegerValue()),
+            assertEquals(leaderTotal.multiply(weight.required("numerator").bigIntegerValue()),
                     candidate.stake().multiply(weight.required("denominator").bigIntegerValue()));
         }
         int maxAge = Math.toIntExact(Math.ceilDiv(genesis.maxKESEvolutions() * genesis.slotsPerKESPeriod(),
