@@ -23,8 +23,7 @@ final class ImpReport {
         if (steps == 0) empty.add("- " + id + " · " + name);
     }
 
-    void record(String id, String name, Step step, String actual, String boundary) {
-        String expected = step.expected();
+    void record(String id, String name, Step step, String expected, String actual, String boundary) {
         String result;
         if (!actual.equals(boundary == null ? expected : boundary)) {
             result = "difference";

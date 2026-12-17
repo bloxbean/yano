@@ -1,6 +1,8 @@
 package org.yanoproject.ledger.conformance.blueprint;
 
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import org.yanoproject.ledger.rules.LedgerFailure;
+import org.yanoproject.ledger.rules.fixtures.blueprint.CborReader;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -14,6 +16,7 @@ import java.util.stream.Collectors;
 final class ImpFailure {
     private ImpFailure() {}
 
+    private static final Pattern BLS = Pattern.compile("pool:[0-9a-f]{56} BLS [0-9a-f]{384} proof [0-9a-f]{192}");
     private static final Pattern PURPOSE = Pattern.compile("(?:Dijkstra|Conway)(Spending|Guarding|Minting|Certifying|Rewarding|Voting|Proposing)");
     private static final Pattern INDEX = Pattern.compile("(?:unAsIx = |AsIx )([0-9]+)");
     private static final Pattern SIZE = Pattern.compile("[(]([0-9]+),([0-9]+)[,)]");
@@ -201,13 +204,17 @@ final class ImpFailure {
                  "ScriptWitnessNotValidatingUTXOW", "MalformedScriptWitnesses", "MalformedReferenceScripts",
                  "MissingRequiredGuards", "MalformedGuardDatums", "StakeKeyNotRegisteredDELEG",
                  "DelegateeStakePoolNotRegisteredDELEG", "DelegateeDRepNotRegisteredDELEG", "DelegAccountAlreadyRegistered",
-                 "StakePoolNotRegisteredOnKeyPOOL", "BlsKeyAlreadyRegistered", "BlsKeyInvalidProofOfPossession",
+                 "StakePoolNotRegisteredOnKeyPOOL",
                  "DijkstraDRepNotRegistered", "DijkstraDRepAlreadyRegistered", "DijkstraCommitteeIsUnknown",
                  "DijkstraCommitteeHasPreviouslyResigned", "UnelectedCommitteeVoters", "ConflictingCommitteeUpdate",
                  "VotersDoNotExist" -> {
                 var hashes = hashes(detail);
                 if (hashes.isEmpty()) throw new IllegalArgumentException("Missing hashes " + detail);
                 return name + " " + hashes;
+            }
+            case "BlsKeyInvalidProofOfPossession", "BlsKeyAlreadyRegistered" -> {
+                if (!BLS.matcher(detail).matches()) throw new IllegalArgumentException("Incomplete BLS failure " + name);
+                return name + " " + detail;
             }
             case "MissingRequiredDatums", "NotAllowedSupplementalDatums" -> {
                 int boundary = detail.indexOf(']');
@@ -239,8 +246,45 @@ final class ImpFailure {
         return name + " (" + reasons + ")";
     }
 
+    static String expected(List<String> failures, byte[] encoded) {
+        var payloads = CborSpan.of(encoded).items();
+        if (payloads.size() != failures.size()) throw new IllegalArgumentException("W49 failure count mismatch");
+        var results = new ArrayList<String>();
+        for (int i = 0; i < failures.size(); i++) {
+            results.add(expected(failures.get(i), payloads.get(i)));
+        }
+        return String.join(", ", results);
+    }
+
+    // W49 Show prints the internal BLS point representation. Use the ledger's serialized key and proof.
+    private static String blsDetail(String rule, String kind, CborSpan encoded) {
+        var r = new CborReader(encoded.bytes());
+        int[] path = switch (rule) {
+            case "POOL" -> new int[]{2, 0, 1, 2};
+            case "SUBPOOL" -> new int[]{6, 2, 0, 2};
+            default -> throw new IllegalArgumentException("Unexpected BLS rule " + rule);
+        };
+        for (int tag : path) {
+            r.readArray(2, "BLS failure wrapper");
+            if (r.readInt() != tag) throw new IllegalArgumentException("Unexpected W49 " + rule + " failure path");
+        }
+        r.readArray(3, kind);
+        if (r.readInt() != (kind.equals("BlsKeyAlreadyRegistered") ? 8 : 7))
+            throw new IllegalArgumentException("Unexpected W49 " + kind + " tag");
+        String pool = r.readBytesHex();
+        r.readArray(2, "BlsKey");
+        String key = r.readBytesHex();
+        String proof = r.readBytesHex();
+        if (!r.atEnd()) throw new IllegalArgumentException("Trailing BLS failure data");
+        return "pool:" + pool + " BLS " + key + " proof " + proof;
+    }
+
     // Follow the W49 injection path to the reporting rule. Inspect nested script collection reasons separately.
     static String expected(String failure) {
+        return expected(failure, null);
+    }
+
+    private static String expected(String failure, CborSpan encoded) {
         String rule = "LEDGER";
         for (String token : failure.split("[() ]+")) {
             switch (token) {
@@ -264,6 +308,10 @@ final class ImpFailure {
                 case "DijkstraUtxowFailure" -> rule = "UTXOW";
                 case "UtxoFailure" -> rule = "UTXO";
                 case "UtxosFailure" -> rule = "UTXOS";
+                case "BlsKeyAlreadyRegistered", "BlsKeyInvalidProofOfPossession" -> {
+                    if (encoded == null) throw new IllegalArgumentException("Missing BLS failure CBOR");
+                    return withDetail(rule + "." + token, blsDetail(rule, token, encoded));
+                }
                 default -> { return withDetail(rule + "." + token, failure); }
             }
         }

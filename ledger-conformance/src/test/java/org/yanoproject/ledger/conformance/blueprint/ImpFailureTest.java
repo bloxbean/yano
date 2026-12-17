@@ -4,6 +4,9 @@ import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 
+import java.util.HexFormat;
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -15,6 +18,28 @@ class ImpFailureTest {
         assertThat(expected).isEqualTo(observed(LedgerRuleName.UTXO, "TooManyCollateralInputs", "4 > 3"))
                 .isNotEqualTo(observed(LedgerRuleName.UTXO, "TooManyCollateralInputs", "3 > 4"));
         assertThatThrownBy(() -> ImpFailure.expected("FutureFailure")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void poolFailureUsesTheSerializedKeyAndProofAndChecksTheWrapper() {
+        var pool = "aa".repeat(28);
+        var key = "bb".repeat(192);
+        var proof = "cc".repeat(96);
+        var failure = List.of("DijkstraEntitiesFailure (CertsFailure (CertFailure (PoolFailure "
+                + "(BlsKeyInvalidProofOfPossession pool internalPoint))))");
+        var cbor = "8182028200820182028307581c" + pool + "8258c0" + key + "5860" + proof;
+        var expected = ImpFailure.expected(failure, HexFormat.of().parseHex(cbor));
+        var detail = "pool:" + pool + " BLS " + key + " proof " + proof;
+        var name = "BlsKeyInvalidProofOfPossession";
+        assertThat(expected).isEqualTo(observed(LedgerRuleName.POOL, name, detail));
+        for (var value : List.of(pool, key, proof)) {
+            assertThat(expected).isNotEqualTo(observed(LedgerRuleName.POOL, name,
+                    detail.replace(value, "ff" + value.substring(2))));
+        }
+        assertThatThrownBy(() -> ImpFailure.expected(failure, HexFormat.of().parseHex(cbor.replace("8307", "8308"))))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ImpFailure.expected(failure, HexFormat.of().parseHex(cbor.replace("818202", "818206"))))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

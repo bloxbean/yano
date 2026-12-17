@@ -35,13 +35,14 @@ final class DijkstraCertificates {
         var registration = (PoolRegistration) subject.certificate();
         var bls = registration.getBlsKey();
         String publicKey = null;
+        String proof = null;
         if (bls != null) {
             publicKey = HexUtil.encodeHexString(bls.getPublicKey());
+            proof = HexUtil.encodeHexString(bls.getProofOfPossession());
             try {
-                LeiosBls.verifyPossession(publicKey, HexUtil.encodeHexString(bls.getProofOfPossession()));
+                LeiosBls.verifyPossession(publicKey, proof);
             } catch (IllegalArgumentException e) {
-                failures.add(failure(new LedgerFailure(LedgerRuleName.POOL, "BlsKeyInvalidProofOfPossession",
-                        LedgerFailure.Phase.PHASE_1, subject.poolId().toString()), child));
+                failures.add(blsFailure("BlsKeyInvalidProofOfPossession", subject, publicKey, proof, child));
             }
         }
         String vrf = HexUtil.encodeHexString(registration.getVrfKeyHash());
@@ -54,8 +55,12 @@ final class DijkstraCertificates {
             duplicateBls |= entry.getValue().holdsBls(publicKey);
         }
         if (duplicateVrf) failures.add(failure(ConwayPredicate.VRF_KEY_HASH_ALREADY_REGISTERED.failure(subject.poolId() + " VRF " + vrf), child));
-        if (duplicateBls) failures.add(failure(new LedgerFailure(LedgerRuleName.POOL, "BlsKeyAlreadyRegistered",
-                LedgerFailure.Phase.PHASE_1, subject.poolId().toString()), child));
+        if (duplicateBls) failures.add(blsFailure("BlsKeyAlreadyRegistered", subject, publicKey, proof, child));
+    }
+
+    private static LedgerFailure blsFailure(String name, CertSubject subject, String key, String proof, boolean child) {
+        return failure(new LedgerFailure(LedgerRuleName.POOL, name, LedgerFailure.Phase.PHASE_1,
+                subject.poolId() + " BLS " + key + " proof " + proof), child);
     }
 
     private static LedgerFailure failure(LedgerFailure cause, boolean child) {
