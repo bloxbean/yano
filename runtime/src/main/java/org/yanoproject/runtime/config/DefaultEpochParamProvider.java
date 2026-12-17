@@ -110,6 +110,17 @@ public class DefaultEpochParamProvider implements EpochParamProvider {
         var alonzo = config.getAlonzoGenesisData();
         ConwayGenesisData conway = config.getConwayGenesisData();
 
+        var alonzoModels = alonzo != null ? alonzo.costModels() : null;
+        var conwayModels = conway != null ? conway.costModels() : null;
+        // Ledger's alonzoInjectCostModels runs after the starting era's defaults on direct starts.
+        if (alonzo != null && alonzo.extraCostModels() != null && shelley.protocolMajor() >= 5) {
+            if (shelley.protocolMajor() >= 9) {
+                conwayModels = mergeCostModels(conwayModels, alonzo.extraCostModels());
+            } else {
+                alonzoModels = mergeCostModels(alonzoModels, alonzo.extraCostModels());
+            }
+        }
+
         var provider = new DefaultEpochParamProvider(
                 shelley.epochLength(),
                 config.getByronSlotsPerEpoch(),
@@ -140,10 +151,7 @@ public class DefaultEpochParamProvider implements EpochParamProvider {
                 (int) shelley.protocolMajor(),
                 (int) shelley.protocolMinor(),
                 BigInteger.valueOf(shelley.minPoolCost()),
-                alonzo != null ? alonzo.costModels() : null,
-                conway != null ? conway.costModels() : null,
-                mergeCostModels(alonzo != null ? alonzo.costModels() : null,
-                        conway != null ? conway.costModels() : null),
+                alonzoModels, conwayModels, mergeCostModels(alonzoModels, conwayModels),
                 alonzo != null ? alonzo.priceMem() : null,
                 alonzo != null ? alonzo.priceStep() : null,
                 alonzo != null ? alonzo.priceMemInterval() : null,

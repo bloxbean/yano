@@ -50,7 +50,8 @@ public class AlonzoGenesisParser {
                 costModels.size(), maxTxExMem, maxBlockExMem, coinsPerUtxoWord);
 
         return new AlonzoGenesisData(
-                costModels, priceMem, priceStep,
+                costModels, parseCostModels(root.path("extraConfig").path("costModels")),
+                priceMem, priceStep,
                 maxTxExMem, maxTxExSteps, maxBlockExMem, maxBlockExSteps,
                 maxValSize, collateralPercent, maxCollateralInputs, coinsPerUtxoWord,
                 priceMemInterval, priceStepInterval);
