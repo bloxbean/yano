@@ -47,11 +47,10 @@ class DijkstraImpTest {
     record Example(List<String> path, String status, int steps) {}
     record Step(String rule, String formal, boolean expectedException, String globals,
                 List<String> failures, Map<String, Integer> cbor) {
-        String expected() {
+        String expected(byte[] encodedFailures) {
             return switch (rule) {
                 case "NEWEPOCH" -> "epoch projection";
-                case "LEDGER" -> failures.isEmpty() ? "apply" : failures.stream()
-                        .map(ImpFailure::expected).collect(Collectors.joining(", "));
+                case "LEDGER" -> failures.isEmpty() ? "apply" : ImpFailure.expected(failures, encodedFailures);
                 default -> throw new IllegalArgumentException("Unexpected rule " + rule);
             };
         }
@@ -123,7 +122,7 @@ class DijkstraImpTest {
                         } catch (RuntimeException problem) {
                             throw new IllegalStateException(id + " " + name, problem);
                         }
-                        report.record(id, name, step, actual, gaps.remove(id));
+                        report.record(id, name, step, step.expected(fields.get("failures")), actual, gaps.remove(id));
                     }
                 }
                 assertThat(in.read()).isEqualTo(-1);

@@ -128,10 +128,16 @@ For the 12 small-output, oversized-output and multi-asset collateral failures,
 check each output’s payment credential and network where present. Compare
 oversized values and collateral by lovelace, policy, asset name and quantity.
 Keep the tokens associated with each oversized output, including child failures.
-Unknown constructors fail the gate. A match covers those fields only. For example,
-script failure direction does not check interpreter traces, and credential hashes
-do not check the proof bytes. Successful
-transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
+For POOL and SUBPOOL, compare the pool ID, 192-byte public key and 96-byte
+proof of possession in all 7 invalid-proof and 26 duplicate-key failures.
+These occur in 31 transactions, including two that report both failures.
+Read the serialized points from the Haskell failure CBOR because the text
+representation contains internal point coordinates. Check wrapper tags, field
+lengths and failure order. BLST still makes the possession check.
+
+Unknown constructors fail the gate. A match covers those fields only.
+For example, script failure direction does not check interpreter traces.
+Successful transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
 plus fee, donation and deposit deltas. This includes UTxO, accounts, active
 and pending pool keys and terms, DRep summaries, committee members and proposals.
 Read the delegator sets that W49 stores under each active pool and registered
