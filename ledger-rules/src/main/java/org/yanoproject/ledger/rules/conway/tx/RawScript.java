@@ -30,7 +30,7 @@ import java.util.Set;
  * Haskell decodes a script: a Plutus script is a definite-length byte string; a native script decodes as Haskell's
  * {@code TimelockRaw} decoder does ({@code Summands}, Allegra/Scripts.hs:235-245: {@code [0, keyhash]},
  * {@code [1, [scripts]]}, {@code [2, [scripts]]}, {@code [3, n, [scripts]]}, {@code [4, slot]}, {@code [5, slot]}),
- * which CCL's native script decoder implements, with its key hashes definite-length byte strings. CCL's decoder also
+ * with definite-length key hashes before Dijkstra. From PV12 a key hash can be chunked. CCL's decoder also
  * reads Dijkstra's guard, type 6, in any era, and so does this class, so that sync can still hash a reference script
  * holding one; {@link HaskellPolicy} refuses it in Conway ({@link #requireConwayTypes()}). The hash is CCL's,
  * from the original bytes; a native script is decoded and evaluated by CCL without recursion, so any nesting depth
@@ -62,15 +62,16 @@ public final class RawScript {
      *
      * @param language 0 native, 1–3 Plutus V1–V3
      * @param span     the native script, or the Plutus script's byte string, as encoded
+     * @param era the era that supplies the decoding rules
      * @throws TxDecodingException when Haskell would not decode it
      */
-    static RawScript of(int language, CborSpan span) {
+    static RawScript of(int language, CborSpan span, Era era) {
         if (language < NATIVE || language > PLUTUS_V3) {
             throw new TxDecodingException("script language " + language + " is not a Conway language");
         }
         if (language != NATIVE) {
             StrictCbor.definiteLength(span);
-        } else {
+        } else if (era != Era.Dijkstra) {
             requireDefiniteByteStrings(span);
         }
         return accepted(new com.bloxbean.cardano.client.transaction.raw.RawScript(language, span));
@@ -160,7 +161,7 @@ public final class RawScript {
         if (language > PLUTUS_V3) {
             throw new TxDecodingException("script language " + language + " is not supported in Conway");
         }
-        return of((int) language, fields.get(1));
+        return of((int) language, fields.get(1), era);
     }
 
     /**

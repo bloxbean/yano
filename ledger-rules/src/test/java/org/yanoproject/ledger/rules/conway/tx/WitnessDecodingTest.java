@@ -1,6 +1,8 @@
 package org.yanoproject.ledger.rules.conway.tx;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.FieldType;
+import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.junit.jupiter.api.Test;
@@ -22,7 +24,7 @@ class WitnessDecodingTest {
     private static final String KEY = "11".repeat(28);
 
     private static RawScript script(String hex) {
-        return RawScript.of(RawScript.NATIVE, StrictCbor.span(HexUtil.decodeHexString(hex)));
+        return RawScript.of(RawScript.NATIVE, StrictCbor.span(HexUtil.decodeHexString(hex)), Era.Conway);
     }
 
     private static boolean holds(String hex, Set<String> signed, BigInteger start, BigInteger expire) {
@@ -67,6 +69,26 @@ class WitnessDecodingTest {
                 .isInstanceOf(TxDecodingException.class).hasMessageContaining("indefinite-length byte string");
         assertThatThrownBy(() -> script("8201815f" + "580e" + KEY.substring(0, 28) + "580e" + KEY.substring(28)
                 + "ff")).isInstanceOf(TxDecodingException.class);
+    }
+
+    @Test
+    void dijkstraJoinsNativeKeyHashChunksAndHashesTheOriginalEncoding() {
+        // Musashi 18,049, transaction 914 uses chunked hashes in auxiliary native scripts.
+        String key = "82005f4e" + KEY.substring(0, 28) + "4e" + KEY.substring(28) + "ff";
+        String nested = "820181" + key;
+        String body = "a3008001800200";
+        for (String suffix : List.of("a10181" + nested + "f6f5", "a082a081" + nested + "f5")) {
+            var tx = RawTx.of(HexUtil.decodeHexString("84" + body + suffix));
+            assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx)).doesNotThrowAnyException();
+        }
+        byte[] ref = HexUtil.decodeHexString("8200" + nested);
+        var script = RawScript.fromScriptRef(ref, Era.Dijkstra);
+        assertThat(script.nativeScriptHolds(Set.of(KEY), null, null)).isTrue();
+        assertThat(script.hash()).isNotEqualTo(script("8201818200581c" + KEY).hash());
+        assertThatThrownBy(() -> RawScript.fromScriptRef(ref, Era.Conway))
+                .isInstanceOf(TxDecodingException.class).hasMessageContaining("indefinite-length byte string");
+        assertThatThrownBy(() -> RawScript.fromScriptRef(HexUtil.decodeHexString("820082005f4101ff"), Era.Dijkstra))
+                .isInstanceOf(TxDecodingException.class);
     }
 
     @Test
@@ -147,7 +169,7 @@ class WitnessDecodingTest {
             assertThatThrownBy(() -> RawTransaction.parse(HexUtil.decodeHexString(tx), null)).as(tx)
                     .isInstanceOf(TxDecodingException.class).hasMessageContaining("type 6");
         }
-        // RawScript itself takes no era: sync hashes reference scripts of any era with it, a Dijkstra guard included
+        // Only the Conway policy excludes guard constructors when hashing a reference script.
         assertThatCode(() -> script(guard)).doesNotThrowAnyException();
         assertThat(RawScript.fromScriptRef(HexUtil.decodeHexString(scriptRef)).hash()).hasSize(28);
         // types 0 to 5 are unchanged
@@ -160,7 +182,7 @@ class WitnessDecodingTest {
     @Test
     void scriptsHashWithTheirLanguageTag() {
         // MutationWorld.ALWAYS_SUCCEEDS: PlutusV3 binary 450101002499, hash 186e32fa…
-        RawScript v3 = RawScript.of(RawScript.PLUTUS_V3, StrictCbor.span(HexUtil.decodeHexString("46450101002499")));
+        RawScript v3 = RawScript.of(RawScript.PLUTUS_V3, StrictCbor.span(HexUtil.decodeHexString("46450101002499")), Era.Conway);
         assertThat(v3.hashHex()).isEqualTo("186e32faa80a26810392fda6d559c7ed4721a65ce1c9d4ef3e1c87b4");
         // Amaru's corpus PlutusV2 script from a reference script [2, h'46010000222499']
         RawScript v2 = RawScript.fromScriptRef(HexUtil.decodeHexString("d8184a82024746010000222499"));

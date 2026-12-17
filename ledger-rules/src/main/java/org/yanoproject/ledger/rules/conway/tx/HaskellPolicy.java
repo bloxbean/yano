@@ -353,7 +353,7 @@ public final class HaskellPolicy implements FormatPolicy {
             }
             case PLUTUS_DATA -> PlutusData.validate(value);
             case NATIVE_SCRIPT -> {
-                var script = RawScript.of(RawScript.NATIVE, value);
+                var script = RawScript.of(RawScript.NATIVE, value, era);
                 if (era != Era.Dijkstra) script.requireConwayTypes();
             }
             case PLUTUS_SCRIPT, BYTES -> StrictCbor.definiteLength(value);
