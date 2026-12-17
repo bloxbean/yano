@@ -123,7 +123,7 @@ public final class ScalusLedgerValidationEngine implements LedgerValidationEngin
         ProtocolParams params = view.protocolParams().require("protocol parameters");
 
         int major = env.ledgerProtocolMajor(params);
-        if (major >= 12) {
+        if (major >= 12 || request.rule() == TxValidationRequest.Rule.DIJKSTRA_LEDGER) {
             return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported(
                     "Scalus does not validate Dijkstra contexts at PV" + major));
         }

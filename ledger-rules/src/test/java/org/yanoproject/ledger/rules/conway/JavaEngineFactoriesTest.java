@@ -17,6 +17,7 @@ import org.yanoproject.ledger.rules.LedgerValidationEngines;
 import org.yanoproject.ledger.rules.NetworkParameters;
 import org.yanoproject.ledger.rules.SlotConfigSupplier;
 import org.yanoproject.ledger.rules.TxValidationRequest;
+import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
@@ -92,9 +93,30 @@ class JavaEngineFactoriesTest {
         String parent = "a50081825820" + PARENT_INPUT + "00018182" + dest + "1a00b71b00021a000f4240161a000f4240"
                 + "178183" + child + witness(child) + "f6";
         var bytes = hex.parseHex("84" + parent + witness(parent) + "f5f6");
-        var assessment = DijkstraChecks.assess(bytes, MutationWorld.env(12), base, params, null);
-        assertThat(assessment).isInstanceOf(DijkstraChecks.Applied.class);
-        var applied = (DijkstraChecks.Applied) assessment;
+        var engine = new JavaLedgerValidationEngine(null);
+        var env = MutationWorld.env(12);
+        var request = TxValidationRequest.dijkstraSync(bytes, base, env);
+        var result = engine.validate(request);
+        assertThat(result).isInstanceOf(TxValidationOutcome.Valid.class);
+        var valid = (TxValidationOutcome.Valid) result;
+        var applied = valid.dijkstra();
+        assertThat(valid.effects()).isSameAs(applied.effects());
+        assertThat(valid.validated().txIdHex()).isEqualTo(applied.effects().txId());
+        assertThat(valid.validated().txCbor()).containsExactly(bytes);
+        assertThat(valid.validated().resolvedInputsDigest()).isNull();
+        assertThat(valid.reapplied()).isFalse();
+        for (var origin : TxValidationRequest.Origin.values()) {
+            for (var rule : TxValidationRequest.Rule.values()) {
+                if (origin == request.origin() && rule == request.rule()) continue;
+                var other = new TxValidationRequest(bytes, base, env, rule, origin, valid.validated());
+                assertThat(engine.validate(other).isValid()).as("%s %s", origin, rule).isFalse();
+            }
+        }
+        assertThat(engine.validate(TxValidationRequest.dijkstraSync(bytes, base, MutationWorld.env(11)))
+                .isValid()).isFalse();
+        params.setProtocolMajorVer(null);
+        assertThat(EngineTestSupport.names(engine.validate(request))).containsExactly("ENGINE.LedgerStateUnavailable");
+        params.setProtocolMajorVer(12);
         assertThat(applied.fee()).isEqualTo(1_000_000);
         assertThat(applied.donation()).isEqualTo(1_000_000);
         var effects = applied.effects();
@@ -103,6 +125,8 @@ class JavaEngineFactoriesTest {
         assertThat(effects.txId()).isEqualTo(parentId);
         assertThat(effects.consumed()).containsExactly(Outpoints.of(CHILD_INPUT, 0), Outpoints.of(PARENT_INPUT, 0));
         var after = OverlayLedgerView.over(base).apply(effects);
+        var spent = new TxValidationRequest(bytes, after, env, request.rule(), request.origin(), valid.validated());
+        assertThat(engine.validate(spent).isValid()).isFalse();
         assertThat(after.account(account).require("account").rewardBalance()).isEqualTo(11_000_000);
         assertThat(after.utxo(Outpoints.of(childId, 0)).require("child").inlineDatumCbor())
                 .containsExactly(hex.parseHex("9f01ff"));

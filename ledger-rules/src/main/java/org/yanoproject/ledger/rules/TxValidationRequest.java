@@ -15,7 +15,7 @@ import java.util.Objects;
  * @param view     the state to validate against (a ticked base, possibly under an overlay)
  * @param env      the non-state environment
  * @param rule     {@link Rule#MEMPOOL} for admission and mempool rebuilds, {@link Rule#LEDGER} for
- *                 block selection and shadow sync
+ *                 block selection and shadow sync, {@link Rule#DIJKSTRA_LEDGER} for a Dijkstra follower
  * @param origin   where the transaction came from
  * @param previous the earlier successful validation of this transaction, or {@code null}
  */
@@ -25,7 +25,13 @@ public record TxValidationRequest(byte[] txCbor, LedgerView view, ValidationEnv 
     /** Haskell rule to run: admission ({@code MEMPOOL}, which runs {@code LEDGER}) or block ({@code LEDGER}). */
     public enum Rule {
         MEMPOOL,
-        LEDGER
+        LEDGER,
+        DIJKSTRA_LEDGER
+    }
+
+    /** Follower only. Always perform full checks against the pre-transaction view. */
+    public static TxValidationRequest dijkstraSync(byte[] bytes, LedgerView view, ValidationEnv env) {
+        return new TxValidationRequest(bytes, view, env, Rule.DIJKSTRA_LEDGER, Origin.SYNC, null);
     }
 
     /** Where a transaction, and so a verdict, came from. */

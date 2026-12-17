@@ -49,7 +49,8 @@ final class ImpFailure {
                     + "|ProposalProceduresFieldNotSupported|TreasuryDonationFieldNotSupported");
     static String observed(LedgerFailure failure) {
         String name = failure.qualifiedName();
-        if (name.equals("ENGINE.EraNotSupported")) return name + " " + failure.detail();
+        if (name.equals("ENGINE.EraNotSupported") || name.equals("ENGINE.DecodingFailure"))
+            return name + " " + failure.detail();
         return withDetail(name, failure.detail());
     }
 

@@ -21,6 +21,9 @@ import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
 import org.yanoproject.api.util.EpochSlotCalc;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.TxValidationOutcome;
+import org.yanoproject.ledger.rules.TxValidationRequest;
+import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.tx.RawRedeemer;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
@@ -65,6 +68,7 @@ final class MusashiLedgerReplay {
     private final Set<Outpoint> live = new HashSet<>();
     private final ProtocolParams params;
     private final ExecutionCounter evaluator = new ExecutionCounter();
+    private final JavaLedgerValidationEngine engine = new JavaLedgerValidationEngine(evaluator);
     private final Map<String, Integer> blocks = new TreeMap<>();
     private final Map<CredentialKey, BigInteger> stake = new HashMap<>();
     private final Set<AccountState> accounts = new HashSet<>();
@@ -137,7 +141,10 @@ final class MusashiLedgerReplay {
         int epoch = LeiosVoteFixture.musashiEpoch(slot);
         assertThat(epoch).isEqualTo(30);
         var env = new ValidationEnv(slot, epoch, 12, 0, NetworkId.TESTNET, SLOTS, new byte[32], basis);
-        return DijkstraChecks.assess(bytes, env, view, params, evaluator);
+        return switch (engine.validate(TxValidationRequest.dijkstraSync(bytes, view, env))) {
+            case TxValidationOutcome.Valid valid -> valid.dijkstra();
+            case TxValidationOutcome.Invalid invalid -> new DijkstraChecks.Rejected(invalid.failures());
+        };
     }
 
     private DijkstraChecks.Applied check(byte[] bytes, long slot, long basis) {

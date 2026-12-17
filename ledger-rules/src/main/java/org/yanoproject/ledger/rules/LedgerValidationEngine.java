@@ -13,7 +13,7 @@ package org.yanoproject.ledger.rules;
  *       {@link TxValidationOutcome.Invalid} with an {@link LedgerRuleName#ENGINE} failure, never a
  *       thrown exception and never {@code Valid} (invariant 2).</li>
  *   <li>Deterministic effects: a {@code Valid} outcome's effects come from
- *       {@code TxEffectsDeriver} for the verdict, so they do not depend on the engine
+ *       {@code TxEffectsDeriver} (Conway) or the checked batch fold (Dijkstra) for the verdict, so they do not depend on the engine
  *       (invariant 4).</li>
  * </ul>
  */
