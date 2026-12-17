@@ -35,6 +35,8 @@ import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.runtime.sync.validation.ShelleyHeaderView;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -200,33 +202,80 @@ final class MusashiSyncTest {
         var first = LeiosVoteFixture.read(31395).rawHeader();
         var relays = Arrays.stream(InetAddress.getAllByName(RELAY.host())).distinct().limit(4).toList();
         assertThat(relays).as("distinct Musashi relay addresses").hasSizeGreaterThanOrEqualTo(2);
-        try (var db = new DirectRocksDBChainState(dir.toString());
-             var firstBridge = bridge();
+        var upstream = relays.stream().map(ip ->
+                new PeerEndpoint(ip.getHostAddress(), RELAY.port(), RELAY.protocolMagic())).toList();
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            new Session().run(db, START, 0);
+            fetchAcrossInterruptions(db, upstream, List.of(31394L, 31396L, 31408L), 31432, first.hash(), Duration.ofMinutes(4));
+            verifyRange(db, new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot()));
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
+    @EnabledIfSystemProperty(named = "yano.localYaci", matches = "true")
+    @EnabledIfEnvironmentVariable(named = "YANO_MUSASHI_RELAY_DB", matches = ".+")
+    @Timeout(value = 40, unit = TimeUnit.MINUTES)
+    void followPoolRelays(@TempDir Path dir) throws Exception {
+        // Registered relays in the W49a ledger at 59,752. Keep the destinations explicit.
+        var upstream = List.of(RELAY, new PeerEndpoint("musashi.nimuepool.io", 2772, 164),
+                new PeerEndpoint("ncoding.li", 3010, 164));
+        try (var cache = new DirectRocksDBChainState(System.getenv("YANO_MUSASHI_RELAY_DB"));
+             var db = new DirectRocksDBChainState(dir.toString())) {
+            var bytes = cache.getBlockByNumber(59003L);
+            var seed = RawBlock.of(bytes);
+            var header = seed.rawHeader();
+            assertThat(HexUtil.encodeHexString(header.hash()))
+                    .isEqualTo("da9163efb4abf90b01918f5916dcb4343136a52bbcf82938d8b594ed9a4c6152");
+            db.forceStoreBlockHeader(header.hash(), header.blockNumber(), header.slot(), seed.header().bytes());
+            db.forceStoreBlock(header.hash(), header.blockNumber(), header.slot(), bytes);
+            fetchAcrossInterruptions(db, upstream, List.of(59100L, 59280L, 59450L), 59752, null, Duration.ofMinutes(12));
+            int certificates = 0;
+            for (long n = 59004; n <= 59752; n++) {
+                var block = db.getBlockByNumber(n);
+                assertThat(Arrays.equals(block, cache.getBlockByNumber(n))).as("ranking block %d", n).isTrue();
+                var raw = RawBlock.of(block);
+                var hash = raw.rawHeader().hash();
+                var companion = db.companion(hash);
+                assertThat(companion != null).isEqualTo(raw.leiosCertificate().isPresent());
+                assertThat(Arrays.equals(companion, cache.companion(hash))).as("companion %d", n).isTrue();
+                if (companion != null) certificates++;
+                if (n == 59752) assertThat(HexUtil.encodeHexString(hash))
+                        .isEqualTo("454017670a294bf1f634ed14a8f8614750fd4312e617faa97e5c27671ba00d5a");
+            }
+            assertThat(certificates).isEqualTo(249);
+        }
+    }
+
+    private void fetchAcrossInterruptions(DirectRocksDBChainState db, List<PeerEndpoint> upstream,
+                                          List<Long> thresholds, long target, byte[] firstHash,
+                                          Duration perPeer) throws Exception {
+        try (var firstBridge = bridge();
              var secondBridge = bridge();
              var thirdBridge = bridge()) {
-            new Session().run(db, START, 0);
             var bridges = List.of(firstBridge, secondBridge, thirdBridge);
-            var thresholds = List.of(31394L, 31396L, 31408L);
             var peers = new ArrayList<PeerEndpoint>();
             for (var socket : bridges) {
                 peers.add(new PeerEndpoint(socket.getInetAddress().getHostAddress(), socket.getLocalPort(), 164));
             }
-            peers.add(new PeerEndpoint(relays.get(bridges.size() % relays.size()).getHostAddress(), RELAY.port(), RELAY.protocolMagic()));
+            peers.add(upstream.get(bridges.size() % upstream.size()));
             var manager = new DefaultRelayConnectionManager(10, 5, LoggerFactory.getLogger(getClass()));
             var factory = manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios());
             var attempts = new ArrayList<PeerEndpoint>();
             var interruptions = new ArrayList<CompletableFuture<Void>>();
-            LeiosRangeSync.fetch(db, 31432, peers, (peer, start) -> {
+            LeiosRangeSync.fetch(db, target, peers, (peer, start) -> {
                 int attempt = attempts.size();
                 attempts.add(peer);
                 assertThat(manager.snapshot().outboundConnectionCount()).isZero();
                 var tip = db.getTip();
                 assertThat(start).isEqualTo(new Point(tip.getSlot(), HexUtil.encodeHexString(tip.getBlockHash())));
                 if (attempt > 0) assertThat(tip.getBlockNumber()).isGreaterThanOrEqualTo(thresholds.get(attempt - 1));
-                if (attempt == 1) {
+                var source = upstream.get(attempt % upstream.size());
+                System.out.printf("Relay %s from %d%n", source.displayName(), tip.getBlockNumber());
+                if (attempt == 1 && firstHash != null) {
                     assertThat(start).isEqualTo(START);
-                    assertThat(db.getBlock(first.hash())).isNull();
-                    assertThat(db.companion(first.hash())).isNull();
+                    assertThat(db.getBlock(firstHash)).isNull();
+                    assertThat(db.companion(firstHash)).isNull();
                 }
                 if (attempt < bridges.size()) {
                     assertThat(tip.getBlockNumber()).isLessThanOrEqualTo(thresholds.get(attempt));
@@ -234,7 +283,7 @@ final class MusashiSyncTest {
                     interruptions.add(interrupted);
                     Thread.startVirtualThread(() -> {
                         try {
-                            truncateReply(bridges.get(attempt), relays.get(attempt % relays.size()), db, thresholds.get(attempt));
+                            truncateReply(bridges.get(attempt), source, db, thresholds.get(attempt));
                             interrupted.complete(null);
                         } catch (Throwable failure) {
                             interrupted.completeExceptionally(failure);
@@ -242,12 +291,11 @@ final class MusashiSyncTest {
                     });
                 }
                 return factory.create(peer, start);
-            }, Duration.ofMinutes(4));
+            }, perPeer);
             for (var interrupted : interruptions) interrupted.get(30, TimeUnit.SECONDS);
             assertThat(attempts).containsExactlyElementsOf(peers);
             assertThat(manager.snapshot().outboundConnectionCount()).isZero();
-            var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
-            verifyRange(db, committee);
+            assertThat(db.getTip().getBlockNumber()).isGreaterThanOrEqualTo(target);
         }
     }
 
@@ -256,11 +304,11 @@ final class MusashiSyncTest {
     }
 
     // Cut a transaction segment only once the preceding range is durable.
-    private static void truncateReply(ServerSocket listener, InetAddress upstream,
+    private static void truncateReply(ServerSocket listener, PeerEndpoint upstream,
                                       EndorserStore db, long threshold) throws IOException {
         listener.setSoTimeout(30_000);
         try (var client = listener.accept();
-             var relay = new Socket(upstream, RELAY.port())) {
+             var relay = new Socket(upstream.host(), upstream.port())) {
             relay.setSoTimeout(30_000);
             Thread.startVirtualThread(() -> {
                 try {
