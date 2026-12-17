@@ -146,6 +146,13 @@ For example, script failure direction does not check interpreter traces.
 Successful transactions use the [blueprint projection](../src/test/java/org/yanoproject/ledger/conformance/blueprint/FinalStateCheck.java)
 plus fee, donation and deposit deltas. This includes UTxO, accounts, active
 and pending pool keys and terms, DRep summaries, committee members and proposals.
+For each W49 UTxO entry, compare the decoded output and original inline datum
+bytes. The Haskell fixture decoder reads the embedded CBOR from the tag 24
+wrapper. Yano carries the bytes from the submitted output, including child
+outputs and collateral returns. The regression encodes 23 as both `1817` and
+`17`. The decoded outputs compare equal while the Dijkstra check rejects the
+changed encoding.
+
 Read the delegator sets that W49 stores under each active pool and registered
 DRep independently of the stake accounts. Reject duplicate membership within
 each kind. Check both indexes against the accounts after applying Yano's

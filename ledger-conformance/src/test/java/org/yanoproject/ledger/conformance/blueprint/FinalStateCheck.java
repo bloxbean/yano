@@ -18,7 +18,6 @@ import org.yanoproject.ledger.rules.view.model.PoolId;
 import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
-import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -41,7 +40,7 @@ import java.util.function.Function;
  * committee state (hot keys, resignations, terms) and the proposals (ids in order, epochs, deposit, type, parent).
  * Keys come from both sides: the final state's, the initial state's and every key an applied transaction touched.</p>
  *
- * <p>The Dijkstra replay also checks proposal action bytes, return accounts, changed parameter keys
+ * <p>The Dijkstra replay also checks inline datum bytes, proposal action bytes, return accounts, changed parameter keys
  * and active and pending pool terms, plus proposal and DRep anchors.
  * It compares pool and DRep delegator sets with the resulting accounts.
  * Its caller checks votes and pot deltas separately.
@@ -103,7 +102,8 @@ final class FinalStateCheck {
         Set<Outpoint> utxo = union(expected.keys().utxo(), touched.utxo);
         for (Outpoint op : utxo) {
             compare(diffs, "utxo " + op.txHash() + "#" + op.index(), haskell.utxo(op), actual.utxo(op),
-                    UtxoEntry::output);
+                    // UtxoEntry equality also checks the original inline datum bytes.
+                    entry -> era == Era.Dijkstra ? entry : entry.output());
         }
         var accounts = union(expected.keys().accounts(), touched.accounts);
         if (era == Era.Dijkstra) {

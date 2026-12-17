@@ -58,6 +58,26 @@ class NewEpochStateDecoderTest {
     }
 
     @Test
+    void dijkstraDetectsReencodedInlineDataEvenWhenTheDecodedOutputMatches() {
+        var expected = withInlineDatum("1817");
+        var reencoded = withInlineDatum("17");
+        var touched = new FinalStateCheck.Touched();
+        assertThat(FinalStateCheck.compare(expected, expected.view(), touched, Era.Dijkstra)).isEmpty();
+        assertThat(FinalStateCheck.compare(expected, reencoded.view(), touched, Era.Conway)).isEmpty();
+        assertThat(FinalStateCheck.compare(expected, reencoded.view(), touched, Era.Dijkstra))
+                .singleElement().asString().startsWith("utxo " + "22".repeat(32) + "#0");
+    }
+
+    private static NewEpochStateDecoder.Decoded withInlineDatum(String datum) {
+        var utxo = cbor(w -> w.map(1).arr(2).bytes("22".repeat(32)).uint(0)
+                .map(3).uint(0).bytes("60" + "dd".repeat(28)).uint(1).uint(1_000_000)
+                .uint(2).arr(2).uint(1).head(6, 24).bytes(datum));
+        var state = decoder(pparams(false)).decode(nes(emptyUMap(), utxo, pstate(false)));
+        assertThat(state.unsupported()).isEmpty();
+        return state;
+    }
+
+    @Test
     void dijkstraChecksReverseDelegationsEvenIfForwardAccountsAgree() {
         byte[] accounts = cbor(w -> {
             w.map(1);
