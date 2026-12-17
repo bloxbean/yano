@@ -2,6 +2,7 @@ package org.yanoproject.runtime.chain;
 
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.config.YaciConfig;
 import com.bloxbean.cardano.yaci.core.model.Era;
@@ -16,6 +17,7 @@ import com.bloxbean.cardano.yaci.events.api.SubscriptionOptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 import org.yanoproject.api.config.RuntimeOptions;
@@ -74,7 +76,7 @@ class MusashiForkTest {
     private static final String RETURN_KEY = "50041011720526d2ca0a92284ddf363061b7746685b8365ffcbd3ff3";
     private static final Path ROOT = Path.of(System.getenv("YANO_MUSASHI_HISTORY"));
 
-    private static final class Node implements AutoCloseable {
+    static final class Node implements AutoCloseable {
         final DirectRocksDBChainState chain;
         final PropagatingEventBus bus = new PropagatingEventBus();
         final DefaultUtxoStore utxo;
@@ -256,10 +258,16 @@ class MusashiForkTest {
                 certificates++;
                 endorsed += count;
             }
+            int applied = commitDijkstra(parent, raw, bytes, companion);
+            assertEquals(count, applied);
+            return applied;
+        }
+
+        int commitDijkstra(RawHeader parent, RawBlock raw, byte[] bytes, byte[] companion) {
+            var header = raw.rawHeader();
             chain.storeBlockHeader(header.hash(), header.blockNumber(), header.slot(), raw.header().bytes());
             var checked = transition.checkAndCommit(chain, accounts, utxo, parent, bytes, companion,
                     MusashiLedgerReplay.environment(header));
-            assertEquals(count, checked.size());
             return checked.size();
         }
 
@@ -409,6 +417,20 @@ class MusashiForkTest {
                 default -> throw new IllegalArgumentException(args[1]);
             }
             fail("Expected an abrupt exit during " + args[1]);
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
+    @EnabledIfEnvironmentVariable(named = "YANO_MUSASHI_RELAY_DB", matches = ".+")
+    @Timeout(value = 6, unit = TimeUnit.HOURS)
+    void checkedHistory(@TempDir Path root) throws Exception {
+        var returnCbor = YaciConfig.INSTANCE.isReturnTxBodyCbor();
+        YaciConfig.INSTANCE.setReturnTxBodyCbor(true);
+        try (var node = new Node(root.resolve("chain"))) {
+            new MusashiHistoryTest().runHistory(root, node);
+        } finally {
+            YaciConfig.INSTANCE.setReturnTxBodyCbor(returnCbor);
         }
     }
 
