@@ -405,6 +405,17 @@ The W49a archive on magic 164 starts in Conway at PV11. The first Dijkstra
 envelope is block 9,727 at slot 194421 in epoch 9. The header version alone
 does not determine the enacted era.
 
+The W49a Shelley genesis (SHA-256
+`37a396d6cd03f6083bd971f8e8495d07d1af25a513ee2e7a244900dbe5b49a68`)
+seeds one pool and one delegation via `extraConfig.stakePools.data` and
+`extraConfig.stakeCredentials.data`. Ignoring them loses one account and
+2,000,000 lovelace of deposits after the pool retires. The parser accepts
+the embedded maps or the corresponding legacy maps, rejecting conflicting
+definitions and unresolved file injections. The replay checks all 672 account
+deposits and pool delegations at block 31,476, one DRep deposit and the full
+72,844,000,000 lovelace deposit pot. Choose a comparison point without
+outstanding proposals, whose deposits require a separate lifecycle check.
+
 On 17 December the replay reached block 31,476 at slot 656761, hash
 `9e02bd20884e0c1b887f4ae6fff55a90a0d095f53f951e80896795064bb135f4`.
 It applied 6,924,203 transaction bodies and verified 5,907 certificates.
