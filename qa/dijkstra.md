@@ -340,8 +340,28 @@ pool changes, so check the full obligation separately.
 | Execution memory | 720,000,000 | 2,160,000,000 |
 | Execution steps | 200,000,000,000 | 600,000,000,000 |
 
-This checks the ledger publishers. Other subscribers and external archive
-publication have their own recovery requirements.
+### Dijkstra archive recovery
+
+Run the following with the same snapshot overrides.
+
+```sh
+./gradlew :runtime:test --tests '*DijkstraAtomicCommitTest' \
+  :archive-modules:archive-core:test --tests '*ProjectionOutboxConsumerTest'
+```
+
+The atomic commit test uses a synthetic Dijkstra block with a nested
+transaction. The first child JVM halts while the real archive collector
+stages its first section. Reopen RocksDB and require the parent ledger
+cursors with no child companion, identity or section cursor. Retry in a
+second JVM and halt after the write. The ledger, companion and three
+archive sections must now be durable together, with the subtransaction
+before its parent. A separate test assembles Musashi block 31,396 and
+checks all 236 transaction hashes in wire order after duplicate delivery,
+rollback and reapplication.
+
+The consumer suite covers a crash after sink commit but before local
+acknowledgement using a test sink. A process halt during publication to
+an external backend and recovery of other subscribers remain separate checks.
 
 ### Execution against the ledger
 
