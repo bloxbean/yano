@@ -1579,7 +1579,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                                 }
                             }
 
-                            byte[] referenceScriptHash = getReferenceScriptHash(out);
+                            byte[] referenceScriptHash = stageReferenceScript(batch, out.getScriptRef(), e.era());
                             byte[] val = UtxoCborCodec.encodeUtxoRecord(out.getAddress(), lovelace, amounts, out.getDatumHash(),
                                     out.getInlineDatum() != null ? HexUtil.decodeHexString(out.getInlineDatum()) : null,
                                     referenceScriptHash, false, slot, blockNo, blockHash);
@@ -1588,14 +1588,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                             batch.put(cfUnspent, outKey, val);
                             // Track for intra-block spend detection
                             intraBlockOutputs.put(tx.getTxHash() + ":" + outIdx, val);
-                            // Capture on creation as well as on spend. An output created and
-                            // consumed inside one block is never read back from the store, so
-                            // the spend path alone leaves it unresolvable - observed on preprod
-                            // block 1,809,762, where an invalid transaction's collateral return
                             // is spent in the same block.
-                            if (referenceScriptHash != null && out.getScriptRef() != null) {
-                                batch.put(cfScriptRef, referenceScriptHash, HexUtil.decodeHexString(out.getScriptRef()));
-                            }
                             //log.info("UTXO created: {}:{}", tx.getTxHash(), outIdx);
                             if (indexAddressHash) {
                                 byte[] addrHash = UtxoKeyUtil.addrHash28(out.getAddress());
@@ -1673,7 +1666,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                             if ("lovelace".equals(a.getUnit())) lovelace = a.getQuantity();
                         int outIdx = tx.getOutputs() != null ? tx.getOutputs().size() : 0;
 
-                        byte[] referenceScriptHash = getReferenceScriptHash(out);
+                        byte[] referenceScriptHash = stageReferenceScript(batch, out.getScriptRef(), e.era());
                         byte[] val = UtxoCborCodec.encodeUtxoRecord(out.getAddress(), lovelace, amounts, out.getDatumHash(),
                                 out.getInlineDatum() != null ? HexUtil.decodeHexString(out.getInlineDatum()) : null,
                                 referenceScriptHash, true, slot, blockNo, blockHash);
@@ -1686,9 +1679,6 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                         // skipped, leaving the output unspent forever.
                         intraBlockOutputs.put(tx.getTxHash() + ":" + outIdx, val);
                         consumedAddresses.recordCreated(tx.getTxHash(), outIdx, out.getAddress());
-                        if (referenceScriptHash != null && out.getScriptRef() != null) {
-                            batch.put(cfScriptRef, referenceScriptHash, HexUtil.decodeHexString(out.getScriptRef()));
-                        }
                         if (indexAddressHash) {
                             byte[] addrHash = UtxoKeyUtil.addrHash28(out.getAddress());
                             byte[] addrIdxKey = UtxoKeyUtil.addressIndexKey(addrHash, slot, tx.getTxHash(), outIdx);
@@ -1926,18 +1916,23 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
     }
 
     /**
-     * The reference script's hash, from its original bytes ({@link RawScript}: CCL's raw script hash). Decoding the
-     * script and hashing its re-encoding would give another hash for a script whose encoding is not canonical.
+     * Hash the original bytes and retain them on creation, including for outputs spent
+     * inside this block. Such outputs never reach the committed unspent set.
      */
-    private static byte[] getReferenceScriptHash(TransactionOutput out) {
-        if (out.getScriptRef() != null) {
-            try {
-                return RawScript.fromScriptRef(HexUtil.decodeHexString(out.getScriptRef())).hash();
-            } catch (RuntimeException ex) {
-                throw new IllegalArgumentException("Invalid reference script: " + out.getScriptRef(), ex);
-            }
+    private byte[] stageReferenceScript(WriteBatch batch, String scriptRef, Era era) throws RocksDBException {
+        if (scriptRef == null) return null;
+        byte[] bytes;
+        byte[] hash;
+        try {
+            bytes = HexUtil.decodeHexString(scriptRef);
+            var languageEra = era == Era.Dijkstra ? com.bloxbean.cardano.client.spec.Era.Dijkstra
+                    : com.bloxbean.cardano.client.spec.Era.Conway;
+            hash = RawScript.fromScriptRef(bytes, languageEra).hash();
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Invalid reference script: " + scriptRef, ex);
         }
-        return null;
+        batch.put(cfScriptRef, hash, bytes);
+        return hash;
     }
 
     @Override
@@ -2543,10 +2538,12 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                 byte[] inlineDatum = utxo.inlineDatumCbor() != null
                         ? HexUtil.decodeHexString(utxo.inlineDatumCbor()) : null;
 
+                // Bootstrap carries no era. Preserve all supported languages in this storage import.
+                byte[] scriptHash = stageReferenceScript(batch, utxo.scriptRefCbor(), Era.Dijkstra);
                 byte[] val = UtxoCborCodec.encodeUtxoRecord(
                         utxo.address(), utxo.lovelace(), amounts,
                         utxo.datumHash(), inlineDatum,
-                        null, false, slot, blockNumber, blockHash);
+                        scriptHash, false, slot, blockNumber, blockHash);
 
                 byte[] outKey = UtxoKeyUtil.outpointKey(utxo.txHash(), utxo.outputIndex());
                 batch.put(cfUnspent, outKey, val);
