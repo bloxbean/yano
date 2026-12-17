@@ -543,8 +543,24 @@ prefix and epoch 56 opening ledger exports. The fork received
 299,600,263,794,667 of 458,091,199,304,364 before excluding abstentions.
 Conway refunds follow SNAP. Dijkstra includes the refund in the new mark.
 The test compares the final action IDs by purpose, DRep expiry and dormant
-epochs with the reference. It uses recorded validity flags. Praos checks,
-full transaction execution and live recovery remain separate qualification steps.
+epochs with the reference. Full transaction execution and live recovery
+remain separate qualification steps. This archive replay uses recorded
+transaction validity flags.
+
+### Praos from Musashi genesis
+
+Run the same archive command. For every header, require all seven stages of
+the runtime `praos-ledger` pipeline to accept. Start the nonce with the
+Shelley genesis file, roll it forward with the observed VRF outputs, and
+derive the pool VRF keys, SET stake, total active stake and operational
+certificate counters from the replay. Reuse that SET distribution when
+checking the Leios committee weights against the CLI.
+
+The epoch 57 archive includes **59,004** headers, starting at zero. W49a
+producers advertise 12.0 from genesis. The archive harness checks this
+producer version independently of the enacted ledger version. Require
+Conway until block 9,727 begins Dijkstra at epoch 9. This fixture does
+not change protocol-version acceptance on any public network.
 
 ### Frozen Musashi tip on 17 December 2026
 
