@@ -9,6 +9,7 @@ import com.bloxbean.cardano.yaci.events.impl.SimpleEventBus;
 import com.bloxbean.cardano.yaci.events.api.EventMetadata;
 import com.bloxbean.cardano.yaci.events.api.PublishOptions;
 import org.yanoproject.api.CanonicalBlockReference;
+import org.yanoproject.api.bootstrap.BootstrapUtxo;
 import org.yanoproject.api.archive.CanonicalProjectionContributor;
 import org.yanoproject.api.archive.ProjectionCfNames;
 import org.yanoproject.api.archive.ProjectionStagingWriter;
@@ -605,6 +606,32 @@ class DefaultUtxoStoreTest {
         assertFalse(preparation.ready());
         assertTrue(store.isPointerIndexReadyAtCurrentCoordinate(),
                 "a historical cutoff must not invalidate the current completeness marker");
+    }
+
+    @Test
+    void preserveBootstrapReferenceAndDijkstraV4OutputWithoutExtendingConway() {
+        String ref = "820443010203";
+        String hash = "d2453fb59a43fc33fbe1c4dbfdb8024eee283c6c9ea40d1290cd83ca";
+        var seed = new BootstrapUtxo("11".repeat(32), 0, BASE_ADDR_WITH_STAKE, BigInteger.TEN,
+                List.of(), null, null, ref);
+        store.injectBootstrapUtxos(List.of(seed), 1, 10, "aa".repeat(32));
+        var imported = store.getUtxo(new Outpoint(seed.txHash(), 0)).orElseThrow();
+        assertEquals(hash, imported.referenceScriptHash());
+        assertEquals(ref, imported.scriptRef());
+
+        var output = TransactionOutput.builder().address(BASE_ADDR_WITH_STAKE).scriptRef(ref)
+                .amounts(List.of(lovelaceAmount(10))).build();
+        var tx = TransactionBody.builder().txHash("22".repeat(32)).outputs(List.of(output)).build();
+        var block = Block.builder().era(Era.Conway).transactionBodies(List.of(tx)).build();
+        var point = new Outpoint(tx.getTxHash(), 0);
+        assertThrows(RuntimeException.class, () -> store.applyBlock(
+                new BlockAppliedEvent(Era.Conway, 20, 2, "bb".repeat(32), block)));
+        assertTrue(store.getUtxo(point).isEmpty());
+        store.applyBlock(new BlockAppliedEvent(Era.Dijkstra, 20, 2, "bb".repeat(32),
+                block.toBuilder().era(Era.Dijkstra).build()));
+        var stored = store.getUtxo(point).orElseThrow();
+        assertEquals(hash, stored.referenceScriptHash());
+        assertEquals(ref, stored.scriptRef());
     }
 
     @Test
