@@ -16,7 +16,7 @@ import java.util.zip.GZIPInputStream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class MusashiRewardsTest {
-    private static final NetworkConfig MUSASHI = DijkstraRewardUpdate.network(164, 21_600, 0.05);
+    private static final NetworkConfig MUSASHI = RewardReplay.network(164, 21_600, 0.05);
 
     private record Case(int epoch, DijkstraRewardUpdate update, int omittedZeros,
                         Map<String, BigInteger> before, Map<String, BigInteger> after,

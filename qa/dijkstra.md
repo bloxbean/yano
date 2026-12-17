@@ -468,14 +468,25 @@ YANO_MUSASHI_HISTORY=/absolute/path/to/capture ./gradlew -PuseMavenLocal=true \
   :runtime:test --tests '*MusashiHistoryTest' --info
 ```
 
-The replay checks block and EB commitments, references, limits, proof of possession
-and BLST aggregates. It derives committee keys from the chain, including pending
-registration promotion after SNAP and zero-stake seats. The CLI supplies the
-enacted parameters and stake distribution. Its seat list is an expected result.
-The CLI can change the output container or asset order, so compare address, coin,
-all asset quantities, datum hash, inline bytes and reference script bytes.
-The replay trusts the recorded transaction validity flags. It does not verify
-Praos, independently execute every script or qualify public PV12 ledger sync.
+The replay starts with Shelley genesis and the pinned W49a Dijkstra upgrade
+(`musashi-w49a-genesis.json`, SHA-256
+`4cc8a76738048bb1b77e951be64a0fdd8e4e5d8eb683460383c6ecfda26bf6bd`).
+It computes reward updates from GO, rolls the stake snapshots, promotes pool
+registrations after SNAP and derives the voting stake, committee seats (including
+zero-stake seats) and keys. It applies on-chain parameter changes with
+`EpochParamTracker`. For epochs with endorsements the CLI stake distribution,
+committee, Dijkstra parameters and V4 cost model serve as expected results.
+The test checks block and EB commitments, references, limits, proofs of
+possession and BLST aggregates. For UTxOs compare the address, coin, each
+asset quantity, datum hash, inline bytes and reference script bytes because
+the CLI may change the container or asset order.
+
+The archive uses recorded validity flags and assumes that all four proposals
+enacted two boundaries after submission. It reads the actual deposits and
+return addresses. The constitution, PV12 fork and two parameter changes take
+effect in epochs 2, 9, 14 and 57. The Conway refund follows SNAP. Dijkstra
+includes the refund in the new mark. Independent ratification, Praos checks,
+full transaction execution and live recovery remain separate qualification steps.
 
 ### Frozen Musashi tip on 17 December 2026
 
@@ -486,31 +497,33 @@ CPU cores. It was then stopped and restarted without network access. All three
 tip reads (online, before offline export and after export) agreed.
 
 The Yano archive test read 58,896 immutable and 108 volatile blocks including block zero. It verified
-17,841 certificates and replayed 16,304,356 transaction bodies. Linux ARM64
-with Java 25 and a 2 GiB heap took 180 seconds for the test, excluding transfer
-and export. A second Gradle run on macOS took 2m 32s against the copied
-archive and returned identical counts and the same tip hash. These times
-measure offline replay. They do not measure Yano network sync.
+17,841 certificates and replayed 16,304,356 transaction bodies. Earlier runs using
+CLI stake and parameters took 180 seconds on Linux ARM64 and 2m 32s on
+macOS including Gradle. Those timings measure offline replay before adding
+reward and stake calculation. They do not measure Yano network sync.
 
 | Independent CLI comparison | Result |
 |---|---:|
 | Unspent outputs, including asset quantities, datum and script fields | 149,952 |
 | Instant stake balances | 683 |
-| Registered stake accounts and delegation targets | 678 |
+| Registered stake accounts, reward balances and delegation targets | 678 |
 | Active pools, including BLS keys and registration epochs | 147 |
 | DReps with deposits | 1 |
 | Pools producing blocks in previous and current epoch | 141 and 37 |
 | Deposit pot in lovelace | 75,356,000,000 |
 | Fee snapshot in lovelace | 421,779,520,353 |
 | Fee pot in lovelace | 428,247,185,847 |
+| Reserves in lovelace | 14,532,751,112,172,920 |
+| Treasury in lovelace | 476,231,830,664,357 |
 
-The CLI also reported 14,532,751,112,172,920 lovelace in reserves,
-476,231,830,664,357 in treasury and no open proposals. These are reference
-readings. Continuous replay does not yet derive these balances or independently
-ratify the governance history. The [reward comparison](#musashi-reward-parity)
-checks earlier boundaries. The [live transaction replay](#combined-w49-qualification)
-assesses a shorter range with JuLC. Keep those results separate from the archive
-comparison, which uses the validity flags, per-epoch stake and enacted parameters.
+The tip had no open proposals. For independent early checkpoints, run W49a
+without peers on copies of the first `20 * (epoch + 1)` immutable chunks
+(including their primary and secondary indexes and the database's
+`protocolMagicId` file). Export ledger state with magic 164. The replay
+checks the first reward update in epoch 2 and the post-fork pots in epoch 11
+before the first endorsement. The [reward comparison](#musashi-reward-parity)
+also checks individual payouts. The [live transaction replay](#combined-w49-qualification)
+executes a shorter range with JuLC.
 
 The raw export SHA-256 digests identify this point only. The reference node
 and its isolated restart both exited cleanly after capture.

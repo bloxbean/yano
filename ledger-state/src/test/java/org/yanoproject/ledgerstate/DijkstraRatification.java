@@ -8,7 +8,7 @@ import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import org.rocksdb.RocksDBException;
 import org.rocksdb.WriteBatch;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.DeltaOp;
-import org.yanoproject.ledgerstate.DijkstraRewardUpdate.Ratio;
+import org.yanoproject.ledgerstate.RewardReplay.Ratio;
 import org.yanoproject.ledgerstate.governance.GovernanceStateStore;
 import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
 
