@@ -14,7 +14,6 @@ import com.bloxbean.cardano.client.transaction.raw.RawCertificate;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawInput;
 import com.bloxbean.cardano.client.transaction.raw.RawOutput;
-import com.bloxbean.cardano.client.transaction.raw.RawProposal;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
@@ -25,6 +24,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.rocksdb.RocksDB;
+import org.rocksdb.RocksDBException;
 import org.yanoproject.api.genesis.GenesisUtxos;
 import org.yanoproject.api.utxo.StakeCredentialExtractor;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
@@ -81,7 +83,7 @@ class MusashiHistoryTest {
         }
     }
     private ShelleyGenesisData genesis;
-    private final Map<Integer, RawProposal> refunds = new HashMap<>();
+    private MusashiGovernance governance;
     private int dijkstraEpoch = Integer.MAX_VALUE;
     private BigInteger treasury = BigInteger.ZERO;
     private BigInteger donations = BigInteger.ZERO;
@@ -110,7 +112,15 @@ class MusashiHistoryTest {
     private Map<String, Integer> priorBlocks;
 
     @Test
-    void fromGenesisThroughReferencePoint() throws Exception {
+    void fromGenesisThroughReferencePoint(@TempDir Path temp) throws Exception {
+        RocksDB.loadLibrary();
+        try (var db = RocksDB.open(temp.resolve("votes").toString())) {
+            governance = new MusashiGovernance(root.resolve("conway-genesis.json"), db);
+            replay();
+        }
+    }
+
+    private void replay() throws Exception {
         genesis = ShelleyGenesisParser.parse(root.resolve("shelley-genesis.json").toFile());
         assertEquals(164, genesis.networkMagic());
         assertEquals(21_600, genesis.epochLength());
@@ -239,7 +249,7 @@ class MusashiHistoryTest {
         accounts.keySet().forEach(key -> assertEquals(registered.required(key).required("balance").bigIntegerValue(),
                 balances.getOrDefault(key, BigInteger.ZERO), key));
         var dreps = delegationState.required("vstate").required("dreps");
-        assertTrue(refunds.isEmpty(), "Unreturned governance deposits");
+        governance.compare(utxoState.required("ppups"), delegationState.required("vstate"), epoch);
         assertEquals(0, utxoState.required("ppups").required("proposals").size(),
                 "The Musashi deposit comparison needs a point with no outstanding proposal deposits");
         var deposits = BigInteger.valueOf(genesis.poolDeposit()).multiply(BigInteger.valueOf(active.size()))
@@ -340,16 +350,16 @@ class MusashiHistoryTest {
                     assertEquals(txs.size(), available.length);
                     for (byte flag : available) assertEquals(1, flag);
                     EndorserLimits.checkTransactions(txs, params);
-                    for (var tx : txs) apply(RawTx.of(tx), block.era());
+                    for (var tx : txs) apply(RawTx.of(tx), block.era(), previous.slot());
                     certificates++;
                 }
             }
         }
-        for (int i = 0; i < block.txCount(); i++) apply(block.tx(i), block.era());
+        for (int i = 0; i < block.txCount(); i++) apply(block.tx(i), block.era(), slot);
         previous = header;
     }
 
-    private void enterEpoch(RawHeader header) {
+    private void enterEpoch(RawHeader header) throws RocksDBException {
         epoch = musashiEpoch(header.slot());
         if (epoch >= 2) rewards();
         treasury = treasury.add(donations);
@@ -365,7 +375,13 @@ class MusashiHistoryTest {
         });
         go = voting;
         voting = mark;
-        var refund = refunds.remove(epoch);
+        var refund = governance.enact(epoch);
+        if (refund != null && refund.govAction().kind() == GovActionKind.HARD_FORK_INITIATION) {
+            var version = refund.govAction().protocolVersion();
+            assertEquals(12, version.major());
+            assertEquals(BigInteger.ZERO, version.minor());
+            dijkstraEpoch = epoch;
+        }
         tracker.finalizeEpoch(epoch);
         if (epoch == dijkstraEpoch) {
             tracker.applyEnactedParamChange(epoch, params);
@@ -377,15 +393,23 @@ class MusashiHistoryTest {
         }
         // Dijkstra EPOCH includes the refund in this mark. Conway SNAP precedes the refund.
         if (epoch >= dijkstraEpoch && refund != null) credit(rewardAccount(refund.rewardAccount()), refund.deposit());
-        mark = snapshot();
+        var amounts = stakeBalances();
+        mark = snapshot(amounts);
         if (epoch == 0) {
             voting = mark;
             go = mark;
         }
         if (epoch < dijkstraEpoch && refund != null) credit(rewardAccount(refund.rewardAccount()), refund.deposit());
         if (epoch >= dijkstraEpoch) params = tracker.getResolvedParams(epoch);
+        var poolStake = new HashMap<String, BigInteger>();
+        var poolRewards = new HashMap<String, String>();
+        mark.pools().keySet().forEach(pool -> poolStake.put(pool, mark.stake(pool)));
+        // The pulser uses MARK stake with the reward accounts after POOLUPDATE.
         active.putAll(pending);
         pending.clear();
+        active.forEach((pool, registration) -> poolRewards.put(pool, registration.reward()));
+        governance.ratify(epoch, epoch >= dijkstraEpoch ? 12 : 11, amounts, poolStake, poolRewards,
+                delegations, treasury);
         committee = null;
         priorFees = fees;
         fees = 0;
@@ -395,14 +419,14 @@ class MusashiHistoryTest {
                 epoch, header.blockNumber(), transactions, utxo.size());
     }
 
-    private void apply(RawTx tx, Era era) {
+    private void apply(RawTx tx, Era era, long slot) throws RocksDBException {
         transactions++;
         var body = tx.body(era);
         String id = encodeHexString(tx.txId());
         boolean valid = tx.isValid();
         if (valid) {
             if (era == Era.Dijkstra) {
-                for (var child : body.subTransactions()) apply(child, era);
+                for (var child : body.subTransactions()) apply(child, era, slot);
             }
             for (var debit : body.withdrawals())
                 balances.merge(rewardAccount(debit.rewardAccount()), debit.coin().negate(), BigInteger::add);
@@ -411,23 +435,7 @@ class MusashiHistoryTest {
                 for (var deposit : body.directDeposits())
                     balances.merge(rewardAccount(deposit.rewardAccount()), deposit.coin(), BigInteger::add);
             }
-            // Pinned enactment schedule. Ratification itself is checked separately by the Imp suite.
-            for (var proposal : body.proposalProcedures().orElse(List.of())) {
-                var action = proposal.govAction();
-                if (action.kind() == GovActionKind.HARD_FORK_INITIATION) {
-                    assertEquals(7, epoch);
-                    assertEquals(12, action.protocolVersion().major());
-                    assertEquals(BigInteger.ZERO, action.protocolVersion().minor());
-                    dijkstraEpoch = epoch + 2;
-                } else if (action.kind() == GovActionKind.PARAMETER_CHANGE) {
-                    assertEquals(Era.Dijkstra, era);
-                    assertTrue(epoch == 12 || epoch == 55, "Unexpected Musashi parameter proposal");
-                } else {
-                    assertEquals(GovActionKind.NEW_CONSTITUTION, action.kind());
-                    assertEquals(0, epoch);
-                }
-                assertNull(refunds.put(epoch + 2, proposal));
-            }
+            governance.apply(id, body, era, slot, epoch);
             donations = donations.add(body.donation().orElse(BigInteger.ZERO));
         }
         long collateral = 0;
@@ -454,6 +462,7 @@ class MusashiHistoryTest {
     }
 
     private void apply(RawCertificate cert, Era era) {
+        governance.certificate(cert, epoch);
         switch (cert.kind()) {
             case STAKE_REGISTRATION -> register(accounts, cert, keyDeposit);
             case REG_CERT, VOTE_REG_DELEG_CERT -> register(accounts, cert, cert.coin());
@@ -499,7 +508,7 @@ class MusashiHistoryTest {
         }
     }
 
-    private static String credential(RawCertificate cert) {
+    static String credential(RawCertificate cert) {
         var credential = cert.credential();
         return (credential.isScript() ? "scriptHash-" : "keyHash-") + encodeHexString(credential.hash());
     }
@@ -509,7 +518,7 @@ class MusashiHistoryTest {
         assertNull(deposits.putIfAbsent(key, amount), key);
     }
 
-    private static String rewardAccount(byte[] address) {
+    static String rewardAccount(byte[] address) {
         return ((address[0] & 0x10) == 0 ? "keyHash-" : "scriptHash-") + encodeHexString(address).substring(2);
     }
 
@@ -522,7 +531,7 @@ class MusashiHistoryTest {
         else treasury = treasury.add(coin);
     }
 
-    private Snapshot snapshot() {
+    private Map<String, BigInteger> stakeBalances() {
         var amounts = new HashMap<>(balances);
         for (var bytes : utxo.values()) {
             var output = RawOutput.of(CborSpan.of(bytes));
@@ -532,6 +541,10 @@ class MusashiHistoryTest {
             amounts.merge(prefix + encodeHexString(credential.credentialHash()),
                     output.amount().orElseThrow().coin(), BigInteger::add);
         }
+        return amounts;
+    }
+
+    private Snapshot snapshot(Map<String, BigInteger> amounts) {
         var members = new HashMap<String, Map<String, BigInteger>>();
         delegations.forEach((key, pool) -> {
             if (active.containsKey(pool)) members.computeIfAbsent(pool, ignored -> new HashMap<>())
