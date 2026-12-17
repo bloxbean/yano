@@ -124,6 +124,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
     private Snapshot mark = new Snapshot(Map.of(), Map.of());
     private Snapshot voting = mark;
     private Snapshot go = mark;
+    private MusashiForkTest.Node node;
     private RawHeader previous;
     private byte[] lastBlock;
     private EpochNonceState nonce;
@@ -136,6 +137,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
     private EpochParamTracker tracker;
     private int epoch = -1;
     private long transactions;
+    private long subTransactions;
     private int certificates;
     private long fees;
     private long priorFees;
@@ -145,6 +147,11 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
     @Test
     @Timeout(value = 60, unit = TimeUnit.MINUTES)
     void fromGenesisThroughReferencePoint(@TempDir Path temp) throws Exception {
+        runHistory(temp, null);
+    }
+
+    void runHistory(Path temp, MusashiForkTest.Node node) throws Exception {
+        this.node = node;
         RocksDB.loadLibrary();
         try (var db = RocksDB.open(temp.resolve("votes").toString())) {
             governance = new MusashiGovernance(root.resolve("conway-genesis.json"), db);
@@ -236,7 +243,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         }
     }
 
-    private void compareReference(Path directory, JsonNode tip) throws IOException {
+    private void compareReference(Path directory, JsonNode tip) throws Exception {
         long height = tip.required("block").longValue();
         assertEquals(tip.required("hash").asText(), encodeHexString(previous.hash()));
         assertEquals(tip.required("slot").longValue(), previous.slot());
@@ -335,6 +342,22 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         var credentials = utxoState.required("stake").required("credentials");
         assertEquals(credentials.size(), stake.size());
         stake.forEach((key, coin) -> assertEquals(credentials.required(key).bigIntegerValue(), coin, key));
+        if (node != null) {
+            // A batch is a single engine verdict even when it applies child bodies.
+            assertEquals(29, subTransactions);
+            assertEquals(transactions - subTransactions, node.transactions);
+            assertEquals(certificates, node.certificates);
+            node.checkEpochEnd(tip.required("hash").asText(), deposits.longValueExact(), fees,
+                    treasury.longValueExact(), reserves.longValueExact());
+            if (height == 59003) {
+                MusashiUtxoReplay.compare(node.utxo, height, count, "24e81f9a9b0580fedd35fa7b81478b65d0ae12d9ce115944565c8ef0fd260b3c");
+                node.checkAccounts(registered.size(), "6e754b4f96c4bfcb3e210da279aff6bcbc9478039409a8ad77052c5cded60ab4");
+            } else {
+                assertEquals(59752, height);
+                MusashiUtxoReplay.compare(node.utxo, height, count, "3fcbb8c0f14acf3785e5034a3f1b9d99ee34f1a5a0fbf0eea904c30277af45e4");
+                node.checkAccounts(registered.size(), "d11aeca4b9b98e6dc5a79b15f2425ac64d3793e93eb17784e765148214383afa");
+            }
+        }
         System.out.printf("Musashi through %d: %d certs, %d transactions, %d UTxOs%n",
                 height, certificates, transactions, count);
     }
@@ -475,6 +498,12 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
                 if (raw.leiosCertificate().isPresent() && committee == null) loadCommittee();
                 var checked = transition.check(previous, bytes, companion, view,
                         MusashiLedgerReplay.environment(header), params, committee);
+                if (node != null) {
+                    int applied = node.commitDijkstra(previous, raw, bytes, companion);
+                    assertEquals(checked.transactions().size(), applied);
+                    node.transactions += applied;
+                    if (companion != null) node.certificates++;
+                }
                 view = checked.after();
                 checkedTransactions += checked.transactions().size();
                 for (var step : checked.transactions()) {
@@ -565,6 +594,15 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         assertEquals(slot, block.rawHeader().slot());
         assertArrayEquals(hash, block.rawHeader().hash());
         verifyBlock(block, bytes);
+        if (node != null) {
+            if (block.era() == Era.Conway) {
+                if (node.visit(bytes, hash, slot)) node.checkPoint(false);
+            } else {
+                if (block.rawHeader().blockNumber() == 9727) node.tick();
+                node.transactions += node.applyDijkstra(bytes, eb);
+            }
+            assertArrayEquals(hash, node.chain.getTip().getBlockHash());
+        }
         if (block.era() == Era.Dijkstra && block.leiosCertificate().isPresent()) {
             if (committee == null) loadCommittee();
             committee.verify(previous, block, params, 1000, LeiosVoteFixture::musashiEpoch);
@@ -698,7 +736,10 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         boolean valid = tx.isValid();
         if (valid) {
             if (era == Era.Dijkstra) {
-                for (var child : body.subTransactions()) apply(child, era, slot);
+                for (var child : body.subTransactions()) {
+                    subTransactions++;
+                    apply(child, era, slot);
+                }
             }
             for (var debit : body.withdrawals())
                 balances.merge(rewardAccount(debit.rewardAccount()), debit.coin().negate(), BigInteger::add);

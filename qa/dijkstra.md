@@ -906,6 +906,52 @@ fail closed in this fixture. The suffix uses V3 scripts with the
 W49a price vector described above. Public activation still requires a
 continuous checked follower, durable state recovery and independent peers.
 
+### Checked history from genesis
+
+Use the [epoch 57 relay extension](#epoch-57-relay-extension) command and
+both environment variables. Add `-PjunitTaskTimeoutMinutes=375` and select
+`--tests '*MusashiForkTest.checkedHistory'`. The default Gradle task limit
+of 45 minutes stops this run before the method's six-hour timeout.
+Supply the [Alonzo genesis](#fork-recovery-from-musashi-genesis) and the
+two frozen reference exports. Keep the relay cache separate from the
+temporary checked database. The latter starts empty on every run.
+The shorter fork interruption test is
+`--tests '*MusashiForkTest.replayThroughFork'`.
+
+The archive driver verifies the chain and all seven Praos stages before
+the persistent ledger applies each block. Its independent reconstruction
+uses recorded validity for comparison. The persistent ledger requires
+Conway agreement, ticks the fork at 9,727, and checks Dijkstra transactions
+and certificates before committing their effects. It resolves parameters
+and voting stake from its own stores. The two paths must agree with the
+Haskell points at 59,003 and 59,752. Compare the complete UTxO and account
+digests as in [fork recovery](#fork-recovery-from-musashi-genesis), as well
+as treasury, reserves, deposits and current fees. At these points the
+current fees are the CLI fee pot less the previous snapshot fees.
+
+Count top-level engine results separately from nested bodies. Through
+59,003 the archive contains 868,571 ordinary transactions and 15,435,756
+endorsed transactions. Each valid batch contributes one verdict and its
+children are applied within that verdict. The independent walk includes
+29 additional child bodies. Block 18,049, transaction 914 also exercises
+a chunked native script key hash in auxiliary data. Preserve the original
+bytes for hashing and keep Conway's definite-length check.
+
+The uninterrupted run on 17–18 December took **2h 59m 39s** including
+Gradle, using the populated V16 relay cache. Both comparisons passed.
+The time excludes network download and preparation of the Haskell exports.
+
+| W49a point | Praos headers | BLST certificates | Top-level transactions | Bodies including children | UTxOs | Registered accounts |
+|---|---|---|---|---|---|---|
+| 59,003 | 59,004 | 17,841 | 16,304,327 | 16,304,356 | 149,952 | 678 |
+| 59,752 | 59,753 | 18,090 | 17,448,278 | 17,448,307 | 149,836 | 679 |
+
+The hashes and source exports are the [frozen tip](#frozen-musashi-tip-on-17-december-2026)
+and [relay extension](#epoch-57-relay-extension) above. Both points matched
+the Haskell treasury, reserves, deposits, fees, live outputs and registered
+reward balances and pool delegations. The replay does not establish sustained
+live following across independent peers. Public PV12 activation stays gated.
+
 ### Musashi reward parity
 
 `MusashiRewardsTest` runs Yano's reward orchestrator on four W49a epoch
