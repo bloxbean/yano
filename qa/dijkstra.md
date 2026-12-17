@@ -158,6 +158,14 @@ The command above accepts the transaction validity flags for the projection.
 The combined command below adds a second replay with independent PV12 checks.
 Both runs use the selected chain. Neither starts a production follower.
 
+The interruption test starts at 31,394 and routes one V16 connection through
+a loopback bridge. The bridge cuts a protocol 19 transaction segment in half.
+The session must report the disconnect, release its connection and leave
+neither the body nor the companion for 31,395. A new connection directly to
+the same relay fetches both certificates and verifies 1,223 and 236 transactions
+respectively. The harness replaces the session. This does not exercise automatic
+selection of a different relay.
+
 The second replay begins at 31,368 with the spent outputs, eleven unchanged
 inputs and seven registered script accounts. It requires successful execution
 of 33,091 Plutus V3 purposes in 2,053 transactions with positive measured CPU
@@ -389,8 +397,7 @@ From origin, `ShelleyHeaderView.from` compared original bytes and Yaci fields.
 The probe checked all 57,474 header hashes, previous links, consecutive
 heights and increasing slots, including a reconnect at slot 775,690.
 There were 33,536 EB announcements and 17,146 certificate flags. This count
-does not verify the certificates. Only the separate live range tests fetched
-bodies and checked historical endorsements. The role gates remain in force.
+does not verify the certificates. The live range and archive tests below check bodies and endorsements separately. The role gates remain in force.
 
 ### Musashi archive replay
 

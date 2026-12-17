@@ -19,6 +19,7 @@ import com.bloxbean.cardano.yaci.core.protocol.handshake.HandshakeAgentListener;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.protocol.keepalive.KeepAliveAgent;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosProtocolConstants;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent.TxsBatch;
@@ -38,6 +39,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -176,10 +183,77 @@ final class MusashiSyncTest {
         assertThat(verifyStored(db, second.hash(), committee).getTransactionBodies()).hasSize(236);
     }
 
+    @Test
+    @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
+    @EnabledIfSystemProperty(named = "yano.localYaci", matches = "true")
+    void replacePeerDuringEndorserReply(@TempDir Path dir) throws Exception {
+        var first = LeiosVoteFixture.read(31395).rawHeader();
+        try (var db = new DirectRocksDBChainState(dir.toString());
+             var proxy = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            new Session().run(db, START, 0);
+            var interrupted = new CompletableFuture<Void>();
+            Thread.startVirtualThread(() -> {
+                try {
+                    truncateReply(proxy);
+                    interrupted.complete(null);
+                } catch (Throwable failure) {
+                    interrupted.completeExceptionally(failure);
+                }
+            });
+            var endpoint = new PeerEndpoint(proxy.getInetAddress().getHostAddress(), proxy.getLocalPort(), 164);
+            follow(db, first.blockNumber(), endpoint, true);
+            interrupted.get(30, TimeUnit.SECONDS);
+            assertThat(db.getTip().getBlockNumber()).isEqualTo(31394);
+            assertThat(db.getBlock(first.hash())).isNull();
+            assertThat(db.companion(first.hash())).isNull();
+            follow(db, 31396);
+            var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
+            assertThat(verifyStored(db, first.hash(), committee).getTransactionBodies()).hasSize(1223);
+            var second = LeiosVoteFixture.read(31396).rawHeader();
+            assertThat(verifyStored(db, second.hash(), committee).getTransactionBodies()).hasSize(236);
+        }
+    }
+
+    // Cut the response inside the first MsgLeiosBlockTxs segment, after the references arrived.
+    private static void truncateReply(ServerSocket listener) throws IOException {
+        listener.setSoTimeout(30_000);
+        try (var client = listener.accept();
+             var relay = new Socket("leios-node.play.dev.cardano.org", 3001)) {
+            relay.setSoTimeout(30_000);
+            Thread.startVirtualThread(() -> {
+                try {
+                    client.getInputStream().transferTo(relay.getOutputStream());
+                } catch (IOException closed) {
+                    // Closing the bridge interrupts the other direction as well.
+                }
+            });
+            var in = new DataInputStream(relay.getInputStream());
+            var out = client.getOutputStream();
+            var header = new byte[8];
+            while (true) {
+                in.readFully(header);
+                var segment = ByteBuffer.wrap(header);
+                int protocol = segment.getShort(4) & 0x7fff;
+                byte[] payload = new byte[Short.toUnsignedInt(segment.getShort(6))];
+                in.readFully(payload);
+                out.write(header);
+                if (protocol == LeiosProtocolConstants.LEIOS_FETCH_PROTOCOL_ID && payload.length > 2 && payload[0] == (byte) 0x82 && payload[1] == 4) {
+                    out.write(payload, 0, payload.length / 2);
+                    return;
+                }
+                out.write(payload);
+            }
+        }
+    }
+
     private void follow(DirectRocksDBChainState db, long target) throws Exception {
+        follow(db, target, new PeerEndpoint("leios-node.play.dev.cardano.org", 3001, 164), false);
+    }
+
+    private void follow(DirectRocksDBChainState db, long target, PeerEndpoint endpoint,
+                        boolean expectDisconnect) throws Exception {
         var done = new CompletableFuture<Long>();
         var point = tip(db);
-        var endpoint = new PeerEndpoint("leios-node.play.dev.cardano.org", 3001, 164);
         var manager = new DefaultRelayConnectionManager(10, 5, LoggerFactory.getLogger(getClass()));
         var session = PeerSession.followLeiosData(endpoint, db, new PeerSessionCallbacks() {
             @Override public void resumeBodyFetchOnHeaderFlow() {}
@@ -195,17 +269,18 @@ final class MusashiSyncTest {
                 if (!point.equals(to)) done.completeExceptionally(new AssertionError("Unexpected rollback " + to));
             }
             @Override public void onPeerDisconnected() {
-                done.completeExceptionally(new AssertionError("Disconnected"));
+                if (expectDisconnect) done.complete(-1L);
+                else done.completeExceptionally(new AssertionError("Disconnected"));
             }
         }, manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios()));
         try {
             assertThat(manager.snapshot().establishedConnectionCount()).isOne();
-            assertThat(done.get(240, TimeUnit.SECONDS)).isEqualTo(target);
+            assertThat(done.get(240, TimeUnit.SECONDS)).isEqualTo(expectDisconnect ? -1 : target);
         } finally {
             assertThat(session.stop()).isTrue();
         }
         assertThat(manager.snapshot().outboundConnectionCount()).isZero();
-        assertThat(db.getTip().getBlockNumber()).isGreaterThanOrEqualTo(target);
+        if (!expectDisconnect) assertThat(db.getTip().getBlockNumber()).isGreaterThanOrEqualTo(target);
     }
 
     private static Point tip(DirectRocksDBChainState db) {
