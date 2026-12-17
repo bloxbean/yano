@@ -242,9 +242,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     public static final byte PHASE_GOV_ENACT = 4;
     public static final byte PHASE_GOV_RATIFY = 5;
     public static final byte PHASE_POOLREAP = 6;
+    static final byte PHASE_BOUNDARY_START = 7;
 
     // Persisted phase order is declarative: phase byte values are identifiers, not ordering.
     private static final List<BoundaryPhaseDescriptor> BOUNDARY_PHASES = List.of(
+            new BoundaryPhaseDescriptor(PHASE_BOUNDARY_START, -1, "boundary-start"),
             new BoundaryPhaseDescriptor(PHASE_MIR, 0, "mir"),
             new BoundaryPhaseDescriptor(PHASE_REWARDS, 1, "rewards"),
             new BoundaryPhaseDescriptor(PHASE_POOLREAP, 2, "pool-reap"),
@@ -6235,6 +6237,14 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 .putLong(boundary.slot()).putLong(boundary.blockNumber()).array();
         try (WriteBatch batch = new WriteBatch();
              WriteOptions options = new WriteOptions().setSync(true)) {
+            // A checked follower needs the parent's actual completion proof after a rewind.
+            // Journal it before replacing it, and restore it last, after undoing every phase.
+            if (isDijkstraOrLater(boundary.newEpoch())
+                    && getBoundaryStep(boundary.previousEpoch()) == EpochBoundaryProcessor.STEP_COMPLETE) {
+                commitBoundaryDelta(slotForEpochStart(boundary.newEpoch()), PHASE_BOUNDARY_START, batch, List.of(
+                        new DeltaOp(OP_PUT, META_BOUNDARY_STEP, db.get(cfState, META_BOUNDARY_STEP)),
+                        new DeltaOp(OP_PUT, META_BOUNDARY_COORDINATES, db.get(cfState, META_BOUNDARY_COORDINATES))));
+            }
             setBoundaryStepBatch(boundary.newEpoch(), EpochBoundaryProcessor.STEP_STARTED, batch);
             batch.put(cfState, META_BOUNDARY_COORDINATES, coordinates);
             db.write(options, batch);
