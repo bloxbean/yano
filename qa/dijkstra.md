@@ -171,8 +171,13 @@ the same relay fetches both certificates and verifies 1,223 and 236 transactions
 respectively. The harness replaces the session. This does not exercise automatic
 selection of a different relay.
 
-The assessed replay checks the running EB reference-script budget before
-applying each transaction. For the historical transaction in
+The assessed replay feeds original bytes to `DijkstraBlockTransition`. It checks
+the parent, header and body limits, certificate and companion, and runs each
+transaction through the Java engine against the preceding overlay. A failure
+discards the whole block. The production entry reads enacted limits and the
+voting snapshot from the account store. This historical test supplies the
+epoch 30 captures directly. It checks the running RB and EB reference-script
+budgets before advancing the overlay. For the historical transaction in
 `MusashiDijkstraTest`, the seven V3 reference scripts total 26,228 bytes.
 With a synthetic 30,000-byte EB limit, a preceding charge of 3,772 passes
 and 3,773 produces `EbRefScriptsSizeTooBig`. The raw archive check cannot

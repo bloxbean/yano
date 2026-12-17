@@ -1,6 +1,9 @@
 package org.yanoproject.runtime.chain;
 
+import com.bloxbean.cardano.client.common.model.SlotConfig;
+import com.bloxbean.cardano.client.spec.NetworkId;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.yaci.core.network.server.NodeServerSession;
 import com.bloxbean.cardano.yaci.core.protocol.Segment;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.ProposedVersions;
@@ -28,6 +31,17 @@ import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.ledger.rules.LedgerValidationEngine;
+import org.yanoproject.ledger.rules.TxValidationOutcome;
+import org.yanoproject.ledger.rules.TxValidationRequest;
+import org.yanoproject.ledger.rules.ValidatedTx;
+import org.yanoproject.ledger.rules.ValidationEnv;
+import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
+import org.yanoproject.ledger.rules.dijkstra.ExecutionUnitTotal;
+import org.yanoproject.ledger.rules.effects.TxEffects;
+import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
+import org.yanoproject.ledger.rules.view.OverlayLedgerView;
+import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
 import org.yanoproject.runtime.server.LeiosFetchResponder;
 import org.yanoproject.runtime.server.LeiosNotifyResponder;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
@@ -39,7 +53,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
@@ -66,6 +82,48 @@ class EndorserStoreTest {
             fixture("msg-leios-block-txs-d0a14566"))).getTransactions());
 
     EndorserStoreTest() throws IOException {}
+
+    @Test
+    void certifiedBlockPublishesNoPrefixWhenTheSecondLedgerStepExceedsTheBudget() throws Exception {
+        var limits = LeiosVoteFixture.enactedParameters();
+        var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
+        var snapshot = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(
+                Files.readString(LeiosVoteFixture.parametersPath()), 30);
+        var before = OverlayLedgerView.over(InMemoryLedgerView.builder()
+                .protocolParams(ProtocolParamsMapper.fromSnapshot(snapshot)).build());
+        var env = new ValidationEnv(655229, 30, 12, 0, NetworkId.TESTNET,
+                new SlotConfig(1000, 0, 0), new byte[32]);
+        var calls = new ArrayList<Integer>();
+        var engine = new LedgerValidationEngine() {
+            public String name() { return "budget"; }
+
+            public TxValidationOutcome validate(TxValidationRequest request) {
+                int index = calls.size();
+                assertThat(request.txCbor()).isEqualTo(txs.get(index));
+                assertThat(request.env().currentSlot()).isEqualTo(655205);
+                assertThat(request.env().forecastBasisSlot()).isEqualTo(655206);
+                calls.add(((OverlayLedgerView) request.view()).layerCount());
+                var id = RawTx.of(request.txCbor()).txId();
+                var effects = TxEffects.ofChanges(HexFormat.of().formatHex(id), List.of());
+                var checked = new ValidatedTx(request.txCbor(), id, 12, 30, new byte[32], true, request.origin());
+                var step = new DijkstraChecks.Applied(effects, BigInteger.ZERO, BigInteger.ZERO,
+                        limits.getMaxRefScriptSizePerEndorserBlock(), ExecutionUnitTotal.ZERO);
+                return new TxValidationOutcome.Valid(effects, checked, false, step);
+            }
+        };
+        var transition = new DijkstraBlockTransition(engine, LeiosVoteFixture::musashiEpoch);
+        var announcing = RawBlock.of(parent).rawHeader();
+        var data = EndorserData.prepare(parent, child, references, txs);
+        assertThatThrownBy(() -> transition.check(announcing, child, null, before, env, limits, committee))
+                .hasMessageContaining("Missing certified block");
+        assertThatThrownBy(() -> transition.check(RawBlock.of(child).rawHeader(), child, data, before, env, limits, committee))
+                .hasMessageContaining("does not extend");
+        assertThat(calls).isEmpty();
+        assertThatThrownBy(() -> transition.check(announcing, child, data, before, env, limits, committee))
+                .hasMessageContaining("EbRefScriptsSizeTooBig");
+        assertThat(calls).containsExactly(0, 1);
+        assertThat(before.layerCount()).isZero();
+    }
 
     // Source ports of the EB reference integrity examples added after W49.
     @Test

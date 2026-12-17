@@ -16,6 +16,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
@@ -40,7 +41,7 @@ import org.yanoproject.ledger.rules.view.model.CredentialKey;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
 import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
-import org.yanoproject.runtime.sync.validation.EndorserLimits;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.validation.UtxoConversions;
@@ -120,21 +121,18 @@ final class MusashiLedgerReplay {
         return txs;
     }
 
-    void apply(EndorserStore db, RawHeader parent, RawBlock block, int endorsedCount, ProtocolParamUpdate limits) {
-        var issuer = Blake2bUtil.blake2bHash224(block.rawHeader().issuerVkey());
+    Block apply(RawHeader parent, byte[] bytes, byte[] companion, ProtocolParamUpdate limits, LeiosCommittee committee) {
+        var header = RawBlock.of(bytes).rawHeader();
+        var env = new ValidationEnv(header.slot(), LeiosVoteFixture.musashiEpoch(header.slot()), 12, 0,
+                NetworkId.TESTNET, SLOTS, new byte[32]);
+        var transition = new DijkstraBlockTransition(engine, LeiosVoteFixture::musashiEpoch);
+        var checked = transition.check(parent, bytes, companion, view, env, limits, committee);
+        var issuer = Blake2bUtil.blake2bHash224(header.issuerVkey());
         blocks.merge(HexFormat.of().formatHex(issuer), 1, Integer::sum);
-        if (block.leiosCertificate().isPresent()) {
-            var point = new LeiosPoint(parent.slot(), parent.ebReferencesAnnouncement().orElseThrow().hash());
-            long references = 0;
-            for (var tx : endorsed(db, point, endorsedCount)) {
-                var step = check(tx, parent.slot(), parent.slot() + 1);
-                references = EndorserLimits.addReferenceScripts(references, step, limits);
-                apply(step);
-            }
-        }
-        for (int i = 0; i < block.txCount(); i++) {
-            apply(check(block.transaction(i).bytes(), block.rawHeader().slot(), parent.slot() + 1));
-        }
+        for (var step : checked.transactions()) apply(step);
+        assertThat(checked.after().layerCount()).isEqualTo(view.layerCount());
+        view = checked.after();
+        return checked.block();
     }
 
     DijkstraChecks.Assessment assess(byte[] bytes, long slot, long basis) {
@@ -145,12 +143,6 @@ final class MusashiLedgerReplay {
             case TxValidationOutcome.Valid valid -> valid.dijkstra();
             case TxValidationOutcome.Invalid invalid -> new DijkstraChecks.Rejected(invalid.failures());
         };
-    }
-
-    private DijkstraChecks.Applied check(byte[] bytes, long slot, long basis) {
-        var result = assess(bytes, slot, basis);
-        assertThat(result).as("transaction %s at slot %s", count, slot).isInstanceOf(DijkstraChecks.Applied.class);
-        return (DijkstraChecks.Applied) result;
     }
 
     private void apply(DijkstraChecks.Applied applied) {
