@@ -74,6 +74,23 @@ class LeiosStakeSnapshotTest {
     }
 
     @Test
+    void firstDijkstraTickFreezesTheMarkForTheNextVotingEpoch(@TempDir Path path) throws Exception {
+        try (var rocks = TestRocksDBHelper.create(path)) {
+            var store = open(rocks);
+            store.getParamTracker().applyEnactedParamChange(9, ProtocolParamUpdate.builder().leiosCommitteeSize(2).build());
+            rocks.db().put(rocks.cfState(), poolDepositKey(POOL), pool(null, null));
+            rocks.db().put(rocks.cfState(), poolParamsHistKey(POOL, 10), pool(null, null));
+            store.createAndCommitDelegationSnapshot(8, Map.of());
+            store.completeDijkstraBoundary(9);
+        }
+        try (var rocks = TestRocksDBHelper.create(path)) {
+            var snapshot = open(rocks).leiosStakeForVotingEpoch(10);
+            assertThat(snapshot.committeeSize()).isEqualTo(2);
+            assertThat(snapshot.pools()).extracting(LeiosStakeSnapshot.Candidate::poolId).containsExactly(POOL);
+        }
+    }
+
+    @Test
     void frozenSetUsesItsOwnParametersStakeAndActiveKeys(@TempDir Path path) throws Exception {
         try (var rocks = TestRocksDBHelper.create(path)) {
             var store = open(rocks);
@@ -90,8 +107,8 @@ class LeiosStakeSnapshotTest {
             db.put(state, poolRetireKey(RETIRED), AccountStateCborCodec.encodePoolRetirement(10));
 
             var balances = Map.of(new UtxoBalanceAggregator.CredentialKey(0, ACCOUNT), BigInteger.TEN);
-            store.createAndCommitDelegationSnapshot(8, balances);
-            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(10)).hasMessageContaining("Missing Leios mark");
+            store.createAndCommitDelegationSnapshot(7, balances);
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(9)).hasMessageContaining("Missing Leios mark");
             store.createAndCommitDelegationSnapshot(9, balances);
             assertThat(store.readEpochDelegSnapshotPage(9, null, 100).rows()).hasSize(1);
 

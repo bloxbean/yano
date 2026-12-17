@@ -42,7 +42,13 @@ class EpochRewardCalculatorTest {
                 return epoch < 4 ? null : new NonNegativeInterval(BigInteger.TEN, BigInteger.ONE);
             }
         };
-        assertThat(EpochRewardCalculator.PoolFloors.from(params, 2).cost()).isZero();
+        assertThat(EpochRewardCalculator.PoolFloors.from(params, 1).cost()).isZero();
+        // Rewards computed in epoch 3 use the translated previous PParams (epoch 2).
+        var translated = EpochRewardCalculator.PoolFloors.from(params, 2);
+        assertThat(translated.cost()).isEqualTo(params.getMinPoolCost(2));
+        assertThat(translated.margin()).isEqualByComparingTo("0.015");
+        assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 2)).isEqualTo(3);
+        assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 3)).isEqualTo(3);
         var floors = EpochRewardCalculator.PoolFloors.from(params, 3);
         assertThat(floors.margin()).isEqualByComparingTo("0.015");
         assertThat(floors.cost()).isEqualTo(params.getMinPoolCost(3));

@@ -44,6 +44,24 @@ class DefaultAccountStateStoreGenesisBootstrapTest {
     Path tempDir;
 
     @Test
+    void w49ConwayBootstrapSeedsRewardsWithoutCreatingLeiosSeats() throws Exception {
+        var event = new GenesisBlockEvent(Era.Conway, 0, 0, 0, "bb", payload(GENESIS_HASH));
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = store(rocks);
+            var tracker = new EpochParamTracker(provider(), true);
+            tracker.setDijkstraUpgrade(ProtocolParamUpdate.builder().leiosCommitteeSize(900).build());
+            store.setParamTracker(tracker);
+            store.handleGenesisBlock(event);
+            var rewards = new EpochRewardCalculator(rocks.db(), rocks.cfState(), rocks.cfSnapshot(), true);
+            assertThat(rewards.getStakeSnapshot(-1)).hasSize(1);
+            assertThat(rewards.getStakeSnapshot(-2)).isEqualTo(rewards.getStakeSnapshot(-1));
+            assertThat(rewards.getStakeSnapshot(-3)).isEqualTo(rewards.getStakeSnapshot(-1));
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(0)).hasMessageContaining("Missing Leios mark");
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(1)).hasMessageContaining("Missing Leios mark");
+        }
+    }
+
+    @Test
     void dijkstraDirectStartFreezesGenesisMarkSetAndGoAndSeatsTheFirstTwoVotingEpochs() throws Exception {
         var event = new GenesisBlockEvent(Era.Dijkstra, 0, 0, 0, "bb", payload(GENESIS_HASH));
         try (var rocks = TestRocksDBHelper.create(tempDir)) {
