@@ -481,6 +481,37 @@ respectively. This sample favours pool operators. It does not cover every
 stake account. Koios also returned the zero amounts above, which Yano omits
 from its archive.
 
+### Public restart checks after the checked commit change
+
+The 17 December follow-up used the JVM artifact with the shared account and
+UTxO writers from #392. Start from isolated copies of the completed genesis
+runs above. Preserve the history files and point each copied DuckLake
+catalog's data root at its copy. Keep the profile and projection settings
+unchanged. Wait for steady state, compare with Koios, then stop gracefully
+and restart. After catching up, terminate the isolated process abruptly and
+restart again. Require the same epoch nonce and no selected history gaps.
+
+| Network | Epoch crossing | After graceful restart | After abrupt restart | Nonces | AdaPot | Proposals |
+|---|---|---:|---:|---|---|---:|
+| Preprod | 331 → 332 | 5,539,602 | 5,539,603 | 4–332 | 5–331 | 150 |
+| Preview | 1513 → 1514 | 4,966,996 | 4,966,997 | 0–1514 | 1–1513 | 1,621 |
+
+Koios matched all listed nonces, proposal comparisons, treasury, reserves,
+fees and deposit categories. Both boundary calculations reported success.
+Reused the ten reward addresses per network from the first run.
+
+* Preview matched 10,879 positive payments through earned epoch 1512.
+  Ten additional Koios rows had zero value.
+* Preprod's epoch 332 rewards were pending publication at the comparison
+  point. The history API returned HTTP 409. Verify the staged file against
+  its SHA-256 manifest, read the 7,777 rows with the reward fact format and
+  compare the sampled account, pool, payment type and amount for earned
+  epoch 330. All 11 sampled payments matched. Published API parity for
+  that new epoch remains open.
+
+These are Conway restarts with the usual public profiles. Neither run
+enables PV12 or establishes production Dijkstra sync.
+
 ### Musashi header check
 
 A separate read-only V16 ChainSync probe on magic 164 reached the relay's
