@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.dijkstra;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.exception.CborDeserializationException;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.spec.NetworkId;
 import com.bloxbean.cardano.client.transaction.raw.RawAccountBalanceInterval;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
@@ -74,7 +75,7 @@ final class DijkstraEntities implements CertificateContext {
                 var subject = CertSubject.of(this, raw, certificate);
                 int prior = failures.size();
                 DijkstraCertificates.check(subject, child, failures);
-                if (failures.size() == prior) CertState.advance(this, certificate, true);
+                if (failures.size() == prior) CertState.advance(this, certificate, true, Era.Dijkstra);
             } catch (CborDeserializationException e) {
                 throw new TxDecodingException("Invalid Dijkstra certificate " + i, e);
             }

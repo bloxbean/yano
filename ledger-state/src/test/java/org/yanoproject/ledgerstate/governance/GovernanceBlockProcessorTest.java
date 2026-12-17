@@ -8,6 +8,7 @@ import com.bloxbean.cardano.yaci.core.model.serializers.governance.GovActionSeri
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.ledgerstate.AccountStateCfNames;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
 import org.yanoproject.ledgerstate.EpochParamTracker;
@@ -75,7 +76,7 @@ class GovernanceBlockProcessorTest {
         var action = GovActionSerializer.INSTANCE.deserialize(HexUtil.decodeHexString(raw), Era.Dijkstra);
         var proposal = ProposalProcedure.builder().govAction(action).deposit(BigInteger.ONE).build();
         var tx = TransactionBody.builder().txHash("11".repeat(32))
-                .cbor("a114d90102818401581d" + "00".repeat(29) + raw + "82605820" + "00".repeat(32))
+                .cbor("a114d90102818401581d" + "00".repeat(29) + raw + "826375726c5820" + "ab".repeat(32))
                 .proposalProcedures(List.of(proposal)).build();
         var block = Block.builder().era(com.bloxbean.cardano.yaci.core.model.Era.Dijkstra)
                 .transactionBodies(List.of(tx)).build();
@@ -84,6 +85,7 @@ class GovernanceBlockProcessorTest {
             commit(batch);
         }
         var record = rocks.governanceStore().getAllActiveProposals().values().iterator().next();
+        assertThat(record.anchor()).isEqualTo(new GovernanceAnchor("url", "ab".repeat(32)));
         assertThat(record.originalActionHex()).isEqualTo(raw);
         assertThat(record.sourceEra()).isEqualTo(Era.Dijkstra);
         var update = EnactmentProcessor.enactedParamUpdate(record);

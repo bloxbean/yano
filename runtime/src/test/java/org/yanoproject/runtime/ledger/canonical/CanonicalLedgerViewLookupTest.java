@@ -16,6 +16,7 @@ import com.bloxbean.cardano.yaci.core.model.certs.StakeCredType;
 import com.bloxbean.cardano.yaci.core.model.certs.StakeCredential;
 import com.bloxbean.cardano.yaci.core.model.certs.UnregCert;
 import com.bloxbean.cardano.yaci.core.model.certs.VoteDelegCert;
+import com.bloxbean.cardano.yaci.core.model.governance.Anchor;
 import com.bloxbean.cardano.yaci.core.model.governance.Drep;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.model.governance.actions.InfoAction;
@@ -31,8 +32,11 @@ import org.rocksdb.WriteBatch;
 import org.rocksdb.WriteOptions;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.events.EpochTransitionEvent;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.shadow.ViewReadCodec;
 import org.yanoproject.ledger.rules.view.Lookup;
+import org.yanoproject.ledger.rules.view.RecordingLedgerView;
 import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
@@ -51,6 +55,7 @@ import org.yanoproject.ledgerstate.governance.GovernanceStateStore;
 import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
 import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
 import org.yanoproject.runtime.blockproducer.BlockProducerHelper;
+import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
 import org.yanoproject.runtime.utxo.UtxoTestRecords;
 
 import java.math.BigInteger;
@@ -153,6 +158,24 @@ class CanonicalLedgerViewLookupTest {
         assertThat(state.deposit()).isEqualTo(BigInteger.valueOf(500));
         assertThat(state.expiryEpoch()).isEqualTo(10 + 20);  // epoch + drepActivity - dormant(0)
         assertThat(read(CanonicalLedgerView::dormantEpochs)).isEqualTo(Lookup.present(0L));
+    }
+
+    @Test
+    void dijkstraSnapshotRetainsExistingDRepAnchorThroughShadowReplay() throws Exception {
+        var params = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(
+                "{\"protocol_major_ver\": 12, \"protocol_minor_ver\": 0}", 10);
+        stores = new CanonicalTestStores(tempDir, true, epoch -> Optional.of(params));
+        setTip(10);
+        var anchor = new GovernanceAnchor("https://example.org/drep", "ab".repeat(32));
+        apply(slot(10), RegDrepCert.builder()
+                .drepCredential(Credential.builder().type(StakeCredType.ADDR_KEYHASH).hash(DREP).build())
+                .anchor(new Anchor(anchor.url(), anchor.dataHash()))
+                .coin(BigInteger.valueOf(500)).build());
+        var credential = CredentialKey.key(DREP);
+        var drep = read(v -> v.drep(credential));
+        assertThat(drep.require("drep").anchor()).isEqualTo(anchor);
+        var recorded = new RecordingLedgerView.Read(RecordingLedgerView.DREP, credential.toString(), drep);
+        assertThat(ViewReadCodec.decode(ViewReadCodec.encode(recorded)).result()).isEqualTo(drep);
     }
 
     @Test

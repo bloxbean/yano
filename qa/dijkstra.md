@@ -393,6 +393,11 @@ bodies and checked historical endorsements. The role gates remain in force.
 
 ## Upgrade and recovery
 
+Dijkstra proposal records store the metadata URL and hash at optional CBOR
+key 11. Older rows remain readable with an absent anchor. Replaying from
+before submission is required to recover omitted anchors. Conway proposal
+writes and the DRep store format are unchanged.
+
 1. Record the network, genesis hashes, executable and dependency hashes, schema,
    selected header and durable body points, and ledger cursors. Stop writes and
    back up the database, configuration and matching binary together. Rehearse

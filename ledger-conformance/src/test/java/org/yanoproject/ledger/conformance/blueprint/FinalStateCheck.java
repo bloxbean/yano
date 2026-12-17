@@ -42,9 +42,10 @@ import java.util.function.Function;
  * Keys come from both sides: the final state's, the initial state's and every key an applied transaction touched.</p>
  *
  * <p>The Dijkstra replay also checks proposal action bytes, return accounts, changed parameter keys
- * and active and pending pool terms. It compares pool and DRep delegator sets with the resulting accounts.
+ * and active and pending pool terms, plus proposal and DRep anchors.
+ * It compares pool and DRep delegator sets with the resulting accounts.
  * Its caller checks votes and pot deltas separately.
- * <p>Outside this comparison are proposal anchors, DRep anchors, the committee threshold,
+ * <p>Outside this comparison are Conway anchors, the committee threshold,
  * the constitution anchor, the deposit, fee and donation totals, the stake distribution and snapshots (the Java rules
  * do not read these, and the view model does not hold them), and the treasury, the enacted roots and the dormant-epoch
  * count (the rules read them, but only an epoch boundary changes them, and a compared vector crosses none).</p>
@@ -172,7 +173,8 @@ final class FinalStateCheck {
         var summary = List.of(p.type(), p.proposedEpoch(), p.expiresAfterEpoch(), p.deposit(),
                 String.valueOf(p.prevActionId()));
         return p.sourceEra() == Era.Dijkstra
-                ? List.of(summary, p.returnAddress(), Optional.ofNullable(p.paramUpdateKeys()), p.originalActionHex())
+                ? List.of(summary, p.returnAddress(), Optional.ofNullable(p.paramUpdateKeys()), p.originalActionHex(),
+                        Optional.ofNullable(p.anchor()))
                 : summary;
     }
 

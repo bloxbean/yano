@@ -21,6 +21,7 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.Parameter
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCommittee;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder.Input;
 import org.yanoproject.ledger.rules.fixtures.amaru.AmaruScenarioLoader;
@@ -343,11 +344,14 @@ public final class NewEpochStateDecoder {
                 CredentialKey credential = credential(r);
                 r.readArray(4, "DRepState");
                 long expiry = r.readUint();
-                r.skip(); // anchor
+                GovernanceAnchor anchor = null;
+                if (era == Era.Dijkstra) {
+                    if (r.readStrictMaybeHeader()) anchor = anchor(r);
+                } else r.skip();
                 BigInteger deposit = r.readBigInteger();
                 if (era == Era.Dijkstra) delegators(r, credential, drepDelegations);
                 else r.skip();
-                view.drep(new DRepState(credential, deposit, expiry));
+                view.drep(new DRepState(credential, deposit, expiry, anchor));
                 drepKeys.add(credential);
             }
             count("dreps", n);
@@ -729,6 +733,11 @@ public final class NewEpochStateDecoder {
         }
     }
 
+    private static GovernanceAnchor anchor(CborReader r) {
+        r.readArray(2, "Anchor");
+        return new GovernanceAnchor(r.readText(), r.readBytesHex());
+    }
+
     /** A proposal read from the state; its procedure is decoded with CCL once the whole state has been read. */
     private record ProposalCandidate(GovActionId id, byte[] procedure, long proposedIn, long expiresAfter) {
 
@@ -750,7 +759,8 @@ public final class NewEpochStateDecoder {
             Set<Integer> keys = ProposalParamUpdateKeys.fromGovAction(actionBytes, era);
             return new ProposalState(id, action.getType(), action, prevActionId(action), proposedIn, expiresAfter,
                     decoded.getDeposit(), decoded.getRewardAccount(), keys, era,
-                    era == Era.Dijkstra ? HexUtil.encodeHexString(actionBytes) : null);
+                    era == Era.Dijkstra ? HexUtil.encodeHexString(actionBytes) : null,
+                    era == Era.Dijkstra ? anchor(r) : null);
         }
     }
 

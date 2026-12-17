@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.archive.EpochArchiveStagingSink;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
 import org.yanoproject.ledgerstate.UtxoBalanceAggregator.CredentialKey;
 import org.yanoproject.ledgerstate.governance.GovernanceBlockProcessor;
@@ -53,17 +54,17 @@ class DijkstraSnapTest {
 
     record Account(int kind, String hash, BigInteger deposit, BigInteger reward, String pool, BigInteger stake,
                    Integer drep, String delegate) {}
-    record DRep(int kind, String hash, int expiry, BigInteger deposit) {}
+    record DRep(int kind, String hash, int expiry, BigInteger deposit, GovernanceAnchor anchor) {}
     record Pool(String id, BigInteger deposit, String address, Integer retire) {}
     record Proposal(String tx, int index, BigInteger deposit, String address, String prev, Integer prevIndex,
-                    int start, int end, String action, Integer enactOrder, boolean drop) {}
+                    int start, int end, String action, GovernanceAnchor anchor, Integer enactOrder, boolean drop) {}
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record Delegation(BigInteger amount, String pool) {}
     record Case(String name, DijkstraRewardUpdate update, DijkstraRatification governance,
                 int epoch, long slot, int size, long kes, long periods, List<Account> accounts,
                 List<Pool> pools, List<Proposal> proposals, int markEpoch, int committee, int age,
                 Map<String, Delegation> stake, Map<String, BigInteger> totals,
-                Map<String, BigInteger> balances, List<String> remaining, List<DRep> dreps,
+                Map<String, BigInteger> balances, Map<String, GovernanceAnchor> remaining, List<DRep> dreps,
                 Map<String, BigInteger> drepVotes, Map<String, BigInteger> spoVotes) {}
 
     record Genesis(long kes, long periods) implements EpochParamProvider {
@@ -92,7 +93,7 @@ class DijkstraSnapTest {
         try (var input = new GZIPInputStream(getClass().getResourceAsStream("/dijkstra/w49-snap.json.gz"))) {
             var bytes = input.readAllBytes();
             assertThat(HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
-                    .isEqualTo("a3803be1c8359475b5f2a596e48cdb4a431952b876ded372459a89de3e0ef1d7");
+                    .isEqualTo("f6029d7267b68dd3a61b138b7f42d4899126e13933786bc0609344dc57d18a72");
             cases = new ObjectMapper().readValue(bytes, Case[].class);
         }
         assertThat(cases).hasSize(946);
@@ -204,9 +205,15 @@ class DijkstraSnapTest {
         }
         assertThat(balancesAfter).isEqualTo(row.balances());
         assertThat(store.getSpendableRewardRest(next)).isEmpty();
-        assertThat(gov.getAllActiveProposals().keySet().stream()
-                .map(id -> id.getTransactionId() + "#" + id.getGov_action_index()).sorted().toList())
-                .isEqualTo(row.remaining());
+        var remaining = new HashMap<String, GovernanceAnchor>();
+        gov.getAllActiveProposals().forEach((id, record) ->
+                remaining.put(id.getTransactionId() + "#" + id.getGov_action_index(), record.anchor()));
+        assertThat(remaining).as("surviving proposals and anchors").isEqualTo(row.remaining());
+        for (var drep : row.dreps()) {
+            var stored = gov.getDRepState(drep.kind(), drep.hash()).orElseThrow();
+            assertThat(stored.anchorUrl()).isEqualTo(drep.anchor() == null ? null : drep.anchor().url());
+            assertThat(stored.anchorHash()).isEqualTo(drep.anchor() == null ? null : drep.anchor().dataHash());
+        }
         var spo = new HashMap<>(store.resolvePoolStakeForEpoch(row.epoch()).poolStakes());
         spo.values().removeIf(ZERO::equals);
         assertThat(spo).as("SPO voting stake").isEqualTo(row.spoVotes());
@@ -270,7 +277,9 @@ class DijkstraSnapTest {
             var delta = new ArrayList<DeltaOp>();
             row.governance().seed(gov, row.epoch(), batch, delta);
             for (var drep : row.dreps()) {
-                gov.storeDRepState(drep.kind(), drep.hash(), new DRepStateRecord(drep.deposit(), null, null,
+                gov.storeDRepState(drep.kind(), drep.hash(), new DRepStateRecord(drep.deposit(),
+                        drep.anchor() == null ? null : drep.anchor().url(),
+                        drep.anchor() == null ? null : drep.anchor().dataHash(),
                         0, null, drep.expiry(), true, 0, 12, null, false), batch, delta);
             }
             // W49 exports the ordered proposal sequence, without per-transaction slots.
@@ -281,7 +290,7 @@ class DijkstraSnapTest {
                 var action = GovActionSerializer.INSTANCE.deserialize(HEX.parseHex(proposal.action()), Era.Dijkstra);
                 gov.storeProposal(id, new GovActionRecord(proposal.deposit(), proposal.address(), proposal.start(),
                         proposal.end(), action.getType(), proposal.prev(), proposal.prevIndex(), action, row.slot(), order++,
-                        Era.Dijkstra, proposal.action()), batch, delta);
+                        Era.Dijkstra, proposal.action(), proposal.anchor()), batch, delta);
                 if (proposal.enactOrder() != null) gov.storePendingEnactment(id, proposal.enactOrder(), batch, delta);
                 if (proposal.drop()) gov.storePendingDrop(id, batch, delta);
             }

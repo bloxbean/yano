@@ -6,6 +6,8 @@ import com.bloxbean.cardano.client.transaction.raw.RawGovAction;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovActionType;
 
+import org.yanoproject.api.governance.GovernanceAnchor;
+
 import java.math.BigInteger;
 import java.util.Objects;
 import java.util.Set;
@@ -26,11 +28,13 @@ import java.util.Set;
  * @param paramUpdateKeys   for a {@code ParameterChange}, the keys present in its
  *                          {@code protocol_param_update} map. Null if unknown.
  * @param sourceEra         era in which the proposal was submitted
+ * @param anchor            Dijkstra proposal metadata, absent on older records
  * @param originalActionHex exact action bytes when available, retained for shadow replay
  */
 public record ProposalState(GovActionId id, GovActionType type, GovAction action, GovActionId prevActionId,
                             long proposedEpoch, long expiresAfterEpoch, BigInteger deposit,
-                            String returnAddress, Set<Integer> paramUpdateKeys, Era sourceEra, String originalActionHex) {
+                            String returnAddress, Set<Integer> paramUpdateKeys, Era sourceEra, String originalActionHex,
+                            GovernanceAnchor anchor) {
 
     /**
      * {@code protocol_param_update} keys of Haskell's security group (Conway/PParams.hs): txFeePerByte 0,
@@ -53,7 +57,7 @@ public record ProposalState(GovActionId id, GovActionType type, GovAction action
                          long proposedEpoch, long expiresAfterEpoch, BigInteger deposit, String returnAddress,
                          Set<Integer> paramUpdateKeys) {
         this(id, type, action, prevActionId, proposedEpoch, expiresAfterEpoch, deposit, returnAddress,
-                paramUpdateKeys, Era.Conway, null);
+                paramUpdateKeys, Era.Conway, null, null);
     }
 
     public static GovAction decodeAction(byte[] bytes, Era sourceEra) {
@@ -69,7 +73,7 @@ public record ProposalState(GovActionId id, GovActionType type, GovAction action
     /** @return a copy with the given parameter-update keys */
     public ProposalState withParamUpdateKeys(Set<Integer> keys) {
         return new ProposalState(id, type, action, prevActionId, proposedEpoch, expiresAfterEpoch, deposit,
-                returnAddress, keys, sourceEra, originalActionHex);
+                returnAddress, keys, sourceEra, originalActionHex, anchor);
     }
 
     /**
