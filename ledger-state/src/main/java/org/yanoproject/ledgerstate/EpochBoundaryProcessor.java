@@ -74,7 +74,7 @@ public class EpochBoundaryProcessor {
     // Boundary step constants for crash recovery tracking
     public static final int STEP_STARTED = 0;
     public static final int STEP_REWARDS = 1;
-    // Durable step numbers are ordinals within the closing era. Keep the pre-Dijkstra numbering.
+    // Durable step numbers are ordinals within the era running the transition. Keep the pre-Dijkstra numbering.
     public static final int STEP_SNAPSHOT = 2;
     public static final int STEP_POOLREAP = 3;
     static final int DIJKSTRA_POOLREAP = 2;
@@ -253,7 +253,7 @@ public class EpochBoundaryProcessor {
             long expectedBoundarySlot = snapshotCreator.slotForEpochStart(epoch);
             if (poolReapProgress.epoch() != epoch
                     || poolReapProgress.boundarySlot() != expectedBoundarySlot
-                    || step != (snapshotCreator.isDijkstraOrLater(epoch - 1) ? STEP_REWARDS : STEP_SNAPSHOT)) {
+                    || step != (snapshotCreator.isDijkstraOrLater(epoch) ? STEP_REWARDS : STEP_SNAPSHOT)) {
                 throw new IllegalStateException("Unfinished POOLREAP does not match durable "
                         + "boundary state for epoch " + epoch + " at step " + step);
             }
@@ -325,7 +325,7 @@ public class EpochBoundaryProcessor {
         }
 
         // Check for interrupted boundary for THIS epoch and resume if needed
-        boolean dijkstra = snapshotCreator != null && snapshotCreator.isDijkstraOrLater(previousEpoch);
+        boolean dijkstra = snapshotCreator != null && snapshotCreator.isDijkstraOrLater(newEpoch);
         int snapshotStep = dijkstra ? DIJKSTRA_SNAPSHOT : STEP_SNAPSHOT;
         int reapStep = dijkstra ? DIJKSTRA_POOLREAP : STEP_POOLREAP;
         int resumeFromStep = STEP_STARTED;

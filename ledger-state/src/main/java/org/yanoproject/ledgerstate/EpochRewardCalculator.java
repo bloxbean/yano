@@ -1000,9 +1000,17 @@ public class EpochRewardCalculator {
     // Dijkstra Rewards.hs applies floors at reward time. Do not change active stake to
     // approximate a leverage cap. That cap only changes sigma-prime inside maxPool'.
     record PoolFloors(BigInteger cost, UnitInterval minimumMargin) {
+        // W49 translates both current and previous PParams. The first reward update built
+        // in Dijkstra uses the previous epoch's economics plus the new fields from the upgrade.
+        static int extensionEpoch(EpochParamProvider params, int epoch) {
+            return params.getProtocolMajor(epoch) == 11 && params.getProtocolMajor(epoch + 1L) == 12
+                    ? epoch + 1 : epoch;
+        }
+
         static PoolFloors from(EpochParamProvider params, int epoch) {
-            if (params.getProtocolMajor(epoch) < 12) return new PoolFloors(BigInteger.ZERO, null);
-            var margin = params.getMinPoolMargin(epoch);
+            int extension = extensionEpoch(params, epoch);
+            if (params.getProtocolMajor(extension) < 12) return new PoolFloors(BigInteger.ZERO, null);
+            var margin = params.getMinPoolMargin(extension);
             if (margin == null) throw new IllegalStateException("Missing Dijkstra minimum pool margin");
             return new PoolFloors(params.getMinPoolCost(epoch), margin);
         }
@@ -1015,7 +1023,7 @@ public class EpochRewardCalculator {
     private DijkstraPoolRewards dijkstraRewards(EpochParamProvider params, int epoch, PoolFloors floors) {
         if (floors.minimumMargin() == null) return null;
         return new DijkstraPoolRewards(params.getNOpt(epoch), params.getA0Interval(epoch),
-                params.getMaxPledgeLeverage(epoch), floors.minimumMargin(), pool -> {
+                params.getMaxPledgeLeverage(PoolFloors.extensionEpoch(params, epoch)), floors.minimumMargin(), pool -> {
                     // PoolState's decimal margin passed through a double. Use the original fraction.
                     if (accountStateStore == null) throw new IllegalStateException("Missing Dijkstra pool history");
                     var data = accountStateStore.getPoolRegistrationDataAtEpoch(pool.getPoolId(), pool.getEpoch())

@@ -93,6 +93,11 @@ public class EpochParamTracker implements EpochParamProvider {
         this.dijkstraUpgrade = upgrade;
     }
 
+    /** W49 direct-start networks seed all three stake snapshots even when starting in Conway. */
+    boolean hasDijkstraUpgrade() {
+        return dijkstraUpgrade != null;
+    }
+
     // Accumulated per-epoch resolved params (epoch → full effective snapshot stored as ProtocolParamUpdate).
     // Sorted so carry-forward lookups can resolve gap epochs via floorEntry.
     private final ConcurrentSkipListMap<Integer, ProtocolParamUpdate> epochParams = new ConcurrentSkipListMap<>();

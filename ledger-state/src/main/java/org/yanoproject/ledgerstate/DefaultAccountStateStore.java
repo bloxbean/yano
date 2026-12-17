@@ -179,8 +179,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     // through APIs, include it in retention/pruning ranges, or reuse -1 for
     // another snapshot purpose without migrating these keys.
     private static final int INITIAL_MARK_SNAPSHOT_KEY = -1;
-    // Dijkstra direct starts also initialize set and go before the first SNAP.
-    private static final int INITIAL_SET_SNAPSHOT_KEY = -2;
+    // W49 resetStakeDistribution seeds set and go from the same genesis mark.
     private static final int INITIAL_GO_SNAPSHOT_KEY = -3;
     // Epoch boundary completion tracking — stores the last completed step for crash recovery.
     // Format: 8 bytes (epoch as int, step as int). Steps: 0=started, 1=rewards, 2/3=snapshot and pool reap in era order, 4=governance, 5=complete
@@ -3082,7 +3081,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                                                List<GenesisDelegation> delegations,
                                                WriteBatch batch) throws RocksDBException {
         putGenesisProducerBlockIssuerIfKnown(event, pools, batch);
-        putGenesisStakeSnapshot(shelley, pools, delegations, event.era() == Era.Dijkstra, batch);
+        putGenesisStakeSnapshot(shelley, pools, delegations, event.era(), batch);
     }
 
     private void putGenesisProducerBlockIssuerIfKnown(GenesisBlockEvent event, List<GenesisPool> pools,
@@ -3111,12 +3110,15 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     }
 
     private void putGenesisStakeSnapshot(ShelleyGenesisBootstrap shelley, List<GenesisPool> pools,
-                                         List<GenesisDelegation> delegations, boolean dijkstra,
+                                         List<GenesisDelegation> delegations, Era era,
                                          WriteBatch batch) throws RocksDBException {
+        boolean dijkstra = era == Era.Dijkstra;
         if (!dijkstra && delegations.isEmpty()) return;
         var balances = aggregateGenesisStakeBalances(shelley.initialFunds());
         var stakes = new HashMap<String, BigInteger>();
-        int first = dijkstra ? INITIAL_GO_SNAPSHOT_KEY : INITIAL_MARK_SNAPSHOT_KEY;
+        boolean w49 = dijkstra || (era == Era.Conway && paramTracker != null
+                && paramTracker.isEnabled() && paramTracker.hasDijkstraUpgrade());
+        int first = w49 ? INITIAL_GO_SNAPSHOT_KEY : INITIAL_MARK_SNAPSHOT_KEY;
         for (var delegation : delegations) {
             if (delegation.stakeCredentialHash() == null || delegation.poolHash() == null) continue;
             var credential = new UtxoBalanceAggregator.CredentialKey(
@@ -4719,7 +4721,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     org.yanoproject.api.archive.EpochArchiveStagingSink.StakeFact> archiveWriter)
             throws RocksDBException {
         byte[] epochBytes = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(epoch).array();
-        Map<String, BigInteger> leiosStake = isDijkstraOrLater(epoch) ? new HashMap<>() : null;
+        // Rows are keyed by the epoch that ended. SNAP runs under the era being entered.
+        Map<String, BigInteger> leiosStake = isDijkstraOrLater(Math.addExact(epoch, 1)) ? new HashMap<>() : null;
         Map<RewardRestCredential, BigInteger> credits = leiosStake == null ? Map.of() : pendingGovernanceCredits();
         int count = 0;
         int skippedUnregistered = 0;
