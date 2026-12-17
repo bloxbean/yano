@@ -26,9 +26,14 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBloc
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBlockTxsOffer;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosNotificationRequestNext;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgQuit;
+import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelInitializer;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.channel.socket.SocketChannel;
+import io.netty.channel.socket.nio.NioServerSocketChannel;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.LedgerValidationEngine;
@@ -56,6 +61,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -200,6 +209,34 @@ class EndorserStoreTest {
             return payload;
         } finally {
             reply.release();
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyLeiosResponder", matches = "true")
+    void notifyAndFetchRetainedPairOnOneTcpConnection(@TempDir Path dir) throws Exception {
+        try (var db = new DirectRocksDBChainState(dir.toString());
+             var worker = Executors.newSingleThreadExecutor()) {
+            seedParent(db);
+            apply(db);
+            var group = new NioEventLoopGroup(1);
+            try {
+                var server = new ServerBootstrap().group(group).channel(NioServerSocketChannel.class)
+                        .childHandler(new ChannelInitializer<SocketChannel>() {
+                            @Override protected void initChannel(SocketChannel channel) {
+                                var notify = new LeiosNotifyResponder(db, worker, 9000);
+                                var fetch = new LeiosFetchResponder(db, worker, 9000, 310000);
+                                new NodeServerSession(channel, N2NVersionTableConstant.forLeiosFetch(164),
+                                        db, null, null, List.of(() -> fetch, () -> notify));
+                                notify.offer(point);
+                            }
+                        }).bind(InetAddress.getLoopbackAddress(), 0).sync().channel();
+                var address = (InetSocketAddress) server.localAddress();
+                assertThat(LeiosNotifyTest.verifyOffer(address.getAddress().getHostAddress(), address.getPort(), 15))
+                        .isEqualTo(point);
+            } finally {
+                group.shutdownGracefully(0, 5, TimeUnit.SECONDS).sync();
+            }
         }
     }
 

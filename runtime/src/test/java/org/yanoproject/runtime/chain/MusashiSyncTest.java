@@ -196,13 +196,16 @@ final class MusashiSyncTest {
     @EnabledIfSystemProperty(named = "yano.localYaci", matches = "true")
     void replacePeerDuringEndorserReply(@TempDir Path dir) throws Exception {
         var first = LeiosVoteFixture.read(31395).rawHeader();
+        var relays = Arrays.stream(InetAddress.getAllByName(RELAY.host())).distinct().limit(2).toList();
+        assertThat(relays).as("two different Musashi relay addresses").hasSize(2);
+        var fallback = new PeerEndpoint(relays.getLast().getHostAddress(), RELAY.port(), RELAY.protocolMagic());
         try (var db = new DirectRocksDBChainState(dir.toString());
              var proxy = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             new Session().run(db, START, 0);
             var interrupted = new CompletableFuture<Void>();
             Thread.startVirtualThread(() -> {
                 try {
-                    truncateReply(proxy);
+                    truncateReply(proxy, relays.getFirst());
                     interrupted.complete(null);
                 } catch (Throwable failure) {
                     interrupted.completeExceptionally(failure);
@@ -212,9 +215,9 @@ final class MusashiSyncTest {
             var manager = new DefaultRelayConnectionManager(10, 5, LoggerFactory.getLogger(getClass()));
             var factory = manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios());
             var attempts = new ArrayList<PeerEndpoint>();
-            LeiosRangeSync.fetch(db, 31396, List.of(endpoint, RELAY), (peer, start) -> {
+            LeiosRangeSync.fetch(db, 31396, List.of(endpoint, fallback), (peer, start) -> {
                 attempts.add(peer);
-                if (peer.equals(RELAY)) {
+                if (peer.equals(fallback)) {
                     assertThat(manager.snapshot().outboundConnectionCount()).isZero();
                     assertThat(db.getTip().getBlockNumber()).isEqualTo(31394);
                     assertThat(start).isEqualTo(START);
@@ -224,7 +227,7 @@ final class MusashiSyncTest {
                 return factory.create(peer, start);
             }, Duration.ofMinutes(4));
             interrupted.get(30, TimeUnit.SECONDS);
-            assertThat(attempts).containsExactly(endpoint, RELAY);
+            assertThat(attempts).containsExactly(endpoint, fallback);
             assertThat(manager.snapshot().outboundConnectionCount()).isZero();
             var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
             assertThat(verifyStored(db, first.hash(), committee).getTransactionBodies()).hasSize(1223);
@@ -234,10 +237,10 @@ final class MusashiSyncTest {
     }
 
     // Cut the response inside the first MsgLeiosBlockTxs segment, after the references arrived.
-    private static void truncateReply(ServerSocket listener) throws IOException {
+    private static void truncateReply(ServerSocket listener, InetAddress upstream) throws IOException {
         listener.setSoTimeout(30_000);
         try (var client = listener.accept();
-             var relay = new Socket("leios-node.play.dev.cardano.org", 3001)) {
+             var relay = new Socket(upstream, RELAY.port())) {
             relay.setSoTimeout(30_000);
             Thread.startVirtualThread(() -> {
                 try {
