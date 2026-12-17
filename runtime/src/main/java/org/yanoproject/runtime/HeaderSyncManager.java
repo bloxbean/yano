@@ -64,6 +64,7 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
 
     // Backpressure configuration
     private final long maxGapThreshold;  // Maximum gap allowed between header tip and body tip
+    private boolean stopped;
     private volatile boolean isPaused = false;  // Whether header sync is paused due to backpressure
     /**
      * Optional external hold on canonical ingestion (ADR-039 disk backpressure).
@@ -520,7 +521,6 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
                         }
                     }
 
-                    // Resume header sync when gap becomes acceptable or on error/shutdown
                     resumeHeaderSync();
                     log.info("🔄 Backpressure monitor thread completed");
                 });
@@ -579,7 +579,8 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
     /**
      * Pause header synchronization (used by backpressure mechanism)
      */
-    private void pauseHeaderSync() {
+    private synchronized void pauseHeaderSync() {
+        if (stopped) return;
         if (peerClient != null) {
             peerClient.pauseChainSync();
             isPaused = true;
@@ -592,14 +593,20 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
     /**
      * Resume header synchronization (used by backpressure mechanism)
      */
-    private void resumeHeaderSync() {
-        if (peerClient != null) {
-            peerClient.resumeChainSync();
+    private synchronized void resumeHeaderSync() {
+        if (stopped || peerClient == null || !peerClient.isRunning()) {
             isPaused = false;
-            log.info("✅ BACKPRESSURE: Header sync resumed via PeerClient");
-        } else {
-            log.warn("Cannot resume header sync - PeerClient is null");
+            return;
         }
+        peerClient.resumeChainSync();
+        isPaused = false;
+        log.info("✅ BACKPRESSURE: Header sync resumed via PeerClient");
+    }
+
+    /** Fence the old monitor before its PeerClient is stopped or replaced. */
+    public synchronized void stopBackpressure() {
+        stopped = true;
+        isPaused = false;
     }
 
     // =================================================================

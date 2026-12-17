@@ -29,8 +29,7 @@ import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 import org.yanoproject.p2p.peer.PeerEndpoint;
 import org.yanoproject.p2p.connection.DefaultRelayConnectionManager;
 import org.slf4j.LoggerFactory;
-import org.yanoproject.runtime.peer.PeerSession;
-import org.yanoproject.runtime.peer.PeerSessionCallbacks;
+import org.yanoproject.runtime.peer.LeiosRangeSync;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
@@ -47,6 +46,7 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -201,12 +201,23 @@ final class MusashiSyncTest {
                 }
             });
             var endpoint = new PeerEndpoint(proxy.getInetAddress().getHostAddress(), proxy.getLocalPort(), 164);
-            follow(db, first.blockNumber(), endpoint, true);
+            var manager = new DefaultRelayConnectionManager(10, 5, LoggerFactory.getLogger(getClass()));
+            var factory = manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios());
+            var attempts = new ArrayList<PeerEndpoint>();
+            LeiosRangeSync.fetch(db, 31396, List.of(endpoint, RELAY), (peer, start) -> {
+                attempts.add(peer);
+                if (peer.equals(RELAY)) {
+                    assertThat(manager.snapshot().outboundConnectionCount()).isZero();
+                    assertThat(db.getTip().getBlockNumber()).isEqualTo(31394);
+                    assertThat(start).isEqualTo(START);
+                    assertThat(db.getBlock(first.hash())).isNull();
+                    assertThat(db.companion(first.hash())).isNull();
+                }
+                return factory.create(peer, start);
+            }, Duration.ofMinutes(4));
             interrupted.get(30, TimeUnit.SECONDS);
-            assertThat(db.getTip().getBlockNumber()).isEqualTo(31394);
-            assertThat(db.getBlock(first.hash())).isNull();
-            assertThat(db.companion(first.hash())).isNull();
-            follow(db, 31396);
+            assertThat(attempts).containsExactly(endpoint, RELAY);
+            assertThat(manager.snapshot().outboundConnectionCount()).isZero();
             var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
             assertThat(verifyStored(db, first.hash(), committee).getTransactionBodies()).hasSize(1223);
             var second = LeiosVoteFixture.read(31396).rawHeader();
@@ -246,41 +257,14 @@ final class MusashiSyncTest {
         }
     }
 
-    private void follow(DirectRocksDBChainState db, long target) throws Exception {
-        follow(db, target, new PeerEndpoint("leios-node.play.dev.cardano.org", 3001, 164), false);
-    }
+    private static final PeerEndpoint RELAY = new PeerEndpoint("leios-node.play.dev.cardano.org", 3001, 164);
 
-    private void follow(DirectRocksDBChainState db, long target, PeerEndpoint endpoint,
-                        boolean expectDisconnect) throws Exception {
-        var done = new CompletableFuture<Long>();
-        var point = tip(db);
+    private void follow(DirectRocksDBChainState db, long target) throws Exception {
         var manager = new DefaultRelayConnectionManager(10, 5, LoggerFactory.getLogger(getClass()));
-        var session = PeerSession.followLeiosData(endpoint, db, new PeerSessionCallbacks() {
-            @Override public void resumeBodyFetchOnHeaderFlow() {}
-            @Override public void updateSyncProgress(long slot, long number) {
-                if (number >= target) done.complete(number);
-            }
-            @Override public void notifyServerNewBlockStored() {
-                done.completeExceptionally(new AssertionError("Unexpected server notification"));
-            }
-            @Override public void onIntersectionFound() {}
-            @Override public void maybeFastTransitionToSteadyState(Tip remoteTip) {}
-            @Override public void handleChainSyncRollback(Point to) {
-                if (!point.equals(to)) done.completeExceptionally(new AssertionError("Unexpected rollback " + to));
-            }
-            @Override public void onPeerDisconnected() {
-                if (expectDisconnect) done.complete(-1L);
-                else done.completeExceptionally(new AssertionError("Disconnected"));
-            }
-        }, manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios()));
-        try {
-            assertThat(manager.snapshot().establishedConnectionCount()).isOne();
-            assertThat(done.get(240, TimeUnit.SECONDS)).isEqualTo(expectDisconnect ? -1 : target);
-        } finally {
-            assertThat(session.stop()).isTrue();
-        }
+        LeiosRangeSync.fetch(db, target, List.of(RELAY),
+                manager.wrapPeerClientFactory(DefaultPeerClientFactory.supervisedLeios()), Duration.ofMinutes(4));
         assertThat(manager.snapshot().outboundConnectionCount()).isZero();
-        if (!expectDisconnect) assertThat(db.getTip().getBlockNumber()).isGreaterThanOrEqualTo(target);
+        assertThat(db.getTip().getBlockNumber()).isGreaterThanOrEqualTo(target);
     }
 
     private static Point tip(DirectRocksDBChainState db) {

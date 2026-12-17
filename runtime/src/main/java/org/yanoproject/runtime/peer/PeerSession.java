@@ -184,7 +184,7 @@ public class PeerSession {
             peerHealth.markState(PeerSessionState.RUNNING);
             log.info("🚀 Pipeline startup complete - HeaderSync and BodyFetch active");
         } catch (RuntimeException e) {
-            markStartupFailed();
+            if (!markStartupFailed() && availability != null) throw new SessionDrainFailure(e);
             throw e;
         }
     }
@@ -280,6 +280,7 @@ public class PeerSession {
     }
 
     private void stopNetworkResources() {
+        if (headerSyncManager != null) headerSyncManager.stopBackpressure();
         if (bodyFetchManager != null && bodyFetchManager.isRunning()) {
             try {
                 bodyFetchManager.stop();
@@ -499,9 +500,16 @@ public class PeerSession {
         }
     }
 
-    private void markStartupFailed() {
-        stopResources(Duration.ofSeconds(5));
+    static final class SessionDrainFailure extends IllegalStateException {
+        SessionDrainFailure(Throwable cause) {
+            super("Failed to drain the interrupted availability session", cause);
+        }
+    }
+
+    private boolean markStartupFailed() {
+        boolean drained = stopResources(Duration.ofSeconds(5));
         peerHealth.markBodyFetchCompleted();
-        peerHealth.markState(PeerSessionState.STOPPED);
+        if (drained) peerHealth.markState(PeerSessionState.STOPPED);
+        return drained;
     }
 }

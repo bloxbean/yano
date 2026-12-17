@@ -42,6 +42,9 @@ import org.yanoproject.ledger.rules.effects.TxEffects;
 import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
 import org.yanoproject.ledger.rules.view.OverlayLedgerView;
 import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
+import org.yanoproject.p2p.peer.PeerClientFactory;
+import org.yanoproject.p2p.peer.PeerEndpoint;
+import org.yanoproject.runtime.peer.LeiosRangeSync;
 import org.yanoproject.runtime.server.LeiosFetchResponder;
 import org.yanoproject.runtime.server.LeiosNotifyResponder;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
@@ -58,6 +61,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -484,6 +488,32 @@ class EndorserStoreTest {
         db.storeBlockHeader(new byte[32], 31396L, 655229L, new byte[]{1});
         assertThatThrownBy(() -> EndorserStore.decodeCompleteBlock(db, child))
                 .hasRootCauseMessage("Certifying block is outside the selected chain");
+    }
+
+    @Test
+    void peerExhaustionLeavesTheCertifiedTipResumable(@TempDir Path dir) throws Exception {
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            seedParent(db);
+            apply(db);
+            var first = new PeerEndpoint("one", 3001, 164);
+            var second = new PeerEndpoint("two", 3001, 164);
+            var wrong = new PeerEndpoint("other", 3001, 1);
+            var attempts = new ArrayList<PeerEndpoint>();
+            PeerClientFactory unavailable = (endpoint, start) -> {
+                assertThat(start).isEqualTo(new Point(655229L, HexFormat.of().formatHex(hash)));
+                attempts.add(endpoint);
+                throw new IllegalStateException("No connection");
+            };
+            var timeout = Duration.ofSeconds(2);
+            LeiosRangeSync.fetch(db, 31396, List.of(first), unavailable, timeout);
+            assertThatThrownBy(() -> LeiosRangeSync.fetch(db, 31397, List.of(first, wrong), unavailable, timeout))
+                    .hasMessageContaining("share a network");
+            assertThat(attempts).isEmpty();
+            assertThatThrownBy(() -> LeiosRangeSync.fetch(db, 31397, List.of(first, first, second), unavailable, timeout))
+                    .hasMessageContaining("exhausted").satisfies(failure -> assertThat(failure.getSuppressed()).hasSize(2));
+            assertThat(attempts).containsExactly(first, second);
+            check(db);
+        }
     }
 
     private void seedParent(DirectRocksDBChainState db) throws Exception {
