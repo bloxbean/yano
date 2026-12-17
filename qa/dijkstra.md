@@ -447,6 +447,42 @@ all asset quantities, datum hash, inline bytes and reference script bytes.
 The replay trusts the recorded transaction validity flags. It does not verify
 Praos, independently execute every script or qualify public PV12 ledger sync.
 
+### Musashi reward parity
+
+`MusashiRewardsTest` runs Yano's reward orchestrator on four W49a epoch
+boundaries. For each row use the earlier state’s GO delegations, pool terms,
+previous protocol parameters, preceding issuer counts, fee snapshot, treasury
+and reserves. Independently compare every positive amount by role, pool and
+credential with the completed Haskell reward update. Then apply the credits and
+compare every account balance and both reserve and treasury totals against
+the following epoch.
+
+| Epochs | Payments | Zero entries omitted by Yano | Account balances | Fees consumed (lovelace) |
+|---|---:|---:|---:|---:|
+| 46 → 47 | 219 | 15 | 676 | 271,742,249,952 |
+| 47 → 48 | 219 | 14 | 677 | 493,279,528,383 |
+| 48 → 49 | 223 | 12 | 677 | 298,051,031,602 |
+| 49 → 50 | 223 | 12 | 677 | 440,829,717,722 |
+
+On a W49a reference node, save `cardano-cli dijkstra query ledger-state
+--testnet-magic 164` as `eN/closing.json` during epochs 46–49 once
+`possibleRewardUpdate.rs` is complete. Save the next state as
+`e<N+1>/opening.json` before account changes. The capture used closing
+queries around slots 14,455–15,326 within each epoch. The extractor validates
+epoch numbers, GO stake and owner totals, and requires empty proposal lists.
+
+```sh
+python3 qa/tools/musashi_rewards.py ledger-state/src/test/resources/dijkstra/musashi-rewards.json.gz /path/to/reference
+./gradlew :ledger-state:test --tests '*MusashiRewardsTest'
+```
+
+The uncompressed projection hashes to
+`3cd8e42946e1aad8a2eeb83c70341c1b4b4ec58a45edca5f79943f1fa115c1b8`.
+The four cases are independently seeded. They exercise a 1.5% margin floor
+and no pledge cap. No proposals were active in these windows. Use the
+[Imp epoch comparisons](../ledger-conformance/docs/dijkstra-imp.md) for
+ratification and enactment evidence.
+
 ## Upgrade and recovery
 
 Dijkstra proposal records store the metadata URL and hash at optional CBOR
