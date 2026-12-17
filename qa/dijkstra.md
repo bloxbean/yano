@@ -253,9 +253,18 @@ Run the [archive test](#musashi-archive-replay) command with
 `alonzo-genesis.json` at the root of the capture (SHA-256
 `5e5b1f0776c6d84bcd15bc7df4f9368884b7c433296657e54722175ce71f1318`).
 The test loads the original Conway blocks into fresh RocksDB stores and
-uses the runtime's synchronous event bus and ledger subsystem. It uses the
-recorded validity flags for this prefix. The epoch-zero authorizations must
-survive genesis committee installation for the hard fork to ratify.
+uses the runtime's synchronous event bus and ledger subsystem. For each
+Conway transaction the Java engine must agree with the recorded result before
+the block can advance the stores. The test checks body size, body hash,
+reference script limits and execution budgets. The epoch-zero authorizations
+must survive genesis committee installation for the hard fork to ratify.
+
+Use a fresh database. Musashi uses decimal execution prices, and its direct
+start overrides the default cost models by language with Alonzo
+`extraConfig.costModels`. Dijkstra owner-signature checks need the original
+active and pending pool registrations, including relays and metadata. On this
+profile Yano keeps the certificate CBOR in both the live record and pool
+history. An old projection missing this information requires replay.
 
 Four child JVMs exit at different points.
 
@@ -272,12 +281,25 @@ Repeat the fork. At both points the 11,032 UTxOs must have the same digest
 because 9,727 is empty. The deposit obligation goes from 128,136,000,000
 to 28,136,000,000 lovelace as the hard-fork deposit is refunded.
 
-For the independent exports, copy the first 180 and 200 immutable chunks
-respectively as described in [the archive instructions](#frozen-musashi-tip-on-17-december-2026).
-The W49a offline tips are 9,726 and 10,780. Compare the reserves and treasury
-from these two epochs. For the parent, use `report` in
-[`musashi_utxo.py`](tools/musashi_utxo.py) over the whole CLI UTxO map.
-For the 568 accounts, sort by credential and SHA-256 the ASCII rows
+Continue using the checked Dijkstra block transition through the last
+epoch before endorsements. Reopen after block 12,501. For independent
+exports, follow [the archive instructions](#frozen-musashi-tip-on-17-december-2026)
+with each immutable prefix below.
+
+| Epoch | Chunks | Last block | Transactions checked in range | UTxOs | Accounts |
+|---|---|---|---|---|---|
+| 0–8 | 180 | 9,726 | 1,212 | 11,032 | 568 |
+| 9 | 200 | 10,780 | 185 | 11,557 | 594 |
+| 10 | 220 | 11,550 | 28,755 | 131,230 | 605 |
+| 11 | 240 | 12,501 | 24,423 | 127,998 | 617 |
+
+Require matching tip hashes, reserves, treasury and deposit obligations.
+For epochs 9–11 the epoch fees equal the CLI fee pot plus the signed
+`possibleRewardUpdate.deltaF`. Run `report` in
+[`musashi_utxo.py`](tools/musashi_utxo.py) over each whole CLI UTxO map.
+The epoch 10 map includes 67 reference scripts. Include the unwrapped
+tag-24 bytes as lowercase hex after `s=`.
+For accounts, sort by credential and SHA-256 the ASCII rows
 `type:hash balance pool` with one LF each. Use types 0 for keys and 1 for
 scripts, lowercase hex hashes, integer lovelace and `-` for no delegation.
 This checks the ledger publishers. Other subscribers and external archive

@@ -216,7 +216,10 @@ final class MusashiUtxoReplay {
                     .append(a.assetName()).append('=').append(a.quantity()));
             if (utxo.datumHash() != null) line.append(" h=").append(utxo.datumHash());
             if (utxo.inlineDatum() != null) line.append(" i=").append(HEX.formatHex(utxo.inlineDatum()));
-            assertThat(utxo.referenceScriptHash()).isNullOrEmpty();
+            if (utxo.referenceScriptHash() != null) {
+                assertThat(utxo.scriptRef()).isNotEmpty();
+                line.append(" s=").append(utxo.scriptRef());
+            }
             hash.update(line.append('\n').toString().getBytes(StandardCharsets.US_ASCII));
             count[0]++;
         });

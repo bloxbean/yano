@@ -3,6 +3,7 @@ package org.yanoproject.runtime.chain;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
+import com.bloxbean.cardano.yaci.core.config.YaciConfig;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
@@ -23,9 +24,14 @@ import org.yanoproject.api.events.GenesisBlockEvent;
 import org.yanoproject.api.events.PostEpochTransitionEvent;
 import org.yanoproject.api.events.PreEpochTransitionEvent;
 import org.yanoproject.api.events.UtxoStateAppliedEvent;
+import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
+import org.yanoproject.ledger.rules.phase2.ForecastHorizon;
+import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
 import org.yanoproject.ledgerstate.EpochBoundaryProcessor;
+import org.yanoproject.ledgerstate.governance.ConwayGenesisGovernance;
+import org.yanoproject.runtime.config.NetworkGenesisValuesFactory;
 import org.yanoproject.runtime.events.PropagatingEventBus;
 import org.yanoproject.runtime.genesis.DijkstraGenesis;
 import org.yanoproject.runtime.genesis.ShelleyGenesisParser;
@@ -35,12 +41,16 @@ import org.yanoproject.runtime.ledger.canonical.RocksCanonicalSnapshotSource;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.utxo.UtxoEventHandler;
+import org.yanoproject.runtime.validation.shadowsync.PreBlockState;
+import org.yanoproject.runtime.validation.shadowsync.SyncBlock;
+import org.yanoproject.runtime.validation.shadowsync.SyncBlockValidator;
 
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 
@@ -61,7 +71,11 @@ class MusashiForkTest {
         final DefaultUtxoStore utxo;
         final LedgerStateSubsystem ledger;
         final DefaultAccountStateStore accounts;
+        final JavaLedgerValidationEngine engine;
+        final DijkstraBlockTransition transition;
+        final SyncBlockValidator conway = new SyncBlockValidator();
         int epoch;
+        int transactions;
 
         Node(Path dir) throws Exception {
             var log = LoggerFactory.getLogger(MusashiForkTest.class);
@@ -86,11 +100,16 @@ class MusashiForkTest {
             ledger.setDijkstraUpgrade(DijkstraGenesis.load(Path.of(getClass()
                     .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString()));
             accounts = (DefaultAccountStateStore) ledger.accountStateStore();
+            engine = new JavaLedgerValidationEngine(new JulcScriptPhaseEvaluator(
+                    ForecastHorizon.of(() -> 6480, ledger.epochParamProvider().getEpochSlotCalc())));
+            transition = new DijkstraBlockTransition(engine, LeiosVoteFixture::musashiEpoch);
             var gate = chain.canonicalStateGate();
             gate.configureLedgerEpochReader(() -> RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts));
             gate.configureEpochCalculator(LeiosVoteFixture::musashiEpoch);
+            var governance = ConwayGenesisGovernance.load(config.getConwayGenesisFile(),
+                    NetworkGenesisValuesFactory.knownInitialTreasury(164)).orElseThrow();
             gate.installSnapshotSource(new RocksCanonicalSnapshotSource(chain.rocks()::db, () -> accounts,
-                    () -> utxo, accounts::getProtocolParameters, () -> false));
+                    () -> utxo, accounts::getProtocolParameters, () -> false, () -> governance));
             if (chain.getTip() == null) {
                 var genesis = ShelleyGenesisParser.parse(ROOT.resolve("shelley-genesis.json").toFile());
                 utxo.initializeFreshFullStateGenesis(genesis.initialFunds(), 164, Map.of(), Map.of(), 0, 0, "00".repeat(32));
@@ -128,10 +147,26 @@ class MusashiForkTest {
             var event = new BlockAppliedEvent(Era.Conway, slot, number, hex, block);
             chain.canonicalStateGate().runWrite(() -> {
                 chain.storeBlockHeader(hash, number, slot, raw.header().bytes());
-                chain.storeBlock(hash, number, slot, bytes);
                 if (number == 0) ledger.handleEraTransition(event);
                 int next = musashiEpoch(slot);
                 if (next != epoch) cross(next, slot, number, hex);
+                var parsed = SyncBlock.parse(bytes);
+                assertTrue(parsed.body().sizeMatches() && parsed.body().hashMatches());
+                if (raw.txCount() > 0) {
+                    try (var state = PreBlockState.ofGate(chain::canonicalStateGate).capture(slot).require("parent")) {
+                        var config = MusashiLedgerReplay.environment(header);
+                        var env = new ValidationEnv(slot, epoch, accounts.getParamTracker().getProtocolMajor(epoch),
+                                0, config.networkId(), config.slotConfig(), config.phase2EnvDigest(), state.forecastBasisSlot());
+                        var result = conway.validate(parsed, state.view(), env, List.of(engine), null);
+                        var verdicts = result.engines().getFirst().txs();
+                        assertEquals(raw.txCount(), verdicts.size());
+                        for (var tx : verdicts) assertEquals(SyncBlockValidator.Kind.AGREED, tx.kind(), tx::toString);
+                        assertTrue(result.refScripts().checked() && !result.refScripts().violated(), result.refScripts()::toString);
+                        assertTrue(result.exUnits().checked() && !result.exUnits().violated(), result.exUnits()::toString);
+                        transactions += verdicts.size();
+                    }
+                }
+                chain.storeBlock(hash, number, slot, bytes);
                 publish(event, slot, number, hex);
                 if (number == 0) {
                     var issuer = HexUtil.encodeHexString(Blake2bUtil.blake2bHash224(header.issuerVkey()));
@@ -186,16 +221,56 @@ class MusashiForkTest {
         }
 
         void commit() throws Exception {
-            var parent = RawBlock.of(chain.getBlockByNumber(9726L)).rawHeader();
-            var bytes = LeiosVoteFixture.bytes(9727);
+            assertEquals(0, applyDijkstra(LeiosVoteFixture.bytes(9727)));
+            checkPoint(true);
+        }
+
+        int applyDijkstra(byte[] bytes) {
+            var parent = RawBlock.of(chain.getBlockByNumber(chain.getTip().getBlockNumber())).rawHeader();
             var raw = RawBlock.of(bytes);
             var header = raw.rawHeader();
-            chain.storeBlockHeader(header.hash(), 9727L, header.slot(), raw.header().bytes());
-            var engine = new JavaLedgerValidationEngine(new MusashiLedgerReplay.ExecutionCounter());
-            var transition = new DijkstraBlockTransition(engine, LeiosVoteFixture::musashiEpoch);
-            assertTrue(transition.checkAndCommit(chain, accounts, utxo, parent, bytes, null,
-                    MusashiLedgerReplay.environment(header)).isEmpty());
-            checkPoint(true);
+            int next = musashiEpoch(header.slot());
+            if (next != epoch) {
+                chain.canonicalStateGate().runWrite(() -> cross(next, header.slot(), header.blockNumber(),
+                        HexUtil.encodeHexString(header.hash())));
+            }
+            chain.storeBlockHeader(header.hash(), header.blockNumber(), header.slot(), raw.header().bytes());
+            var checked = transition.checkAndCommit(chain, accounts, utxo, parent, bytes, null,
+                    MusashiLedgerReplay.environment(header));
+            assertEquals(raw.txCount(), checked.size());
+            return checked.size();
+        }
+
+        void replayDijkstra() throws Exception {
+            assertTrue(MusashiHistoryTest.readImmutable(ROOT.resolve("history"), (bytes, hash, slot) -> {
+                if (slot <= 194421) return false;
+                transactions += applyDijkstra(bytes);
+                long height = chain.getTip().getBlockNumber();
+                if (height == 10780) {
+                    assertEquals(185, transactions);
+                    checkEpochEnd("e0bcf884504ff8b42343ef8efd9942f3b4065035d64b0fc387217747bf2d7a3c",
+                            43_688_000_000L, 39_304_252L, 70_670_877_417_329L, 14_929_160_898_235_537L);
+                    MusashiUtxoReplay.compare(utxo, height, 11557, "ae1bc12ff61549f3aec40fb278023c9bb5ffb3d87b6caf2277a616974d0ab6c1");
+                    checkAccounts(594, "a7f2ab1d63b69573b834f6465e7795e168a5838bb738acbdc4e3d2fec48689b1");
+                } else if (height == 11550) {
+                    assertEquals(28_940, transactions);
+                    checkEpochEnd("abe46bdd3465bc5dd89973ecc02215dee9c1c11f7a1b3d29747c697afe260521",
+                            50_710_000_000L, 18_033_417_635L, 79_628_404_687_899L, 14_920_174_877_734_915L);
+                    MusashiUtxoReplay.compare(utxo, height, 131230, "af2328f46ada7efc0d0fc080418a9c026cad8f59f2aad06fad41b11d19e721e5");
+                    checkAccounts(605, "84c9c39f6394b46b1a645681f4c46d76c46c8f64b8ae0b50de5404bed0ff4198");
+                }
+                return height == 12501;
+            }));
+            assertEquals(53_363, transactions);
+        }
+
+        void checkEpochEnd(String hash, long deposits, long fees, long treasury, long reserves) {
+            assertEquals(hash, HexUtil.encodeHexString(chain.getTip().getBlockHash()));
+            assertEquals(BigInteger.valueOf(deposits), accounts.depositObligations().total());
+            assertEquals(BigInteger.valueOf(fees), accounts.getEpochFees(epoch));
+            var pots = accounts.getAdaPotTracker().getAdaPot(epoch).orElseThrow();
+            assertEquals(BigInteger.valueOf(treasury), pots.treasury());
+            assertEquals(BigInteger.valueOf(reserves), pots.reserves());
         }
 
         @Override
@@ -208,11 +283,13 @@ class MusashiForkTest {
     }
 
     public static void main(String[] args) throws Exception {
+        YaciConfig.INSTANCE.setReturnTxBodyCbor(true);
         try (var node = new Node(Path.of(args[0]))) {
             switch (args[1]) {
                 case "publish" -> {
                     node.bus.subscribe(UtxoStateAppliedEvent.class, context -> {
                         if (context.event().blockAppliedEvent().blockNumber() == 9726) {
+                            assertEquals(1212, node.transactions);
                             assertEquals(9726, node.utxo.getLastAppliedBlock());
                             assertTrue(node.accounts.getLatestAppliedSlot() < 194381);
                             Runtime.getRuntime().halt(51);
@@ -251,10 +328,21 @@ class MusashiForkTest {
         ForkProcess.interrupt(MusashiForkTest.class, path, "boundary", 52);
         ForkProcess.interrupt(MusashiForkTest.class, path, "commit", 53);
         ForkProcess.interrupt(MusashiForkTest.class, path, "rollback", 54);
+        var returnCbor = YaciConfig.INSTANCE.isReturnTxBodyCbor();
+        YaciConfig.INSTANCE.setReturnTxBodyCbor(true);
         try (var node = new Node(path)) {
             node.checkPoint(false);
             node.tick();
             node.commit();
+            node.replayDijkstra();
+        } finally {
+            YaciConfig.INSTANCE.setReturnTxBodyCbor(returnCbor);
+        }
+        try (var reopened = new Node(path)) {
+            reopened.checkEpochEnd("b886898d95a22d14ac8c4d94b6f64dadb76f9235eabfc15b4c3dc33dad5d0454",
+                    54_734_000_000L, 22_763_456_469L, 88_365_003_838_267L, 14_911_392_368_130_623L);
+            MusashiUtxoReplay.compare(reopened.utxo, 12501, 127998, "54beee35703b0d46ba793893fefa0316ee20455fec73a81d9adf7e7811083590");
+            reopened.checkAccounts(617, "4f0911993e577d1b74ecb7898708de4036d583c489031ba20e2e9269c2e3e6b6");
         }
     }
 }

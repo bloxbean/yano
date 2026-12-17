@@ -31,7 +31,11 @@ def report(label, rows):
         for policy, amounts in sorted(assets.items()):
             for name, quantity in sorted(amounts.items()):
                 fields.append(f"{policy.hex()}.{name.hex()}={quantity}")
-        if len(output) > 2:
+        if isinstance(output, dict) and set(output) == {0, 1, 3}:
+            if not isinstance(output[3], cbor2.CBORTag) or output[3].tag != 24:
+                raise ValueError("Expected a tag-24 reference script")
+            fields.append("s=" + output[3].value.hex())
+        elif len(output) > 2:
             if not isinstance(output, dict) or set(output) != {0, 1, 2} or output[2][0] != 1:
                 raise ValueError("Expected an inline datum and no reference script")
             fields.append("i=" + output[2][1].value.hex())
