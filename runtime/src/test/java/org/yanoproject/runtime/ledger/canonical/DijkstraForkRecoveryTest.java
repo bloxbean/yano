@@ -32,15 +32,12 @@ import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 
 import java.math.BigInteger;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.fail;
 
 /** Real, empty W49a fork blocks on a sparse ledger with a pending PV12 hard fork. */
 class DijkstraForkRecoveryTest {
@@ -74,17 +71,11 @@ class DijkstraForkRecoveryTest {
         return store;
     }
 
-    private static byte[] block(int n) throws Exception {
-        try (var in = DijkstraForkRecoveryTest.class.getResourceAsStream("/dijkstra/musashi-w49/block-" + n + ".cbor")) {
-            return in.readAllBytes();
-        }
-    }
-
     private static void prepare(TickingTestNode node, DefaultUtxoStore store) throws Exception {
         node.finalizeParams(7);
         node.tracker.applyEnactedParamChange(8, ProtocolParamUpdate.builder()
                 .maxBlockExMem(BigInteger.valueOf(72_000_000)).maxBlockExSteps(BigInteger.valueOf(20_000_000_000L)).build());
-        var bytes = block(9726);
+        var bytes = LeiosVoteFixture.bytes(9726);
         var raw = RawBlock.of(bytes);
         var header = raw.rawHeader();
         assertThat(HexUtil.encodeHexString(header.hash())).isEqualTo(PARENT);
@@ -112,7 +103,7 @@ class DijkstraForkRecoveryTest {
 
     private static void commit(TickingTestNode node, DefaultUtxoStore store) throws Exception {
         var parent = LeiosVoteFixture.read(9726).rawHeader();
-        var bytes = block(9727);
+        var bytes = LeiosVoteFixture.bytes(9727);
         var raw = RawBlock.of(bytes);
         var header = raw.rawHeader();
         assertThat(HexUtil.encodeHexString(header.hash())).isEqualTo(CHILD);
@@ -164,29 +155,12 @@ class DijkstraForkRecoveryTest {
         }
     }
 
-    private static void interrupt(Path dir, String phase, int expected) throws Exception {
-        var log = dir.resolveSibling(phase + ".log");
-        var java = Path.of(System.getProperty("java.home"), "bin", "java");
-        var classpath = System.getProperty("yano.test.runtime-classpath", System.getProperty("java.class.path"));
-        var child = new ProcessBuilder(java.toString(), "-Xmx512m", "-XX:ActiveProcessorCount=2",
-                "-cp", classpath, DijkstraForkRecoveryTest.class.getName(), dir.toString(), phase)
-                .directory(dir.getParent().toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
-        try {
-            if (!child.waitFor(90, TimeUnit.SECONDS))
-                fail("Child timed out during " + phase + "\n" + Files.readString(log));
-            if (child.exitValue() != expected)
-                fail("Child exit " + child.exitValue() + " during " + phase + "\n" + Files.readString(log));
-        } finally {
-            if (child.isAlive()) child.destroyForcibly().waitFor();
-        }
-    }
-
     @Test
     void resumeAfterRewardsAndRollbackTheFirstDijkstraBlock(@TempDir Path path) throws Exception {
         var db = path.resolve("chain");
-        interrupt(db, "tick", 41);
-        interrupt(db, "commit", 42);
-        interrupt(db, "rollback", 43);
+        ForkProcess.interrupt(DijkstraForkRecoveryTest.class, db, "tick", 41);
+        ForkProcess.interrupt(DijkstraForkRecoveryTest.class, db, "commit", 42);
+        ForkProcess.interrupt(DijkstraForkRecoveryTest.class, db, "rollback", 43);
         try (var node = open(db); var store = utxos(node)) {
             assertThat(node.gate.tip().blockHash()).isEqualTo(PARENT);
             assertThat(node.accounts.getLatestAppliedSlot()).isEqualTo(194421);

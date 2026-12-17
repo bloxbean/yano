@@ -30,8 +30,12 @@ public final class LeiosVoteFixture {
     private LeiosVoteFixture() {}
 
     public static RawBlock read(int n) throws IOException {
+        return RawBlock.of(bytes(n));
+    }
+
+    public static byte[] bytes(int n) throws IOException {
         try (var stream = LeiosVoteFixture.class.getResourceAsStream("/dijkstra/musashi-w49/block-" + n + ".cbor")) {
-            return RawBlock.of(stream.readAllBytes());
+            return stream.readAllBytes();
         }
     }
 
