@@ -4,6 +4,11 @@ Track [issue 239](https://github.com/bloxbean/yano/issues/239) and
 [ADR-066](../adr/066-dijkstra-and-linear-leios.md). No network is approved for
 Dijkstra operation. Retain the existing Byron through Conway release checks.
 
+The [frozen Musashi tip](#frozen-musashi-tip-on-17-december-2026) covers the
+chain from genesis through epoch 57. See the [reward comparisons](#musashi-reward-parity)
+for four real boundaries and the [W49 Imp coverage](../ledger-conformance/docs/dijkstra-imp.md)
+for independent rule execution. These are distinct checks.
+
 ## Reproduce the evidence
 
 Use the repository's pinned Yaci `0.5.0-pre18-c6c1f43-SNAPSHOT` and CCL
@@ -165,6 +170,13 @@ neither the body nor the companion for 31,395. A new connection directly to
 the same relay fetches both certificates and verifies 1,223 and 236 transactions
 respectively. The harness replaces the session. This does not exercise automatic
 selection of a different relay.
+
+The assessed replay checks the running EB reference-script budget before
+applying each transaction. For the historical transaction in
+`MusashiDijkstraTest`, the seven V3 reference scripts total 26,228 bytes.
+With a synthetic 30,000-byte EB limit, a preceding charge of 3,772 passes
+and 3,773 produces `EbRefScriptsSizeTooBig`. The raw archive check cannot
+substitute for this ledger-dependent calculation.
 
 The second replay begins at 31,368 with the spent outputs, eleven unchanged
 inputs and seven registered script accounts. It requires successful execution
@@ -457,6 +469,64 @@ The CLI can change the output container or asset order, so compare address, coin
 all asset quantities, datum hash, inline bytes and reference script bytes.
 The replay trusts the recorded transaction validity flags. It does not verify
 Praos, independently execute every script or qualify public PV12 ledger sync.
+
+### Frozen Musashi tip on 17 December 2026
+
+W49a reported 100.00% at block **59,003**, slot **1234505**, epoch **57**,
+hash `da9163efb4abf90b01918f5916dcb4343136a52bbcf82938d8b594ed9a4c6152`.
+A separate Haskell node synced from genesis in about 36 minutes with three
+CPU cores. It was then stopped and restarted without network access. All three
+tip reads (online, before offline export and after export) agreed.
+
+The Yano archive test read 58,896 immutable and 108 volatile blocks including block zero. It verified
+17,841 certificates and replayed 16,304,356 transaction bodies. Linux ARM64
+with Java 25 and a 2 GiB heap took 180 seconds for the test, excluding transfer
+and export. A second Gradle run on macOS took 2m 32s against the copied
+archive and returned identical counts and the same tip hash. These times
+measure offline replay. They do not measure Yano network sync.
+
+| Independent CLI comparison | Result |
+|---|---:|
+| Unspent outputs, including asset quantities, datum and script fields | 149,952 |
+| Instant stake balances | 683 |
+| Registered stake accounts and delegation targets | 678 |
+| Active pools, including BLS keys and registration epochs | 147 |
+| DReps with deposits | 1 |
+| Pools producing blocks in previous and current epoch | 141 and 37 |
+| Deposit pot in lovelace | 75,356,000,000 |
+| Fee snapshot in lovelace | 421,779,520,353 |
+| Fee pot in lovelace | 428,247,185,847 |
+
+The CLI also reported 14,532,751,112,172,920 lovelace in reserves,
+476,231,830,664,357 in treasury and no open proposals. These are reference
+readings. Continuous replay does not yet derive these balances or independently
+ratify the governance history. The [reward comparison](#musashi-reward-parity)
+checks earlier boundaries. The [live transaction replay](#combined-w49-qualification)
+assesses a shorter range with JuLC. Keep those results separate from the archive
+comparison, which uses the validity flags, per-epoch stake and enacted parameters.
+
+The raw export SHA-256 digests identify this point only. The reference node
+and its isolated restart both exited cleanly after capture.
+
+| File | SHA-256 |
+|---|---|
+| `ledger.json` | `742015de45daec4e57d83187eda8fc61beebafb5479756acf4d7ab4b30e3a987` |
+| `utxo.cbor` | `e97ea3ac1831fe7a84b8713362fd2e229ee72d68abfada1fec3467a5dc350881` |
+
+Use the W49a `cardano-cli` on PATH with `CARDANO_NODE_SOCKET_PATH` pointing
+at the reference node. Start the watcher before epoch 12. Use a fresh directory
+per chain. The watcher checks for skipped epochs and writes each epoch's
+`tip.json` last. After sync, isolate the reference node and restart it offline
+before the second command.
+
+```sh
+python3 qa/tools/musashi_history.py watch /absolute/path/to/capture
+# After the offline restart
+python3 qa/tools/musashi_history.py export /absolute/path/to/capture
+```
+
+Then stop the node and copy its checkpointed database and Shelley genesis
+as described in [Musashi archive replay](#musashi-archive-replay).
 
 ### Musashi reward parity
 
