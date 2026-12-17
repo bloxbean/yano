@@ -6,6 +6,12 @@ import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.rocksdb.RocksDB;
+import org.rocksdb.RocksDBException;
+import org.rocksdb.WriteBatch;
+import org.yanoproject.api.chain.ChainPoint;
+import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.LedgerValidationEngine;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
@@ -16,6 +22,8 @@ import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import org.yanoproject.ledger.rules.view.OverlayLedgerView;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
+import org.yanoproject.runtime.ledger.canonical.RocksCanonicalSnapshotSource;
+import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.EndorserLimits;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
@@ -56,6 +64,53 @@ public final class DijkstraBlockTransition {
             throw new LedgerStateUnavailableException("Missing enacted PV12 parameters for epoch " + epoch);
         var committee = companion == null ? null : new LeiosCommittee(accounts.leiosStakeForVotingEpoch(epoch));
         return check(parent, bytes, companion, before, env, limits, committee);
+    }
+
+    /**
+     * Append to a separately selected header chain. The caller supplies the ticked parent view
+     * and owns Praos verification. The public sync capability gate stays closed.
+     */
+    Checked checkAndCommit(DirectRocksDBChainState chain, DefaultAccountStateStore accounts,
+                           DefaultUtxoStore utxos, RawHeader parent, byte[] body, byte[] data,
+                           OverlayLedgerView before, ValidationEnv env) {
+        var gate = chain.canonicalStateGate();
+        byte[] bytes = body.clone();
+        byte[] companion = data == null ? null : data.clone();
+        try (var write = gate.enterWrite()) {
+            boolean committed = false;
+            try {
+                gate.eraBoundary().requireReady();
+                if (RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != env.currentEpoch())
+                    throw new LedgerStateUnavailableException("Incomplete epoch transition before ranking block");
+                var checked = check(parent, bytes, companion, before, env, accounts);
+                var header = RawBlock.of(bytes).rawHeader();
+                var point = new ChainPoint(parent.blockNumber(), parent.slot(), HexUtil.encodeHexString(parent.hash()));
+                var event = new BlockAppliedEvent(checked.block().getEra(), header.slot(), header.blockNumber(),
+                        HexUtil.encodeHexString(header.hash()), checked.block());
+                var fees = checked.transactions().stream().map(DijkstraChecks.Applied::fee)
+                        .reduce(BigInteger.ZERO, BigInteger::add);
+                synchronized (chain) {
+                    var tip = chain.getTip();
+                    var selected = chain.getBlockHeaderByNumber(header.blockNumber());
+                    if (tip == null || tip.getBlockNumber() != parent.blockNumber() || tip.getSlot() != parent.slot()
+                            || !Arrays.equals(tip.getBlockHash(), parent.hash()) || selected == null
+                            || !Arrays.equals(selected, chain.getBlockHeader(header.hash())))
+                        throw new LedgerStateUnavailableException("Ranking block does not extend the selected point");
+                    try (var batch = new WriteBatch()) {
+                        var database = (RocksDB) chain.getDb();
+                        chain.stageBody(batch, header.hash(), header.blockNumber(), header.slot(), bytes, companion);
+                        accounts.stageDijkstraBlock(database, batch, point, event, fees);
+                        utxos.applyDijkstraBlock(database, batch, point, event);
+                        committed = true;
+                    } catch (RocksDBException failure) {
+                        throw new IllegalStateException("Cannot stage Dijkstra block " + header.blockNumber(), failure);
+                    }
+                }
+                return checked;
+            } finally {
+                if (!committed) write.markUnchanged();
+            }
+        }
     }
 
     Checked check(RawHeader parent, byte[] bytes, byte[] companion, OverlayLedgerView before,

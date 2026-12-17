@@ -19,6 +19,7 @@ import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.ChainBlockReader;
+import org.yanoproject.api.chain.ChainPoint;
 import org.yanoproject.api.CanonicalBlockReference;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.model.CredentialKey;
@@ -187,6 +188,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     private static final byte[] META_BOUNDARY_COORDINATES =
             "meta.boundary.coordinates.v1".getBytes(StandardCharsets.UTF_8);
     private static final byte[] MARKER_PV10_REVERSE_REBUILD = "meta.pv10_drep_reverse_rebuild".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] META_CHECKED_HASH = "meta.checked_block_hash".getBytes(StandardCharsets.UTF_8);
     private static final byte[] META_LAST_APPLIED_SLOT = "meta.last_applied_slot".getBytes(StandardCharsets.UTF_8);
     private static final byte[] META_EPOCH_BOUNDARY_STATE_VERSION =
             "meta.epoch_boundary_state_version".getBytes(StandardCharsets.UTF_8);
@@ -3295,14 +3297,35 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
 
     @Override
     public void applyBlock(BlockAppliedEvent event) {
-        if (!enabled) return;
-        Block block = event.block();
-        if (block == null) return;
+        if (!enabled || event.block() == null) return;
+        try (var batch = new WriteBatch(); var options = new WriteOptions()) {
+            stageBlock(event, batch, null);
+            db.write(options, batch);
+        } catch (Exception ex) {
+            log.error("Account state apply failed for block {}: {}", event.blockNumber(), ex.toString(), ex);
+            throw new RuntimeException("Account state apply failed for block " + event.blockNumber(), ex);
+        }
+    }
 
+    /** Stage the checked transition in the same database and batch as the body and UTxO delta. */
+    public void stageDijkstraBlock(RocksDB database, WriteBatch batch, ChainPoint parent,
+                                   BlockAppliedEvent event, BigInteger fees) throws RocksDBException {
+        if (!enabled || db != database || event.era() != Era.Dijkstra || fees == null || fees.signum() < 0)
+            throw new IllegalStateException("Expected enabled Dijkstra accounts in the chain database");
+        byte[] number = db.get(cfState, META_LAST_APPLIED_BLOCK);
+        byte[] hash = db.get(cfState, META_CHECKED_HASH);
+        if (number == null || ByteBuffer.wrap(number).getLong() != parent.blockNumber()
+                || getLatestAppliedSlot() != parent.slot()
+                || hash != null && !parent.blockHash().equals(HexUtil.encodeHexString(hash)))
+            throw new IllegalStateException("Account cursor does not match the ranking block parent");
+        stageBlock(event, batch, fees);
+    }
+
+    private void stageBlock(BlockAppliedEvent event, WriteBatch batch, BigInteger checkedFees) throws RocksDBException {
+        Block block = event.block();
         long slot = event.slot();
         long blockNo = event.blockNumber();
-
-        try (WriteBatch batch = new WriteBatch(); WriteOptions wo = new WriteOptions()) {
+        try {
             int currentEpoch = epochForSlot(slot);
 
             List<DeltaOp> deltaOps = new ArrayList<>();
@@ -3402,7 +3425,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
 
             // Track per-pool block count and per-epoch fees
-            trackBlockCountAndFees(block, currentEpoch, slot, txs, invalidIdx, batch, deltaOps);
+            trackBlockCountAndFees(block, currentEpoch, slot, txs, invalidIdx, checkedFees, batch, deltaOps);
+            if (checkedFees != null) {
+                deltaOps.add(new DeltaOp(OP_PUT, META_CHECKED_HASH, db.get(cfState, META_CHECKED_HASH)));
+                batch.put(cfState, META_CHECKED_HASH, HexUtil.decodeHexString(event.blockHash()));
+            }
 
             // Update total deposited
             if (totalDepositedDelta.signum() != 0) {
@@ -3433,10 +3460,6 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             batch.put(cfState, META_LAST_APPLIED_SLOT,
                     ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(slot).array());
 
-            db.write(wo, batch);
-        } catch (Exception ex) {
-            log.error("Account state apply failed for block {}: {}", blockNo, ex.toString(), ex);
-            throw new RuntimeException("Account state apply failed for block " + blockNo, ex);
         } finally {
             batchForwardDeleg = null;
             batchReverseAdded = null;
@@ -4393,7 +4416,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      * boundary via {@link #aggregateBlockCounts} and {@link #aggregateEpochFees}.
      */
     private void trackBlockCountAndFees(Block block, int epoch, long slot,
-                                        List<TransactionBody> txs, Set<Integer> invalidIdx,
+                                        List<TransactionBody> txs, Set<Integer> invalidIdx, BigInteger checkedFees,
                                         WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
         // Per-block issuer entry (idempotent: same slot → same poolHash)
         if (block.getHeader() != null && block.getHeader().getHeaderBody() != null) {
@@ -4410,20 +4433,21 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
 
         // Per-block fee entry (idempotent: same slot → same fee)
-        if (txs != null) {
+        // The checked path already resolved collateral and batch fees on the pre-block view.
+        BigInteger blockFees = checkedFees;
+        if (blockFees == null && txs != null) {
             var feeResolver = new FeeResolver(utxoState);
-            BigInteger blockFees = BigInteger.ZERO;
+            blockFees = BigInteger.ZERO;
             for (int i = 0; i < txs.size(); i++) {
                 BigInteger fee = feeResolver.resolveFee(txs.get(i), invalidIdx.contains(i));
                 if (fee != null) blockFees = blockFees.add(fee);
             }
-
-            if (blockFees.signum() > 0) {
-                byte[] feeKey = blockFeeKey(epoch, slot);
-                byte[] feePrev = db.get(cfState, feeKey);
-                batch.put(cfState, feeKey, AccountStateCborCodec.encodeEpochFees(blockFees));
-                deltaOps.add(new DeltaOp(OP_PUT, feeKey, feePrev));
-            }
+        }
+        if (blockFees != null && blockFees.signum() > 0) {
+            byte[] feeKey = blockFeeKey(epoch, slot);
+            byte[] feePrev = db.get(cfState, feeKey);
+            batch.put(cfState, feeKey, AccountStateCborCodec.encodeEpochFees(blockFees));
+            deltaOps.add(new DeltaOp(OP_PUT, feeKey, feePrev));
         }
     }
 
@@ -5122,6 +5146,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
     }
 
+    static byte[] completedGeneration(long rowCount) {
+        return ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN)
+                .put((byte) 1).put(SNAPSHOT_GENERATION_COMPLETE).putLong(rowCount).array();
+    }
+
     static byte[] snapshotGenerationKey(int epoch) {
         byte[] key = Arrays.copyOf(META_SNAPSHOT_GENERATION_PREFIX,
                 META_SNAPSHOT_GENERATION_PREFIX.length + 4);
@@ -5216,10 +5245,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                         }
                     }
                 }
-                byte[] completeValue = ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN)
-                        .put((byte) 1).put(SNAPSHOT_GENERATION_COMPLETE)
-                        .putLong(rowCount).array();
-                finalBatch.put(cfState, snapshotGenerationKey(epoch), completeValue);
+                finalBatch.put(cfState, snapshotGenerationKey(epoch), completedGeneration(rowCount));
                 finalBatch.put(cfState, META_LAST_SNAPSHOT_EPOCH,
                         ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(epoch).array());
                 db.write(options, finalBatch);

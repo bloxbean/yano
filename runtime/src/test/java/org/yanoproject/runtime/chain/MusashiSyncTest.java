@@ -146,11 +146,15 @@ final class MusashiSyncTest {
         byte[] hash;
         byte[] companion;
         var committee = new LeiosCommittee(LeiosVoteFixture.epoch30Snapshot());
+        var checked = dir.resolve("checked");
+        dir = dir.resolve("availability");
         try (var db = new DirectRocksDBChainState(dir.toString())) {
             new Session().run(db, MusashiUtxoReplay.START, 1);
             follow(db, MusashiUtxoReplay.LAST);
             verifyRange(db, committee);
             MusashiUtxoReplay.bootstrapAndApply(db, committee);
+            if (Boolean.getBoolean("yano.qualifyJulcDijkstra"))
+                MusashiAtomicReplay.verify(checked, db);
             hash = RawBlock.of(db.getBlockByNumber(31399L)).rawHeader().hash();
             companion = db.companion(hash);
             assertThat(verifyStored(db, hash, committee).getTransactionBodies()).hasSize(1518);
