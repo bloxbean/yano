@@ -72,9 +72,9 @@ public final class DijkstraBlockTransition {
      * Append to a separately selected header chain after the epoch tick and Praos verification.
      * Capture the ledger under the write lock. Never return a view backed by the closed snapshot.
      */
-    List<DijkstraChecks.Applied> checkAndCommit(DirectRocksDBChainState chain, DefaultAccountStateStore accounts,
-                                                DefaultUtxoStore utxos, RawHeader parent, byte[] body, byte[] data,
-                                                ValidationEnv env) {
+    public List<DijkstraChecks.Applied> checkAndCommit(
+            DirectRocksDBChainState chain, DefaultAccountStateStore accounts, DefaultUtxoStore utxos,
+            RawHeader parent, byte[] body, byte[] data, ValidationEnv env) {
         var gate = chain.canonicalStateGate();
         byte[] bytes = body.clone();
         byte[] companion = data == null ? null : data.clone();
