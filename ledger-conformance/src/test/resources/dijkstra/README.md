@@ -19,6 +19,7 @@ Keep old captures when adding a new protocol revision.
 | Conway | Reuse [conway2.block](../../../../../runtime/src/test/resources/wallet/eras/conway2.block) through the existing Gradle property. Decode the hex. | Block 1183499, parallel arrays, one transaction. |
 | DijkstraNet, magic 6 | [Yaci vectors and attribution][dijkstra], from blinklabs-io/gouroboros v0.217.1 (Apache-2.0), cardano-node 11.2.0. Prefix decoded `dijkstranet-first-block.txt` with `82 08` to restore the era envelope. | Block 64739, ten header fields, unified empty body, no certificate flag. |
 | Musashi, magic 164 | [Yaci w49 capture][w49] on 2026-12-10. Decode each same-named `.hex` into `.cbor` without re-encoding. | Block 31573, twelve header fields, flag false, one inline transaction. |
+| Musashi W49a, 17 December archive | Original immutable block envelopes 9726 (slot 194381) and 9727 (slot 194421) at the epoch 9 fork. | Last Conway and first Dijkstra block. Both are empty. The runtime fork recovery test pins both header hashes. |
 | Musashi, same capture | Blocks 31395 and 31396 and the two LeiosFetch V16 replies for EB `d0a14566…`. | The parent announces the EB. The child carries a certificate and zero inline transactions. Match all 236 ordered references and transaction IDs. |
 
 For an independent check, take slices of the original CBOR. Use Blake2b-256 for the whole ten-field
