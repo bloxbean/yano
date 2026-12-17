@@ -196,32 +196,43 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         String url = "jdbc:sqlite:" + history.resolve("leios.imm.db").toUri() + "?mode=ro&immutable=1";
         try (var db = DriverManager.getConnection(url);
              var eb = db.prepareStatement(ENDORSER)) {
-            for (int i = 0; previous == null || previous.blockNumber() < height; i++) {
-                var base = history.resolve("immutable/%05d".formatted(i));
-                if (!Files.exists(Path.of(base + ".chunk"))) {
-                    replayTail(history, tip);
-                    break;
-                }
-                var bytes = Files.readAllBytes(Path.of(base + ".chunk"));
-                var index = ByteBuffer.wrap(Files.readAllBytes(Path.of(base + ".secondary")));
-                // W49 secondary entries are 56 bytes. Each offset names the start of one full block.
-                while (index.hasRemaining()) {
-                    int start = Math.toIntExact(index.getLong());
-                    index.getLong(); // header offset, header length and CRC
-                    byte[] hash = new byte[32];
-                    index.get(hash);
-                    long slot = index.getLong();
-                    int end = index.hasRemaining() ? Math.toIntExact(index.getLong(index.position())) : bytes.length;
-                    try {
-                        apply(Arrays.copyOfRange(bytes, start, end), hash, slot, eb);
-                    } catch (Exception | AssertionError failure) {
-                        throw new AssertionError("Musashi slot " + slot, failure);
-                    }
-                    if (previous.blockNumber() == height) break;
+            boolean complete = readImmutable(history, (bytes, hash, slot) -> {
+                apply(bytes, hash, slot, eb);
+                return previous.blockNumber() == height;
+            });
+            if (!complete) replayTail(history, tip);
+        }
+        compareReference(root, tip);
+    }
+
+    @FunctionalInterface
+    interface BlockVisitor {
+        boolean visit(byte[] bytes, byte[] hash, long slot) throws Exception;
+    }
+
+    static boolean readImmutable(Path history, BlockVisitor visitor) throws Exception {
+        for (int i = 0; ; i++) {
+            var base = history.resolve("immutable/%05d".formatted(i));
+            if (!Files.exists(Path.of(base + ".chunk"))) {
+                return false;
+            }
+            var bytes = Files.readAllBytes(Path.of(base + ".chunk"));
+            var index = ByteBuffer.wrap(Files.readAllBytes(Path.of(base + ".secondary")));
+            // W49 secondary entries are 56 bytes. Each offset names the start of one full block.
+            while (index.hasRemaining()) {
+                int start = Math.toIntExact(index.getLong());
+                index.getLong(); // header offset, header length and CRC
+                byte[] hash = new byte[32];
+                index.get(hash);
+                long slot = index.getLong();
+                int end = index.hasRemaining() ? Math.toIntExact(index.getLong(index.position())) : bytes.length;
+                try {
+                    if (visitor.visit(Arrays.copyOfRange(bytes, start, end), hash, slot)) return true;
+                } catch (Exception | AssertionError failure) {
+                    throw new AssertionError("Musashi slot " + slot, failure);
                 }
             }
         }
-        compareReference(root, tip);
     }
 
     private void compareReference(Path directory, JsonNode tip) throws IOException {

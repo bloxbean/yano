@@ -246,6 +246,43 @@ sparse parent, era schedule, pending action and completed rewards step.
 The test isolates crash recovery from Praos and full-history calculation.
 The halts test process loss with an intact disk. Storage loss is outside this test.
 
+### Fork recovery from Musashi genesis
+
+Run the [archive test](#musashi-archive-replay) command with
+`--tests '*MusashiForkTest'` in place of the history test. Also put the W49a
+`alonzo-genesis.json` at the root of the capture (SHA-256
+`5e5b1f0776c6d84bcd15bc7df4f9368884b7c433296657e54722175ce71f1318`).
+The test loads the original Conway blocks into fresh RocksDB stores and
+uses the runtime's synchronous event bus and ledger subsystem. It uses the
+recorded validity flags for this prefix. The epoch-zero authorizations must
+survive genesis committee installation for the hard fork to ratify.
+
+Four child JVMs exit at different points.
+
+1. Halt after the UTxO acknowledgement at block 9,726, before its account update.
+2. Recover the account cursor, tick into epoch 9, then halt after the durable
+   boundary checkpoint and before the post-epoch event.
+3. Run startup recovery, check and commit the first PV12 block, then halt.
+4. Verify the committed state, rewind the chain to 9,726 and halt before
+   the projections rewind.
+
+Reopen, reconcile both stores and require the original completed epoch 8,
+the original balances and the absence of the orphaned epoch 9 parameters.
+Repeat the fork. At both points the 11,032 UTxOs must have the same digest
+because 9,727 is empty. The deposit obligation goes from 128,136,000,000
+to 28,136,000,000 lovelace as the hard-fork deposit is refunded.
+
+For the independent exports, copy the first 180 and 200 immutable chunks
+respectively as described in [the archive instructions](#frozen-musashi-tip-on-17-december-2026).
+The W49a offline tips are 9,726 and 10,780. Compare the reserves and treasury
+from these two epochs. For the parent, use `report` in
+[`musashi_utxo.py`](tools/musashi_utxo.py) over the whole CLI UTxO map.
+For the 568 accounts, sort by credential and SHA-256 the ASCII rows
+`type:hash balance pool` with one LF each. Use types 0 for keys and 1 for
+scripts, lowercase hex hashes, integer lovelace and `-` for no delegation.
+This checks the ledger publishers. Other subscribers and external archive
+publication have their own recovery requirements.
+
 ### Execution against the ledger
 
 The assessed replay feeds original bytes to `DijkstraBlockTransition`. It checks
