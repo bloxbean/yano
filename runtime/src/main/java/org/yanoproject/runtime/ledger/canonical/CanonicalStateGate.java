@@ -492,8 +492,8 @@ public final class CanonicalStateGate {
         if (unavailable != null) {
             return Lookup.unavailable("canonical snapshot unavailable: " + unavailable);
         }
-        if (purpose == SnapshotPurpose.SHADOW_SYNC) {
-            return Lookup.unavailable("SHADOW_SYNC snapshots are captured inside the block's write section "
+        if (purpose == SnapshotPurpose.SHADOW_SYNC || purpose == SnapshotPurpose.SYNC) {
+            return Lookup.unavailable(purpose + " snapshots are captured inside the block's write section "
                     + "(captureInWriteSection)");
         }
         int cap = maxLiveSnapshots;

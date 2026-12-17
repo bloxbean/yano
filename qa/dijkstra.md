@@ -192,7 +192,15 @@ independent upstreams and the long-running node recovery path.
 ### Checked block commit
 
 With both qualification flags set, the supervised test also builds a separate
-ledger database at 31,368. Stage the selected header independently. Verify the
+ledger database at 31,368. Include the 21,812 spent inputs and eleven
+unchanged references and collateral inputs. Read those eleven back separately
+at both ends of the differential and after rollback, including script bytes.
+Capture the ticked parent with `SnapshotPurpose.SYNC` under the canonical
+write lock. Require the published slot, hash and effective epoch to match.
+Release the snapshot on success or failure. The independent in-memory view
+receives the checked effects for comparison only.
+
+Stage the selected header independently. Verify the
 block against the ticked ledger, read the enacted limits and voting snapshot
 from the account store, then commit the body, companion, UTxO, accounts,
 issuer counts, checked fees and rollback data in one RocksDB write batch.

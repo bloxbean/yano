@@ -7,6 +7,10 @@ import org.rocksdb.ColumnFamilyHandle;
 import org.rocksdb.RocksDB;
 import org.slf4j.LoggerFactory;
 import org.yanoproject.api.EpochParamProvider;
+import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
+import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
+import org.yanoproject.runtime.ledger.canonical.RocksCanonicalSnapshotSource;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.ledgerstate.AccountStateCfNames;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
@@ -17,8 +21,10 @@ import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 
 import java.math.BigInteger;
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,6 +52,7 @@ final class MusashiAtomicReplay {
 
     static void verify(Path path, EndorserStore source) throws Exception {
         Map<String, BigInteger> deposits;
+        Map<Outpoint, UtxoEntry> fixed;
         try (var chain = new DirectRocksDBChainState(path.toString()); var utxos = open(chain)) {
             var state = accounts(chain);
             var first = source.getBlockByNumber(FIRST);
@@ -53,12 +60,24 @@ final class MusashiAtomicReplay {
             var parent = initial.rawHeader();
             chain.forceStoreBlockHeader(parent.hash(), FIRST, parent.slot(), initial.header().bytes());
             chain.forceStoreBlock(parent.hash(), FIRST, parent.slot(), first);
-            utxos.injectBootstrapUtxos(inputs(), FIRST, START.getSlot(), START.getHash());
+            var inputs = inputs();
+            inputs.addAll(bootstrap(readOnlyFixture().get(0)));
+            utxos.injectBootstrapUtxos(inputs, FIRST, START.getSlot(), START.getHash());
             // Only count the issuer and fee delta after the authenticated starting point.
             state.applyBlock(new BlockAppliedEvent(Era.Dijkstra, START.getSlot(), FIRST, START.getHash(),
                     Block.builder().era(Era.Dijkstra).build()));
             var ledger = new MusashiLedgerReplay(utxos);
+            fixed = ledger.fixedInputs();
+            assertThat(fixed).hasSize(11);
             deposits = ledger.scriptDeposits();
+            var params = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(Files.readString(LeiosVoteFixture.parametersPath()), 30);
+            var gate = chain.canonicalStateGate();
+            gate.configureEpochCalculator(LeiosVoteFixture::musashiEpoch);
+            gate.configureLedgerEpochReader(() -> RocksCanonicalSnapshotSource.completedBoundaryEpoch(state));
+            gate.installSnapshotSource(new RocksCanonicalSnapshotSource(() -> (RocksDB) chain.getDb(),
+                    () -> state, () -> utxos, epoch -> epoch == 30 ? Optional.of(params) : Optional.empty(), () -> false));
+            gate.refreshTip();
+            compare(utxos, FIRST, 21_812, INPUTS, fixed);
             state.getParamTracker().applyEnactedParamChange(30, LeiosVoteFixture.enactedParameters());
             MusashiCheckpoint.seed((RocksDB) chain.getDb(),
                     (ColumnFamilyHandle) chain.getColumnFamilyHandle(AccountStateCfNames.ACCT_STATE),
@@ -79,18 +98,20 @@ final class MusashiAtomicReplay {
                 }
                 if (n == 31399) {
                     var previous = parent;
-                    var generation = chain.canonicalStateGate().generation();
+                    var generation = gate.generation();
                     var fees = state.getEpochFees(30);
                     var corrupt = Arrays.copyOf(data, data.length);
                     corrupt[corrupt.length - 1] ^= 1;
                     assertThatThrownBy(() -> ledger.commit(previous, bytes, corrupt, chain, state, utxos))
                             .isInstanceOf(IllegalArgumentException.class);
-                    assertThat(chain.canonicalStateGate().generation()).isEqualTo(generation);
+                    assertThat(gate.generation()).isEqualTo(generation);
+                    assertThat(gate.liveSnapshotCount()).isZero();
                     assertThat(chain.getBlock(header.hash())).isNull();
                     assertThat(chain.companion(header.hash())).isNull();
                     assertThat(state.getEpochFees(30)).isEqualTo(fees);
                 }
                 ledger.commit(parent, bytes, data, chain, state, utxos);
+                assertThat(gate.liveSnapshotCount()).isZero();
                 assertThat(chain.getTip().getBlockNumber()).isEqualTo(n);
                 assertThat(chain.companion(header.hash())).isEqualTo(data);
                 assertThat(state.getLatestAppliedSlot()).isEqualTo(header.slot());
@@ -111,14 +132,14 @@ final class MusashiAtomicReplay {
             assertThat(state.getLatestAppliedSlot()).isEqualTo(chain.getTip().getSlot());
             assertThat(state.getEpochFees(30)).isEqualTo(BigInteger.valueOf(34_942_263_446L));
             assertThat(state.getPoolBlockCounts(30).values().stream().mapToLong(Long::longValue).sum()).isEqualTo(108);
-            compare(utxos, LAST, 22_632, OUTPUTS);
+            compare(utxos, LAST, 22_632, OUTPUTS, fixed);
             state.rollbackToSlot(START.getSlot());
             utxos.rollbackToPoint(START);
             chain.rollbackTo(START);
             assertThat(state.getEpochFees(30)).isZero();
             assertThat(state.getPoolBlockCounts(30)).isEmpty();
             assertThat(state.getLatestAppliedSlot()).isEqualTo(START.getSlot());
-            compare(utxos, FIRST, 21_812, INPUTS);
+            compare(utxos, FIRST, 21_812, INPUTS, fixed);
         }
     }
 }

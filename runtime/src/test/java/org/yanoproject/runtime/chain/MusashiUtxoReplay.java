@@ -14,16 +14,21 @@ import org.yanoproject.api.bootstrap.BootstrapUtxo;
 import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.utxo.model.AssetAmount;
+import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
+import org.yanoproject.runtime.validation.UtxoConversions;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 
 import java.math.BigInteger;
+import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
@@ -156,33 +161,54 @@ final class MusashiUtxoReplay {
             var bytes = gzip.readAllBytes();
             assertThat(HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
                     .isEqualTo("368fe956eed6a2bbdbf42b353d41ae86637e18e67b151b598b8da4e37ce1a5df");
-            var inputs = new ArrayList<BootstrapUtxo>();
-            for (var entry : CborSpan.of(bytes).entries()) {
-                var key = entry.getKey();
-                var output = RawOutput.of(entry.getValue());
-                var value = output.amount().orElseThrow();
-                var assets = new ArrayList<BootstrapAsset>();
-                for (var policy : value.multiAssets()) {
-                    for (var asset : policy.assets()) {
-                        assets.add(new BootstrapAsset(HEX.formatHex(policy.policyId()), HEX.formatHex(asset.name()),
-                                asset.quantity()));
-                    }
-                }
-                assertThat(output.scriptRef()).isEmpty();
-                var address = new Address(output.addressBytes().orElseThrow()).toBech32();
-                inputs.add(new BootstrapUtxo(HEX.formatHex(key.get(0).byteString()), Math.toIntExact(key.get(1).asLong()),
-                        address, value.coin(), assets, output.datumHash().map(HEX::formatHex).orElse(null),
-                        output.inlineDatumBytes().map(HEX::formatHex).orElse(null), null));
-            }
-            return inputs;
+            return bootstrap(CborSpan.of(bytes));
         }
     }
 
+    static CborSpan readOnlyFixture() throws Exception {
+        var path = LeiosVoteFixture.checked("read-31368.cbor",
+                "8554d42b114472f807388ea6b7eb80db4340d805007689afabb8e57ff4b743a3");
+        return CborSpan.of(Files.readAllBytes(path));
+    }
+
+    static List<BootstrapUtxo> bootstrap(CborSpan entries) {
+        var inputs = new ArrayList<BootstrapUtxo>();
+        for (var entry : entries.entries()) {
+            var key = entry.getKey();
+            var output = RawOutput.of(entry.getValue());
+            var value = output.amount().orElseThrow();
+            var assets = new ArrayList<BootstrapAsset>();
+            for (var policy : value.multiAssets()) {
+                for (var asset : policy.assets()) {
+                    assets.add(new BootstrapAsset(HEX.formatHex(policy.policyId()), HEX.formatHex(asset.name()),
+                            asset.quantity()));
+                }
+            }
+            var address = new Address(output.addressBytes().orElseThrow()).toBech32();
+            inputs.add(new BootstrapUtxo(HEX.formatHex(key.get(0).byteString()), Math.toIntExact(key.get(1).asLong()),
+                    address, value.coin(), assets, output.datumHash().map(HEX::formatHex).orElse(null),
+                    output.inlineDatumBytes().map(HEX::formatHex).orElse(null),
+                    output.scriptRefBytes().map(HEX::formatHex).orElse(null)));
+        }
+        return inputs;
+    }
+
     static void compare(DefaultUtxoStore store, long block, int expected, String digest) throws Exception {
+        compare(store, block, expected, digest, Map.of());
+    }
+
+    static void compare(DefaultUtxoStore store, long block, int expected, String digest,
+                        Map<Outpoint, UtxoEntry> fixed) throws Exception {
+        var untouched = new HashMap<>(fixed);
         var hash = MessageDigest.getInstance("SHA-256");
         var assets = Comparator.comparing(AssetAmount::policyId).thenComparing(AssetAmount::assetName);
         var count = new int[1];
         long tip = store.forEachUtxoRecord(utxo -> {
+            var original = untouched.remove(utxo.outpoint());
+            if (original != null) {
+                assertThat(UtxoConversions.toEntry(utxo.outpoint(), utxo)).isEqualTo(original);
+                return;
+            }
             var line = new StringBuilder(utxo.outpoint().txHash()).append('#').append(utxo.outpoint().index())
                     .append(' ').append(HEX.formatHex(new Address(utxo.address()).getBytes()))
                     .append(' ').append(utxo.lovelace());
@@ -194,6 +220,7 @@ final class MusashiUtxoReplay {
             hash.update(line.append('\n').toString().getBytes(StandardCharsets.US_ASCII));
             count[0]++;
         });
+        assertThat(untouched).isEmpty();
         assertThat(tip).isEqualTo(block);
         assertThat(count[0]).isEqualTo(expected);
         assertThat(HEX.formatHex(hash.digest())).isEqualTo(digest);
