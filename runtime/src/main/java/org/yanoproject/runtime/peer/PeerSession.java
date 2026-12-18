@@ -171,11 +171,18 @@ public class PeerSession {
             peerClient.connect(pipelineDataListener, null);
             if (availability == null) {
                 peerClient.enableTxSubmission();
-            } else if (!pipelineDataListener.completionRegistered() || peerClient.getProtocolVersion()
-                    .filter(version -> version.getVersionNumber() == N2NVersionTableConstant.PROTOCOL_V16).isEmpty()) {
-                throw new IllegalStateException("Supervised V16 Leios delivery unavailable");
+            } else {
+                // V15 can deliver ordinary Dijkstra blocks. Yaci closes the range at a certificate
+                // unless V16 was negotiated, before the body cursor or any later block can advance.
+                var version = peerClient.getProtocolVersion().orElseThrow(
+                        () -> new IllegalStateException("Missing Dijkstra handshake")).getVersionNumber();
+                if (!pipelineDataListener.completionRegistered()
+                        || (version != N2NVersionTableConstant.PROTOCOL_V15
+                        && version != N2NVersionTableConstant.PROTOCOL_V16)) {
+                    throw new IllegalStateException("Supervised Dijkstra delivery unavailable on V" + version);
+                }
+                availability.resumeAt(startPoint);
             }
-            if (availability != null) availability.resumeAt(startPoint);
             peerClient.startHeaderSync(startPoint, true);
             log.info("🔗 ==> Header sync started with pipelining enabled");
 

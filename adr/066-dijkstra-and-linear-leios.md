@@ -72,6 +72,26 @@ Use the existing era types and one tested mapping at the boundary. No enum arith
 - **Transaction.** Submit `[body, witnesses, auxOrNil]`. The pinned decoder also admits the legacy form with `true` before auxiliary data. Reject submitted `false`. In a Dijkstra block the boolean comes **last**. Keep `RawBlock.transaction(i)` for exact block bytes and `invalidTxIndexes()` for verdicts. `txBytes(i)` reconstructs submission bytes and loses that flag. The verified fixture and CDDL take precedence over the field order in the fixture README. A ledger ID hashes the original body. An EB entry hashes and sizes the whole block transaction. Keep fee size distinct from both.
 - **Strictness.** `HaskellPolicy` and `RawTransaction` on main implement Conway semantics. Reuse CCL strict reads as [CCL #750](https://github.com/bloxbean/cardano-client-lib/pull/750) and [Yano #253](https://github.com/bloxbean/yano/pull/253) land. Require PV12 vectors for each context. A successful lenient model read alone never authorizes admission.
 
+### One binary across networks
+
+Use one distribution and the existing network configuration for public
+Conway, Dijkstra and Musashi. Bind the database and genesis files to the
+selected network. Verify configured genesis hashes before starting.
+Dijkstra genesis supplies translation parameters. Neither its presence,
+a Leios field, a network magic, a peer handshake nor the highest version
+in a header enacts a fork. Derive the effective era from the ticked ledger
+or a configured direct-start test schedule. Check the body envelope against
+that era. Restore the same decision on restart and recompute it on rollback.
+
+Negotiate per connection using the capabilities implemented for that role.
+[Supervised fetch](https://github.com/bloxbean/yaci/pull/288) offers V16
+and accepts ordinary Dijkstra data over V15. Retry a V16 decode refusal
+once with the reduced offer. A certified block needs a V16 source. Stop
+the range before that block and resume from the last complete point on
+a capable peer. Never downgrade the ledger. Keep transaction submission
+and the public responder at their supported versions until their own
+release checks pass. See [live network evidence](../qa/dijkstra.md#network-negotiation).
+
 ### D2. Complete the selected chain before ordered application
 
 [`PeerSession`](../runtime/src/main/java/org/yanoproject/runtime/peer/PeerSession.java) drives `PeerClient.fetch` through [`BodyFetchManager`](../runtime/src/main/java/org/yanoproject/runtime/BodyFetchManager.java). [`PipelineDataListener`](../runtime/src/main/java/org/yanoproject/runtime/PipelineDataListener.java) submits ordered work to `LedgerApplyProcessor` with generation fences, byte limits, epoch barriers and rollback. Retain this machinery and the independent candidate header path. Do not start a second ChainSync follower.
@@ -342,9 +362,9 @@ The [qualification record](../qa/dijkstra.md#combined-w49-qualification) identif
 
 **The Java VM at [JuLC `4380d2ff`](https://github.com/bloxbean/julc/tree/4380d2ff) evaluates Plutus V4 on the explicit PV12 profile.** The Yano catalog still selects `0.1.0-pre22`. Use the [local builds and checks](../qa/dijkstra.md#julc-v4-execution) to exercise the W49 path. Keep public activation gated on the published dependencies and role-specific checks below.
 
-| Scope | Evidence on 17 December 2026 | Remaining release checks |
+| Scope | Evidence through 18 December 2026 | Remaining release checks |
 |---|---|---|
-| Java VM | 106 available builtins at PV12. All 91 batch 7 cases per language passed for V1–V4, including 73 numeric budgets per language. | Recheck against the release Plutus pin and cost models when they change. |
+| Java VM | 106 available builtins at PV12. All 91 batch 7 cases per language passed for V1–V4, including 73 numeric budgets per language. [JuLC #401](https://github.com/bloxbean/julc/pull/401) passed 2,101 upstream text and FLAT cases on the V4 target on JVM and a standalone native runner. | Recheck against the release Plutus pin and cost models when they change. |
 | Ledger execution | [W49 differential replay](../ledger-conformance/docs/dijkstra-imp.md#offline-replay) matched 370 executions, including 89 V4 calls. All 296 successful calls matched consumed CPU and memory. | Haskell supplies no consumed units for failed calls. The recorded Musashi V3 range cannot establish live V4 usage. Native parity remains open. |
 | Estimation | Body-aware estimates cover V4 guards, nested members and reference scripts. Validation checks the declared budget separately. | Compare the estimator independently for each advertised purpose and body before enabling admission. |
 
@@ -458,6 +478,7 @@ ledger pin update and before release qualification. Track gaps in #239.
 ### M5 — Deliver and persist certified data
 
 - [ ] **5.1** Integrate the D2 Yaci contract into supervised and decorated peers. Test single-connection fetch, V16 negotiation, parent lookup, range boundaries, ordering, cancellation, peer change and bounded retry. Test protocols 18 and 19 with tag-24 replies and V16 MSB-first 64-bit bitmap windows. A V15 fallback must never imply EB availability.
+- [x] **5.1a** [Exercise the same build on public Conway, ordinary Dijkstra and Musashi](../qa/dijkstra.md#network-negotiation). Verify V15 fallback, certificate refusal, V16 completion and the real fork envelopes.
 - [ ] **5.2** Implement the D3 companion write, complete read and offline assembly in both stores. Include recovery cursors, pruning, archive export, restore, startup migration and sparse replay.
 - [ ] **5.3** Inject missing, corrupt, oversized and reordered data, duplicate callbacks, slow peers and disconnects. Crash before and after the chain batch and during each subscriber update. Test two forks at the same slot with different announcements.
 - [x] **5.3a** [Interrupt the Dijkstra archive outbox](../qa/dijkstra.md#dijkstra-archive-recovery) during staging and immediately after commit. Check the ledger and projection cursors after restart and verify duplicate delivery and rollback of the 236 endorsed IDs at 31,396.

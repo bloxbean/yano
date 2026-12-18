@@ -15,7 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-/** Bounded V16 availability sync. A new peer can only take over a fully stopped session's durable body cursor. */
+/** Bounded Dijkstra availability sync over negotiated V15 or V16. A new peer can only take over a fully stopped session's durable body cursor. */
 public final class LeiosRangeSync {
     private LeiosRangeSync() {}
 
