@@ -683,6 +683,10 @@ On 18 December 2026 the same runtime classes and local dependencies gave
 the following results. The public checks used the ordinary supervised
 client to fetch one block apiece and matched the Koios point and body
 commitment. The other checks used the fetch-only supervised client.
+A second Linux JVM run used the same fetch-only offer on all four
+networks. Both public Conway points and body commitments matched again.
+These two public probes are single-block checks. The longer Conway
+restart and reward comparisons are separate evidence.
 
 | Network | Magic | Negotiated | Evidence |
 |---|---:|---|---|
@@ -809,6 +813,13 @@ local. The time excludes network download, reference-node sync and
 building the test classes. The negotiated V15 fetch through the same
 hash found no announcements or certificates. The real governance action
 `246f2783…#0` enacted protocol 12.0 on entry to epoch 15.
+The same compiled classes passed the Musashi fork interruption,
+restart, rollback and replay through 15,470 with 990 certificates.
+During replay JuLC reported shorter historical PV12 cost vectors
+(251 V4 entries on 11.2 and 350 V3 entries on W49a, against 369
+positions in the evaluator). It filled missing trailing positions with
+`Long.MAX_VALUE`. Matching these chains covers operations they use.
+Keep independent cost-model checks for additional builtins.
 
 | Check | Reference |
 |---|---|
