@@ -271,7 +271,7 @@ public class InMemoryAccountStateStore implements AccountStateStore {
                 int txIdx = effect.effectIndex();
                 TransactionBody tx = effect.body();
                 if (dijkstra) {
-                    DijkstraAccounts.check(effect, 0, account ->
+                    DijkstraAccounts.check(effect, 0, event.legacyParent(effect.parentIndex()), account ->
                             getRewardBalance(account.type(), account.hash()).orElse(null));
                     changeRewards(tx.getWithdrawals(), true, delta);
                 }

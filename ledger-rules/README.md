@@ -19,6 +19,12 @@ balance after the children run. Zero leaves that balance intact. Registration, n
 witness checks still apply. A positive mismatch fails with
 `ENTITIES.WithdrawalPositiveNonDrainingAmountsInLegacyMode`.
 
+The [original balance limit](https://github.com/IntersectMBO/cardano-ledger/blob/df89a0763fc3ff1de878565270b2ea2b8e1b4b17/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules/Entities.hs#L354-L383)
+covers all withdrawals in a normal batch and only the children's withdrawals in a legacy batch.
+`DijkstraChecks.Applied.legacyMode` carries the parent's resolved script mode to the account
+stores by wire index. This lets the parent drain a child deposit without relaxing the children's
+limit or any starting balance intervals.
+
 `DijkstraGenesis.Upgrade.dijkstraProfile` selects historical rules by network magic and
 genesis hash. Musashi W49/W49a (`W49`, magic 164) and the [node 11.2.4 testnet](https://github.com/IntersectMBO/cardano-node/tree/206291115de9cc2c6661827e60748468062f421b)
 (`DIJKSTRA_11_2`, magic 6) predate this change. Their legacy withdrawals must equal the

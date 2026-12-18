@@ -3390,7 +3390,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     if (txIdx > 0xffff) throw new IllegalArgumentException("Account history index exceeds Word16");
                     TransactionBody tx = effect.body();
                     if (dijkstra) {
-                        DijkstraAccounts.check(effect, network, account -> {
+                        DijkstraAccounts.check(effect, network, event.legacyParent(effect.parentIndex()), account -> {
                             var raw = getStateWithOverlay(accountKey(account.type(), account.hash()), blockStateOverlay);
                             return raw == null ? null : AccountStateCborCodec.decodeStakeAccount(raw).reward();
                         });
