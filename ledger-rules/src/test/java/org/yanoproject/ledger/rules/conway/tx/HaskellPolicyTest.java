@@ -326,17 +326,61 @@ class HaskellPolicyTest {
                 + KES_SIGNATURE, "VRF result");
     }
 
-    /** {@code decodeRecordNamed} at cardano-ledger 6176e413, of which the dataset holds such headers as valid. */
+    private static final String FLAT_BODY = "8f" + "00" + "00" + "f6" + KEY + KEY + VRF + VRF + "00" + HASH32 + KEY
+            + "00" + "00" + SIGMA + "0200";
+
+    private static void decodesIn(Era era, String header) {
+        assertThatCode(() -> HaskellPolicy.header(StrictCbor.span(HexUtil.decodeHexString(header)), era))
+                .doesNotThrowAnyException();
+    }
+
+    private static void refusesIn(Era era, String header, String reason) {
+        assertThatThrownBy(() -> HaskellPolicy.header(StrictCbor.span(HexUtil.decodeHexString(header)), era))
+                .isInstanceOf(TxDecodingException.class).hasMessageContaining(reason);
+    }
+
+    /**
+     * A Praos header, Babbage's and Conway's, is a {@code RecD} record in the deployed node's ledger (cardano-node
+     * 11.1.3, cardano-ledger 048b78d2, Praos/BlockHeader.hs:203-232): the header and its body are definite. A header
+     * read with no era is read as Conway's.
+     */
     @Test
-    void aHeaderAndItsBodyMayBeOfEitherLength() {
-        decodes("9f" + BODY_10 + KES_SIGNATURE + "ff");
-        decodes("82" + "9f" + BODY_10.substring(2) + "ff" + KES_SIGNATURE);
+    void aPraosHeaderAndItsBodyAreDefinite() {
+        String indefiniteHeader = "9f" + BODY_10 + KES_SIGNATURE + "ff";
+        String indefiniteBody = "82" + "9f" + BODY_10.substring(2) + "ff" + KES_SIGNATURE;
+        for (Era era : new Era[]{null, Era.Babbage, Era.Conway}) {
+            decodesIn(era, "82" + BODY_10 + KES_SIGNATURE);
+            refusesIn(era, indefiniteHeader, "a Praos header is a RecD record");
+            refusesIn(era, indefiniteBody, "a Praos header body is a RecD record");
+        }
+        refuses(indefiniteHeader, "a Praos header is a RecD record");
+    }
+
+    /** A TPraos header, Shelley's to Alonzo's, is {@code decodeRecordNamed} in every ledger: of either length. */
+    @Test
+    void aTPraosHeaderAndItsBodyMayBeOfEitherLength() {
+        for (Era era : new Era[]{null, Era.Shelley, Era.Alonzo}) {
+            decodesIn(era, "82" + FLAT_BODY + KES_SIGNATURE);
+            decodesIn(era, "9f" + FLAT_BODY + KES_SIGNATURE + "ff");
+            decodesIn(era, "82" + "9f" + FLAT_BODY.substring(2) + "ff" + KES_SIGNATURE);
+        }
+    }
+
+    /**
+     * Conway's length rule is not Dijkstra's: a Dijkstra header is {@code decodeRecordNamed} in the ledger that has
+     * Dijkstra (cardano-ledger PR #5948), so its length is left to a Dijkstra policy; its fields are still read.
+     */
+    @Test
+    void aDijkstraHeaderIsNotHeldToConwaysLengthRule() {
+        decodesIn(Era.Dijkstra, "9f" + BODY_10 + KES_SIGNATURE + "ff");
+        decodesIn(Era.Dijkstra, "82" + "9f" + BODY_10.substring(2) + "ff" + KES_SIGNATURE);
+        refusesIn(Era.Dijkstra, "82" + nestedBody("00", "40", VRF, "00", OPCERT, "820a00") + KES_SIGNATURE,
+                "hash of 0 bytes");
     }
 
     @Test
     void aHeaderHasTheLayoutItsBodyHas() {
-        decodes("82" + "8f" + "00" + "00" + "f6" + KEY + KEY + VRF + VRF + "00" + HASH32 + KEY + "00" + "00" + SIGMA
-                + "0200" + KES_SIGNATURE);
+        decodes("82" + FLAT_BODY + KES_SIGNATURE);
         refuses("82" + "89" + BODY_10.substring(2, BODY_10.length() - "820a00".length()) + KES_SIGNATURE, "15 or 10");
         refuses("82" + "8a" + "00".repeat(8) + "00" + "00" + KES_SIGNATURE, "");
     }

@@ -2,6 +2,7 @@ package org.yanoproject.runtime.sync.validation;
 
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawItems;
 import com.bloxbean.cardano.client.transaction.raw.RawVrfCert;
@@ -187,24 +188,44 @@ public record ShelleyHeaderView(
 
     /**
      * The header in what chain sync delivers: a byte string, or {@code [era, bytes]}, around it, or the header itself.
-     * {@link HaskellPolicy} decides whether it decodes.
+     * {@link HaskellPolicy} decides whether it decodes, by the era the envelope names; a header with no envelope era is
+     * read as a Conway header.
      */
     private static RawHeader read(byte[] originalHeaderBytes) {
         try {
             CborSpan root = StrictCbor.span(originalHeaderBytes);
-            return HaskellPolicy.header(switch (root.majorType()) {
-                case MAJOR_BYTES -> StrictCbor.span(RawItems.bytes(root));
+            return switch (root.majorType()) {
+                case MAJOR_BYTES -> HaskellPolicy.header(StrictCbor.span(RawItems.bytes(root)));
                 case MAJOR_ARRAY -> {
                     List<CborSpan> items = RawItems.array(root, "header");
                     boolean wrapped = items.size() == 2 && items.get(1).majorType() == MAJOR_BYTES
                             && items.get(0).majorType() != MAJOR_ARRAY;
-                    yield wrapped ? StrictCbor.span(RawItems.bytes(items.get(1))) : root;
+                    yield wrapped
+                            ? HaskellPolicy.header(StrictCbor.span(RawItems.bytes(items.get(1))), eraOf(items.get(0)))
+                            : HaskellPolicy.header(root);
                 }
                 default -> throw new HeaderValidationFailure("shape", "unsupported Shelley header CBOR root");
-            });
+            };
         } catch (TxDecodingException | CborRuntimeException e) {
             throw new HeaderValidationFailure("shape", e.getMessage());
         }
+    }
+
+    /**
+     * The era of a chain-sync header envelope: its hard-fork combinator variant counts from Byron at 0, so CCL's era
+     * value is one more (Conway's variant 6 is {@link Era#Conway}, 7). A variant after the eras CCL knows is read as the
+     * newest, a later era than Conway either way.
+     */
+    static Era eraOf(CborSpan variant) {
+        long index = StrictCbor.unsignedLong(variant);
+        Era newest = Era.values()[Era.values().length - 1];
+        if (index >= newest.getValue() - 1) {
+            return newest;
+        }
+        if (index < Era.Shelley.getValue() - 1) {
+            throw new HeaderValidationFailure("shape", "a Byron header variant in a Shelley header envelope");
+        }
+        return Era.fromValue((int) index + 1);
     }
 
     /**
