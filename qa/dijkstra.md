@@ -6,7 +6,8 @@ Dijkstra operation. Retain the existing Byron through Conway release checks.
 
 The [frozen Musashi tip](#frozen-musashi-tip-on-17-december-2026) covers the
 chain from genesis through epoch 57. The [relay extension](#epoch-57-relay-extension)
-continues from there to a second Haskell checkpoint. See the [reward comparisons](#musashi-reward-parity)
+continues to a second Haskell checkpoint. The [epoch 60 comparison](#musashi-epoch-60)
+adds three more boundaries. See the [reward comparisons](#musashi-reward-parity)
 for four real boundaries and the [W49 Imp coverage](../ledger-conformance/docs/dijkstra-imp.md)
 for independent rule execution. These are distinct checks.
 
@@ -58,7 +59,7 @@ investigating a discrepancy.
 
 | Role | Available evidence | Release blocker |
 |---|---|---|
-| Follower | Negotiated V15 and V16 ranges, checked historical replay through epoch 57, restart, rewind and BLST proofs | Connect live availability to continuous checked application, failover and independent state comparisons |
+| Follower | Negotiated V15 and V16 ranges, checked historical replay through epoch 60, restart, rewind and BLST proofs | Connect live availability to continuous checked application, failover and independent state comparisons |
 | Submission | Child conflict detection, body-aware JuLC estimates, original signed bytes, fee and collateral predicates | Admission overlays, complete purpose and context coverage, remote acceptance and rollback revalidation |
 | Relay | Public V15 ceiling, exact offline subsets and in-process V16 protocol 18 and 19 responders, live notification client | Unconfirmed offers, V16 transaction submission, live two-way interoperability, retention and query compatibility |
 | Producer | Isolated ordinary and empty certifying blocks, KES, generated voters, single-writer journal and aggregate verification | Operational vote safety, ledger availability and network timing, self-commit and multi-epoch acceptance by a reference peer |
@@ -1040,6 +1041,46 @@ and [relay extension](#epoch-57-relay-extension) above. Both points matched
 the Haskell treasury, reserves, deposits, fees, live outputs and registered
 reward balances and pool delegations. The replay does not establish sustained
 live following across independent peers. Public PV12 activation stays gated.
+
+### Musashi epoch 60
+
+Use the [checked history](#checked-history-from-genesis) run with one
+additional variable, `YANO_MUSASHI_EPOCH60`. It points to the separate
+W49a export for block **62,914**, slot **1,317,074**, hash
+`90f76eee8015a32711446f3453fa277d90da96c7d2ecd65c75c315c4f370a889`.
+Keep the earlier checkpoints. Supply `tip.json` and `ledger.json` at
+this exact hash and use `utxo.cbor` from the same point for the independent
+output digest. The V16 cache can already contain the range. The test
+otherwise allows two hours to extend it, so include download time in
+the Gradle and method time budgets or populate it first.
+
+On 18 December the public V16 relay supplied blocks 59,753–60,933.
+An independent fetch from a local W49a node at the frozen tip matched
+all 1,181 ranking blocks and 408 companions byte for byte. The local
+node supplied the rest through 62,914. This was a segmented run. The
+persistent ledger resumed at 59,752 and 60,212. The independent walk
+reconstructed Praos, committee and transaction state from genesis.
+It derived the next three voting sets without intermediate CLI inputs.
+
+The earlier 29 nested bodies grew to 32. The three additional children
+occurred in blocks 61,936, 62,003 and 62,050. At the final point the
+comparison covered 62,915 Praos headers, 19,293 BLST certificates,
+19,977,326 top-level transactions and 19,977,358 bodies with children.
+
+| Haskell field | Matched Yano value |
+|---|---|
+| Live outputs | 154,830 |
+| Registered accounts with rewards and pool delegations | 788 |
+| Treasury (lovelace) | 501,626,352,375,917 |
+| Reserves (lovelace) | 14,509,218,417,098,893 |
+| Deposits (lovelace) | 76,076,000,000 |
+| Current fees (lovelace) | 943,783,440,894 |
+| Live proposals | 0 |
+
+The CLI fee pot was 1,554,767,611,648 with 610,984,170,754 carried
+from the previous snapshot. This checkpoint covers validated replay.
+Continuous multi-peer operation and production PV12 activation remain
+separate release requirements.
 
 ### Pool relay handover
 

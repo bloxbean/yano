@@ -238,16 +238,20 @@ class MusashiForkTest {
             checkPoint(true);
         }
 
-        int applyDijkstra(byte[] bytes, PreparedStatement eb) throws SQLException {
-            var previous = chain.getBlockByNumber(chain.getTip().getBlockNumber());
-            var parent = RawBlock.of(previous).rawHeader();
-            var raw = RawBlock.of(bytes);
-            var header = raw.rawHeader();
+        void tickDijkstra(RawHeader header) {
             int next = musashiEpoch(header.slot());
             if (next != epoch) {
                 chain.canonicalStateGate().runWrite(() -> cross(next, header.slot(), header.blockNumber(),
                         HexUtil.encodeHexString(header.hash())));
             }
+        }
+
+        int applyDijkstra(byte[] bytes, PreparedStatement eb) throws SQLException {
+            var previous = chain.getBlockByNumber(chain.getTip().getBlockNumber());
+            var parent = RawBlock.of(previous).rawHeader();
+            var raw = RawBlock.of(bytes);
+            var header = raw.rawHeader();
+            tickDijkstra(header);
             byte[] companion = null;
             int count = raw.txCount();
             if (raw.leiosCertificate().isPresent()) {
