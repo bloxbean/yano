@@ -66,7 +66,6 @@ public record ValidationEnv(long currentSlot, long currentEpoch, int protocolMaj
                 currentSlot);
     }
 
-    /** @return this environment with the forecast horizon based on {@code slot} */
     /**
      * The protocol major version the rules gate on: Haskell reads the protocol parameters' ({@code ppProtocolVersionL}),
      * so the view's parameters decide when they state one, else this environment's {@link #protocolMajor()}.
@@ -77,6 +76,12 @@ public record ValidationEnv(long currentSlot, long currentEpoch, int protocolMaj
         return params != null && params.getProtocolMajorVer() != null ? params.getProtocolMajorVer() : protocolMajor;
     }
 
+    public ValidationEnv withDijkstraProfile(DijkstraProfile profile) {
+        return profile == dijkstraProfile ? this : new ValidationEnv(currentSlot, currentEpoch, protocolMajor,
+                protocolMinor, networkId, slotConfig, phase2EnvDigest, forecastBasisSlot, profile);
+    }
+
+    /** @return this environment with the forecast horizon based on {@code slot} */
     public ValidationEnv withForecastBasisSlot(long slot) {
         return slot == forecastBasisSlot ? this : new ValidationEnv(currentSlot, currentEpoch, protocolMajor,
                 protocolMinor, networkId, slotConfig, phase2EnvDigest, slot, dijkstraProfile);

@@ -18,8 +18,12 @@ import org.yanoproject.runtime.chain.EndorserStore;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 
-/** W49 availability hints for retained companions. Public serving remains gated. */
+/** W49 availability hints for retained companions. */
 public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentListener> {
+    // W49a cardano-node starts with 1,000 pipelined RequestNext messages.
+    // Count credits only. No per-request task or payload is retained.
+    private static final int WINDOW = 1000;
+    private int outstanding;
     private final EndorserStore store;
     private final Executor worker;
     private final int referenceBytes;
@@ -28,6 +32,9 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
     private boolean reading;
     private boolean writing;
     private boolean quitting;
+    private boolean checkingTip;
+    private boolean tipChanged;
+    private LeiosPoint lastOffered;
 
     public LeiosNotifyResponder(EndorserStore store, Executor worker, int referenceBytes) {
         this.store = Objects.requireNonNull(store);
@@ -39,6 +46,45 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
 
     @Override public int getProtocolId() { return LeiosProtocolConstants.LEIOS_NOTIFY_PROTOCOL_ID; }
     @Override public boolean isDone() { return currentState == LeiosNotifyState.StDone; }
+
+    @Override
+    public synchronized void onNewDataAvailable() {
+        // Only an accepted V16 RequestNext can enter Busy. Idle peers pay no read cost.
+        if (currentState != LeiosNotifyState.StBusy || reading || writing || quitting
+                || latest != null || transactions != null) return;
+        if (checkingTip) {
+            tipChanged = true;
+            return;
+        }
+        checkingTip = true;
+        try {
+            worker.execute(this::checkTip);
+        } catch (RuntimeException rejected) {
+            checkingTip = false;
+            abort();
+        }
+    }
+
+    private void checkTip() {
+        try {
+            var point = store.certifiedTip().orElse(null);
+            synchronized (this) {
+                if (point != null && !point.equals(lastOffered) && latest == null && !reading) offer(point);
+            }
+        } catch (RuntimeException unavailable) {
+            synchronized (this) {
+                if (!quitting && !isDone()) abort();
+            }
+        } finally {
+            synchronized (this) {
+                checkingTip = false;
+                if (tipChanged) {
+                    tipChanged = false;
+                    onNewDataAvailable();
+                }
+            }
+        }
+    }
 
     /** Coalesce newer hints while finishing an advertised pair. Never enqueue transaction payloads. */
     public synchronized void offer(LeiosPoint point) {
@@ -54,8 +100,10 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
         } else if (message instanceof MsgQuit) {
             quitting = true;
             dispatch();
-        } else if (message instanceof MsgLeiosNotificationRequestNext && currentState == LeiosNotifyState.StIdle) {
+        } else if (message instanceof MsgLeiosNotificationRequestNext && outstanding < WINDOW) {
+            if (++outstanding > 1) return;
             currentState = LeiosNotifyState.StBusy;
+            onNewDataAvailable();
             dispatch();
         } else {
             abort();
@@ -67,7 +115,7 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
         if (channel == getChannel()) dispatch();
     }
 
-    private void dispatch() {
+    private synchronized void dispatch() {
         var channel = getChannel();
         if (writing || isDone() || channel == null || !channel.isWritable()) return;
         if (quitting) {
@@ -111,6 +159,7 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
         }
         if (transactions == null) {
             transactions = point;
+            lastOffered = point;
             if (point.equals(latest)) latest = null;
             send(new MsgLeiosBlockOffer(point, size));
         } else {
@@ -127,8 +176,14 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
                 writing = false;
                 if (reply instanceof MsgDone) shutdown();
                 else {
-                    currentState = LeiosNotifyState.StIdle;
-                    dispatch();
+                    currentState = --outstanding == 0 ? LeiosNotifyState.StIdle : LeiosNotifyState.StBusy;
+                    if (quitting && outstanding > 0) {
+                        // Avoid a chain of synchronous write callbacks on a large cancellation.
+                        getChannel().eventLoop().execute(this::dispatch);
+                    } else {
+                        onNewDataAvailable();
+                        dispatch();
+                    }
                 }
             }
         });

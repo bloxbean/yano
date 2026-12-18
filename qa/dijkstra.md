@@ -14,7 +14,7 @@ for independent rule execution. These are distinct checks.
 ## Daemon qualification
 
 Use the local dependencies below with [Yaci #289](https://github.com/bloxbean/yaci/pull/289)
-(`0.5.0-pre18-681f982-SNAPSHOT`) for the combined peer. Keep pipelining,
+(`0.5.0-pre18-5f81bc2-SNAPSHOT`) for the combined peer. Keep pipelining,
 RocksDB, UTxO, accounts, rewards, stake snapshot amounts, governance,
 AdaPot and protocol tracking enabled. Select `java-julc` and supply the
 network's Dijkstra genesis and expected hash. Leave the file unset on
@@ -43,6 +43,55 @@ independent of the checked PV12 transaction transition.
   251 entries. Its prefix matches W49a and the missing prices exhaust
   the script budget. Keep V3's own 350 prices, including its distinct
   value-operation coefficients.
+
+### V16 transaction interoperability
+
+Use [Yaci #289](https://github.com/bloxbean/yaci/pull/289) at `5f81bc22`,
+[JuLC #402](https://github.com/bloxbean/julc/pull/402) and the CCL guard
+build. The W49a tests in this section ran on 18 December 2026. These
+snapshots are local. Repeat these checks when the dependencies are published.
+
+```sh
+./gradlew -PuseMavenLocal=true \
+  -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4380d2ff-SNAPSHOT \
+  -PlocalYaciVersion=0.5.0-pre18-5f81bc2-SNAPSHOT \
+  -Dyano.qualifyLeiosResponder=true -Dyano.qualifyJulcDijkstra=true \
+  -Dyano.qualifyDijkstraWriter=true \
+  :ledger-rules:test --tests '*JavaEngineFactoriesTest' \
+  :runtime:test --tests '*EndorserStoreTest' --tests '*ServeSubsystemTest' \
+  --tests '*Leios*' --tests '*YaciTxSubmissionHandlerTest'
+```
+
+1. The TCP test starts the normal server, submits a historical transaction
+   to a recording admission handler and verifies the retained 31,395–31,396
+   pair on a second connection. The protocol 18 window test issues 1,000
+   requests, consumes two replies, then cancels 998 and checks Done.
+2. For the external check, use a disposable copy of a caught-up W49a
+   database. Restart with networking disabled, empty topology and only
+   loopback connectivity. Verify that the node reports CaughtUp. Set
+   `YANO_ISOLATED_MUSASHI_PORT` to the local N2N port for the optional
+   spent-transaction test. TxSubmissionLogicV2 waits 60 seconds before
+   requesting IDs. The reference decoded and acknowledged `dc4540f4…`,
+   then rejected it at ledger validation. An acknowledgement proves only
+   protocol progress.
+3. To check a positive case, freeze at height 63,155, slot 1,322,718,
+   hash `d8fe3dd2e1d3f1c007fe840a5dedac61af0eed8b91d850ba0f02633fe7ec664c`.
+   Read the first inline transaction of 63,156 from a separate capture.
+   Send the three-field encoding using the same client. Haskell logged
+   `Mempool.AddedTx` and the CLI reported one transaction. With the Yano
+   server as the sole local root, Haskell sent the same 10,538 bytes back
+   over V16. The recording handler recovered the original ID
+   `011bcbcb2cc1a577c93a56fccc497c4642c652f9c6cafb9bd1fd6a377a544437`.
+4. Independently reopen the two-peer daemon database at 12,110, slot
+   250,626, with the upstream client disabled. Use the first transaction
+   from block 12,111. The running server admitted
+   `cd250c6f7637a427985e496de8a065bcb1910363fff976f16c39e18314a4476b`
+   through Java/JuLC. Check `isTransactionInMemPool` after the wire ack.
+
+Never send these probes to a public peer. The checks cover canonical
+companions. Propagation of unconfirmed offers, retention under pruning
+and multi-relay soak testing remain release gates.
 
 ## Reproduce the evidence
 
@@ -92,9 +141,9 @@ investigating a discrepancy.
 
 | Role | Available evidence | Release blocker |
 |---|---|---|
-| Follower | Negotiated V15 and V16 ranges, checked historical replay through epoch 60, restart, rewind and BLST proofs | Connect live availability to continuous checked application, failover and independent state comparisons |
+| Follower | Negotiated V15 and V16 ranges, checked historical replay through epoch 60, restart, rewind and BLST proofs | Sustain checked sync across independent peers and compare fork choice with a reference |
 | Submission | Child conflict detection, body-aware JuLC estimates, original signed bytes, fee and collateral predicates | Admission overlays, complete purpose and context coverage, remote acceptance and rollback revalidation |
-| Relay | Public V15 ceiling, exact offline subsets and in-process V16 protocol 18 and 19 responders, live notification client | Unconfirmed offers, V16 transaction submission, live two-way interoperability, retention and query compatibility |
+| Relay | V15 for public Conway and 11.2, W49 V16 retained replies and [two-way submission](#v16-transaction-interoperability) | Unconfirmed offers, pruning and retention, query compatibility and sustained cross-node tests |
 | Producer | Isolated ordinary and empty certifying blocks, KES, generated voters, single-writer journal and aggregate verification | Operational vote safety, ledger availability and network timing, self-commit and multi-epoch acceptance by a reference peer |
 
 The production check is separate because the catalog CCL snapshot writes the wrong
@@ -830,8 +879,9 @@ write lock. It requires a configured upgrade, a selected child linked
 to the parent, a valid body commitment, a PV11 parent and a governance
 enactment to PV12 in the next epoch. Only then does it record the first
 Dijkstra slot for epoch processing. The commit checks the actual PV12
-parameters again. Both networks use this path. The replay harness drives
-the tick and commit. The daemon safety stop remains in place.
+parameters again. Both networks use this path. The running daemon uses
+the same tick and commit path when configured for Dijkstra. Unconfigured
+nodes retain the era stop.
 
 The comparison point on 18 December was block **246,136**, epoch 61,
 slot 5,292,551, hash

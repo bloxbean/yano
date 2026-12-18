@@ -1595,11 +1595,12 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         requirePluginTeardownAllowed("start the runtime");
         requireSafeRestart(unsafeLedgerApplyShutdown);
         if (!isRunning.get()) {
-            ledgerStateSubsystem.setDijkstraUpgrade(DijkstraGenesis.read(
-                    config.getDijkstraGenesisFile(), config.getDijkstraGenesisHash()));
+            var upgrade = DijkstraGenesis.read(config.getDijkstraGenesisFile(), config.getDijkstraGenesisHash());
+            ledgerStateSubsystem.setDijkstraUpgrade(upgrade);
             if (configuredDijkstra() && config.isEnableClient() && !config.isEnablePipelinedSync())
                 throw new IllegalStateException("Dijkstra requires pipelined sync");
             syncSubsystem.setDijkstraFollower(ledgerStateSubsystem.dijkstraFollower(validationEngines));
+            serveSubsystem.configureLeios(upgrade);
             checkStoredEra();
         }
         try {

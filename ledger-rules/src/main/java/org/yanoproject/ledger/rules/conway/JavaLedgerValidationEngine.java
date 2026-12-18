@@ -1,9 +1,11 @@
 package org.yanoproject.ledger.rules.conway;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.LedgerValidationEngine;
@@ -38,7 +40,7 @@ import java.util.Optional;
  * <ul>
  *   <li><b>Scope</b>: Conway at protocol major version 9 (the bootstrap phase), 10 or 11 (invariant 7): the versions
  *       with a rule set ({@link ConwayRuleSets}, ADR-056 Phase 5c), which is selected from the ledger protocol major
- *       of the state validated against ({@link ValidationEnv#ledgerProtocolMajor}). Explicit Dijkstra sync
+ *       of the state validated against ({@link ValidationEnv#ledgerProtocolMajor}). Explicit Dijkstra sync and genesis-enabled admission
  *       requests run the full PV12 batch transition with no reuse. Any other era is
  *       {@code ENGINE.EraNotSupported}, never "accept".</li>
  *   <li><b>Decoding</b>: the transaction is read from its original bytes ({@link RawTransaction}); bytes Haskell
@@ -54,8 +56,7 @@ import java.util.Optional;
  * <p>Phase 3 implements {@code UTXOW}, {@code UTXO} and {@code UTXOS}, Phase 4 {@code CERTS} with {@code DELEG},
  * {@code POOL} and {@code GOVCERT}, Phase 5 {@code GOV} and the {@code LEDGER} predicates. Two engine ids create it
  * (Phase 7c): {@code java-julc} with the julc phase-2 evaluator ({@link JavaJulcEngineFactory}, the default admission
- * engine since ADR-056 Phase 8) and {@code java-scalus} with Scalus ({@link JavaScalusEngineFactory}). Thread-safe and
- * stateless.</p>
+ * engine since ADR-056 Phase 8) and {@code java-scalus} with Scalus ({@link JavaScalusEngineFactory}). Validation keeps no per-transaction state.</p>
  */
 public final class JavaLedgerValidationEngine implements LedgerValidationEngine {
 
@@ -72,6 +73,8 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
     public static final PvRange SUPPORTED = ConwayRuleSets.SUPPORTED;
 
     private final String name;
+    private volatile DijkstraProfile admissionProfile;
+
     private final ScriptPhaseEvaluator evaluator;
     private final ConwayLedgerConstants constants;
     private final ConwayLedgerTransition transition;
@@ -104,6 +107,11 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         this.evaluator = evaluator;
         this.constants = Objects.requireNonNull(constants, "constants");
         this.transition = Objects.requireNonNull(transition, "transition");
+    }
+
+    /** Called during node startup only after the configured genesis and ledger prerequisites have been checked. */
+    public void enableDijkstraAdmission(DijkstraProfile profile) {
+        admissionProfile = Objects.requireNonNull(profile);
     }
 
     /** @return this engine with other hardcoded constants (conformance fixtures that move them) */
@@ -143,23 +151,31 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         ProtocolParams params = view.protocolParams().require("protocol parameters");
         int major = env.ledgerProtocolMajor(params);
         boolean follower = request.rule() == TxValidationRequest.Rule.DIJKSTRA_LEDGER;
-        if (follower) {
-            if (request.origin() != TxValidationRequest.Origin.SYNC || major != 12 || env.protocolMajor() != 12)
+        var profile = admissionProfile;
+        boolean admission = major == 12 && profile != null && request.rule() == TxValidationRequest.Rule.MEMPOOL
+                && (request.origin() == TxValidationRequest.Origin.LOCAL || request.origin() == TxValidationRequest.Origin.PEER);
+        if (follower || admission) {
+            if ((follower && request.origin() != TxValidationRequest.Origin.SYNC) || major != 12 || env.protocolMajor() != 12)
                 return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported("PV12 required"));
             if (params.getProtocolMajorVer() == null || !Objects.equals(params.getProtocolMinorVer(), env.protocolMinor()))
                 return TxValidationOutcome.Invalid.of(LedgerFailure.ledgerStateUnavailable(
                         "Dijkstra protocol version missing or inconsistent with the ticked view"));
         }
         if (major == 12) {
+            if (admission) {
+                if (RawTx.of(txCbor).span().size() != 3)
+                    return engine(DECODING_FAILURE, "Dijkstra mempool transactions omit the block validity flag");
+                env = env.withDijkstraProfile(profile);
+            }
             var result = DijkstraChecks.assess(txCbor, env, view, params, evaluator, request.rule());
             if (result instanceof DijkstraChecks.Rejected rejected) return new TxValidationOutcome.Invalid(rejected.failures());
-            if (!follower) return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported(
-                    "PV12 requires an explicit Dijkstra follower request"));
+            if (!follower && !admission) return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported(
+                    "PV12 requires configured admission or an explicit Dijkstra follower request"));
             var applied = (DijkstraChecks.Applied) result;
             var effects = applied.effects();
             var validated = new ValidatedTx(txCbor, HexUtil.decodeHexString(effects.txId()), major, env.currentEpoch(),
                     env.phase2EnvDigest(), effects.phase2Valid(), request.origin());
-            return new TxValidationOutcome.Valid(effects, validated, false, applied);
+            return new TxValidationOutcome.Valid(effects, validated, false, follower ? applied : null);
         }
         Optional<ConwayRuleSet> rules = ConwayRuleSets.forProtocol(major);
         if (rules.isEmpty()) {

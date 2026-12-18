@@ -50,6 +50,10 @@ final class EndorserData {
         this.transactions = transactions;
     }
 
+    LeiosPoint point() {
+        return point;
+    }
+
     private static ByteString tagged(byte[] bytes) {
         var item = new ByteString(bytes);
         item.setTag(24L);
@@ -105,7 +109,7 @@ final class EndorserData {
         if (index == null || index != 8) return false;
         var envelope = BlockEnvelope.of(raw);
         // Historical bootstrap markers contain only the era and an empty array. There is
-        // no certificate to persist. The startup era boundary still rejects these points.
+        // no certificate to persist. Checked restart requires an actual ranking header.
         if (envelope.block().majorType() == 4 && envelope.block().size() == 0) return false;
         return RawBlock.of(envelope).leiosCertificate().isPresent();
     }

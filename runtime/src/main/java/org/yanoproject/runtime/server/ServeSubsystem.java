@@ -1,27 +1,31 @@
 package org.yanoproject.runtime.server;
 
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.network.server.AgentFactory;
 import com.bloxbean.cardano.yaci.core.network.server.NodeServer;
-import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.VersionTable;
-import com.bloxbean.cardano.yaci.core.protocol.peersharing.PeerSharingServerAgent;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.VersionTable;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
+import com.bloxbean.cardano.yaci.core.protocol.peersharing.PeerSharingServerAgent;
 import com.bloxbean.cardano.yaci.core.protocol.txsubmission.TxSubmissionConfig;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
-import org.yanoproject.runtime.era.EraBoundary;
-import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
-import org.yanoproject.runtime.handlers.YaciTxSubmissionHandler;
-import org.yanoproject.runtime.kernel.Subsystem;
-import org.yanoproject.runtime.kernel.SubsystemHealth;
+import org.slf4j.Logger;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.p2p.connection.RelayConnectionInfo;
 import org.yanoproject.p2p.connection.RelayConnectionManager;
 import org.yanoproject.p2p.governor.PeerStoreEntry;
 import org.yanoproject.p2p.peersharing.RelayPeerSharingProvider;
-import org.yanoproject.runtime.tx.TransactionAdmission;
 import org.yanoproject.p2p.tx.diffusion.TxDiffusion;
-import org.slf4j.Logger;
+import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.runtime.era.EraBoundary;
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
+import org.yanoproject.runtime.handlers.YaciTxSubmissionHandler;
+import org.yanoproject.runtime.kernel.Subsystem;
+import org.yanoproject.runtime.kernel.SubsystemHealth;
+import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
+import org.yanoproject.runtime.tx.TransactionAdmission;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -41,6 +45,7 @@ public final class ServeSubsystem implements Subsystem {
     private final long protocolMagic;
     private final ChainState chainState;
     private final TransactionAdmission transactionAdmission;
+    private ProtocolParamUpdate leios;
     private final boolean blockProducerMode;
     private final Supplier<TxDiffusion> txDiffusionSupplier;
     private final boolean relayAutoDiscovery;
@@ -157,6 +162,13 @@ public final class ServeSubsystem implements Subsystem {
         this.appLayerAgentFactories = agentFactories != null ? List.copyOf(agentFactories) : List.of();
     }
 
+    /** Install only after checking genesis, storage and the validation engine, before opening the listener. */
+    public synchronized void configureLeios(DijkstraGenesis.Upgrade upgrade) {
+        if (running.get()) throw new IllegalStateException("Configure Leios before server startup");
+        leios = !appOnly && upgrade.dijkstraProfile(protocolMagic) == DijkstraProfile.W49
+                ? upgrade.parameters() : null;
+    }
+
     static VersionTable supportedVersions(long magic, int peerSharing, boolean app) {
         var table = app ? N2NVersionTableConstant.v11AndAboveWithAppLayer(magic, false, peerSharing, false)
                 : N2NVersionTableConstant.v11AndAbove(magic, false, peerSharing, false);
@@ -201,6 +213,16 @@ public final class ServeSubsystem implements Subsystem {
             List<AgentFactory> agentFactories = new ArrayList<>();
             if (relayAutoDiscovery) {
                 agentFactories.add(() -> new PeerSharingServerAgent(peerSharingProvider::peers));
+            }
+            if (leios != null) {
+                var store = (EndorserStore) chainState;
+                // Each tagged transaction adds at most seven bytes. Each EB reference
+                // includes a 32-byte hash, so the references limit covers that overhead.
+                int refs = Math.addExact(Math.toIntExact(leios.getMaxEndorserBlockReferencesSize()), 16);
+                int txs = Math.addExact(Math.toIntExact(leios.getMaxEndorserBlockTxsSize()), refs);
+                agentFactories.add(() -> new LeiosNotifyResponder(store, Thread::startVirtualThread, refs));
+                agentFactories.add(() -> new LeiosFetchResponder(store, Thread::startVirtualThread, refs, txs));
+                N2NVersionTableConstant.withV16(versionTable);
             }
             agentFactories.addAll(appFactories);
             if (!appFactories.isEmpty()) {
