@@ -21,6 +21,38 @@ network's Dijkstra genesis and expected hash. Leave the file unset on
 the public Conway networks. The existing header validation policy remains
 independent of the checked PV12 transaction transition.
 
+### Public testnet header checks
+
+For a fresh database with a custom network profile, supply the five genesis
+files and the published Shelley and Dijkstra hashes. Clear the packaged
+`yano.genesis.protocol-parameters-file` when using genesis parameters.
+Set `yano.upstream.validation.level=praos-ledger` and
+`yano.upstream.validation.opcert-counter-mode=strict`. For both testnets
+set `yano.upstream.validation.start.mode=immediate`, clear the inherited
+`start.hash` and set `start.slot=-1`. Confirm that accepted header counts
+advance at genesis. The packaged preprod Conway checkpoint and Shelley
+hash are specific to preprod.
+
+Dijkstra testnet (magic 6) uses ordinary blocks across the fork. Its
+[published genesis](https://book.play.dev.cardano.org/environments-pre/dijkstra/dijkstra-genesis.json)
+contains Leios parameters. Those fields alone do not activate the W49
+wire format. Compare with Musashi W49a (magic 164) using a separate
+database. Record the negotiated peer version, ledger protocol and block
+layout independently.
+
+`DijkstraBlockTest.ordinaryHeadersCanAdvertiseDifferentSoftwareVersionsAcrossTheFork`
+uses complete signed CBOR blocks copied from the immutable database of
+cardano-node 11.2.4 on Dijkstra testnet. Each file retains the original
+two-element era envelope. The producer version does not change the
+ledger parameters.
+
+| Block | Slot | Header | Ledger | SHA-256 of `testnet-<block>.cbor` |
+|---|---|---|---|---|
+| 0 | 3 | 11.2 | 11.0 | `8435f8ad7afd1ad36d4083670f8caecc8894cc3a4bd3492f80ba0c3192b71412` |
+| 64,973 | 1,300,799 | 12.69 | 12.0 | `59d532ba76fe59d07cfb71ebc2d637f49fd98420c1401bb054d8f2201c648261` |
+
+### Daemon coverage
+
 * `DijkstraNetworkTest.replayTestnet` now exercises ordinary body delivery
   through the fork to the 11.2 block at height 246,136. The UTxO and
   account digests and ADA pots matched epoch 61.
