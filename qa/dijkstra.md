@@ -58,7 +58,7 @@ investigating a discrepancy.
 
 | Role | Available evidence | Release blocker |
 |---|---|---|
-| Follower | Live V16 range with restart and rewind, independent transaction checks, historical BLST proofs | Multi-epoch ledger validation, live failover and independent full-state comparison |
+| Follower | Negotiated V15 and V16 ranges, checked historical replay through epoch 57, restart, rewind and BLST proofs | Connect live availability to continuous checked application, failover and independent state comparisons |
 | Submission | Child conflict detection, body-aware JuLC estimates, original signed bytes, fee and collateral predicates | Admission overlays, complete purpose and context coverage, remote acceptance and rollback revalidation |
 | Relay | Public V15 ceiling, exact offline subsets and in-process V16 protocol 18 and 19 responders, live notification client | Unconfirmed offers, V16 transaction submission, live two-way interoperability, retention and query compatibility |
 | Producer | Isolated ordinary and empty certifying blocks, KES, generated voters, single-writer journal and aggregate verification | Operational vote safety, ledger availability and network timing, self-commit and multi-epoch acceptance by a reference peer |
@@ -435,6 +435,16 @@ and successful consumption against Haskell. From Yano use that command
 with the local profile, adding `:script-evaluators:test --tests '*JulcDijkstraTest'`
 to verify activation, model switching, unit results and both budget limits.
 
+[JuLC #401](https://github.com/bloxbean/julc/pull/401) extends this with the
+[Plutus 1.73.0.0 evaluation corpus](https://github.com/IntersectMBO/plutus/tree/889179340895f53f3fbf00502d220fedfbb5b737/plutus-conformance/test-cases/uplc/evaluation).
+Use the same command with `--tests '*PlutusConformanceTest.dijkstra*'`.
+The JVM and a separate GraalVM 25 native runner over the extracted
+vectors passed 1,102 text and 999 FLAT cases on 18 December. The encodings
+overlap. JuLC selected PV12 V4, compared 1,548 numeric CPU and memory
+pairs and distinguished decode errors from evaluation failures. The
+upstream vectors cover UPLC evaluation. Ledger contexts, estimation and
+the packaged native Yano node have separate gates.
+
 ## Combined W49 qualification
 
 This opt-in run targets the W49 wire format with the committed W49a
@@ -650,15 +660,65 @@ Reused the ten reward addresses per network from the first run.
 
 * Preview matched 10,879 positive payments through earned epoch 1512.
   Ten additional Koios rows had zero value.
-* Preprod's epoch 332 rewards were pending publication at the comparison
-  point. The history API returned HTTP 409. Verify the staged file against
-  its SHA-256 manifest, read the 7,777 rows with the reward fact format and
-  compare the sampled account, pool, payment type and amount for earned
-  epoch 330. All 11 sampled payments matched. Published API parity for
-  that new epoch remains open.
+* Preprod initially returned HTTP 409 for the unpublished epoch 332
+  rewards. The 11 sampled payouts matched the staged 7,777-row file.
+  On 18 December the same sample passed through the published API at
+  block 5,542,685. Koios matched the 11 payouts earned in epoch 330,
+  three AdaPot comparisons for epochs 330–332, 308 registered DReps,
+  two DRep distribution totals and 150 proposals. Epoch 332's nonce
+  matched and all four history sections were contiguous through 332.
 
 These are Conway restarts with the usual public profiles. Neither run
 enables PV12 or establishes production Dijkstra sync.
+
+### Network negotiation
+
+One build should follow the configured network. Keep the existing public
+Conway profiles. For Dijkstra load the network's genesis with its expected
+hash. An enacted fork selects the rules. Peer negotiation only selects
+the protocols available on that socket.
+
+On 18 December 2026 the same runtime classes and local dependencies gave
+the following results. The public checks used the ordinary supervised
+client to fetch one block apiece and matched the Koios point and body
+commitment. The other checks used the fetch-only supervised client.
+
+| Network | Magic | Negotiated | Evidence |
+|---|---:|---|---|
+| Preprod | 1 | V15 | Conway 5,542,727 |
+| Preview | 2 | V15 | Conway 4,969,502 |
+| Dijkstra | 6 | V15 after V16 decode refusal | Ordinary blocks 246,060–246,070 and database reopen |
+| Musashi | 164 | V16 | Certified range, restart and rollback in `MusashiSyncTest.supervisedPeerRestartAndReplay` |
+
+Use [Yaci #288](https://github.com/bloxbean/yaci/pull/288) at `a8d746eb`
+for the supervised retry. The Dijkstra peer required a fifth V16 field
+for Peras. The four-field Musashi proposal was refused. The client removed
+V16 from that peer's offer and retried once. No protocol 19 request can
+be made over V15. An unexpected certificate ends that range.
+
+Download the [Dijkstra testnet files](https://book.play.dev.cardano.org/adv-dijkstra.html)
+and set `YANO_DIJKSTRA_TESTNET` to the directory containing the Shelley and
+Dijkstra genesis files. Run from the Yano checkout with the local builds.
+
+```sh
+./gradlew --offline -PuseMavenLocal=true \
+  -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
+  -PlocalYaciVersion=0.5.0-pre18-a8d746e-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4380d2ff-SNAPSHOT \
+  -Dyano.musashi=true -Dyano.qualifyJulcDijkstra=true \
+  :runtime:test --tests '*DijkstraNetworkTest' \
+  --tests '*MusashiSyncTest.supervisedPeerRestartAndReplay'
+```
+
+The three `testnet-*.cbor` fixtures are original BlockFetch bytes from
+`dijkstra-node.play.dev.cardano.org:3001`. Block 246,059 is a range anchor.
+The [Operations Book](https://book.play.dev.cardano.org/adv-dijkstra.html)
+lists epoch 14 for the fork. The linked blocks show Conway at 64,738
+(slot 1,295,959) and Dijkstra at 64,739 (slot 1,296,023). With 86,400 slots
+per epoch the first Dijkstra block is in epoch 15. Both advertise major
+12. The offline regression checks this pair. Never hard-code either
+epoch in the runtime. This test verifies the wire boundary and durable
+availability. The usual node still stops before PV12 ledger application.
 
 ### Musashi header check
 
