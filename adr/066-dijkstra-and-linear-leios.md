@@ -107,9 +107,8 @@ canonical parent before setting the first Dijkstra slot. Require a
 selected direct child and a PV11 to PV12 hard fork. Run the real tick
 and require its enacted parameters before committing the body. The
 genesis supplies parameters, the governance action chooses the boundary,
-and the peer negotiation chooses transport capabilities. Keep the
-ordinary runtime stop until supervised validation and recovery use the
-same sequence.
+and the peer negotiation chooses transport capabilities. Keep the era stop for nodes without a configured upgrade.
+A configured daemon runs this sequence on initial sync and on recovery.
 
 Negotiate per connection using the capabilities implemented for that role.
 [Supervised fetch](https://github.com/bloxbean/yaci/pull/288) offers V16
@@ -148,13 +147,17 @@ The complete-read API resolves the exact RB hash, checks the canonical point and
 
 For retained W49 replies, resolve the announcement slot in the selected header index. Only its direct certifying successor can supply the companion. Check the parent link, point, ordered bytes, reply size and canonical mutation sequence before returning data. A pruned announcing body is recoverable while its header and the certifier with its companion remain. A missing certifier, rollback, stale point or corrupt companion ends availability. Unconfirmed announcements need separate retention and cannot be served by this path.
 
-The isolated protocol 18 responder advertises only retained companions.
+The W49 protocol 18 responder advertises only retained companions.
 Keep at most the current pair and the latest waiting point per connection.
 A request on a quiet connection waits. Check availability off the event loop
 before each half of the offer, including after a rollback. On pipelined Quit,
-answer an outstanding request or cancel it once before Done. Discard late
-work. The Fetch and Notify responders share the negotiated V16 gate from [Yaci #286](https://github.com/bloxbean/yaci/pull/286). Keep
-both out of public registration until submission and two-way tests pass.
+answer or cancel each outstanding request once before Done. Bound the
+window to 1,000 credits and keep at most one tip lookup in flight. Discard late
+work. The Fetch and Notify responders share the negotiated V16 gate from [Yaci #286](https://github.com/bloxbean/yaci/pull/286). Register
+both on the same listener as TxSubmission2 only for a checked W49
+upgrade. Public Conway and historical 11.2 retain the V15 ceiling.
+[Two-way tests](../qa/dijkstra.md#v16-transaction-interoperability)
+exercise both directions against an isolated W49a reference.
 
 ### D4. Apply one ordered batch of effects per top-level transaction
 
@@ -191,7 +194,9 @@ Share the delegation and governance certificate predicates with Conway. Use the 
 
 Check the current treasury on every member, including a phase-two-invalid batch. Only a phase-two-valid batch advances governance. Use the shared governance predicates against each member’s post-certificate view and one proposal set in child-to-parent order. Derive each action ID from its own body. Apply the Dijkstra parameter table and security group to both new and stored proposals. Preserve the distinction between `GOV` and `SUBGOV`.
 
-Use `TxValidationRequest.dijkstraSync` for the follower and differential replay. The Java engine requires a SYNC origin and an explicit PV12 request with matching ticked protocol parameters. Run the complete batch checks on every call, including after rollback. Return the original bytes and parent ID with one atomic batch of effects, net fees, donations and reference-script usage. Child outputs keep their original body IDs and inline datum bytes. A confirmed phase-two failure consumes only parent collateral and creates only the collateral return. The resulting sync verdict has no reusable input digest. Keep ordinary admission, block production and the public era boundary closed until separately qualified.
+Use `TxValidationRequest.dijkstraSync` for the follower and differential replay. The Java engine requires a SYNC origin and an explicit PV12 request with matching ticked protocol parameters. Run the complete batch checks on every call, including after rollback. Return the original bytes and parent ID with one atomic batch of effects, net fees, donations and reference-script usage. Child outputs keep their original body IDs and inline datum bytes. A confirmed phase-two failure consumes only parent collateral and creates only the collateral return. The resulting sync verdict has no reusable input digest. Block production remains gated separately.
+
+After the Dijkstra startup checks, enable MEMPOOL only for local or peer requests with matching enacted PV12 parameters. Apply the network's genesis profile and rerun all checks on each rebuild. Preserve the original signed body, witness and auxiliary spans. [W49 MempoolTx](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs) has three fields. Only the producer supplies the fourth, phase-2 validity flag. Reject incoming block envelopes at the mempool boundary. Keep the sync-only receipt out of admission results.
 
 Check each body’s auxiliary hash against the original auxiliary bytes of that same member. A semantically equivalent re-encoding can have a different hash. Keep child signature, key, native script, guard datum and metadata failures under `SUBUTXOW`. Report missing script witnesses at the batch level because the batch shares its script set. Preserve engine capability failures unchanged.
 
@@ -372,9 +377,9 @@ The [qualification record](../qa/dijkstra.md#combined-w49-qualification) identif
 | M2–M3 | Upgrade overlays, proposal era persistence, pool keys, rewards, snapshots, child effects, projections and a [genesis-to-59,003 archive replay](../qa/dijkstra.md#frozen-musashi-tip-on-17-december-2026) and a [108-block UTxO and fee comparison](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-the-historical-utxo-comparison) | Match parameter, account, reward, UTxO, governance and committee state after multiple epochs, restart and rollback |
 | M4 and J | Account intervals, withdrawals, direct deposits, ordered certificate checks, W49 BLS proofs and pool key ownership, treasury, proposals and voter eligibility, batch and legacy parent balance, fee tiers, collateral and budgets, per-body key witnesses, datum scope, integrity and exact redeemer maps, batch script coverage, guard checks, native evaluation, V4 estimates, local V1–V4 execution with declared budgets, atomic replay effects, independent checks of 32,521 epoch 30 transactions and [21 exact W49a CPU and memory comparisons](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-w49a-script-costs) | Extend the 370 W49 execution comparisons to new upstream cases. Qualify pool lifecycle and complete continuous state transitions. Qualify the remaining public query and construction paths for exact prices |
 | M4.4A | [W49 replay](../ledger-conformance/docs/dijkstra-imp.md) covers 1,040 examples, 84 direct signals and 946 post-reward node boundaries including 30 separate recovery runs | Extend exact payload checks and review the upstream pins |
-| M5–M6 | Bounded fetch, storage, rewind, index reads and [historical BLST verification](../ledger-conformance/src/test/resources/dijkstra/README.md#historical-musashi-committee-evidence) at 14,499 and 31,396, including a pruned parent, plus 17,841 archive certificates and [249 more from the live relay](../qa/dijkstra.md#epoch-57-relay-extension) with chain-derived pool keys and voting stake. [Checked replay from genesis](../qa/dijkstra.md#checked-history-from-genesis) matched W49a at 59,003 and 59,752 with Praos and transaction validation in one pass. | Repeat on a continuous production follower. Exercise outstanding subscribers and sustained recovery across independent relays. The [live pool relay test](../qa/dijkstra.md#pool-relay-handover) compares a bounded historical range across three registered endpoints. |
-| M7 | Body-aware evaluation, child conflicts and original submission bytes | Prove admission and eviction across forks, remote acceptance and revalidation against the selected state |
-| M8 | Four-field negotiation, live protocol 18 client and isolated retained protocol 18/19 replies | Complete unconfirmed offers and V16 submission, retention and query behavior, then prove two-way interoperability before changing the public ceiling |
+| M5–M6 | Bounded fetch, storage, rewind, index reads and [historical BLST verification](../ledger-conformance/src/test/resources/dijkstra/README.md#historical-musashi-committee-evidence) at 14,499 and 31,396, including a pruned parent, plus 17,841 archive certificates and [249 more from the live relay](../qa/dijkstra.md#epoch-57-relay-extension) with chain-derived pool keys and voting stake. [Checked replay from genesis](../qa/dijkstra.md#checked-history-from-genesis) matched W49a at 59,003 and 59,752 with Praos and transaction validation in one pass. | The [running daemon](../qa/dijkstra.md#daemon-qualification) recovered across two endpoints for one chain. Exercise sustained recovery across independent relays. The [live pool relay test](../qa/dijkstra.md#pool-relay-handover) compares a bounded historical range across three registered endpoints. |
+| M7 | Body-aware evaluation, child conflicts and original submission bytes | Repeat eviction across competing forks and long-running multi-peer diffusion |
+| M8 | W49 V16 negotiation, retained protocol 18/19 replies and [bidirectional transaction submission](../qa/dijkstra.md#v16-transaction-interoperability) | Complete unconfirmed offers, retention under pruning, sustained relay testing and query compatibility |
 | M9 | Isolated ordinary and certifying block construction, KES and durable isolated votes | Confirm ledger eligibility and timing, secure provisioning and rotation, and exercise self-commit and failover on an isolated multi-epoch network |
 | M10 | JVM transition and regression jobs plus reproducible local integration | Qualify the selected role on release dependencies, native and container builds, consumer paths and sustained performance and recovery workloads |
 
@@ -555,9 +560,12 @@ and cost comparisons, and cross-epoch state before activation.
 
 **Exit** — Local and peer admission agree with Haskell for supported cases. A parent remains one mempool item. Certification evicts it and conflicting spends, while announcement alone evicts nothing.
 
+- [x] **7.1a** Verify checked PV12 overlay admission, double-spend rejection and rollback, plus a real [daemon admission over V16](../qa/dijkstra.md#v16-transaction-interoperability).
+
 ### M8 — Serve peers and consumers
 
-- [ ] **8.1** Keep [`ServeSubsystem`](../runtime/src/main/java/org/yanoproject/runtime/server/ServeSubsystem.java)'s current Cardano version ceiling until responder support is complete. Implement and test LeiosNotify (18), LeiosFetch (19), protocol-version-specific transaction submission windows and handshake data through Yaci. Test mixed peers, byte limits, pruned requests and app-protocol coexistence. The w49 four-field V16 handshake differs from the five-field 11.2 variant. Negotiate only a proven combination.
+- [x] **8.1a** Register retained LeiosNotify (18), LeiosFetch (19) and TxSubmission2 with W49 four-field V16. Verify a 1,000-credit notification window, transaction acknowledgements and two-way Haskell interoperability. Keep historical 11.2 on V15.
+- [ ] **8.1b** Repeat with simultaneous mixed peers, pruned requests, changing byte limits and app-protocol coexistence.
 - [ ] **8.2** Serve exact RB bytes via BlockFetch and verified reference/transaction subsets by EB point and negotiated bitmap. Define retention for recent offers and unconfirmed data separately from canonical storage. Test interoperability in both directions.
 - [ ] **8.3** Verify block, transaction, archive, wallet and parameter APIs against the same canonical point. For node-to-client integrations, verify LocalChainSync inlining, era history, parameter and governance query shapes and pool/committee queries against the selected node. Check query IDs 40 and 41 and the full parameter array against the negotiated version before relying on Conway query defaults. Track Yaci codec gaps. A new general local-state server is a separate scope decision.
 

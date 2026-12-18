@@ -7,6 +7,7 @@ import com.bloxbean.cardano.client.crypto.config.CryptoConfiguration;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import org.yanoproject.api.model.ReferenceScriptParams;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledger.rules.fixtures.tx.TestKey;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
@@ -333,10 +334,31 @@ class JavaEngineFactoriesTest {
         assertThat(result).isInstanceOf(DijkstraChecks.Applied.class);
         var after = OverlayLedgerView.over(base).apply(((DijkstraChecks.Applied) result).effects());
         assertThat(after.utxo(Outpoints.of(PARENT_INPUT, 0)).isAbsent()).isTrue();
-        // Independent assessment can apply. Public admission stays closed on this stack.
+        // Without a configured genesis, assessment alone never authorizes admission.
         assertMempool(base, bytes, "ENGINE.EraNotSupported");
         assertMempool(after, bytes, "MEMPOOL.AllInputsAreSpent");
         assertMempool(after.truncateTo(0), bytes, "ENGINE.EraNotSupported");
+
+        var wire = HexFormat.of().parseHex("83" + body + witness(body) + "f6");
+        assertMempool(base, wire, "ENGINE.EraNotSupported");
+        var engine = new JavaLedgerValidationEngine(null);
+        engine.enableDijkstraAdmission(DijkstraProfile.W49);
+        for (var origin : List.of(TxValidationRequest.Origin.PEER, TxValidationRequest.Origin.LOCAL)) {
+            var request = new TxValidationRequest(wire, base, MutationWorld.env(12),
+                    TxValidationRequest.Rule.MEMPOOL, origin, null);
+            var accepted = (TxValidationOutcome.Valid) engine.validate(request);
+            assertThat(accepted.dijkstra()).isNull();
+            assertThat(accepted.validated().txCbor()).isEqualTo(wire);
+            assertThat(accepted.validated().origin()).isEqualTo(origin);
+            assertThat(accepted.reapplied()).isFalse();
+            var spent = engine.validate(new TxValidationRequest(wire, after, request.env(), request.rule(),
+                    origin, accepted.validated()));
+            assertThat(EngineTestSupport.names(spent)).containsExactly("MEMPOOL.AllInputsAreSpent");
+            assertThat(engine.validate(new TxValidationRequest(wire, after.truncateTo(0), request.env(),
+                    request.rule(), origin, accepted.validated())).isValid()).isTrue();
+            assertThat(engine.validate(new TxValidationRequest(bytes, base, request.env(), request.rule(),
+                    origin, null)).isValid()).isFalse();
+        }
     }
 
     private void assertMempool(LedgerView view, String body, String... expected) {

@@ -4,18 +4,20 @@ import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.spec.NetworkId;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
+import com.bloxbean.cardano.yaci.core.common.TxBodyType;
+import com.bloxbean.cardano.yaci.core.model.BlockHeader;
 import com.bloxbean.cardano.yaci.core.network.server.NodeServerSession;
 import com.bloxbean.cardano.yaci.core.protocol.Segment;
-import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.ProposedVersions;
-import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.AcceptVersion;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.N2NVersionData;
-import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgClientDone;
-import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent;
-import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockRequest;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.ProposedVersions;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgClientDone;
+import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockRequest;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxsRequest;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgCanceled;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgDone;
@@ -23,6 +25,11 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBloc
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBlockTxsOffer;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosNotificationRequestNext;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgQuit;
+import com.bloxbean.cardano.yaci.core.protocol.txsubmission.TxSubmissionListener;
+import com.bloxbean.cardano.yaci.core.protocol.txsubmission.messges.RequestTxIds;
+import com.bloxbean.cardano.yaci.core.protocol.txsubmission.messges.RequestTxs;
+import com.bloxbean.cardano.yaci.core.protocol.txsubmission.messges.TxId;
+import com.bloxbean.cardano.yaci.helper.listener.BlockChainDataListener;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -31,38 +38,46 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
+import org.rocksdb.ColumnFamilyHandle;
+import org.rocksdb.RocksDB;
+import org.slf4j.LoggerFactory;
+import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.ledger.rules.LedgerValidationEngine;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.ValidatedTx;
 import org.yanoproject.ledger.rules.ValidationEnv;
+import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
 import org.yanoproject.ledger.rules.dijkstra.ExecutionUnitTotal;
 import org.yanoproject.ledger.rules.effects.TxEffects;
 import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
 import org.yanoproject.ledger.rules.view.OverlayLedgerView;
-import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
+import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 import org.yanoproject.p2p.peer.PeerClientFactory;
 import org.yanoproject.p2p.peer.PeerEndpoint;
+import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
+import org.yanoproject.runtime.mempool.MempoolEntry;
+import org.yanoproject.runtime.mempool.TxProjection;
 import org.yanoproject.runtime.peer.LeiosRangeSync;
 import org.yanoproject.runtime.server.LeiosFetchResponder;
 import org.yanoproject.runtime.server.LeiosNotifyResponder;
+import org.yanoproject.runtime.server.ServeSubsystem;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
-import org.yanoproject.api.util.StoredBlockUtil;
-import org.rocksdb.ColumnFamilyHandle;
-import org.rocksdb.RocksDB;
-import org.junit.jupiter.api.io.TempDir;
+import org.yanoproject.runtime.tx.TransactionAdmission;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.math.BigInteger;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -74,6 +89,10 @@ import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.*;
@@ -363,7 +382,9 @@ class EndorserStoreTest {
             assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockTxsOffer(point).serialize());
 
             agent.receiveResponse(next);
+            work.remove().run(); // No duplicate offer while the certified tip is unchanged.
             assertThat(work).isEmpty();
+            assertThat(channel.outboundMessages()).isEmpty();
             agent.offer(point);
             work.remove().run();
             assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
@@ -379,13 +400,40 @@ class EndorserStoreTest {
     }
 
     @Test
+    void w49NotificationWindowRepliesInOrderAndCancelsOnlyUnusedCredits(@TempDir Path dir) throws Exception {
+        var work = new ArrayDeque<Runnable>();
+        var channel = new EmbeddedChannel();
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            var agent = notifications(db, channel, work, 16);
+            for (int i = 0; i < 1000; ++i) agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+            assertThat(work).hasSize(1);
+            work.remove().run();
+            assertThat(channel.outboundMessages()).isEmpty();
+            seedParent(db);
+            apply(db);
+            agent.onNewDataAvailable();
+            while (!work.isEmpty()) work.remove().run();
+            assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
+            assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockTxsOffer(point).serialize());
+            agent.receiveResponse(new MsgQuit());
+            channel.runPendingTasks();
+            for (int i = 0; i < 998; ++i) assertThat(notification(channel)).isEqualTo(new MsgCanceled().serialize());
+            assertThat(notification(channel)).isEqualTo(new MsgDone().serialize());
+            assertThat(agent.isDone()).isTrue();
+            assertThat(channel.outboundMessages()).isEmpty();
+        } finally {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
     void quietNotifyQuitCancelsOnceAndDropsLateCompletions() {
         var work = new ArrayDeque<Runnable>();
         var db = new InMemoryChainState();
         var channel = new EmbeddedChannel();
         var agent = notifications(db, channel, work, 16);
-        agent.receiveResponse(new MsgLeiosNotificationRequestNext());
         agent.offer(point);
+        agent.receiveResponse(new MsgLeiosNotificationRequestNext());
         agent.receiveResponse(new MsgQuit());
         assertThat(notification(channel)).isEqualTo(new MsgCanceled().serialize());
         assertThat(notification(channel)).isEqualTo(new MsgDone().serialize());
@@ -398,7 +446,14 @@ class EndorserStoreTest {
             channel = new EmbeddedChannel();
             agent = notifications(db, channel, work, version);
             agent.receiveResponse(new MsgLeiosNotificationRequestNext());
-            if (version == 16) agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+            if (version == 16) {
+                for (int i = 1; i < 1000; ++i) agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+                assertThat(channel.isActive()).isTrue();
+                assertThat(work).hasSize(1);
+                agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+                work.remove().run(); // Late lookup after the peer exceeded its window.
+                assertThat(channel.outboundMessages()).isEmpty();
+            }
             assertThat(channel.isActive()).isFalse();
             assertThat(work).isEmpty();
             channel.finishAndReleaseAll();
@@ -620,6 +675,98 @@ class EndorserStoreTest {
     private static byte[] fixture(String name) throws IOException {
         try (var in = EndorserStoreTest.class.getResourceAsStream("/dijkstra/musashi-w49/" + name + ".cbor")) {
             return in.readAllBytes();
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "yano.qualifyLeiosResponder", matches = "true")
+    void runningRelayAcceptsV16TransactionsAndServesCertifiedData(@TempDir Path dir) throws Exception {
+        int port;
+        try (var socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+        var received = new CompletableFuture<byte[]>();
+        var admission = new TransactionAdmission() {
+            @Override public String admitTransaction(byte[] tx, String origin) {
+                received.complete(tx);
+                return HexFormat.of().formatHex(RawTx.of(tx).txId());
+            }
+            @Override public int mempoolSize() { return 0; }
+        };
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            seedParent(db);
+            apply(db);
+            var server = new ServeSubsystem(port, 164, db, admission, false, LoggerFactory.getLogger(getClass()));
+            server.configureLeios(DijkstraGenesis.read(Path.of(getClass()
+                    .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString(), null));
+            try {
+                server.start();
+                exchangeTransaction(port, 10);
+                assertThat(received.get(5, TimeUnit.SECONDS)).isEqualTo(submission());
+                assertThat(LeiosNotifyTest.verifyOffer("127.0.0.1", port, 15)).isEqualTo(point);
+            } finally {
+                server.stop();
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "YANO_ISOLATED_MUSASHI_PORT", matches = "[0-9]+")
+    void submitsHistoricalBodyToIsolatedHaskellPeer() throws Exception {
+        // Only the local, disconnected W49a reference. The transaction is already spent.
+        int port = Integer.parseInt(System.getenv("YANO_ISOLATED_MUSASHI_PORT"));
+        // W49 TxSubmissionLogicV2 waits 60 seconds before the first request.
+        exchangeTransaction(port, 120);
+    }
+
+    private byte[] submission() {
+        return MempoolEntry.submissionBytes(txs.getFirst(), TxBodyType.DIJKSTRA);
+    }
+
+    @Test
+    void mempoolOmitsOnlyTheBlockValidityFlag() throws Exception {
+        var hex = HexFormat.of();
+        assertThat(MempoolEntry.submissionBytes(hex.parseHex("84a0a0a10001f5"), TxBodyType.DIJKSTRA))
+                .isEqualTo(hex.parseHex("83a0a0a10001"));
+        assertThatThrownBy(() -> MempoolEntry.submissionBytes(hex.parseHex("84a0a0f6f4"), TxBodyType.DIJKSTRA))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("phase-2-invalid");
+        var block = RawTx.of(txs.getFirst());
+        var bytes = submission();
+        var wire = RawTx.of(bytes);
+        assertThat(wire.span().size()).isEqualTo(3);
+        assertThat(wire.txId()).isEqualTo(block.txId());
+        assertThat(wire.witnessSet().bytes()).isEqualTo(block.witnessSet().bytes());
+        HaskellPolicy.checkDijkstraTransaction(wire);
+        assertThat(TxProjection.of(bytes).txHash()).isEqualTo(HexFormat.of().formatHex(block.txId()));
+        assertThat(MempoolEntry.submissionBytes(bytes, TxBodyType.DIJKSTRA)).isSameAs(bytes);
+        assertThat(MempoolEntry.submissionBytes(txs.getFirst(), TxBodyType.CONWAY)).isSameAs(txs.getFirst());
+    }
+
+    private void exchangeTransaction(int port, int timeoutSeconds) throws Exception {
+        var tx = submission();
+        var id = RawTx.of(txs.getFirst()).txId();
+        var requested = new CompletableFuture<List<TxId>>();
+        var acknowledged = new CompletableFuture<Integer>();
+        var peer = DefaultPeerClientFactory.supervisedLeios().create(
+                new PeerEndpoint("127.0.0.1", port, 164), Point.ORIGIN);
+        try {
+            peer.connect(new BlockChainDataListener() {
+                public Function<String, BlockHeader> leiosParentLookup() { return hash -> null; }
+            }, new TxSubmissionListener() {
+                public void handleRequestTxs(RequestTxs message) { requested.complete(message.getTxIds()); }
+                public void handleRequestTxIdsBlocking(RequestTxIds message) { recordAck(message); }
+                public void handleRequestTxIdsNonBlocking(RequestTxIds message) { recordAck(message); }
+                private void recordAck(RequestTxIds message) {
+                    if (message.getAckTxIds() != 0) acknowledged.complete(Short.toUnsignedInt(message.getAckTxIds()));
+                }
+            });
+            assertThat(peer.getProtocolVersion().orElseThrow().getVersionNumber()).isEqualTo(16);
+            peer.enableTxSubmission();
+            peer.submitTxBytes(HexFormat.of().formatHex(id), tx, TxBodyType.DIJKSTRA);
+            assertThat(requested.get(timeoutSeconds, TimeUnit.SECONDS)).containsExactly(new TxId(TxBodyType.DIJKSTRA.getEra(), id));
+            assertThat(acknowledged.get(timeoutSeconds, TimeUnit.SECONDS)).isOne();
+        } finally {
+            peer.stop();
         }
     }
 }

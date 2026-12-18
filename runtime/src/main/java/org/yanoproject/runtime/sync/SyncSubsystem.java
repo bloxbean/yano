@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.sync;
 
 import org.yanoproject.runtime.chain.DijkstraFollower;
+import org.yanoproject.runtime.mempool.MempoolEntry;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
@@ -680,12 +681,13 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
         stopForShutdown();
     }
 
-    public void submitTxBytes(String txHash, byte[] txCbor, TxBodyType txBodyType) {
+    public void submitTxBytes(String txHash, byte[] bytes, TxBodyType txBodyType) {
         String forwarding = normalizedTxForwarding();
         if ("disabled".equals(forwarding)) {
             log.debug("Transaction {} upstream forwarding disabled by policy", txHash);
             return;
         }
+        byte[] txCbor = MempoolEntry.submissionBytes(bytes, txBodyType);
         TxDiffusion txDiffusion = txDiffusion();
         PeerSession activeSession = peerSession;
         ConfiguredUpstreamPeer active = activeUpstreamPeer();

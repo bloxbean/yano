@@ -17,6 +17,7 @@ import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.LongToIntFunction;
@@ -64,6 +65,16 @@ public interface EndorserStore extends ChainState, PointRollbackCapable, Archive
         synchronized (this) {
             return readSelected(hash, canonicalMutationSequence().orElseThrow(),
                     (child, data) -> EndorserData.verifyEnvelope(child, data, committee, params, slotMs, epochAt));
+        }
+    }
+
+    /** Notify only after the selected certifier and its companion are durable. */
+    default Optional<LeiosPoint> certifiedTip() {
+        synchronized (this) {
+            var tip = getTip();
+            if (tip == null || !EndorserData.certifies(getBlock(tip.getBlockHash()))) return Optional.empty();
+            return Optional.of(readSelected(tip.getBlockHash(), canonicalMutationSequence().orElseThrow(),
+                    (child, data) -> EndorserData.decode(child, data).point()));
         }
     }
 

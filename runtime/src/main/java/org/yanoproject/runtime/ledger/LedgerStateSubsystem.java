@@ -5,6 +5,7 @@ import org.yanoproject.runtime.chain.DijkstraBlockTransition;
 import org.yanoproject.runtime.chain.DirectRocksDBChainState;
 import org.yanoproject.runtime.validation.ValidationEngines;
 import org.yanoproject.ledger.rules.LedgerValidationEngines;
+import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import com.bloxbean.cardano.yaci.core.model.Block;
 
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
@@ -87,9 +88,11 @@ public final class LedgerStateSubsystem implements Subsystem {
                 || accounts.getRewardCalculator() == null
                 || !resolveBoolean(runtimeOptions.globals(), YanoPropertyKeys.EpochSnapshot.AMOUNTS_ENABLED, false)
                 || !(utxoStoreSupplier.get() instanceof DefaultUtxoStore utxos) || !utxos.isEnabled()
-                || engines == null || !LedgerValidationEngines.JAVA_JULC.equals(engines.admissionEngineName()))
+                || engines == null || !LedgerValidationEngines.JAVA_JULC.equals(engines.admissionEngineName())
+                || !(engines.admissionEngine() instanceof JavaLedgerValidationEngine engine))
             throw new IllegalStateException("Dijkstra sync requires RocksDB, UTxO, accounts, AdaPot, governance, rewards, stake snapshots, epoch parameters and java-julc");
         var epochs = effectiveEpochParamProvider().getEpochSlotCalc();
+        engine.enableDijkstraAdmission(accounts.dijkstraProfile());
         return new DijkstraFollower(direct, accounts, utxos,
                 new DijkstraBlockTransition(engines.admissionEngine(), epochs::slotToEpoch), engines.envFactory());
     }

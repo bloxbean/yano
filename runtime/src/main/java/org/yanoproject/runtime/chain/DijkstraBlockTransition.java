@@ -106,8 +106,7 @@ public final class DijkstraBlockTransition {
                 || !Integer.valueOf(env.protocolMinor()).equals(limits.getProtocolMinorVer()))
             throw new LedgerStateUnavailableException("Missing enacted PV12 parameters for epoch " + epoch);
         var committee = companion == null ? null : new LeiosCommittee(accounts.leiosStakeForVotingEpoch(epoch));
-        var network = new ValidationEnv(env.currentSlot(), env.currentEpoch(), env.protocolMajor(), env.protocolMinor(),
-                env.networkId(), env.slotConfig(), env.phase2EnvDigest(), env.forecastBasisSlot(), accounts.dijkstraProfile());
+        var network = env.withDijkstraProfile(accounts.dijkstraProfile());
         return check(parent, bytes, companion, before, network, limits, committee);
     }
 

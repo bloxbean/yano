@@ -17,7 +17,6 @@ import java.util.concurrent.Executor;
 
 /**
  * One W49 LeiosFetch responder per connection. The caller owns the off-loop executor.
- * Registration stays disabled until the other V16 protocols and role gates are ready.
  */
 public final class LeiosFetchResponder extends LeiosResponder<LeiosFetchAgentListener> {
     private final EndorserStore store;
