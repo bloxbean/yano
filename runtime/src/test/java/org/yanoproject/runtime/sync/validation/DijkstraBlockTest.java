@@ -57,6 +57,10 @@ class DijkstraBlockTest {
             assertThat(result.accepted()).as("%s", result).isEqualTo(major >= 12);
             assertThat(validate(protocolView(10, 0), header, 7).accepted()).isFalse();
         }
+        var before = RawBlock.of(getClass().getResourceAsStream("/dijkstra/testnet-64738.cbor").readAllBytes());
+        assertThat(before.rawHeader().protocolMajor()).isEqualTo(12);
+        assertThat(validate(protocolView(11, 0), before.header().bytes(), 6).accepted()).isTrue();
+        assertThat(validate(protocolView(10, 0), before.header().bytes(), 6).accepted()).isFalse();
         var legacy = RawBlock.of(fixture(SPEND)).header().bytes();
         assertThat(validate(protocolView(12, 1), legacy, 7).accepted()).isFalse();
         assertThat(validate(protocolView(11, 0), legacy, 7).accepted()).isFalse();

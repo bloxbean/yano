@@ -1,5 +1,7 @@
 package org.yanoproject.runtime.sync.validation;
 
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.client.crypto.api.SigningProvider;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.crypto.config.CryptoConfiguration;
@@ -415,6 +417,13 @@ public final class HeaderValidationPipeline implements HeaderValidator {
     }
 
     private static final class ProtocolViewStage implements HeaderStageValidator {
+        private static boolean conwayEnvelope(byte[] bytes) {
+            var envelope = CborSpan.of(bytes);
+            return envelope.majorType() == 4 && envelope.size() == 2 && envelope.get(0).majorType() == 0
+                    && envelope.get(0).asLong() == TxBodyType.CONWAY.getValue();
+        }
+
+
         @Override
         public HeaderValidationResult validate(HeaderValidationContext context) {
             ShelleyHeaderView header = context.shelleyHeader();
@@ -428,12 +437,17 @@ public final class HeaderValidationPipeline implements HeaderValidator {
             // The second field in header_version_info is an informational software tag.
             boolean compatible = context.blockHeader().getHeaderBody().getLeiosCertInBody() != null
                     ? view.protocolMajor() == 12 && header.protocolMajor() >= view.protocolMajor()
-                    : header.protocolMajor() == view.protocolMajor() && header.protocolMinor() == view.protocolMinor();
+                    // A Conway producer can already advertise Dijkstra capability before enactment.
+                    : view.protocolMajor() == 11 && header.protocolMajor() == 12
+                        && conwayEnvelope(context.originalHeaderBytes())
+                        || header.protocolMajor() == view.protocolMajor() && header.protocolMinor() == view.protocolMinor();
             if (!compatible) {
                 return HeaderValidationResult.rejected(
                         PROFILE_PRAOS_LEDGER,
                         STAGE_PROTOCOL_VIEW,
-                        "header protocol version does not match epoch " + view.epoch());
+                        "header protocol version " + header.protocolMajor() + "." + header.protocolMinor()
+                                + " does not match epoch " + view.epoch() + " protocol "
+                                + view.protocolMajor() + "." + view.protocolMinor());
             }
             if (view.maxBlockHeaderSize() != null
                     && header.headerArrayBytes().length > view.maxBlockHeaderSize()) {

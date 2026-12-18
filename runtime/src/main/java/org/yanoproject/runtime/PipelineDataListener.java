@@ -619,6 +619,8 @@ public class PipelineDataListener implements BlockChainDataListener {
     }
 
     private boolean isStartupResetDisconnect() {
+        // Ordered Yaci delivery consumes the synthetic reset before exposing callbacks.
+        if (completionRegistered) return false;
         if (!hasLedgerApplyProcessor() || peerHealth == null
                 || !ledgerApplyProcessor.isGenerationOpen(ledgerGeneration)) {
             return false;

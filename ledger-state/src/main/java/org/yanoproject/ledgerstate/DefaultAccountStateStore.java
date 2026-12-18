@@ -3178,7 +3178,20 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
     }
 
-    private Map<UtxoBalanceAggregator.CredentialKey, BigInteger> aggregateGenesisStakeBalances(
+    /** Stake for validating the first header before GenesisBlockEvent has persisted the snapshots. */
+    public static Map<String, BigInteger> genesisPoolStake(ShelleyGenesisBootstrap genesis) {
+        var balances = aggregateGenesisStakeBalances(genesis.initialFunds());
+        var stakes = new HashMap<String, BigInteger>();
+        for (var delegation : genesis.delegations()) {
+            if (delegation.stakeCredentialHash() == null || delegation.poolHash() == null) continue;
+            var credential = new UtxoBalanceAggregator.CredentialKey(
+                    delegation.stakeCredentialType(), delegation.stakeCredentialHash());
+            stakes.merge(delegation.poolHash(), balances.getOrDefault(credential, BigInteger.ZERO), BigInteger::add);
+        }
+        return Map.copyOf(stakes);
+    }
+
+    private static Map<UtxoBalanceAggregator.CredentialKey, BigInteger> aggregateGenesisStakeBalances(
             Map<String, BigInteger> initialFunds) {
         if (initialFunds == null || initialFunds.isEmpty()) return Map.of();
 
