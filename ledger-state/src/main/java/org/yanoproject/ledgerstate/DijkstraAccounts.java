@@ -8,7 +8,7 @@ import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Non-legacy account rules. Read starting balances before any member of the batch mutates state. */
+/** Read starting balances before any member of the batch mutates state. */
 final class DijkstraAccounts {
     private DijkstraAccounts() {}
 
@@ -24,14 +24,17 @@ final class DijkstraAccounts {
         BigInteger get(Account account) throws E;
     }
 
-    static <E extends Exception> void check(BlockTransactions.Entry effect, int network, Balance<E> balance) throws E {
+    static <E extends Exception> void check(BlockTransactions.Entry effect, int network, boolean legacyParent,
+                                             Balance<E> balance) throws E {
         if (effect.first()) {
             Map<String, BigInteger> withdrawals = new HashMap<>();
             var children = effect.parent().getSubTransactions();
             if (children != null) for (var child : children) {
-                starting(child.getBody(), network, balance, withdrawals);
+                starting(child.getBody(), network, balance, withdrawals, true);
             }
-            starting(effect.parent(), network, balance, withdrawals);
+            // Dijkstra/Rules/Entities.hs (df89a076), validateWithdrawalsAgainstOriginalAccounts.
+            // LEDGER already checked a legacy parent against the balance after its children.
+            starting(effect.parent(), network, balance, withdrawals, !legacyParent);
             for (var entry : withdrawals.entrySet()) {
                 var original = balance.get(Account.parse(entry.getKey(), network));
                 if (original == null || original.compareTo(entry.getValue()) < 0)
@@ -42,9 +45,9 @@ final class DijkstraAccounts {
     }
 
     private static <E extends Exception> void starting(TransactionBody body, int network,
-            Balance<E> balance, Map<String, BigInteger> total) throws E {
+            Balance<E> balance, Map<String, BigInteger> total, boolean includeWithdrawals) throws E {
         intervals(body.getStartingAccountBalanceIntervals(), network, balance);
-        if (body.getWithdrawals() != null) body.getWithdrawals().forEach((address, amount) -> {
+        if (includeWithdrawals && body.getWithdrawals() != null) body.getWithdrawals().forEach((address, amount) -> {
             if (amount.signum() < 0) throw new IllegalArgumentException("Negative withdrawal");
             total.merge(address, amount, BigInteger::add);
         });

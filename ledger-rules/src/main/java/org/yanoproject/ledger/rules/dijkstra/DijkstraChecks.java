@@ -73,7 +73,7 @@ public final class DijkstraChecks {
     public sealed interface Assessment permits Applied, Rejected {}
     /** Reference bytes are charged per batch member against the original view, including phase-two failures. */
     public record Applied(TxEffects effects, BigInteger fee, BigInteger donation, long referenceScriptBytes,
-                          ExecutionUnitTotal units)
+                          ExecutionUnitTotal units, boolean legacyMode)
             implements Assessment {}
     public record Rejected(List<LedgerFailure> failures) implements Assessment {
         public Rejected {
@@ -204,7 +204,7 @@ public final class DijkstraChecks {
                 return new Rejected(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid True, FailedUnexpectedly " + failed.scripts()));
             if (result instanceof ScriptPhaseResult.Passed && !tx.isValid())
                 return new Rejected(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid False, PassedUnexpectedly"));
-            return DijkstraEffects.derive(tx, batch, entities.certState(), collateral, balance.referenceBytes(), units);
+            return DijkstraEffects.derive(tx, batch, entities.certState(), collateral, balance.referenceBytes(), units, legacy);
         } catch (CborRuntimeException | IllegalArgumentException e) {
             throw new TxDecodingException("Invalid Dijkstra transaction: " + e.getMessage(), e);
         }

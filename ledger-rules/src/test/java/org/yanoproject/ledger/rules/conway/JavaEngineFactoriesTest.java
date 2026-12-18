@@ -739,7 +739,7 @@ class JavaEngineFactoriesTest {
         String fields = "0b58204000b50f449bb7fd400b2b59aeb9c21408a904d8b0d6bd1d5b9946e7fdc1dbe1" + COLLATERAL;
         String witnesses = "a205a18200008201820000078146450101002499";
         String zero = prefix + ONE_INPUT_FEE + withdraw + "00" + fields;
-        assertLegacyZero(zero, witnesses, 10_000_000);
+        assertLegacyBalance(zero, witnesses, 10_000_000);
         assertPv12(zero, "UTXOW.MissingVKeyWitnessesUTXOW", null, witnesses, true, params);
         String wrongNetwork = zero.replace("581de0", "581de1");
         assertPv12(wrongNetwork, "ENTITIES.WithdrawalAddressesWithWrongNetwork", null, witnesses, true, params);
@@ -753,16 +753,16 @@ class JavaEngineFactoriesTest {
         String deposit = "178183a30081825820" + CHILD_INPUT + "00018182581d60" + "34".repeat(28)
                 + "1a0098967f1819a1581de0" + TestKey.DEV_42.keyHash() + "01a0f6";
         String batch = "a7" + prefix.substring(2) + "021a01312d01" + withdraw + "1a00989681" + fields + deposit;
-        assertPv12(batch, "ENGINE.EraNotSupported", null, withSignature(batch, witnesses), true, params);
+        assertLegacyBalance(batch, witnesses, 0);
         String zeroParent = "a7" + zero.substring(2);
-        assertLegacyZero(zeroParent + deposit, witnesses, 10_000_001);
+        assertLegacyBalance(zeroParent + deposit, witnesses, 10_000_001);
         String child = "a30081825820" + CHILD_INPUT + "00018182581d60" + "34".repeat(28)
                 + "1a00989681" + withdraw + "01";
-        assertLegacyZero(zeroParent + "178183" + child + witness(child) + "f6", witnesses, 9_999_999);
+        assertLegacyBalance(zeroParent + "178183" + child + witness(child) + "f6", witnesses, 9_999_999);
     }
 
-    // cardano-ledger #6362: a signed zero withdrawal must preserve the balance, including child deposits.
-    private void assertLegacyZero(String body, String witnesses, long expectedBalance) {
+    // A legacy parent may drain the post-child balance or leave it intact with a zero withdrawal (#6362).
+    private void assertLegacyBalance(String body, String witnesses, long expectedBalance) {
         var params = replayParams();
         params.getCostModelsRaw().put("PlutusV3", List.of(1L, -2L));
         var account = MutationWorld.credentialKey(TestKey.DEV_42);
@@ -783,7 +783,9 @@ class JavaEngineFactoriesTest {
         var result = engine.validate(TxValidationRequest.dijkstraSync(bytes, base, env));
         assertThat(result).isInstanceOf(TxValidationOutcome.Valid.class);
         assertThat(evaluator.evaluations).isOne();
-        var after = OverlayLedgerView.over(base).apply(((TxValidationOutcome.Valid) result).effects());
+        var valid = (TxValidationOutcome.Valid) result;
+        assertThat(valid.dijkstra().legacyMode()).isTrue();
+        var after = OverlayLedgerView.over(base).apply(valid.effects());
         assertThat(after.account(account).require("account").rewardBalance()).isEqualTo(expectedBalance);
 
         engine.enableDijkstraAdmission(DijkstraProfile.CURRENT);
@@ -794,8 +796,12 @@ class JavaEngineFactoriesTest {
         }
         for (var historical : List.of(DijkstraProfile.W49, DijkstraProfile.DIJKSTRA_11_2)) {
             var request = TxValidationRequest.dijkstraSync(bytes, base, env.withDijkstraProfile(historical));
-            assertThat(EngineTestSupport.names(engine.validate(request)))
-                    .containsExactly("ENTITIES.WithdrawalAmountsInexactInLegacyMode");
+            var replay = engine.validate(request);
+            if (expectedBalance == 0) {
+                assertThat(replay).isInstanceOf(TxValidationOutcome.Valid.class);
+            } else {
+                assertThat(EngineTestSupport.names(replay)).containsExactly("ENTITIES.WithdrawalAmountsInexactInLegacyMode");
+            }
         }
     }
 

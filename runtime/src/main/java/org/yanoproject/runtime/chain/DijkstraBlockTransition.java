@@ -35,7 +35,9 @@ import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.LongToIntFunction;
 
 /**
@@ -54,6 +56,14 @@ public final class DijkstraBlockTransition {
     public record Checked(Block block, List<DijkstraChecks.Applied> transactions, OverlayLedgerView after) {
         public Checked {
             transactions = List.copyOf(transactions);
+        }
+
+        Set<Integer> legacyParents() {
+            var indexes = new HashSet<Integer>();
+            for (int i = 0; i < transactions.size(); i++) {
+                if (transactions.get(i).legacyMode()) indexes.add(i);
+            }
+            return indexes;
         }
     }
 
@@ -147,7 +157,7 @@ public final class DijkstraBlockTransition {
                     checked = check(parent, bytes, companion, OverlayLedgerView.over(ledger), env, accounts);
                 }
                 var event = BlockAppliedEvent.committed(header.slot(), header.blockNumber(),
-                        HexUtil.encodeHexString(header.hash()), checked.block());
+                        HexUtil.encodeHexString(header.hash()), checked.block(), checked.legacyParents());
                 var fees = checked.transactions().stream().map(DijkstraChecks.Applied::fee)
                         .reduce(BigInteger.ZERO, BigInteger::add);
                 synchronized (chain) {

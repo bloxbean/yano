@@ -15,6 +15,7 @@ import java.math.BigInteger;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static java.math.BigInteger.*;
 import static org.assertj.core.api.Assertions.*;
@@ -75,6 +76,37 @@ class DijkstraAccountsTest {
         assertThat(store.getRewardBalance(0, KEY)).contains(valueOf(9));
         store.rollbackTo(new RollbackEvent(new Point(3, "hash3"), true));
         assertThat(store.getRewardBalance(0, KEY)).contains(TEN);
+
+        // The same batch is over the original limit in normal mode, but drains the post-child balance in legacy mode.
+        var deposit = child.toBuilder().withdrawals(Map.of()).build();
+        var drain = parent.toBuilder().subTransactions(List.of(SubTransaction.builder().body(deposit).build()))
+                .accountBalanceIntervals(Map.of()).withdrawals(Map.of(REWARD, valueOf(11))).build();
+        assertThatThrownBy(() -> store.applyBlock(event(4, drain, false)))
+                .hasStackTraceContaining("exceeds starting balance");
+        assertThat(store.getRewardBalance(0, KEY)).contains(TEN);
+        store.applyBlock(legacy(4, drain));
+        assertThat(store.getRewardBalance(0, KEY)).contains(ZERO);
+        store.rollbackTo(new RollbackEvent(new Point(3, "hash3"), true));
+        assertThat(store.getRewardBalance(0, KEY)).contains(TEN);
+
+        var excessiveChild = child.toBuilder().withdrawals(Map.of(REWARD, valueOf(11))).build();
+        var overdraw = drain.toBuilder()
+                .subTransactions(List.of(SubTransaction.builder().body(excessiveChild).build())).build();
+        assertThatThrownBy(() -> store.applyBlock(legacy(4, overdraw)))
+                .hasStackTraceContaining("exceeds starting balance");
+        assertThatThrownBy(() -> store.applyBlock(legacy(4, drain.toBuilder()
+                .startingAccountBalanceIntervals(Map.of(REWARD, AccountBalanceInterval.builder().exact(ONE).build())).build())))
+                .hasStackTraceContaining("outside requested interval");
+        assertThat(store.getRewardBalance(0, KEY)).contains(TEN);
+    }
+
+    private BlockAppliedEvent legacy(int n, TransactionBody tx) {
+        // A preceding batch puts the legacy parent at wire index 1, with its first child at effect index 2.
+        var firstChild = TransactionBody.builder().txHash("05".repeat(32)).build();
+        var first = TransactionBody.builder().txHash("06".repeat(32))
+                .subTransactions(List.of(SubTransaction.builder().body(firstChild).build())).build();
+        var block = Block.builder().era(Era.Dijkstra).transactionBodies(List.of(first, tx)).build();
+        return BlockAppliedEvent.committed(n, n, "hash" + n, block, Set.of(1));
     }
 
     private BlockAppliedEvent event(int n, TransactionBody tx, boolean invalid) {

@@ -134,7 +134,7 @@ class EndorserStoreTest {
                 var effects = TxEffects.ofChanges(HexFormat.of().formatHex(id), List.of());
                 var checked = new ValidatedTx(request.txCbor(), id, 12, 30, new byte[32], true, request.origin());
                 var step = new DijkstraChecks.Applied(effects, BigInteger.ZERO, BigInteger.ZERO,
-                        limits.getMaxRefScriptSizePerEndorserBlock(), ExecutionUnitTotal.ZERO);
+                        limits.getMaxRefScriptSizePerEndorserBlock(), ExecutionUnitTotal.ZERO, false);
                 return new TxValidationOutcome.Valid(effects, checked, false, step);
             }
         };
