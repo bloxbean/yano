@@ -1,0 +1,47 @@
+package org.yanoproject.runtime.chain;
+
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.yaci.core.model.Era;
+import org.yanoproject.api.events.BlockAppliedEvent;
+import org.yanoproject.ledgerstate.DefaultAccountStateStore;
+import org.yanoproject.runtime.ledger.canonical.RocksCanonicalSnapshotSource;
+import org.yanoproject.runtime.utxo.DefaultUtxoStore;
+import org.yanoproject.runtime.validation.ValidationEnvFactory;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.BiConsumer;
+
+/** Shared by successive supervised sessions. All durable cursors belong to the canonical store. */
+public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStateStore accounts,
+                               DefaultUtxoStore utxos, DijkstraBlockTransition transition,
+                               ValidationEnvFactory environments) {
+
+    public BlockAppliedEvent apply(RawBlock raw, byte[] bytes, byte[] references, List<byte[]> endorsed,
+                                   BiConsumer<Long, Long> tick) {
+        if (!chain.canonicalStateGate().isWriteHeldByCurrentThread())
+            throw new IllegalStateException("Missing canonical write section");
+        var header = raw.rawHeader();
+        var tip = chain.getTip();
+        if (tip == null || tip.getBlockNumber() + 1 != header.blockNumber() || tip.getSlot() >= header.slot()
+                || !Arrays.equals(tip.getBlockHash(), header.prevHash().orElseThrow())
+                || chain.getBlockHeader(header.hash()) == null
+                || !Arrays.equals(chain.getBlockHeader(header.hash()), chain.getBlockHeaderByNumber(header.blockNumber())))
+            throw new IllegalArgumentException("Expected selected Dijkstra successor");
+        if (raw.leiosCertificate().isPresent() != (references != null) || references == null && !endorsed.isEmpty())
+            throw new IllegalArgumentException("Endorser data disagrees with certificate");
+        var previous = chain.getBlock(tip.getBlockHash());
+        var parent = RawBlock.of(previous).rawHeader();
+        byte[] companion = references == null ? null : EndorserData.prepare(previous, bytes, references, endorsed);
+        var start = chain.getEraStartSlot(Era.Dijkstra.getValue());
+        if (start.isEmpty()) DijkstraBlockTransition.prepareFork(chain, accounts, raw);
+        else if (start.getAsLong() > tip.getSlot() && start.getAsLong() != header.slot())
+            throw new IllegalStateException("Inconsistent Dijkstra fork point");
+
+        // A crash can leave a completed tick with the old body cursor. Do not re-run an epoch.
+        int epoch = accounts.getParamTracker().getEpochSlotCalc().slotToEpoch(header.slot());
+        if (RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != epoch)
+            tick.accept(header.slot(), header.blockNumber());
+        return transition.commit(chain, accounts, utxos, parent, bytes, companion, environments).event();
+    }
+}

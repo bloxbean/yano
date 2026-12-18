@@ -137,6 +137,7 @@ public class PipelineDataListener implements BlockChainDataListener {
         // Delegate header processing to HeaderSyncManager
         try {
             headerSyncManager.rollforward(tip, blockHeader, originalHeaderBytes);
+            bodyFetchManager.intersectionApplied();
         } catch (RuntimeException e) {
             handleHeaderApplyFailure("Shelley header rollforward", e);
             return;
@@ -217,10 +218,12 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     // Additive Yaci listener contract. Older snapshots never register the lookup.
     public Function<String, BlockHeader> leiosParentLookup() {
-        if (availability == null) return null;
+        var store = availability != null ? availability
+                : bodyFetchManager.dijkstraFollower() != null ? bodyFetchManager.dijkstraFollower().chain() : null;
+        if (store == null) return null;
         completionRegistered = true;
         return hash -> {
-            byte[] bytes = availability.getBlock(HexUtil.decodeHexString(hash));
+            byte[] bytes = store.getBlock(HexUtil.decodeHexString(hash));
             return bytes == null ? null : BlockSerializer.INSTANCE.deserialize(bytes).getHeader();
         };
     }
@@ -272,7 +275,9 @@ public class PipelineDataListener implements BlockChainDataListener {
                     return LedgerApplyProcessor.Outcome.APPLIED;
                 }
                 // Delegate block body processing to BodyFetchManager
-                BodyFetchManager.BlockApplyResult result = bodyFetchManager.applyBlock(era, block, transactions);
+                BodyFetchManager.BlockApplyResult result = references == null
+                        ? bodyFetchManager.applyBlock(era, block, transactions)
+                        : bodyFetchManager.applyBlock(era, block, transactions, references, endorsed);
                 if (result == BodyFetchManager.BlockApplyResult.SKIPPED_STALE) {
                     return LedgerApplyProcessor.Outcome.SKIPPED_STALE;
                 }
@@ -508,6 +513,7 @@ public class PipelineDataListener implements BlockChainDataListener {
                 // Delegate rollback handling for classification and coordination.
                 // The callback owner pauses/resumes BodyFetchManager and notifies downstream servers.
                 callbacks.handleChainSyncRollback(point);
+                bodyFetchManager.intersectionApplied();
 
                 log.info("Rollback to point: {} - delegated to runtime callbacks for coordination", point);
             };

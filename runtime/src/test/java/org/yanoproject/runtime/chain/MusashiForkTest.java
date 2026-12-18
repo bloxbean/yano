@@ -43,6 +43,12 @@ import org.yanoproject.ledgerstate.governance.ConwayGenesisGovernance;
 import org.yanoproject.runtime.config.NetworkGenesisValuesFactory;
 import org.yanoproject.runtime.events.PropagatingEventBus;
 import org.yanoproject.runtime.genesis.DijkstraGenesis;
+import org.yanoproject.runtime.BodyFetchManager;
+import org.yanoproject.runtime.PipelineDataListener;
+import org.yanoproject.runtime.peer.PeerSessionCallbacks;
+import org.yanoproject.p2p.peer.PeerEndpoint;
+import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
+import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Tip;
 import org.yanoproject.runtime.genesis.ShelleyGenesisParser;
 import org.yanoproject.runtime.ledger.LedgerStateSubsystem;
 import org.yanoproject.runtime.ledger.canonical.RocksCanonicalSnapshotSource;
@@ -272,26 +278,57 @@ class MusashiForkTest {
             }
         }
 
+        private PipelineDataListener delivery;
+
+        private PipelineDataListener pipeline() {
+            var client = DefaultPeerClientFactory.supervisedLeios().create(new PeerEndpoint("localhost", 3001, 164), Point.ORIGIN);
+            var manager = new BodyFetchManager(client, chain, bus);
+            manager.setEpochParamProvider(accounts.getParamTracker());
+            manager.initializePreviousEpoch(epoch);
+            manager.setDijkstraFollower(new DijkstraFollower(chain, accounts, utxo, transition, (slot, view) -> {
+                var params = view.protocolParams().require("ledger parameters");
+                return new ValidationEnv(slot, epochs.slotToEpoch(slot), params.getProtocolMajorVer(),
+                        params.getProtocolMinorVer(), NetworkId.TESTNET, slots, new byte[32]);
+            }));
+            var listener = new PipelineDataListener(null, manager, new PeerSessionCallbacks() {
+                public void resumeBodyFetchOnHeaderFlow() {}
+                public void updateSyncProgress(long slot, long number) {
+                    assertEquals(number, chain.getTip().getBlockNumber());
+                    assertEquals(number, utxo.getLastAppliedBlock());
+                    assertEquals(slot, accounts.getLatestAppliedSlot());
+                }
+                public void notifyServerNewBlockStored() {}
+                public void onIntersectionFound() {}
+                public void maybeFastTransitionToSteadyState(Tip tip) {}
+                public void handleChainSyncRollback(Point point) { fail("Unexpected rollback"); }
+            });
+            assertNotNull(listener.leiosParentLookup());
+            chain.canonicalStateGate().eraBoundary().checkStoredTip(chain, true);
+            return listener;
+        }
+
         int applyDijkstra(byte[] bytes, PreparedStatement eb) throws SQLException {
-            var previous = chain.getBlockByNumber(chain.getTip().getBlockNumber());
-            var parent = RawBlock.of(previous).rawHeader();
+            if (delivery == null) delivery = pipeline();
             var raw = RawBlock.of(bytes);
             var header = raw.rawHeader();
-            if (chain.getEraStartSlot(Era.Dijkstra.getValue()).isEmpty()) prepareFork(raw);
-            else tickDijkstra(header);
-            byte[] companion = null;
+            var block = BlockSerializer.INSTANCE.deserialize(bytes).toBuilder().cbor(HexUtil.encodeHexString(bytes)).build();
+            chain.storeBlockHeader(header.hash(), header.blockNumber(), header.slot(), raw.header().bytes());
             int count = raw.txCount();
             if (raw.leiosCertificate().isPresent()) {
                 assertNotNull(eb, "Unexpected certificate before the first endorsement epoch");
+                var parent = RawBlock.of(chain.getBlockByNumber(chain.getTip().getBlockNumber())).rawHeader();
                 var data = MusashiHistoryTest.readEndorser(eb, parent, accounts.getParamTracker().getResolvedParams(epoch));
-                companion = EndorserData.prepare(previous, bytes, data.references(), data.transactions());
+                delivery.onCertifiedBlock(block, List.of(), bytes, data.references(), data.transactions());
                 count = data.transactions().size();
                 certificates++;
                 endorsed += count;
+            } else {
+                delivery.onBlock(Era.Dijkstra, block, List.of());
             }
-            int applied = commitDijkstra(parent, raw, bytes, companion);
-            assertEquals(count, applied);
-            return applied;
+            assertEquals(header.blockNumber(), chain.getTip().getBlockNumber());
+            epoch = epochs.slotToEpoch(header.slot());
+            assertNull(ledger.epochBoundaryProcessor().getLastVerificationError());
+            return count;
         }
 
         int commitDijkstra(RawHeader parent, RawBlock raw, byte[] bytes, byte[] companion) {

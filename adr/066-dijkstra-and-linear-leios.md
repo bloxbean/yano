@@ -14,6 +14,12 @@ Adopt Dijkstra in stages. First prove ordinary protocol version 12 (PV12) blocks
 
 See the [feature inventory](#what-is-planned-and-what-is-pinned), [design](#design-and-code-impact) and [milestone checklist](#implementation-tracker).
 
+### Daemon handoff and recovery
+
+[Daemon qualification](../qa/dijkstra.md#daemon-qualification) extends the earlier isolated availability and ledger runs. A configured Dijkstra genesis selects the capable supervised connection. The negotiated peer determines what can be fetched. The selected parent ledger and its pending enactment determine the era. A version advertisement alone cannot activate PV12.
+
+Every replacement session inherits the checked follower and waits for ChainSync to establish its intersection before requesting bodies against retained headers. The session hands complete ordered deliveries to the ordinary ledger queue. Verify the selected successor, tick under the canonical lock, acquire the resulting parameters and run the configured Java/JuLC engine. Store the ranking body, any companion and both projections together. The assembled block event marks that commit so UTxO acknowledgements and downstream consumers run once. On restart verify the body point and any required companion, then use normal ledger recovery. A completed boundary can precede the body cursor after a crash.
+
 ### A concrete failure case
 
 In [Yaci's Musashi w49 capture][fixtures], RB 31,395 at slot 655205 announces EB `d0a14566…`. Its child 31,396 at 655229 has a **73-byte body with zero inline transactions**. The EB reference map is 8,734 bytes and commits to **236 transactions totalling 307,036 bytes**. RB 31,397 has 68 inline transactions. The hashes of both parent links, encoded body hashes and sizes, all 236 full-transaction hashes and lengths, and all 236 body IDs were independently checked from the fixture bytes for this ADR.

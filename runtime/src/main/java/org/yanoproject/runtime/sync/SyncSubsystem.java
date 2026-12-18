@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.sync;
 
+import org.yanoproject.runtime.chain.DijkstraFollower;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
@@ -2026,6 +2027,12 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
         return List.copyOf(peers);
     }
 
+    private DijkstraFollower dijkstra;
+
+    public void setDijkstraFollower(DijkstraFollower follower) {
+        dijkstra = follower;
+    }
+
     private PeerSession createPeerSession() {
         ConfiguredUpstreamPeer activeUpstream = activeUpstreamPeer();
         var effectiveParams = ledgerStateSubsystem.effectiveEpochParamProvider();
@@ -2039,6 +2046,7 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
                 headerValidator,
                 bodyValidator);
         session.setGenesisBootstrapDataSupplier(genesisBootstrapDataSupplier);
+        session.setDijkstraFollower(dijkstra);
         // Re-apply any external ingestion hold. A peer session is recreated on reconnect, so
         // installing the hold once on the first manager would silently lose it the first time
         // the upstream drops — exactly when a backlog is most likely to have grown.

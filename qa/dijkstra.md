@@ -11,6 +11,32 @@ adds three more boundaries. See the [reward comparisons](#musashi-reward-parity)
 for four real boundaries and the [W49 Imp coverage](../ledger-conformance/docs/dijkstra-imp.md)
 for independent rule execution. These are distinct checks.
 
+## Daemon qualification
+
+Use the local dependencies below with [Yaci #289](https://github.com/bloxbean/yaci/pull/289)
+(`0.5.0-pre18-681f982-SNAPSHOT`) for the combined peer. Keep pipelining,
+RocksDB, UTxO, accounts, rewards, stake snapshot amounts, governance,
+AdaPot and protocol tracking enabled. Select `java-julc` and supply the
+network's Dijkstra genesis and expected hash. Leave the file unset on
+the public Conway networks. The existing header validation policy remains
+independent of the checked PV12 transaction transition.
+
+* `DijkstraNetworkTest.replayTestnet` now exercises ordinary body delivery
+  through the fork to the 11.2 block at height 246,136. The UTxO and
+  account digests and ADA pots matched epoch 61.
+* `MusashiForkTest.replayThroughFork` now exercises the delivery listener,
+  including 990 certified blocks, through height 15,470. The process
+  crash, boundary resume, rewind and replay assertions passed.
+* The local W49a reference also served the running `RuntimeNode` from
+  genesis through the governance fork on the same connection. These
+  historical checks use an isolated reference, with no public submissions.
+* [JuLC #402](https://github.com/bloxbean/julc/pull/402) repeats all
+  2,101 official V4 inputs with the epoch 60 W49a prices. The 1,548
+  numeric budgets matched. The epoch 61 historical 11.2 V4 model has
+  251 entries. Its prefix matches W49a and the missing prices exhaust
+  the script budget. Keep V3's own 350 prices, including its distinct
+  value-operation coefficients.
+
 ## Reproduce the evidence
 
 Use the repository's pinned Yaci `0.5.0-pre18-c6c1f43-SNAPSHOT` and CCL
