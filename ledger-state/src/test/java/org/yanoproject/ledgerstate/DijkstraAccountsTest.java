@@ -66,6 +66,15 @@ class DijkstraAccountsTest {
         assertThatThrownBy(() -> store.applyBlock(event(3, excess, false)))
                 .hasStackTraceContaining("exceeds starting balance");
         assertThat(store.getRewardBalance(0, KEY)).contains(TEN);
+
+        // A zero withdrawal keeps the direct deposit, including when a child changes the balance.
+        var zero = TransactionBody.builder().txHash("04".repeat(32)).withdrawals(Map.of(REWARD, ZERO)).build();
+        store.applyBlock(event(3, zero, false));
+        assertThat(store.getRewardBalance(0, KEY)).contains(TEN);
+        store.applyBlock(event(4, parent.toBuilder().withdrawals(Map.of(REWARD, ZERO)).build(), false));
+        assertThat(store.getRewardBalance(0, KEY)).contains(valueOf(9));
+        store.rollbackTo(new RollbackEvent(new Point(3, "hash3"), true));
+        assertThat(store.getRewardBalance(0, KEY)).contains(TEN);
     }
 
     private BlockAppliedEvent event(int n, TransactionBody tx, boolean invalid) {

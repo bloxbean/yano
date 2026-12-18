@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.conway;
 
 import com.bloxbean.cardano.client.address.Address;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.crypto.config.CryptoConfiguration;
 import com.bloxbean.cardano.client.spec.Era;
@@ -22,7 +23,9 @@ import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
+import org.yanoproject.ledger.rules.phase2.DijkstraScript;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
+import org.yanoproject.ledger.rules.phase2.ScriptPhaseResult;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.OverlayLedgerView;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
@@ -31,6 +34,7 @@ import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
 import org.yanoproject.ledger.rules.view.model.DRepState;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import supranational.blst.P1;
 import supranational.blst.P2;
@@ -727,15 +731,22 @@ class JavaEngineFactoriesTest {
     }
 
     @Test
-    void legacyWithdrawalDrainsTheBalanceLeftByTheChildren() {
+    void legacyWithdrawalAllowsZeroOrDrainsTheBalanceLeftByTheChildren() {
         var params = EngineTestSupport.params(12);
         params.getCostModelsRaw().put("PlutusV3", List.of(1L, -2L));
         String prefix = "a60081825820" + "22".repeat(32) + "000180";
         String withdraw = "05a1581de0" + TestKey.DEV_42.keyHash();
         String fields = "0b58204000b50f449bb7fd400b2b59aeb9c21408a904d8b0d6bd1d5b9946e7fdc1dbe1" + COLLATERAL;
         String witnesses = "a205a18200008201820000078146450101002499";
+        String zero = prefix + ONE_INPUT_FEE + withdraw + "00" + fields;
+        assertLegacyZero(zero, witnesses, 10_000_000);
+        assertPv12(zero, "UTXOW.MissingVKeyWitnessesUTXOW", null, witnesses, true, params);
+        String wrongNetwork = zero.replace("581de0", "581de1");
+        assertPv12(wrongNetwork, "ENTITIES.WithdrawalAddressesWithWrongNetwork", null, witnesses, true, params);
+        String missing = zero.replace(TestKey.DEV_42.keyHash(), TestKey.DEV_AA.keyHash());
+        assertPv12(missing, "ENTITIES.WithdrawalAccountsMissing", null, witnesses, true, params);
         String partial = prefix + "021a00989681" + withdraw + "01" + fields;
-        assertPv12(partial, "ENTITIES.WithdrawalAmountsInexactInLegacyMode", null,
+        assertPv12(partial, "ENTITIES.WithdrawalPositiveNonDrainingAmountsInLegacyMode", null,
                 withSignature(partial, witnesses), true, params);
         String full = prefix + TWO_INPUT_FEE + withdraw + "1a00989680" + fields;
         assertPv12(full, "ENGINE.EraNotSupported", null, withSignature(full, witnesses), true, params);
@@ -743,6 +754,49 @@ class JavaEngineFactoriesTest {
                 + "1a0098967f1819a1581de0" + TestKey.DEV_42.keyHash() + "01a0f6";
         String batch = "a7" + prefix.substring(2) + "021a01312d01" + withdraw + "1a00989681" + fields + deposit;
         assertPv12(batch, "ENGINE.EraNotSupported", null, withSignature(batch, witnesses), true, params);
+        String zeroParent = "a7" + zero.substring(2);
+        assertLegacyZero(zeroParent + deposit, witnesses, 10_000_001);
+        String child = "a30081825820" + CHILD_INPUT + "00018182581d60" + "34".repeat(28)
+                + "1a00989681" + withdraw + "01";
+        assertLegacyZero(zeroParent + "178183" + child + witness(child) + "f6", witnesses, 9_999_999);
+    }
+
+    // cardano-ledger #6362: a signed zero withdrawal must preserve the balance, including child deposits.
+    private void assertLegacyZero(String body, String witnesses, long expectedBalance) {
+        var params = replayParams();
+        params.getCostModelsRaw().put("PlutusV3", List.of(1L, -2L));
+        var account = MutationWorld.credentialKey(TestKey.DEV_42);
+        var base = MutationWorld.builder(params).account(funded(account))
+                .utxo(CHILD_INPUT, 0, nativeInput(true)).build();
+        var evaluator = new StubEvaluator() {
+            @Override
+            public ScriptPhaseResult evaluateDijkstra(byte[] bytes, List<DijkstraScript> scripts, List<UtxoEntry> inputs,
+                                                       ProtocolParams pp, SlotConfig slots) {
+                evaluations++;
+                return result;
+            }
+        };
+        var engine = new JavaLedgerValidationEngine(evaluator);
+        String signed = body + withSignature(body, witnesses);
+        var bytes = HexFormat.of().parseHex("84" + signed + "f5f6");
+        var env = EngineTestSupport.env(12);
+        var result = engine.validate(TxValidationRequest.dijkstraSync(bytes, base, env));
+        assertThat(result).isInstanceOf(TxValidationOutcome.Valid.class);
+        assertThat(evaluator.evaluations).isOne();
+        var after = OverlayLedgerView.over(base).apply(((TxValidationOutcome.Valid) result).effects());
+        assertThat(after.account(account).require("account").rewardBalance()).isEqualTo(expectedBalance);
+
+        engine.enableDijkstraAdmission(DijkstraProfile.CURRENT);
+        var wire = HexFormat.of().parseHex("83" + signed + "f6");
+        for (var origin : List.of(TxValidationRequest.Origin.LOCAL, TxValidationRequest.Origin.PEER)) {
+            var admission = new TxValidationRequest(wire, base, env, TxValidationRequest.Rule.MEMPOOL, origin, null);
+            assertThat(engine.validate(admission)).isInstanceOf(TxValidationOutcome.Valid.class);
+        }
+        for (var historical : List.of(DijkstraProfile.W49, DijkstraProfile.DIJKSTRA_11_2)) {
+            var request = TxValidationRequest.dijkstraSync(bytes, base, env.withDijkstraProfile(historical));
+            assertThat(EngineTestSupport.names(engine.validate(request)))
+                    .containsExactly("ENTITIES.WithdrawalAmountsInexactInLegacyMode");
+        }
     }
 
     @Test

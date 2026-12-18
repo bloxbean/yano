@@ -48,6 +48,21 @@ EB reference integrity, pool re-registration and SubOutsideForecast examples for
 pin. The conformance runner also moved to Dijkstra/Imp.hs. Do not apply these changes
 silently to W49.
 
+### Upstream review on 18 December 2026
+
+[Ledger c465cc3](https://github.com/IntersectMBO/cardano-ledger/tree/c465cc308510efb1fd301e1dd455e0e72783177e)
+registers 14 Dijkstra and 27 inherited conformance suites, plus eight implementation suites.
+The PV12 runner no longer includes Conway CERTS. Keep W49 `Imp-ConwayCERTS/1/19`
+as a historical rejection of zero against a 123-lovelace balance.
+
+[Upstream #6362](https://github.com/IntersectMBO/cardano-ledger/pull/6362) changes legacy withdrawals.
+Its [zero after a child withdrawal](https://github.com/IntersectMBO/cardano-ledger/blob/df89a0763fc3ff1de878565270b2ea2b8e1b4b17/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/EntitiesSpec.hs#L167-L178)
+and [pending zero after a deposit](https://github.com/IntersectMBO/cardano-ledger/blob/df89a0763fc3ff1de878565270b2ea2b8e1b4b17/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/EntitiesSpec.hs#L619-L630)
+examples use `disableInConformanceIt`. Yano tests the [profile split](../../ledger-rules/README.md#haskell-ledger-revisions)
+directly in `JavaEngineFactoriesTest.legacyWithdrawalAllowsZeroOrDrainsTheBalanceLeftByTheChildren`
+with a funded account, a child deposit and a child withdrawal. `DijkstraAccountsTest` checks the
+balances and rollback in both account stores. Recheck both upstream examples when regenerating the corpus.
+
 ### Upstream review on 17 December 2026
 
 [Ledger b6c4842](https://github.com/IntersectMBO/cardano-ledger/compare/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f...b6c4842dfca8dd6c95662dc4660a7aa8e1d544be)

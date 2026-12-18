@@ -165,7 +165,7 @@ public final class ServeSubsystem implements Subsystem {
     /** Install only after checking genesis, storage and the validation engine, before opening the listener. */
     public synchronized void configureLeios(DijkstraGenesis.Upgrade upgrade) {
         if (running.get()) throw new IllegalStateException("Configure Leios before server startup");
-        leios = !appOnly && upgrade.dijkstraProfile(protocolMagic) == DijkstraProfile.W49
+        leios = !appOnly && upgrade.dijkstraProfile(protocolMagic) != DijkstraProfile.DIJKSTRA_11_2
                 ? upgrade.parameters() : null;
     }
 
