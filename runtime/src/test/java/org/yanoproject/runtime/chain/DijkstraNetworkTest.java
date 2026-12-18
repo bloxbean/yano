@@ -1,6 +1,8 @@
 package org.yanoproject.runtime.chain;
 
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
+import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
@@ -9,6 +11,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
+import org.yanoproject.api.util.LeiosBls;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.p2p.connection.DefaultRelayConnectionManager;
 import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 import org.yanoproject.p2p.peer.PeerEndpoint;
@@ -18,12 +22,15 @@ import org.yanoproject.runtime.genesis.ShelleyGenesisParser;
 import org.yanoproject.runtime.peer.LeiosRangeSync;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 
+import supranational.blst.P1_Affine;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Cardano Operations Book Dijkstra testnet. This checkpoint is only a BlockFetch anchor. */
 class DijkstraNetworkTest {
@@ -55,6 +62,33 @@ class DijkstraNetworkTest {
         assertThat(child.protocolMajor()).isEqualTo(12);
         assertThat(child.slot() / 86_400).isEqualTo(15);
         assertThat(first.leiosCertificate()).isEmpty();
+    }
+
+    @Test
+    void registrationProofDependsOnTheOriginalGenesisAndNetwork(@TempDir Path dir) throws Exception {
+        var file = Path.of(getClass().getResource("/dijkstra/testnet-genesis.json").toURI());
+        var source = DijkstraGenesis.read(file.toString(), null);
+        var profile = source.registrationBls(6);
+        assertThat(profile).isEqualTo(LeiosBls.DIJKSTRA_11_2);
+        assertThat(source.registrationBls(164)).isEqualTo(LeiosBls.W49);
+        var other = Files.writeString(dir.resolve("different.json"), Files.readString(file) + " ");
+        assertThat(DijkstraGenesis.read(other.toString(), null).registrationBls(6)).isEqualTo(LeiosBls.W49);
+
+        var raw = DijkstraBody.verify(block(67479),
+                "8b55d6c3f17ec5a949c8feea5763117942b88dfb83f50acb8226856e3eb6dfe1");
+        var registration = (PoolRegistration) Certificate.from(raw.tx(0).body(raw.era()).certificates().getFirst());
+        var bls = registration.getBlsKey();
+        var vk = HexUtil.encodeHexString(bls.getPublicKey());
+        var proof = HexUtil.encodeHexString(bls.getProofOfPossession());
+        var key = profile.verifyPossession(vk, proof);
+        assertThat(new PoolKeys("00".repeat(32), vk, null, null).holdsBls(vk)).isTrue();
+        assertThatThrownBy(() -> LeiosBls.W49.verifyPossession(vk, proof)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> profile.verifyPossession(vk, "00".repeat(48))).isInstanceOf(IllegalArgumentException.class);
+
+        // Re-encoding the valid historical signature must not make it a W49 proof.
+        var expanded = HexUtil.encodeHexString(new P1_Affine(bls.getProofOfPossession()).serialize());
+        assertThatThrownBy(() -> LeiosBls.W49.verifyPossession(HexUtil.encodeHexString(key.serialize()), expanded))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("proof of possession");
     }
 
     @Test

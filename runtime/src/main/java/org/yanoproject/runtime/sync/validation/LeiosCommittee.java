@@ -69,7 +69,7 @@ public final class LeiosCommittee {
         var since = pool.blsRegisteredIn();
         if (since == null || since < 0 || since > epoch) throw new IllegalArgumentException("Invalid key epoch");
         if (epoch - since >= maxAge) return null;
-        return LeiosBls.verifyPossession(pool.blsPublicKey(), pool.blsProof());
+        return LeiosBls.W49.verifyPossession(pool.blsPublicKey(), pool.blsProof());
     }
 
     /** Match a local voting key to its eligible seat, including registration age and proof checks. */

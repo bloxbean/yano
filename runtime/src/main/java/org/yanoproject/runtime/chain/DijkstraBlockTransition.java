@@ -65,7 +65,9 @@ public final class DijkstraBlockTransition {
                 || !Integer.valueOf(env.protocolMinor()).equals(limits.getProtocolMinorVer()))
             throw new LedgerStateUnavailableException("Missing enacted PV12 parameters for epoch " + epoch);
         var committee = companion == null ? null : new LeiosCommittee(accounts.leiosStakeForVotingEpoch(epoch));
-        return check(parent, bytes, companion, before, env, limits, committee);
+        var network = new ValidationEnv(env.currentSlot(), env.currentEpoch(), env.protocolMajor(), env.protocolMinor(),
+                env.networkId(), env.slotConfig(), env.phase2EnvDigest(), env.forecastBasisSlot(), accounts.registrationBls());
+        return check(parent, bytes, companion, before, network, limits, committee);
     }
 
     /**
@@ -152,7 +154,7 @@ public final class DijkstraBlockTransition {
         }
         // The announcing slot is the EB's LEDGER slot. LEIOSCERT requires both headers in the same epoch.
         var txEnv = new ValidationEnv(certified ? parent.slot() : header.slot(), env.currentEpoch(), 12,
-                env.protocolMinor(), env.networkId(), env.slotConfig(), env.phase2EnvDigest(), parent.slot() + 1);
+                env.protocolMinor(), env.networkId(), env.slotConfig(), env.phase2EnvDigest(), parent.slot() + 1, env.registrationBls());
         var view = before;
         int count = certified ? eb.transactions().size() : raw.txCount();
         var applied = new ArrayList<DijkstraChecks.Applied>(count);

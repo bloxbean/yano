@@ -710,7 +710,7 @@ Dijkstra genesis files. Run from the Yano checkout with the local builds.
   --tests '*MusashiSyncTest.supervisedPeerRestartAndReplay'
 ```
 
-The three `testnet-*.cbor` fixtures are original BlockFetch bytes from
+The `testnet-*.cbor` fixtures are original BlockFetch bytes from
 `dijkstra-node.play.dev.cardano.org:3001`. Block 246,059 is a range anchor.
 The [Operations Book](https://book.play.dev.cardano.org/adv-dijkstra.html)
 lists epoch 14 for the fork. The linked blocks show Conway at 64,738
@@ -719,6 +719,35 @@ per epoch the first Dijkstra block is in epoch 15. Both advertise major
 12. The offline regression checks this pair. Never hard-code either
 epoch in the runtime. This test verifies the wire boundary and durable
 availability. The usual node still stops before PV12 ledger application.
+
+### Dijkstra testnet registration proofs
+
+A separate V15 ChainSync probe on 18 December followed 246,096 linked
+headers from genesis to 246,095, slot 5,291,668, hash
+`5956ac3c19a039f0658758cf67aed749dd3eac4274b8f719a89a5e6cdc50f310`.
+The first advertisement of major 12 was at 47,195. No header announced
+or certified an endorser block. Fetching the corresponding bodies in
+ranges of up to 400 verified every header hash, parent, slot, height,
+body size and commitment. The 213,341,914 bytes carried 659 Conway and
+404 Dijkstra transactions. This pass establishes wire coverage only.
+
+Ledger replay first stopped at pool registration 67,479. The exact
+`testnet-genesis.json` is the [testnet genesis](https://book.play.dev.cardano.org/environments-pre/dijkstra/dijkstra-genesis.json).
+For magic 6 and Blake2b-256
+`ad58e282eff1f48c241faf6319f88ed54843821627a6be69470f05d7904e4601`
+the [11.2 POOL rule](https://github.com/IntersectMBO/cardano-ledger/blob/95b369053f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules/Pool.hs#L253-L263)
+uses [cardano-crypto-class 2.6.0.0](https://github.com/IntersectMBO/cardano-base/blob/12168e4b32b44d30dd401010ccd969accaf2add7/cardano-crypto-class/src/Cardano/Crypto/DSIGN/BLS12381/Internal.hs#L542-L551).
+Its 96-byte G2 key and 48-byte G1 proof are compressed and use the
+`BLS_SIG` domain. The W49a profile uses 192 and 96 bytes and `BLS_POP`.
+Both verify the compressed public key with BLST. Re-encoding a proof
+does not change its domain. Never retry a failed proof under another
+profile. The historical testnet format does not authorize Leios voting.
+
+Run `DijkstraNetworkTest.registrationProofDependsOnTheOriginalGenesisAndNetwork`
+offline. It exercises the original registration, the network and raw
+genesis identity, an invalid proof and a re-encoded cross-domain proof.
+The historical profile applies to registration and state indexing only.
+Musashi committee selection continues to require W49 proofs.
 
 ### Musashi header check
 
