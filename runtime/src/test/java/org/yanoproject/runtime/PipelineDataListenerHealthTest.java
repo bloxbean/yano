@@ -425,6 +425,8 @@ class PipelineDataListenerHealthTest {
                     1001L,
                     "header".getBytes());
             asyncListener.onBlock(Era.Shelley, nextBlock, Collections.emptyList());
+            // Storage advances before the worker records peer progress. Wait for the FIFO barrier too.
+            processor.enqueueBatchDone(generation, () -> {}).get(5, TimeUnit.SECONDS);
             waitForTip(1001L, 501L);
 
             assertTrue(processor.isGenerationOpen(generation));

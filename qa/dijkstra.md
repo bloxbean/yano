@@ -30,6 +30,13 @@ independent of the checked PV12 transaction transition.
 * The local W49a reference also served the running `RuntimeNode` from
   genesis through the governance fork on the same connection. These
   historical checks use an isolated reference, with no public submissions.
+* With `praos-ledger`, static multi-peer sync and fan-in from startup,
+  two TCP endpoints served one isolated W49a chain. Restarted at heights
+  1,110 and 9,646. After the epoch 9 fork, disconnecting the active peer
+  at 10,446 triggered automatic recovery and validation through 12,108,
+  slot 250,560, hash `d38bc0f40ddf760220915497d1a7a42c1081636c7d7a3966aa3af54c9ff24e60`.
+  This exercises reconnect and resume on one chain. Independent competing
+  chains and long-running public operation require separate evidence.
 * [JuLC #402](https://github.com/bloxbean/julc/pull/402) repeats all
   2,101 official V4 inputs with the epoch 60 W49a prices. The 1,548
   numeric budgets matched. The epoch 61 historical 11.2 V4 model has

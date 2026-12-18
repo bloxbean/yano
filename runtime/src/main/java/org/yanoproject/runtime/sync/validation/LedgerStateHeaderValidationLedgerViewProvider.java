@@ -1,5 +1,15 @@
 package org.yanoproject.runtime.sync.validation;
 
+import org.yanoproject.runtime.blockproducer.LedgerStakeDataProvider;
+import org.yanoproject.api.genesis.GenesisBootstrapData;
+import org.yanoproject.ledgerstate.DefaultAccountStateStore;
+import java.math.BigInteger;
+import java.util.function.Supplier;
+import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
+import org.yanoproject.runtime.ledger.canonical.CanonicalLedgerView;
+import org.yanoproject.runtime.ledger.canonical.SnapshotPurpose;
+import org.yanoproject.runtime.ledger.canonical.TickedLedgerView;
+import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.EpochParamProvider;
@@ -16,9 +26,11 @@ import java.util.Optional;
  */
 public final class LedgerStateHeaderValidationLedgerViewProvider implements HeaderValidationLedgerViewProvider {
     private final LedgerStateProvider ledgerStateProvider;
-    private final AccountStateReadStore accountStateReadStore;
     private final EpochParamProvider epochParamProvider;
     private final boolean strictOpCertCounter;
+    private final LedgerStakeDataProvider stake;
+    private final Supplier<GenesisBootstrapData> genesis;
+    private final CanonicalStateGate gate;
 
     public LedgerStateHeaderValidationLedgerViewProvider(LedgerStateProvider ledgerStateProvider,
                                                          AccountStateReadStore accountStateReadStore,
@@ -30,8 +42,19 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
                                                          AccountStateReadStore accountStateReadStore,
                                                          EpochParamProvider epochParamProvider,
                                                          boolean strictOpCertCounter) {
+        this(ledgerStateProvider, accountStateReadStore, epochParamProvider, strictOpCertCounter, null, null);
+    }
+
+    public LedgerStateHeaderValidationLedgerViewProvider(LedgerStateProvider ledgerStateProvider,
+                                                         AccountStateReadStore accountStateReadStore,
+                                                         EpochParamProvider epochParamProvider,
+                                                         boolean strictOpCertCounter,
+                                                         Supplier<GenesisBootstrapData> genesis,
+                                                         CanonicalStateGate gate) {
+        this.genesis = genesis;
+        this.gate = gate;
+        this.stake = new LedgerStakeDataProvider(accountStateReadStore);
         this.ledgerStateProvider = Objects.requireNonNull(ledgerStateProvider, "ledgerStateProvider");
-        this.accountStateReadStore = Objects.requireNonNull(accountStateReadStore, "accountStateReadStore");
         this.epochParamProvider = Objects.requireNonNull(epochParamProvider, "epochParamProvider");
         this.strictOpCertCounter = strictOpCertCounter;
     }
@@ -40,28 +63,57 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
     public Optional<LeaderStakeView> leaderStakeFor(ShelleyHeaderView header) {
         int epoch = epochParamProvider.getEpochSlotCalc().slotToEpoch(header.slot());
         String poolHash = poolHash(header);
+        if (epoch == 0 && genesis != null) {
+            var initial = genesis.get().shelley();
+            var pools = DefaultAccountStateStore.genesisPoolStake(initial);
+            var total = pools.values().stream().reduce(BigInteger.ZERO, BigInteger::add);
+            return initial.pools().stream().filter(pool -> poolHash.equals(pool.poolHash())).findFirst()
+                    .map(pool -> new LeaderStakeView(poolHash, normalize(pool.vrfKeyHash()),
+                            pools.getOrDefault(poolHash, BigInteger.ZERO), total,
+                            BigDecimal.valueOf(epochParamProvider.getActiveSlotsCoeff())));
+        }
         Optional<LedgerStateProvider.PoolParams> poolParams = ledgerStateProvider.getPoolParams(poolHash, epoch);
         if (poolParams.isEmpty()) {
             return Optional.empty();
         }
 
-        var poolStake = accountStateReadStore.getPoolActiveStake(epoch, poolHash);
-        var totalStake = accountStateReadStore.getTotalActiveStake(epoch);
-        if (poolStake.isEmpty() || totalStake.isEmpty()) {
+        var poolStake = stake.getPoolStake(poolHash, epoch);
+        var totalStake = stake.getTotalStake(epoch);
+        if (poolStake == null || totalStake == null) {
             return Optional.empty();
         }
 
         return Optional.of(new LeaderStakeView(
                 poolHash,
                 normalize(poolParams.orElseThrow().vrfKeyHash()),
-                poolStake.orElseThrow().amount(),
-                totalStake.orElseThrow(),
+                poolStake,
+                totalStake,
                 BigDecimal.valueOf(epochParamProvider.getActiveSlotsCoeff())));
     }
 
     @Override
     public Optional<ProtocolView> protocolViewFor(ShelleyHeaderView header) {
         int epoch = epochParamProvider.getEpochSlotCalc().slotToEpoch(header.slot());
+        // Header sync can cross the fork before the first body of the new epoch ticks the ledger.
+        // A Conway genesis seeds governance at the first boundary. No prior vote can enact there.
+        if (gate != null && epoch > 1 && epoch > gate.tip().ledgerEpoch()) {
+            try (var snapshot = gate.acquireSnapshot(SnapshotPurpose.BLOCK_BUILD).require("header forecast");
+                 var base = CanonicalLedgerView.over(snapshot);
+                 var ticked = TickedLedgerView.of(base, header.slot())) {
+                // A hard fork invalidates the old-era transaction view. The boundary itself
+                // still supplies the enacted header protocol and size limit.
+                if (snapshot.tip().ledgerEpoch() < epoch) {
+                    var boundary = ticked.boundaryPreview().require("header boundary");
+                    return boundary.protocolParams().map(p -> new ProtocolView(epoch, p.protocolMajorVer(),
+                            p.protocolMinorVer(), p.maxBlockHeaderSize()));
+                }
+                var params = ticked.protocolParams().require("header forecast parameters");
+                return Optional.of(new ProtocolView(epoch, params.getProtocolMajorVer(),
+                        params.getProtocolMinorVer(), params.getMaxBlockHeaderSize()));
+            } catch (LedgerStateUnavailableException unavailable) {
+                return Optional.empty();
+            }
+        }
         return Optional.of(new ProtocolView(
                 epoch,
                 epochParamProvider.getProtocolMajor(epoch),

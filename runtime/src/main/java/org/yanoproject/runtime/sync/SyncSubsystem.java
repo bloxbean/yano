@@ -2485,6 +2485,13 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
             return new ClientSyncTips(headerTip, bodyTip);
         }
 
+        // Uncommitted headers can refer to a different peer's branch and nonce forecast.
+        // Revalidate from the last complete ranking block after the old generation has drained.
+        if (dijkstra != null && (bodyTip == null || headerTip.getBlockNumber() > bodyTip.getBlockNumber())) {
+            discardHeaderOnlyCacheToBodyTip(bodyTip, context);
+            return new ClientSyncTips(chainState.getHeaderTip(), chainState.getTip());
+        }
+
         if (isHeaderChainUsableForPipelinedSync(headerTip, bodyTip, context)) {
             return new ClientSyncTips(headerTip, bodyTip);
         }

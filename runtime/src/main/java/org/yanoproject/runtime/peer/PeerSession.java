@@ -195,6 +195,8 @@ public class PeerSession {
             bodyFetchManager.start();
             log.info("📦 ==> Body fetch manager started for range-based fetching");
             peerHealth.markState(PeerSessionState.RUNNING);
+            if (dijkstra != null && !peerClient.isRunning())
+                throw new IllegalStateException("Dijkstra peer disconnected during startup");
             log.info("🚀 Pipeline startup complete - HeaderSync and BodyFetch active");
         } catch (RuntimeException e) {
             if (!markStartupFailed() && availability != null) throw new SessionDrainFailure(e);
@@ -397,9 +399,17 @@ public class PeerSession {
                 resourceProfile.externalName(), gapThreshold, maxBatchSize);
 
         headerAppliedEventPublisher = new HeaderAppliedEventPublisher(eventBus);
-        headerSyncManager = new HeaderSyncManager(peerClient, chainState, availability ? 128 : 50000, syncTipContext,
+        int headerWindow = availability ? 128 : 50000;
+        headerSyncManager = new HeaderSyncManager(peerClient, chainState, headerWindow, syncTipContext,
                 bodyFetchManager, headerAppliedEventPublisher, headerValidator);
-        headerSyncManager.setEpochBoundaryHold(bodyFetchManager::isEpochBoundaryFenceActive);
+        headerSyncManager.setEpochBoundaryHold(() -> {
+            if (bodyFetchManager.isEpochBoundaryFenceActive()) return true;
+            // The ordinary gap calculation needs a body cursor. Bound the first burst as well,
+            // before the genesis block has supplied any nonce or stake updates.
+            if (dijkstra == null || chainState.getTip() != null) return false;
+            var head = chainState.getHeaderTip();
+            return head != null && head.getBlockNumber() >= headerWindow;
+        });
         log.info("📋 HeaderSyncManager created");
 
         if (epochParamProvider != null) {
