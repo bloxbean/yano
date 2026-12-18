@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.chain;
 
+import org.yanoproject.runtime.validation.ValidationEnvFactory;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
@@ -76,7 +77,8 @@ public final class DijkstraBlockTransition {
         var tip = chain.getTip();
         if (tip == null || child.blockNumber() != tip.getBlockNumber() + 1 || child.slot() <= tip.getSlot()
                 || !Arrays.equals(tip.getBlockHash(), child.prevHash().orElseThrow())
-                || !Arrays.equals(block.header().bytes(), chain.getBlockHeaderByNumber(child.blockNumber())))
+                || chain.getBlockHeader(child.hash()) == null
+                || !Arrays.equals(chain.getBlockHeader(child.hash()), chain.getBlockHeaderByNumber(child.blockNumber())))
             throw new LedgerStateUnavailableException("Fork block does not extend the selected ledger point");
         try (var snapshot = gate.captureInWriteSection(SnapshotPurpose.SYNC).require("Conway parent");
              var base = CanonicalLedgerView.over(snapshot);
@@ -116,6 +118,13 @@ public final class DijkstraBlockTransition {
     public List<DijkstraChecks.Applied> checkAndCommit(
             DirectRocksDBChainState chain, DefaultAccountStateStore accounts, DefaultUtxoStore utxos,
             RawHeader parent, byte[] body, byte[] data, ValidationEnv env) {
+        return commit(chain, accounts, utxos, parent, body, data, (slot, ledger) -> env).transactions();
+    }
+
+    record Committed(BlockAppliedEvent event, List<DijkstraChecks.Applied> transactions) {}
+
+    Committed commit(DirectRocksDBChainState chain, DefaultAccountStateStore accounts, DefaultUtxoStore utxos,
+                     RawHeader parent, byte[] body, byte[] data, ValidationEnvFactory environments) {
         var gate = chain.canonicalStateGate();
         byte[] bytes = body.clone();
         byte[] companion = data == null ? null : data.clone();
@@ -123,20 +132,22 @@ public final class DijkstraBlockTransition {
             boolean committed = false;
             try {
                 gate.eraBoundary().requireReady();
-                if (RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != env.currentEpoch())
+                var header = RawBlock.of(bytes, Era.Dijkstra).rawHeader();
+                int epoch = epochAt.applyAsInt(header.slot());
+                if (RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != epoch)
                     throw new LedgerStateUnavailableException("Incomplete epoch transition before ranking block");
                 var point = new ChainPoint(parent.blockNumber(), parent.slot(), HexUtil.encodeHexString(parent.hash()));
                 Checked checked;
                 try (var snapshot = gate.captureInWriteSection(SnapshotPurpose.SYNC).require("ticked parent");
                      var ledger = CanonicalLedgerView.over(snapshot)) {
+                    var env = environments.create(header.slot(), ledger);
                     var tip = snapshot.tip();
                     if (tip.slot() != point.slot() || !point.blockHash().equals(tip.blockHash())
-                            || tip.ledgerEpoch() != env.currentEpoch())
+                            || tip.ledgerEpoch() != epoch || env.currentEpoch() != epoch || env.currentSlot() != header.slot())
                         throw new LedgerStateUnavailableException("Unexpected ticked ledger point");
                     checked = check(parent, bytes, companion, OverlayLedgerView.over(ledger), env, accounts);
                 }
-                var header = RawBlock.of(bytes, Era.Dijkstra).rawHeader();
-                var event = new BlockAppliedEvent(checked.block().getEra(), header.slot(), header.blockNumber(),
+                var event = BlockAppliedEvent.committed(header.slot(), header.blockNumber(),
                         HexUtil.encodeHexString(header.hash()), checked.block());
                 var fees = checked.transactions().stream().map(DijkstraChecks.Applied::fee)
                         .reduce(BigInteger.ZERO, BigInteger::add);
@@ -157,7 +168,7 @@ public final class DijkstraBlockTransition {
                         throw new IllegalStateException("Cannot stage Dijkstra block " + header.blockNumber(), failure);
                     }
                 }
-                return checked.transactions();
+                return new Committed(event, checked.transactions());
             } finally {
                 if (!committed) write.markUnchanged();
             }

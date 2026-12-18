@@ -1597,7 +1597,10 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         if (!isRunning.get()) {
             ledgerStateSubsystem.setDijkstraUpgrade(DijkstraGenesis.read(
                     config.getDijkstraGenesisFile(), config.getDijkstraGenesisHash()));
-            CanonicalStateGate.of(chainState).eraBoundary().checkStoredTip(chainState);
+            if (configuredDijkstra() && config.isEnableClient() && !config.isEnablePipelinedSync())
+                throw new IllegalStateException("Dijkstra requires pipelined sync");
+            syncSubsystem.setDijkstraFollower(ledgerStateSubsystem.dijkstraFollower(validationEngines));
+            checkStoredEra();
         }
         try {
             kernel.start(hostLifecycle::restartReady);
@@ -3417,7 +3420,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
 
                     @Override
                     public void reinitializeUtxoAndReconcileAfterSnapshotRestore() {
-                        CanonicalStateGate.of(chainState).eraBoundary().checkStoredTip(chainState);
+                        checkStoredEra();
                         utxoSubsystem.reinitializeAndReconcileAfterSnapshotRestore();
                         utxoStore = utxoSubsystem.store();
                     }
@@ -4738,24 +4741,33 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         syncSubsystem.maybeFastTransitionToSteadyState(remoteTip);
     }
 
+    private boolean configuredDijkstra() {
+        return config.getDijkstraGenesisFile() != null && !config.getDijkstraGenesisFile().isBlank();
+    }
+
+    private void checkStoredEra() {
+        CanonicalStateGate.of(chainState).eraBoundary().checkStoredTip(chainState, configuredDijkstra());
+    }
+
     private PeerClientFactory createPeerClientFactory() {
         boolean sourcePortReuse = resolveBoolean(
                 this.runtimeOptions.globals(),
                 YanoPropertyKeys.Relay.CONNECTION_SOURCE_PORT_REUSE,
                 true);
         if (!sourcePortReuse) {
-            return DefaultPeerClientFactory.supervised();
+            return configuredDijkstra() ? DefaultPeerClientFactory.supervisedLeios() : DefaultPeerClientFactory.supervised();
         }
 
         Optional<String> bindHost = resolveSourcePortReuseBindHost();
         if (bindHost.isEmpty()) {
             log.warn("Relay outbound source-port reuse enabled, but no concrete local bind address could be resolved; using normal outbound dials");
-            return DefaultPeerClientFactory.supervised();
+            return configuredDijkstra() ? DefaultPeerClientFactory.supervisedLeios() : DefaultPeerClientFactory.supervised();
         }
 
         log.info("Relay outbound source-port reuse enabled: binding upstream dials to {}:{}",
                 bindHost.get(), serverPort);
-        return DefaultPeerClientFactory.supervisedWithLocalBind(bindHost.get(), serverPort);
+        return configuredDijkstra() ? DefaultPeerClientFactory.supervisedLeios(bindHost.get(), serverPort)
+                : DefaultPeerClientFactory.supervisedWithLocalBind(bindHost.get(), serverPort);
     }
 
     private Optional<String> resolveSourcePortReuseBindHost() {

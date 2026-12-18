@@ -1,5 +1,6 @@
 package org.yanoproject.runtime;
 
+import org.yanoproject.runtime.chain.DijkstraFollower;
 import com.bloxbean.cardano.yaci.core.exception.BlockParseRuntimeException;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
@@ -399,7 +400,16 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
     /**
      * Check gap and fetch bodies if needed.
      */
+    // ChainSync first rolls back to the agreed intersection. A fetch against speculative
+    // headers before that rollback forces Yaci to abandon the whole connection.
+    private volatile boolean awaitingIntersection;
+
+    void intersectionApplied() {
+        awaitingIntersection = false;
+    }
+
     private void checkAndFetchBodies() {
+        if (awaitingIntersection) return;
         if (!peerClient.isRunning()) {
             if (log.isTraceEnabled()) {
                 log.trace("PeerClient not running, skipping gap check");
@@ -670,7 +680,23 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
     }
 
     public BlockApplyResult applyBlock(Era era, Block block, List<Transaction> transactions) {
-        // Store complete block and update tip
+        return applyBlock(era, block, transactions, null, List.of());
+    }
+
+    private DijkstraFollower dijkstra;
+
+    public void setDijkstraFollower(DijkstraFollower follower) {
+        if (follower != null && follower.chain() != chainState) throw new IllegalArgumentException("Wrong ledger");
+        dijkstra = follower;
+        awaitingIntersection = follower != null;
+    }
+
+    DijkstraFollower dijkstraFollower() {
+        return dijkstra;
+    }
+
+    BlockApplyResult applyBlock(Era era, Block block, List<Transaction> transactions,
+                               byte[] references, List<byte[]> endorsed) {
         if (block == null || block.getHeader() == null || block.getHeader().getHeaderBody() == null) {
             throw new RuntimeException("Received null or incomplete Shelley block");
         }
@@ -714,8 +740,16 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             }
 
             var boundary = CanonicalStateGate.of(chainState).eraBoundary();
-            if (era == Era.Dijkstra) DijkstraBody.verify(blockBytes, hash);
-            boundary.checkBody(era, block, blockBytes, slot);
+            var ranking = era == Era.Dijkstra ? DijkstraBody.verify(blockBytes, hash) : null;
+            if (ranking == null || dijkstra == null) {
+                boundary.checkBody(era, block, blockBytes, slot);
+                if (references != null) throw new IllegalArgumentException("Unexpected endorser data");
+            } else {
+                boundary.requireReady();
+                if (block.getEra() != era || ranking.rawHeader().slot() != slot
+                        || ranking.rawHeader().blockNumber() != blockNumber)
+                    throw new IllegalArgumentException("Dijkstra delivery disagrees with ranking block");
+            }
             EpochParamProvider params = epochParamProvider;
             if (era == Era.Conway && params != null) {
                 int epoch = params.getEpochSlotCalc().slotToEpoch(slot);
@@ -761,15 +795,17 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             CanonicalStateGate.of(chainState).eraBoundary().requireReady();
             tipBeforeStore = chainState.getTip();
             boolean freshChain = tipBeforeStore == null;
-            chainState.storeBlock(
-                hashBytes,
-                blockNumber,
-                slot,
-                blockBytes
-            );
-            blockStored = true;
-
-            persistEraStartSlotIfNeeded(era, slot);
+            BlockAppliedEvent applied;
+            if (ranking != null) {
+                applied = dijkstra.apply(ranking, blockBytes, references, endorsed, this::publishEpochTransitionEventsIfNeeded);
+                blockStored = true;
+                previousEpoch = epochForSlot(slot);
+            } else {
+                chainState.storeBlock(hashBytes, blockNumber, slot, blockBytes);
+                blockStored = true;
+                persistEraStartSlotIfNeeded(era, slot);
+                applied = new BlockAppliedEvent(era, slot, blockNumber, hash, block);
+            }
 
             // successful store resets stale counter
             consecutiveStaleBlocks.set(0);
@@ -785,10 +821,10 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             publishGenesisBlockEventIfNeeded(freshChain, era, slot, blockNumber, hash, appMeta, appOptions);
 
             // Detect epoch transition and publish PreEpochTransitionEvent BEFORE BlockAppliedEvent
-            publishEpochTransitionEventsIfNeeded(slot, blockNumber);
+            if (ranking == null) publishEpochTransitionEventsIfNeeded(slot, blockNumber);
 
             // Publish BlockApplied after storage
-            eventBus.publish(new BlockAppliedEvent(era, slot, blockNumber, hash, block), appMeta, appOptions);
+            eventBus.publish(applied, appMeta, appOptions);
             recordBodyApplied(slot, blockNumber);
 
             // The block's canonical state is complete: publish the generation and release the gate

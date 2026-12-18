@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.peer;
 
+import org.yanoproject.runtime.chain.DijkstraFollower;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
@@ -123,6 +124,12 @@ public class PeerSession {
         this.peerHealth = new PeerHealth(endpoint.displayName(), System.currentTimeMillis());
     }
 
+    private DijkstraFollower dijkstra;
+
+    public void setDijkstraFollower(DijkstraFollower follower) {
+        dijkstra = follower;
+    }
+
     public void setGenesisBootstrapDataSupplier(Supplier<GenesisBootstrapData> supplier) {
         this.genesisBootstrapDataSupplier = supplier != null ? supplier : GenesisBootstrapData::empty;
         if (bodyFetchManager != null) {
@@ -158,7 +165,7 @@ public class PeerSession {
         peerHealth.markState(PeerSessionState.STARTING);
         try {
             ensurePeerClient(startPoint);
-            initializePipelineManagers(pipelineConfig, availability != null);
+            initializePipelineManagers(pipelineConfig, availability != null || dijkstra != null);
 
             initializeLedgerApplyProcessor();
             pipelineDataListener = new PipelineDataListener(
@@ -169,9 +176,7 @@ public class PeerSession {
                     ledgerApplyProcessor,
                     ledgerGeneration, availability);
             peerClient.connect(pipelineDataListener, null);
-            if (availability == null) {
-                peerClient.enableTxSubmission();
-            } else {
+            if (availability != null || dijkstra != null) {
                 // V15 can deliver ordinary Dijkstra blocks. Yaci closes the range at a certificate
                 // unless V16 was negotiated, before the body cursor or any later block can advance.
                 var version = peerClient.getProtocolVersion().orElseThrow(
@@ -181,8 +186,9 @@ public class PeerSession {
                         && version != N2NVersionTableConstant.PROTOCOL_V16)) {
                     throw new IllegalStateException("Supervised Dijkstra delivery unavailable on V" + version);
                 }
-                availability.resumeAt(startPoint);
+                if (availability != null) availability.resumeAt(startPoint);
             }
+            if (availability == null) peerClient.enableTxSubmission();
             peerClient.startHeaderSync(startPoint, true);
             log.info("🔗 ==> Header sync started with pipelining enabled");
 
@@ -385,6 +391,7 @@ public class PeerSession {
                 bodyValidator
         );
         bodyFetchManager.setPeerHealth(peerHealth);
+        bodyFetchManager.setDijkstraFollower(dijkstra);
         bodyFetchManager.setGenesisBootstrapDataSupplier(genesisBootstrapDataSupplier);
         log.info("📦 BodyFetchManager created with resourceProfile={}, gapThreshold={}, maxBatchSize={}",
                 resourceProfile.externalName(), gapThreshold, maxBatchSize);

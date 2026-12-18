@@ -1,5 +1,8 @@
 package org.yanoproject.runtime.era;
 
+import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.transaction.raw.BlockEnvelope;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
@@ -63,14 +66,25 @@ public final class EraBoundary {
 
     /** Re-evaluate the durable body point when opening a store or replacing it from a snapshot. */
     public void checkStoredTip(ChainState state) {
+        checkStoredTip(state, false);
+    }
+
+    public void checkStoredTip(ChainState state, boolean dijkstra) {
         var tip = state.getTip();
         if (state instanceof EraMetadataStore metadata) {
             var start = metadata.getEraStartSlot(Era.Dijkstra.value);
-            if (start.isPresent()) halt(start.getAsLong(), "Dijkstra ledger state is unsupported");
+            if (!dijkstra && start.isPresent()) halt(start.getAsLong(), "Dijkstra ledger state is unsupported");
         }
         if (tip != null) {
             Long index = envelopeIndex(state.getBlock(tip.getBlockHash()));
-            if (index != null && (index > Era.Conway.value || index < 0)) {
+            if (dijkstra && index != null && index == Era.Dijkstra.value) {
+                var raw = DijkstraBody.verify(state.getBlock(tip.getBlockHash()), HexUtil.encodeHexString(tip.getBlockHash()));
+                if (!(state instanceof EraMetadataStore metadata)
+                        || metadata.getEraStartSlot(Era.Dijkstra.value).orElse(Long.MAX_VALUE) > tip.getSlot()
+                        || raw.rawHeader().slot() != tip.getSlot() || raw.rawHeader().blockNumber() != tip.getBlockNumber())
+                    halt(tip.getSlot(), "Inconsistent Dijkstra ledger tip");
+                if (raw.leiosCertificate().isPresent()) EndorserStore.readCertifiedBlock(state, tip.getBlockHash());
+            } else if (index != null && (index > Era.Conway.value || index < 0)) {
                 halt(tip.getSlot(), "Unsupported stored era " + index);
             }
         }
@@ -85,7 +99,7 @@ public final class EraBoundary {
                 var discriminator = wrapper.get(0);
                 if (wrapper.size() == 2 && discriminator.majorType() == 0 && wrapper.get(1).majorType() == 2) {
                     long era = discriminator.asLong();
-                    if (era < 0 || era >= TxBodyType.DIJKSTRA.getValue()) {
+                    if (era < 0 || era > TxBodyType.DIJKSTRA.getValue() || !dijkstra && era == TxBodyType.DIJKSTRA.getValue()) {
                         Long slot = state.getSlotByBlockNumber(next);
                         update(new Stop(slot != null ? slot : head.getSlot(),
                                 "Unsupported selected ChainSync era " + era + " at block " + next));

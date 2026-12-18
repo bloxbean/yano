@@ -26,8 +26,13 @@ public final class DefaultPeerClientFactory implements PeerClientFactory {
     }
 
     public static PeerClientFactory supervisedLeios() {
+        return supervisedLeios(null, 0);
+    }
+
+    public static PeerClientFactory supervisedLeios(String localBindHost, int localBindPort) {
+        var config = supervisedNodeClientConfig(localBindHost, localBindPort);
         return (peer, point) -> new PeerClient(peer.host(), peer.port(), point,
-                N2NVersionTableConstant.forLeiosFetch(peer.protocolMagic()), supervisedNodeClientConfig());
+                N2NVersionTableConstant.forLeiosFetch(peer.protocolMagic()), config);
     }
 
     public static DefaultPeerClientFactory supervisedWithLocalBind(String localBindHost, int localBindPort) {
