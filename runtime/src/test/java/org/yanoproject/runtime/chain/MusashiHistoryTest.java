@@ -158,7 +158,10 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
             replay();
             if (Boolean.getBoolean("yano.musashi")) {
                 var cache = System.getenv("YANO_MUSASHI_RELAY_DB");
-                followRelay(cache == null ? temp.resolve("relay") : Path.of(cache));
+                Path path = cache == null ? temp.resolve("relay") : Path.of(cache);
+                followRelay(path);
+                String reference = System.getenv("YANO_MUSASHI_EPOCH60");
+                if (node != null && reference != null) followToEpoch60(path, Path.of(reference));
             }
         }
     }
@@ -344,7 +347,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         stake.forEach((key, coin) -> assertEquals(credentials.required(key).bigIntegerValue(), coin, key));
         if (node != null) {
             // A batch is a single engine verdict even when it applies child bodies.
-            assertEquals(29, subTransactions);
+            assertEquals(height == 62914 ? 32 : 29, subTransactions);
             assertEquals(transactions - subTransactions, node.transactions);
             assertEquals(certificates, node.certificates);
             node.checkEpochEnd(tip.required("hash").asText(), deposits.longValueExact(), fees,
@@ -352,10 +355,13 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
             if (height == 59003) {
                 MusashiUtxoReplay.compare(node.utxo, height, count, "24e81f9a9b0580fedd35fa7b81478b65d0ae12d9ce115944565c8ef0fd260b3c");
                 node.checkAccounts(registered.size(), "6e754b4f96c4bfcb3e210da279aff6bcbc9478039409a8ad77052c5cded60ab4");
-            } else {
-                assertEquals(59752, height);
+            } else if (height == 59752) {
                 MusashiUtxoReplay.compare(node.utxo, height, count, "3fcbb8c0f14acf3785e5034a3f1b9d99ee34f1a5a0fbf0eea904c30277af45e4");
                 node.checkAccounts(registered.size(), "d11aeca4b9b98e6dc5a79b15f2425ac64d3793e93eb17784e765148214383afa");
+            } else {
+                assertEquals(62914, height);
+                MusashiUtxoReplay.compare(node.utxo, height, count, "651552641178fac7abb2c1e05342f7b0a65f94767206d562558a31c03d67c942");
+                node.checkAccounts(registered.size(), "06dc5c966a17eae1be5e67726d363cf3b1d64ab7009924788ef560c7e4921e10");
             }
         }
         System.out.printf("Musashi through %d: %d certs, %d transactions, %d UTxOs%n",
@@ -546,6 +552,43 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         System.out.printf("Checked relay transactions %d, scripts %d%n", checkedTransactions, evaluator.executions());
         var reference = root.resolve("relay");
         compareReference(reference, mapper.readTree(reference.resolve("tip.json").toFile()));
+    }
+
+    /** Replay the next three boundaries from the durable V16 range. No intermediate CLI snapshots. */
+    private void followToEpoch60(Path path, Path reference) throws Exception {
+        var tip = mapper.readTree(reference.resolve("tip.json").toFile());
+        assertEquals(62914, tip.required("block").longValue());
+        assertEquals("90f76eee8015a32711446f3453fa277d90da96c7d2ecd65c75c315c4f370a889", tip.required("hash").asText());
+        try (var db = new DirectRocksDBChainState(path.toString())) {
+            assertArrayEquals(lastBlock, db.getBlockByNumber(previous.blockNumber()));
+            MusashiSyncTest.follow(db, 62914, Duration.ofHours(2));
+        }
+        try (var db = new DirectRocksDBChainState(path.toString())) {
+            for (long n = previous.blockNumber() + 1; n <= 62914; n++) {
+                var bytes = db.getBlockByNumber(n);
+                var raw = RawBlock.of(bytes);
+                verifyBlock(raw, bytes);
+                var header = raw.rawHeader();
+                var companion = db.companion(header.hash());
+                node.tickDijkstra(header);
+                int applied = node.commitDijkstra(previous, raw, bytes, companion);
+                node.transactions += applied;
+                if (companion != null) {
+                    if (committee == null) committee = buildCommittee(committeeCandidates());
+                    committee.verify(previous, raw, params, 1000, LeiosVoteFixture::musashiEpoch);
+                    var data = EndorserData.decode(bytes, companion);
+                    assertEquals(data.transactions().size(), applied);
+                    for (var tx : data.transactions()) apply(RawTx.of(tx), raw.era(), previous.slot());
+                    certificates++;
+                    node.certificates++;
+                } else {
+                    assertEquals(raw.txCount(), applied);
+                }
+                advance(raw, bytes);
+                if (n % 100 == 0) System.out.printf("Checked through %d, %d transactions%n", n, transactions);
+            }
+        }
+        compareReference(reference, tip);
     }
 
     private void verifyBlock(RawBlock block, byte[] bytes) throws Exception {
@@ -916,11 +959,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
             if (amount.signum() > 0) stake.put(entry.getKey(), amount);
         });
         assertEquals(stake, leaderStake, "SET stake " + epoch);
-        var candidates = voting.pools().entrySet().stream().map(entry -> {
-            var pool = entry.getValue();
-            var amount = leaderStake.getOrDefault(entry.getKey(), BigInteger.ZERO);
-            return new LeiosVoteFixture.Pool(entry.getKey(), amount, pool.key(), pool.since(), pool.proof()).candidate();
-        }).toList();
+        var candidates = committeeCandidates();
         var selected = LeiosVoteFixture.selected(candidates, params.getLeiosCommitteeSize());
         assertEquals(seats.size(), selected.size());
         for (int i = 0; i < selected.size(); i++) {
@@ -931,8 +970,20 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
             assertEquals(leaderTotal.multiply(weight.required("numerator").bigIntegerValue()),
                     candidate.stake().multiply(weight.required("denominator").bigIntegerValue()));
         }
+        committee = buildCommittee(candidates);
+    }
+
+    private List<LeiosStakeSnapshot.Candidate> committeeCandidates() {
+        return voting.pools().entrySet().stream().map(entry -> {
+            var pool = entry.getValue();
+            var amount = leaderStake.getOrDefault(entry.getKey(), BigInteger.ZERO);
+            return new LeiosVoteFixture.Pool(entry.getKey(), amount, pool.key(), pool.since(), pool.proof()).candidate();
+        }).toList();
+    }
+
+    private LeiosCommittee buildCommittee(List<LeiosStakeSnapshot.Candidate> candidates) {
         int maxAge = Math.toIntExact(Math.ceilDiv(genesis.maxKESEvolutions() * genesis.slotsPerKESPeriod(),
                 genesis.epochLength())) + 2;
-        committee = new LeiosCommittee(new LeiosStakeSnapshot(epoch, maxAge, params.getLeiosCommitteeSize(), candidates));
+        return new LeiosCommittee(new LeiosStakeSnapshot(epoch, maxAge, params.getLeiosCommitteeSize(), candidates));
     }
 }
