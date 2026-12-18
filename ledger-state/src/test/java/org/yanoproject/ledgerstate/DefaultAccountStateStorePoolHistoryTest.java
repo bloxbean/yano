@@ -8,7 +8,9 @@ import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.certs.Certificate;
 import com.bloxbean.cardano.yaci.core.model.certs.PoolRegistration;
 import com.bloxbean.cardano.yaci.core.model.certs.PoolRetirement;
+import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +38,30 @@ class DefaultAccountStateStorePoolHistoryTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void dijkstraRegistrationMovesIntoTheMarkBeforeOrAfterSnapAccordingToTheGenesis() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(), LoggerFactory.getLogger(getClass()), true);
+            store.setEraProvider(new EraProvider() {
+                @Override public Integer resolveFirstEpochOrNull(int era) {
+                    return era == Era.Dijkstra.getValue() ? 15 : null;
+                }
+            });
+            applyDijkstra(store, 1, 15, registration(POOL_HASH, FIRST_VRF, null));
+            applyDijkstra(store, 2, 47, registration(POOL_HASH, SECOND_VRF, null));
+            assertThat(store.getPoolParams(POOL_HASH, 49).orElseThrow().vrfKeyHash()).isEqualTo(FIRST_VRF);
+            assertThat(store.getPoolParams(POOL_HASH, 50).orElseThrow().vrfKeyHash()).isEqualTo(SECOND_VRF);
+
+            store.setDijkstraProfile(DijkstraProfile.DIJKSTRA_11_2);
+            assertThat(store.getPoolParams(POOL_HASH, 48).orElseThrow().vrfKeyHash()).isEqualTo(FIRST_VRF);
+            assertThat(store.getPoolParams(POOL_HASH, 49).orElseThrow().vrfKeyHash()).isEqualTo(SECOND_VRF);
+            // The pending pair still reserves its key and cannot release the active pair mid-epoch.
+            assertThatThrownBy(() -> applyDijkstra(store, 3, 47, registration("33".repeat(28), FIRST_VRF, null)))
+                    .hasRootCauseMessage("Pool key already registered by another pool");
+            applyDijkstra(store, 4, 48, registration("33".repeat(28), FIRST_VRF, null));
+        }
+    }
 
     @Test
     void votingKeysKeepTheirRegistrationEpochThroughReregistrationAndHistory() throws Exception {

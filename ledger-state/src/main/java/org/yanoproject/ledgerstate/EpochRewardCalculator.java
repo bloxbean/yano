@@ -6,6 +6,7 @@ import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.account.LedgerStateProvider;
 import org.yanoproject.api.account.RewardType;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.api.archive.EpochArchiveStagingSink;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import org.cardanofoundation.rewards.calculation.EpochCalculation;
@@ -484,7 +485,7 @@ public class EpochRewardCalculator {
                 .reduce(BigInteger.ZERO, BigInteger::add);
 
         // 3. Build pool states from snapshot (before epochInfo, needed for nonOBFTBlockCount)
-        var floors = PoolFloors.from(paramProvider, paramEpoch);
+        var floors = poolFloors(paramProvider, paramEpoch);
         var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch, floors);
         // cf-rewards param 9 is "poolsThatProducedBlocksInEpoch" — must only contain
         // pools that actually produced blocks, not ALL pools in the snapshot.
@@ -651,7 +652,7 @@ public class EpochRewardCalculator {
                 SharedPoolRewardAddresses.getSharedAddressesWithoutReward(epoch, networkMagic));
         List<MirCertificate> mirCertificates = buildMirCertificates(feeEpoch);
 
-        var floors = PoolFloors.from(paramProvider, stakeEpoch);
+        var floors = poolFloors(paramProvider, stakeEpoch);
         try (PreparedRewardFlags rewardFlags = prepareRewardCredentialFlags(snapshotKey, accounts);
              PoolMajorCursor pools = new PoolMajorCursor(snapshotKey, stakeEpoch, blockCounts,
                      accounts, rewardFlags, floors)) {
@@ -995,6 +996,14 @@ public class EpochRewardCalculator {
                     blockCounts, epoch, floors));
         }
         return states;
+    }
+
+    private PoolFloors poolFloors(EpochParamProvider params, int epoch) {
+        // The 11.2 Dijkstra ledger still uses Shelley.RUPD. It exposes the new parameters
+        // but splits rewards with the registered cost and margin and no leverage cap.
+        if (accountStateStore != null && accountStateStore.dijkstraProfile() == DijkstraProfile.DIJKSTRA_11_2)
+            return new PoolFloors(BigInteger.ZERO, null);
+        return PoolFloors.from(params, epoch);
     }
 
     // Dijkstra Rewards.hs applies floors at reward time. Do not change active stake to
@@ -2207,7 +2216,7 @@ public class EpochRewardCalculator {
                 .map(AccountStateCborCodec.EpochDelegSnapshot::amount)
                 .reduce(BigInteger.ZERO, BigInteger::add);
 
-        var floors = PoolFloors.from(paramProvider, paramEpoch);
+        var floors = poolFloors(paramProvider, paramEpoch);
         var poolStates = buildPoolStates(stakeSnapshot, blockCounts, stakeEpoch, floors);
         var rewardRules = resolveRewardRuleContext(epoch, stakeEpoch, protocolParams,
                 blockCounts, totalBlocks, networkConfig);

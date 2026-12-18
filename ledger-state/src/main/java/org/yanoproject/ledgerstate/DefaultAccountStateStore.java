@@ -4,7 +4,7 @@ import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.model.ReferenceScriptParams;
-import org.yanoproject.api.util.LeiosBls;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.api.util.StoredBlockUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;
@@ -371,14 +371,14 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     private volatile UtxoState utxoState;
     private volatile ChainBlockReader chainBlockReader;
     private volatile long networkMagic;
-    private volatile LeiosBls registrationBls = LeiosBls.W49;
+    private volatile DijkstraProfile dijkstraProfile = DijkstraProfile.W49;
 
-    public void setRegistrationBls(LeiosBls registrationBls) {
-        this.registrationBls = registrationBls;
+    public void setDijkstraProfile(DijkstraProfile dijkstraProfile) {
+        this.dijkstraProfile = dijkstraProfile;
     }
 
-    public LeiosBls registrationBls() {
-        return registrationBls;
+    public DijkstraProfile dijkstraProfile() {
+        return dijkstraProfile;
     }
 
     private PointerAddressResolver pointerAddressResolver; // initialized after RocksDB opens
@@ -1503,7 +1503,17 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      */
     public Optional<AccountStateCborCodec.PoolRegistrationData> getPoolRegistrationDataAtEpoch(
             String poolHash, int epoch) {
-        return historicalPoolRegistration(poolHash, epoch).or(() -> getPoolRegistrationData(poolHash));
+        return snapshotPoolRegistration(poolHash, epoch).or(() -> getPoolRegistrationData(poolHash));
+    }
+
+    private Optional<AccountStateCborCodec.PoolRegistrationData> snapshotPoolRegistration(String pool, int epoch) {
+        // History indexes the active and pending keys separately. At the mark for E, 11.2
+        // applies the pending registration before SNAP. W49 runs POOLUPDATE after SNAP.
+        int mark = epoch - 1;
+        if (dijkstraProfile == DijkstraProfile.DIJKSTRA_11_2 && mark >= 0 && isDijkstraOrLater(mark)) {
+            return historicalPoolRegistration(pool, Math.addExact(epoch, 1));
+        }
+        return historicalPoolRegistration(pool, epoch);
     }
 
     private Optional<AccountStateCborCodec.PoolRegistrationData> historicalPoolRegistration(String poolHash, int epoch) {
@@ -3581,7 +3591,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 if (bls != null) {
                     if (bls.getPublicKey() == null || bls.getProofOfPossession() == null)
                         throw new IllegalArgumentException("Incomplete BLS pool registration");
-                    registrationBls.verifyPossession(bls.getPublicKey(), bls.getProofOfPossession());
+                    dijkstraProfile.verifyPossession(bls.getPublicKey(), bls.getProofOfPossession());
                     // POOLUPDATE at E+1 dates a rotated key to the mark at E+2. Replacing
                     // pending parameters with the active key must preserve its original age.
                     var active = keys.active(poolHash);
@@ -5036,7 +5046,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     }
 
     private PoolKeyIndex loadPoolKeys(int epoch) throws RocksDBException {
-        var index = new PoolKeyIndex(registrationBls.keyBytes());
+        var index = new PoolKeyIndex(dijkstraProfile.keyBytes());
         int votingEpoch = Math.addExact(epoch, 2);
         forEachRegisteredPool((id, latest) -> index.load(id, activePoolRegistration(id, votingEpoch),
                 AccountStateCborCodec.decodePoolRegistration(latest)));
@@ -5073,7 +5083,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             if (!retired.contains(id)) {
                 var amount = stakes.remove(id);
                 pools.add(new LeiosStakeSnapshot.Candidate(id, amount == null ? BigInteger.ZERO : amount,
-                        activePoolRegistration(id, votingEpoch)));
+                        snapshotPoolRegistration(id, votingEpoch).orElseThrow(
+                                () -> new IllegalStateException("Missing active registration for pool " + id))));
             }
         });
         if (!stakes.isEmpty()) throw new IllegalStateException("Leios stake without registered pool");

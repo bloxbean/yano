@@ -7,7 +7,7 @@ import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.yanoproject.api.util.LeiosBls;
+import org.yanoproject.api.util.DijkstraProfile;
 
 import java.io.IOException;
 import java.math.BigInteger;
@@ -26,8 +26,8 @@ public final class DijkstraGenesis {
 
     /** Select the historical registration rules only for the exact testnet genesis bytes. */
     public record Upgrade(ProtocolParamUpdate parameters, String hash) {
-        public LeiosBls registrationBls(long magic) {
-            return magic == 6 && TESTNET_11_2.equals(hash) ? LeiosBls.DIJKSTRA_11_2 : LeiosBls.W49;
+        public DijkstraProfile dijkstraProfile(long magic) {
+            return magic == 6 && TESTNET_11_2.equals(hash) ? DijkstraProfile.DIJKSTRA_11_2 : DijkstraProfile.W49;
         }
     }
 

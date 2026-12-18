@@ -4,14 +4,16 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.util.HexUtil;
+import com.bloxbean.cardano.yaci.core.config.YaciConfig;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
-import org.yanoproject.api.util.LeiosBls;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.p2p.connection.DefaultRelayConnectionManager;
 import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
@@ -28,6 +30,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -68,11 +71,11 @@ class DijkstraNetworkTest {
     void registrationProofDependsOnTheOriginalGenesisAndNetwork(@TempDir Path dir) throws Exception {
         var file = Path.of(getClass().getResource("/dijkstra/testnet-genesis.json").toURI());
         var source = DijkstraGenesis.read(file.toString(), null);
-        var profile = source.registrationBls(6);
-        assertThat(profile).isEqualTo(LeiosBls.DIJKSTRA_11_2);
-        assertThat(source.registrationBls(164)).isEqualTo(LeiosBls.W49);
+        var profile = source.dijkstraProfile(6);
+        assertThat(profile).isEqualTo(DijkstraProfile.DIJKSTRA_11_2);
+        assertThat(source.dijkstraProfile(164)).isEqualTo(DijkstraProfile.W49);
         var other = Files.writeString(dir.resolve("different.json"), Files.readString(file) + " ");
-        assertThat(DijkstraGenesis.read(other.toString(), null).registrationBls(6)).isEqualTo(LeiosBls.W49);
+        assertThat(DijkstraGenesis.read(other.toString(), null).dijkstraProfile(6)).isEqualTo(DijkstraProfile.W49);
 
         var raw = DijkstraBody.verify(block(67479),
                 "8b55d6c3f17ec5a949c8feea5763117942b88dfb83f50acb8226856e3eb6dfe1");
@@ -82,12 +85,12 @@ class DijkstraNetworkTest {
         var proof = HexUtil.encodeHexString(bls.getProofOfPossession());
         var key = profile.verifyPossession(vk, proof);
         assertThat(new PoolKeys("00".repeat(32), vk, null, null).holdsBls(vk)).isTrue();
-        assertThatThrownBy(() -> LeiosBls.W49.verifyPossession(vk, proof)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DijkstraProfile.W49.verifyPossession(vk, proof)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> profile.verifyPossession(vk, "00".repeat(48))).isInstanceOf(IllegalArgumentException.class);
 
         // Re-encoding the valid historical signature must not make it a W49 proof.
         var expanded = HexUtil.encodeHexString(new P1_Affine(bls.getProofOfPossession()).serialize());
-        assertThatThrownBy(() -> LeiosBls.W49.verifyPossession(HexUtil.encodeHexString(key.serialize()), expanded))
+        assertThatThrownBy(() -> DijkstraProfile.W49.verifyPossession(HexUtil.encodeHexString(key.serialize()), expanded))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("proof of possession");
     }
 
@@ -126,5 +129,56 @@ class DijkstraNetworkTest {
             }
             assertThat(HexUtil.encodeHexString(previous.hash())).isEqualTo(END);
         }
+    }
+
+    @Test
+    @Timeout(value = 90, unit = TimeUnit.MINUTES)
+    @EnabledIfEnvironmentVariable(named = "YANO_DIJKSTRA_HISTORY", matches = ".+")
+    void replayTestnet(@TempDir Path temp) throws Exception {
+        var root = Path.of(System.getenv("YANO_DIJKSTRA_HISTORY"));
+        var history = root.resolve("db");
+        var path = root.resolve("dijkstra-genesis.json");
+        var digest = "ad58e282eff1f48c241faf6319f88ed54843821627a6be69470f05d7904e4601";
+        var tip = "34b13040cedf6583bd690aa0cb16d4a9e916fd54987227ecf2eb07cd1b3e520f";
+        var previous = YaciConfig.INSTANCE.isReturnTxBodyCbor();
+        YaciConfig.INSTANCE.setReturnTxBodyCbor(true);
+        try (var node = new MusashiForkTest.Node(temp, root, path, digest)) {
+            boolean complete = MusashiHistoryTest.readImmutable(history, (bytes, hash, slot) -> {
+                var header = RawBlock.of(bytes).rawHeader();
+                assertThat(header.hash()).isEqualTo(hash);
+                assertThat(header.slot()).isEqualTo(slot);
+                replay(node, bytes);
+                return header.blockNumber() == 246136;
+            });
+            if (!complete) {
+                var parent = RawBlock.of(node.chain.getBlock(node.chain.getTip().getBlockHash())).rawHeader();
+                for (var bytes : MusashiHistoryTest.readTail(history, parent, tip)) replay(node, bytes);
+            }
+            assertThat(node.epoch).isEqualTo(61);
+            assertThat(node.transactions).isEqualTo(1063);
+            assertThat(node.chain.getEraStartSlot(Era.Dijkstra.getValue())).hasValue(1_296_023L);
+            node.checkEpochEnd(tip, 8_556_000_000L, 0, 493_739_090_452_820L, 14_505_381_031_442_825L);
+            node.checkAccounts(528, "99dc70af85ac9154b87ea745c73bd0b847a6f649269999cf12becbbf19bcaaa1");
+            MusashiUtxoReplay.compare(node.utxo, 246136, 11129,
+                    "c517f5a61132cdff37898874b91f78110003a826f7b24ee1b1a28a86d85c6a25");
+        } finally {
+            YaciConfig.INSTANCE.setReturnTxBodyCbor(previous);
+        }
+    }
+
+    private void replay(MusashiForkTest.Node node, byte[] bytes) throws Exception {
+        var block = RawBlock.of(bytes);
+        var header = block.rawHeader();
+        if (block.era() == com.bloxbean.cardano.client.spec.Era.Conway) {
+            node.visit(bytes, header.hash(), header.slot());
+            assertThat(node.accounts.getParamTracker().getProtocolMajor(node.epoch)).isEqualTo(11);
+            return;
+        }
+        assertThat(block.era()).isEqualTo(com.bloxbean.cardano.client.spec.Era.Dijkstra);
+        assertThat(block.leiosCertificate()).isEmpty();
+        if (node.chain.getEraStartSlot(Era.Dijkstra.getValue()).isEmpty()) {
+            assertThat(HexUtil.encodeHexString(header.hash())).isEqualTo(FORK);
+        }
+        node.transactions += node.applyDijkstra(bytes, null);
     }
 }
