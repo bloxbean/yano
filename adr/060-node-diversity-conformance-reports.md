@@ -123,6 +123,18 @@ verifies them. Each report records the corpus it ran on where the schema allows 
   commits after `4fd977b2` that change only `dataset/conway/coverage.json` and the Haskell reference reports under
   `dataset/reports`; no sample changed, so the report's `dataset_commit` names the revision of the newest reference
   report.
+- **Corpus `3b43c2a9`, dataset `a5ce5c28` (2026-12-18).** The corpus commits after `62800627` change only the site and
+  read the reports as UTF-8; the three protocol-parameter files are still missing, so the workaround stays. The dataset
+  moves to `a5ce5c28`, whose samples are those of `f8b238b4`, the revision the site's cardano-node report is for: rule
+  directories take the dataset's portable names (`transaction_body` is in `transaction-body`), which the CBOR reports
+  map each rule to (`CborRule.directory`), and the Conway samples are regenerated with the ledger of cardano-node 11.1.3
+  (`048b78d2`), 50,644 in all, 39,052 invalid. There a Praos header and its body are `RecD` records, definite-length,
+  and 57 indefinite-length headers and header bodies are invalid. `HaskellPolicy.header` rejects them for a Babbage or
+  Conway header, and for one read with no era, keeps a TPraos header of either length, and leaves a Dijkstra header's
+  length to Dijkstra (ledger PR #5948 reads it, as every Praos header after it, with `decodeRecordNamed`); the
+  header-validation pipeline passes the era the chain-sync envelope names. Before the change Yano accepted the 57.
+  CBOR decoding: 50,579 of 50,644, all invalid samples rejected; the 65 misses are the known 64 indefinite Allegra
+  auxiliary data arrays and the wide-head Byron address, the samples on which Yano and the cardano-node report differ.
 - **Expected score:** 368/368 at corpus `62800627` (and `9dc68a75`); earlier, 290/290 at `e02a9e1c` (284/284 at `9d14fd8c`). Fixture 00280 expects `OutputTooBigUTxO` for
   a Byron address with oversized attributes. Yano reports `OutputBootAddrAttrsTooBig`, as current Haskell does: the
   value is 5 bytes against `max_value_size` 5,000, so `validateOutputTooBigUTxO` (`Alonzo/Rules/Utxo.hs`) cannot fire.

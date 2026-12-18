@@ -54,6 +54,16 @@ class CborRuleTest {
         accepts("auxiliary_data", HexFormat.of().parseHex("a0"));
     }
 
+    /** cardano-cbor-dataset's {@code ruleDirectoryName}: each rule's samples are in its portable directory. */
+    @Test
+    void aRulesSamplesAreInItsPortableDirectory() {
+        assertThat(CborRule.directory("transaction_body")).isEqualTo("transaction-body");
+        assertThat(CborRule.directory("%constr<plutus_data>")).isEqualTo("constr-plutus-data");
+        assertThat(CborRule.directory("addr_keyhash")).isEqualTo("addr-keyhash");
+        assertThat(CborRule.directory("header")).isEqualTo("header");
+        assertThat(CborRule.byDirectory()).hasSameSizeAs(RULES);
+    }
+
     @Test
     void plutusMapKeepsItsOrderWhenReEncoded() throws Exception {
         byte[] redeemer = HexFormat.of().parseHex("840000a203040102820101");

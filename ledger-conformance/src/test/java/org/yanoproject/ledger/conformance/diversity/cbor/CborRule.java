@@ -46,6 +46,7 @@ import org.yanoproject.ledger.rules.conway.tx.RawTransaction;
 import java.io.ByteArrayOutputStream;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -96,6 +97,21 @@ record CborRule(String name, boolean exact, Decoder strict, Decoder library, Enc
     private static final String KES_SIGNATURE = "5901c0" + "00".repeat(448);
     /** A proposal procedure, an item of the body's set of them. */
     private static final RecordSpec PROPOSAL = TxBodyField.PROPOSAL_PROCEDURES.spec().record();
+
+    /**
+     * The dataset's directory of a rule: its name's runs of characters other than an ASCII letter, a digit, {@code -}
+     * or {@code .} replaced by one {@code -}, none at either end ({@code ruleDirectoryName}, cardano-cbor-dataset
+     * app/Generation/SampleType.hs:105-111, from f7833369), so {@code transaction_body} is {@code transaction-body}.
+     */
+    static String directory(String rule) {
+        return Arrays.stream(rule.split("[^A-Za-z0-9.\\-]+")).filter(part -> !part.isEmpty())
+                .collect(Collectors.joining("-"));
+    }
+
+    /** @return the rules this harness knows, by the dataset's directory of each; two rules never share one */
+    static Map<String, CborRule> byDirectory() {
+        return all().values().stream().collect(Collectors.toMap(rule -> directory(rule.name()), Function.identity()));
+    }
 
     /** @return the rules this harness knows, by name */
     static Map<String, CborRule> all() {

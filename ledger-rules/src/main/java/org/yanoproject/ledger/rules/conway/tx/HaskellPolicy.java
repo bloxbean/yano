@@ -38,7 +38,8 @@ import java.util.Set;
  * own policy.
  *
  * <p>A type this class does not name has no rule yet: its values are read by {@link RawTransaction}. Its rules stand
- * for a Conway transaction and for a block header of any era, which no version below 12 changes.
+ * for a Conway transaction and for a block header's fields in any era, which no version below 12 changes; a header's
+ * length follows its era ({@link #header(CborSpan, Era)}).
  */
 public final class HaskellPolicy implements FormatPolicy {
 
@@ -66,6 +67,8 @@ public final class HaskellPolicy implements FormatPolicy {
     private static final int MAX_NETWORK_ID = 1;
     private static final int MAX_KEY_SHOWN = 9;
     private static final int MAJOR_ARRAY = 4;
+    /** The items of a Praos {@code header_body}, Babbage's and Conway's; a TPraos one, to Alonzo, has 15. */
+    private static final int PRAOS_HEADER_BODY_ITEMS = 10;
     private static final int MAJOR_MAP = 5;
     private static final long NO_TAG = -1;
     /** Conway's {@code PlutusPurpose}, spending to proposing (Conway/Scripts.hs:292-300). */
@@ -135,20 +138,57 @@ public final class HaskellPolicy implements FormatPolicy {
     }
 
     /**
-     * Whether a block header decodes, in either layout. No decoder version below 12 changes a header's rules, so they
-     * are read at Conway's. A header and its body may be of either length: {@code decodeRecordNamed} at the dataset's
-     * cardano-ledger {@code 6176e413} (Praos/BlockHeader.hs:204-226), later than the {@code RecD} of {@code f649f975}.
+     * Whether a block header decodes, read as a Conway header: {@link #header(CborSpan, Era)} with no era.
      *
      * @param header a header as encoded
      * @return CCL's view of it
      * @throws TxDecodingException when Haskell would not decode it
      */
     public static RawHeader header(CborSpan header) {
+        return header(header, null);
+    }
+
+    /**
+     * Whether a block header of an era decodes, in either layout to Conway's. No decoder version below 12 changes a
+     * header's field rules, so they are read at Conway's.
+     *
+     * <p>Its length is the era's rule. A Praos header, Babbage's and Conway's ({@code [header_body, body_signature]}
+     * with a 10-item body), is a {@code RecD} record in the ledger of the deployed node, cardano-node 11.1.3
+     * (cardano-ledger {@code 048b78d2}, Praos/BlockHeader.hs:203-232, which ouroboros-consensus 4.2 decodes headers
+     * with): the header and its body are definite-length. A TPraos header, Shelley's to Alonzo's (15 items), is
+     * {@code decodeRecordNamed}, of either length, in every ledger. Ledger PR #5948 ({@code 3b0a49bc},
+     * cardano-protocol 0.2) makes a Praos header and Dijkstra's Leios header {@code decodeRecordNamed} too; no released
+     * node has it, so the definite rule is Babbage's and Conway's alone, and a Dijkstra header's length is left to
+     * Dijkstra's rules, of either length as in that ledger, until a Dijkstra policy exists.
+     *
+     * @param header a header as encoded
+     * @param era    the header's era, as its chain-sync envelope names it; null for a header read with no era, which is
+     *               read as a Conway header
+     * @return CCL's view of it
+     * @throws TxDecodingException when Haskell would not decode it
+     */
+    public static RawHeader header(CborSpan header, Era era) {
         try {
+            if (era == null || era.getValue() <= Era.Conway.getValue()) {
+                praosDefinite(header);
+            }
             RawHeader.walk(header, CONWAY);
             return RawHeader.of(header);
         } catch (CborRuntimeException e) {
             throw new TxDecodingException(e.getMessage(), e);
+        }
+    }
+
+    /** A Praos header ({@link #PRAOS_HEADER_BODY_ITEMS} body items) and its body are {@code RecD} records. */
+    private static void praosDefinite(CborSpan header) {
+        List<CborSpan> items = StrictCbor.array(header);
+        if (items.isEmpty() || StrictCbor.major(items.get(0)) != MAJOR_ARRAY) {
+            return; // not a header: the walk says why
+        }
+        CborSpan body = items.get(0);
+        if (StrictCbor.array(body).size() == PRAOS_HEADER_BODY_ITEMS) {
+            definite(header, "a Praos header is a RecD record");
+            definite(body, "a Praos header body is a RecD record");
         }
     }
 

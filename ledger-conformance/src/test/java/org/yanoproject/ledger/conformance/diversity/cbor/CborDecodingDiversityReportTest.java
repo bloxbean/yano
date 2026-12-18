@@ -35,7 +35,7 @@ class CborDecodingDiversityReportTest {
         Path dataset = NodeDiversity.requireCorpus(DATASET);
         normalizerMatchesTheDatasetVectors(dataset.resolve("normalization"));
         Path conway = dataset.resolve("conway");
-        Map<String, CborRule> rules = CborRule.all();
+        Map<String, CborRule> rules = CborRule.byDirectory();
         Map<String, CborRule.Decoder> yaci = CborRule.yaciDecoders();
 
         Map<String, int[]> counts = new TreeMap<>();
@@ -45,11 +45,12 @@ class CborDecodingDiversityReportTest {
         List<CborRejectionGate.Sample> gated = new ArrayList<>();
         for (Path sample : samples(conway)) {
             Path relative = conway.relativize(sample);
-            String ruleName = relative.getName(0).toString();
+            String directory = relative.getName(0).toString();
             boolean valid = isValid(relative.getName(1).toString());
+            CborRule rule = rules.get(directory);
+            assertThat(rule).as("the harness must have a decoder for the rule of directory %s", directory).isNotNull();
+            String ruleName = rule.name();
             int[] c = counts.computeIfAbsent(ruleName, k -> new int[COUNTS]);
-            CborRule rule = rules.get(ruleName);
-            assertThat(rule).as("the harness must have a decoder for rule %s", ruleName).isNotNull();
             Optional<String> failure = check(rule, valid, sample);
             tallyDecoders(decoders.computeIfAbsent(ruleName, k -> new int[DECODER_COLUMNS]), rule, yaci.get(ruleName),
                     valid, read(sample));

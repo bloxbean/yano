@@ -57,7 +57,7 @@ class CborKeyedWalkDiversityReportTest {
         Path conway = NodeDiversity.requireCorpus(CborDecodingDiversityReportTest.DATASET).resolve("conway");
         int disagreements = 0;
         for (String rule : new TreeMap<>(RULES).keySet()) {
-            disagreements += compare(rule, conway.resolve(rule));
+            disagreements += compare(rule, conway.resolve(CborRule.directory(rule)));
         }
         // I13: the walk with Yano's policy decides alone, so the reader's views reject nothing it accepted, and the
         // walk nothing the reader accepted
