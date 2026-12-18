@@ -7,11 +7,13 @@ import supranational.blst.P2_Affine;
 
 import java.util.Arrays;
 
-/** Genesis-specific Dijkstra rules. Both profiles sign the compressed public key. */
+/** Genesis-specific Dijkstra rules. All profiles sign the compressed public key. */
 public enum DijkstraProfile {
     W49(192, "BLS_POP_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_"),
     // cardano-crypto-class 2.6.0.0 minSigPoPDST, only for the pinned 11.2 testnet.
-    DIJKSTRA_11_2(96, "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_");
+    DIJKSTRA_11_2(96, "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_"),
+    // cardano-ledger #6362 retains the W49 proof format and permits legacy zero withdrawals.
+    CURRENT(W49.keyBytes, W49.domain);
 
     private final int keyBytes;
     private final String domain;

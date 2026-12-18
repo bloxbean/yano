@@ -10,6 +10,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.governance.VotingProcedures;
 import com.bloxbean.cardano.client.util.HexUtil;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.ValidationEnv;
@@ -110,11 +111,14 @@ final class DijkstraEntities implements CertificateContext {
         var originalMissing = new TreeMap<String, String>();
         var currentMissing = new TreeMap<String, String>();
         var amountMismatch = new TreeMap<String, String>();
+        // cardano-ledger df89a0763f, nonZeroWithdrawalsThatDoNotDrainAccounts.
+        boolean allowZero = env.dijkstraProfile() == DijkstraProfile.CURRENT;
+        boolean legacyParent = legacy && !child;
         for (var item : body.withdrawals()) {
             byte[] address = item.rewardAccount();
             var key = CertsRule.accountCredential(address);
             var current = fold.current().account(key).orElseThrowUnavailable();
-            if (child || !legacy) {
+            if (!legacyParent) {
                 var original = fold.preState().account(key).orElseThrowUnavailable();
                 if (wrongNetwork(address) || original.isEmpty()) {
                     originalMissing.put(HexUtil.encodeHexString(address), "Coin " + item.coin());
@@ -126,7 +130,8 @@ final class DijkstraEntities implements CertificateContext {
             }
             if (wrongNetwork(address) || current.isEmpty()) {
                 currentMissing.put(HexUtil.encodeHexString(address), "Coin " + item.coin());
-            } else if (legacy && !child && !item.coin().equals(current.get().rewardBalance())) {
+            } else if (legacyParent && (!allowZero || item.coin().signum() != 0)
+                    && !item.coin().equals(current.get().rewardBalance())) {
                 amountMismatch.put(HexUtil.encodeHexString(address),
                         "Coin " + item.coin() + " expected Coin " + current.get().rewardBalance());
             } else {
@@ -138,7 +143,8 @@ final class DijkstraEntities implements CertificateContext {
         if (!child) report(false, "WithdrawalAmountsExceedingOriginalBalance", excess, failures);
         if (child || failures.isEmpty()) {
             report(child, "WithdrawalAccountsMissing", currentMissing, failures);
-            report(child, "WithdrawalAmountsInexactInLegacyMode", amountMismatch, failures);
+            report(child, allowZero ? "WithdrawalPositiveNonDrainingAmountsInLegacyMode"
+                    : "WithdrawalAmountsInexactInLegacyMode", amountMismatch, failures);
         }
     }
 

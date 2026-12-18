@@ -1,9 +1,34 @@
 # ledger-rules
 
-Yano's transaction-validation API and the Java Conway ledger rules
-([ADR-056](../adr/056-conway-java-ledger-rules-with-state-overlays.md)). This page is for contributors changing the
-rules. The rules follow Haskell's `cardano-ledger` at the pinned revision (`f649f975`). Haskell decides: every check cites
-the Haskell lines it mirrors.
+Yano's transaction-validation API and Java ledger rules. See [ADR-056](../adr/056-conway-java-ledger-rules-with-state-overlays.md)
+for Conway and [ADR-066](../adr/066-dijkstra-and-linear-leios.md) for Dijkstra.
+
+## Haskell ledger revisions
+
+Use these `IntersectMBO/cardano-ledger` commits when comparing rules. The Dijkstra
+reference combines a frozen replay baseline with individual changes from upstream.
+
+| Scope | Haskell revision | What to compare |
+| --- | --- | --- |
+| Conway PV9–11 | [`f649f9751074d2ab3de033fc3912f29c9862c1f5`](https://github.com/IntersectMBO/cardano-ledger/tree/f649f9751074d2ab3de033fc3912f29c9862c1f5) | Conway rule references and line numbers |
+| Dijkstra PV12 baseline | [`7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f`](https://github.com/IntersectMBO/cardano-ledger/tree/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f) | W49 Imp fixtures and historical expectations |
+| Dijkstra PV12 `CURRENT` legacy withdrawals | [`df89a0763fc3ff1de878565270b2ea2b8e1b4b17`](https://github.com/IntersectMBO/cardano-ledger/commit/df89a0763fc3ff1de878565270b2ea2b8e1b4b17) | [Account predicate](https://github.com/IntersectMBO/cardano-ledger/blob/df89a0763fc3ff1de878565270b2ea2b8e1b4b17/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/State/Account.hs#L46-L60) and [ENTITIES](https://github.com/IntersectMBO/cardano-ledger/blob/df89a0763fc3ff1de878565270b2ea2b8e1b4b17/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules/Entities.hs#L389-L409) |
+
+Under `CURRENT`, each top-level legacy withdrawal must be zero or equal the account's
+balance after the children run. Zero leaves that balance intact. Registration, network and
+witness checks still apply. A positive mismatch fails with
+`ENTITIES.WithdrawalPositiveNonDrainingAmountsInLegacyMode`.
+
+`DijkstraGenesis.Upgrade.dijkstraProfile` selects historical rules by network magic and
+genesis hash. Musashi W49/W49a (`W49`, magic 164) and the [node 11.2.4 testnet](https://github.com/IntersectMBO/cardano-node/tree/206291115de9cc2c6661827e60748468062f421b)
+(`DIJKSTRA_11_2`, magic 6) predate this change. Their legacy withdrawals must equal the
+balance even for zero. The W49 decoder also selects `W49` for reproducible replay.
+
+On 18 December 2026 the two withdrawal sources above were unchanged at
+[`c465cc308510efb1fd301e1dd455e0e72783177e`](https://github.com/IntersectMBO/cardano-ledger/tree/c465cc308510efb1fd301e1dd455e0e72783177e).
+That comparison covers withdrawals only. For each new upstream review, follow the
+[Imp comparison procedure](../ledger-conformance/docs/dijkstra-imp.md#review-procedure),
+record the affected rule and commit here, and keep historical fixtures tied to their source.
 
 ## How the Conway rules are organised
 

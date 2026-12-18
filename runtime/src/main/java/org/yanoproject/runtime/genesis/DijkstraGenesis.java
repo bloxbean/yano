@@ -22,12 +22,17 @@ import java.util.Optional;
 public final class DijkstraGenesis {
     private static final String TESTNET_11_2 = "ad58e282eff1f48c241faf6319f88ed54843821627a6be69470f05d7904e4601";
 
+    private static final String MUSASHI_W49 = "cd9ee5313a1692e2839762048c2eada8e751ce577ef1d1fd964751a836a21ed4";
+    private static final String MUSASHI_W49A = "62db904f6b629c4958faf8b322e25a273b2da0a176f351924437af7e9f141f23";
+
     private DijkstraGenesis() {}
 
-    /** Select the historical registration rules only for the exact testnet genesis bytes. */
+    /** Select historical ledger rules only for the original network and genesis bytes. */
     public record Upgrade(ProtocolParamUpdate parameters, String hash) {
         public DijkstraProfile dijkstraProfile(long magic) {
-            return magic == 6 && TESTNET_11_2.equals(hash) ? DijkstraProfile.DIJKSTRA_11_2 : DijkstraProfile.W49;
+            if (magic == 6 && TESTNET_11_2.equals(hash)) return DijkstraProfile.DIJKSTRA_11_2;
+            if (magic == 164 && (MUSASHI_W49.equals(hash) || MUSASHI_W49A.equals(hash))) return DijkstraProfile.W49;
+            return DijkstraProfile.CURRENT;
         }
     }
 

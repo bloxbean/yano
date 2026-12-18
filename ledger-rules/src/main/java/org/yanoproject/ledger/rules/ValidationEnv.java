@@ -43,7 +43,7 @@ public record ValidationEnv(long currentSlot, long currentEpoch, int protocolMaj
     public ValidationEnv(long currentSlot, long currentEpoch, int protocolMajor, int protocolMinor,
                          NetworkId networkId, SlotConfig slotConfig, byte[] phase2EnvDigest, long forecastBasisSlot) {
         this(currentSlot, currentEpoch, protocolMajor, protocolMinor, networkId, slotConfig, phase2EnvDigest,
-                forecastBasisSlot, DijkstraProfile.W49);
+                forecastBasisSlot, protocolMajor == 12 ? DijkstraProfile.CURRENT : DijkstraProfile.W49);
     }
 
     public ValidationEnv {

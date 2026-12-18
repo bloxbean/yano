@@ -4,6 +4,7 @@ import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.spec.NetworkId;
 import org.yanoproject.api.model.ReferenceScriptParams;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
 
@@ -59,7 +60,7 @@ public final class DijkstraLedgerDecoder {
         if (!r.atEnd()) throw new IllegalArgumentException("Trailing LedgerEnv data");
 
         var env = new ValidationEnv(slot, epoch, params.getProtocolMajorVer(), params.getProtocolMinorVer(),
-                NetworkId.TESTNET, SLOTS, new byte[32]);
+                NetworkId.TESTNET, SLOTS, new byte[32], slot, DijkstraProfile.W49);
         return new Input(env, params, treasury, ReferenceScriptParams.decimal(limit, stride, multiplier));
     }
 
