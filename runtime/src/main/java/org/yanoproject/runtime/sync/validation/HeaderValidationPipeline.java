@@ -434,13 +434,14 @@ public final class HeaderValidationPipeline implements HeaderValidator {
                         STAGE_PROTOCOL_VIEW,
                         "protocol view unavailable for slot " + header.slot());
             }
-            // The second field in header_version_info is an informational software tag.
+            // On the Conway-to-Dijkstra path the second field identifies the producer software.
+            // Producers may also advertise Dijkstra capability before the Conway fork is enacted.
             boolean compatible = context.blockHeader().getHeaderBody().getLeiosCertInBody() != null
                     ? view.protocolMajor() == 12 && header.protocolMajor() >= view.protocolMajor()
-                    // A Conway producer can already advertise Dijkstra capability before enactment.
-                    : view.protocolMajor() == 11 && header.protocolMajor() == 12
-                        && conwayEnvelope(context.originalHeaderBytes())
-                        || header.protocolMajor() == view.protocolMajor() && header.protocolMinor() == view.protocolMinor();
+                    : header.protocolMajor() == view.protocolMajor()
+                        && (view.protocolMajor() >= 11 || header.protocolMinor() == view.protocolMinor())
+                        || view.protocolMajor() == 11 && header.protocolMajor() == 12
+                        && conwayEnvelope(context.originalHeaderBytes());
             if (!compatible) {
                 return HeaderValidationResult.rejected(
                         PROFILE_PRAOS_LEDGER,

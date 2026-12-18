@@ -21,6 +21,87 @@ network's Dijkstra genesis and expected hash. Leave the file unset on
 the public Conway networks. The existing header validation policy remains
 independent of the checked PV12 transaction transition.
 
+### Public testnet header checks
+
+For a fresh database with a custom network profile, supply the five genesis
+files and the published Shelley and Dijkstra hashes. Clear the packaged
+`yano.genesis.protocol-parameters-file` when using genesis parameters.
+Set `yano.upstream.validation.level=praos-ledger` and
+`yano.upstream.validation.opcert-counter-mode=strict`. For both testnets
+set `yano.upstream.validation.start.mode=immediate`, clear the inherited
+`start.hash` and set `start.slot=-1`. Confirm that accepted header counts
+advance at genesis. The packaged preprod Conway checkpoint and Shelley
+hash are specific to preprod.
+
+Dijkstra testnet (magic 6) uses ordinary blocks across the fork. Its
+[published genesis](https://book.play.dev.cardano.org/environments-pre/dijkstra/dijkstra-genesis.json)
+contains Leios parameters. Those fields alone do not activate the W49
+wire format. Compare with Musashi W49a (magic 164) using a separate
+database. Record the negotiated peer version, ledger protocol and block
+layout independently.
+
+`DijkstraBlockTest.ordinaryHeadersCanAdvertiseDifferentSoftwareVersionsAcrossTheFork`
+uses complete signed CBOR blocks copied from the immutable database of
+cardano-node 11.2.4 on Dijkstra testnet. Each file retains the original
+two-element era envelope. The producer version does not change the
+ledger parameters.
+
+| Block | Slot | Header | Ledger | SHA-256 of `testnet-<block>.cbor` |
+|---|---|---|---|---|
+| 0 | 3 | 11.2 | 11.0 | `8435f8ad7afd1ad36d4083670f8caecc8894cc3a4bd3492f80ba0c3192b71412` |
+| 64,973 | 1,300,799 | 12.69 | 12.0 | `59d532ba76fe59d07cfb71ebc2d637f49fd98420c1401bb054d8f2201c648261` |
+
+### Live genesis to tip on 18 December 2026
+
+Two instances of the packaged JVM follower at `6a1c5a513` used the same
+JAR (SHA-256 `56b95ae42f2b8d87a160a4e799c46cc37414379e09acdb39c05894aaf377600a`)
+and separate empty RocksDB stores. Each followed one local Haskell node
+connected to its live network. No Yano snapshot, imported chain or
+checkpoint was used. Use the profile overrides above, disable source-port
+reuse across Docker NAT, keep body pruning off and enable Java/JuLC
+shadow validation for Conway. The daemon checks PV12 in the synchronous
+ledger path. All seven Praos header stages ran from genesis.
+
+| Network | Haskell node | N2N | PV12 epoch | Graceful restart | SIGKILL recovery | Time to tip |
+|---|---|---|---|---|---|---|
+| Dijkstra | 11.2.4 | V15 | 15 | 70,987 | 83,221 | 41 min |
+| Musashi W49a | 11.3.0.164 | V16 | 9 | 11,880 | 13,687 | 4 h 4 min |
+
+Times include restarts and exclude Haskell bootstrap. Both restarts on
+each network restored the nonce at the durable body tip and resumed.
+Conway shadow validation agreed on all 659 Dijkstra testnet transactions
+and 1,212 Musashi transactions. No rejected headers or engine failures
+were observed in these runs.
+
+Bracket the CLI ledger, protocol and whole-UTxO queries with matching
+tip hashes. Compare the nonce via the node API and reopen a copy of the
+paused daemon database. Use the account and UTxO checks from
+`MusashiForkTest` and `MusashiUtxoReplay`. Include datum and script fields
+together when both are present. For current fees subtract the snapshot
+fee from the CLI fee pot.
+
+| Network | Epoch | Height | Slot | Hash |
+|---|---|---|---|---|
+| Dijkstra | 61 | 246,643 | 5,304,148 | `74d94b0b58c4d1bcaa8040f5a991bac34a52b1d51ff5bcefb415b2298a48fcdd` |
+| Dijkstra after five live rollback notifications | 61 | 247,150 | 5,316,359 | `fa9e2655387d525583f30797b60e4fc26139677882798f4754a4d085d2f3d6a0` |
+| Musashi | 62 | 64,027 | 1,341,974 | `eb048d3a94d8297376904913c2fe1953983830fb8035bebe9d808d664789fb2e` |
+
+Each hash, epoch nonce, full UTxO digest, registered account digest
+(including rewards and pool delegations), active proposal set and pot
+comparison matched. Both Dijkstra checks returned the same balances.
+All amounts below are lovelace.
+
+| Network | UTxOs | Accounts | Treasury | Reserves | Deposits | Current fees |
+|---|---|---|---|---|---|---|
+| Dijkstra | 11,129 | 528 | 493,739,090,452,820 | 14,505,381,031,442,825 | 8,556,000,000 | 0 |
+| Musashi | 152,564 | 788 | 518,244,456,830,082 | 14,493,857,066,225,108 | 76,076,000,000 | 167,374,501,061 |
+
+All three active proposal sets were empty. These runs qualify single-peer
+following at the recorded points. Competing peers, live proposal contents,
+public relay submission and production readiness require separate evidence.
+
+### Daemon coverage
+
 * `DijkstraNetworkTest.replayTestnet` now exercises ordinary body delivery
   through the fork to the 11.2 block at height 246,136. The UTxO and
   account digests and ADA pots matched epoch 61.

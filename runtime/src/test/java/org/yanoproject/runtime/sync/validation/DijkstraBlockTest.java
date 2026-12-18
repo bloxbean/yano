@@ -47,7 +47,7 @@ class DijkstraBlockTest {
     }
 
     @Test
-    void producerSupportIsALowerBoundAndSoftwareTagIsInformationalOnlyOnLeios() throws IOException {
+    void producerSupportIsALowerBoundOnLeiosAndConwayCanAdvertiseDijkstra() throws IOException {
         var protocol = protocolView(12, 0);
         for (int major : List.of(11, 12, 13)) {
             byte[] header = RawBlock.of(fixture(INLINE)).header().bytes();
@@ -62,8 +62,23 @@ class DijkstraBlockTest {
         assertThat(validate(protocolView(11, 0), before.header().bytes(), 6).accepted()).isTrue();
         assertThat(validate(protocolView(10, 0), before.header().bytes(), 6).accepted()).isFalse();
         var legacy = RawBlock.of(fixture(SPEND)).header().bytes();
-        assertThat(validate(protocolView(12, 1), legacy, 7).accepted()).isFalse();
         assertThat(validate(protocolView(11, 0), legacy, 7).accepted()).isFalse();
+    }
+
+    @Test
+    void ordinaryHeadersCanAdvertiseDifferentSoftwareVersionsAcrossTheFork() throws IOException {
+        var signatures = HeaderValidationPipeline.forProfile("header-signature", 129600, 62);
+        // Dijkstra testnet block 0 advertises 11.2 while the published Shelley genesis sets 11.0.
+        var conway = RawBlock.of(fixture("testnet-0")).header().bytes();
+        assertThat(validate(signatures, conway, 6).accepted()).isTrue();
+        assertThat(validate(protocolView(11, 0), conway, 6).accepted()).isTrue();
+        assertThat(validate(protocolView(12, 0), conway, 6).accepted()).isFalse();
+
+        // At block 64,973 the ordinary Dijkstra header reports 12.69 under ledger protocol 12.0.
+        var dijkstra = RawBlock.of(fixture("testnet-64973")).header().bytes();
+        assertThat(validate(signatures, dijkstra, 7).accepted()).isTrue();
+        assertThat(validate(protocolView(12, 0), dijkstra, 7).accepted()).isTrue();
+        assertThat(validate(protocolView(11, 0), dijkstra, 7).accepted()).isFalse();
     }
 
     @Test
