@@ -1,7 +1,6 @@
 package org.yanoproject.runtime.ledger;
 
 import com.bloxbean.cardano.yaci.core.model.Block;
-import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.yaci.core.model.HeaderBody;
@@ -46,6 +45,7 @@ import org.yanoproject.runtime.config.DefaultEpochParamProvider;
 import org.yanoproject.runtime.config.InMemoryDevnetGenesis;
 import org.yanoproject.runtime.config.NetworkGenesisConfig;
 import org.yanoproject.runtime.config.NetworkGenesisValuesFactory;
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
 import org.yanoproject.runtime.era.EraProviderImpl;
 import org.yanoproject.runtime.kernel.Subsystem;
 import org.yanoproject.runtime.kernel.SubsystemHealth;
@@ -71,12 +71,15 @@ import java.util.function.Supplier;
  */
 public final class LedgerStateSubsystem implements Subsystem {
     private final YanoConfig config;
-    private ProtocolParamUpdate dijkstraUpgrade;
+    private DijkstraGenesis.Upgrade dijkstraUpgrade = new DijkstraGenesis.Upgrade(null, null);
 
-    public void setDijkstraUpgrade(ProtocolParamUpdate upgrade) {
+    public void setDijkstraUpgrade(DijkstraGenesis.Upgrade upgrade) {
         dijkstraUpgrade = upgrade;
+        if (accountStateStore instanceof DefaultAccountStateStore store) {
+            store.setRegistrationBls(upgrade.registrationBls(config.getProtocolMagic()));
+        }
         if (effectiveEpochParamProvider() instanceof EpochParamTracker tracker) {
-            tracker.setDijkstraUpgrade(upgrade);
+            tracker.setDijkstraUpgrade(upgrade.parameters());
         }
     }
     private final RuntimeOptions runtimeOptions;
@@ -432,6 +435,7 @@ public final class LedgerStateSubsystem implements Subsystem {
     private void wireDefaultAccountStateStore(DefaultAccountStateStore defaultStore,
                                               NetworkGenesisConfig networkGenesisConfig) {
         defaultStore.setChainBlockReader(chainBlockReader);
+        defaultStore.setRegistrationBls(dijkstraUpgrade.registrationBls(config.getProtocolMagic()));
         UtxoState utxoState = utxoStateSupplier.get();
         if (utxoState != null) {
             defaultStore.setUtxoState(utxoState);
@@ -508,7 +512,7 @@ public final class LedgerStateSubsystem implements Subsystem {
             defaultStore.setParamTracker(paramTrackerInstance);
             log.info("Epoch param tracker enabled (in-memory only)");
         }
-        if (paramTrackerInstance != null) paramTrackerInstance.setDijkstraUpgrade(dijkstraUpgrade);
+        if (paramTrackerInstance != null) paramTrackerInstance.setDijkstraUpgrade(dijkstraUpgrade.parameters());
         if (paramTrackerInstance != null && config.isDevMode()) {
             // Devnet block producer can jump epochs (restart/restore at wall-clock slots),
             // leaving gap epochs without finalized entries. Carry-forward resolves them

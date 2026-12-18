@@ -7,6 +7,7 @@ import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.yanoproject.api.util.LeiosBls;
 
 import java.io.IOException;
 import java.math.BigInteger;
@@ -19,25 +20,36 @@ import java.util.Optional;
 
 /** Preflight the supplied reference file. Only the enacted hard fork can activate its parameters. */
 public final class DijkstraGenesis {
+    private static final String TESTNET_11_2 = "ad58e282eff1f48c241faf6319f88ed54843821627a6be69470f05d7904e4601";
+
     private DijkstraGenesis() {}
+
+    /** Select the historical registration rules only for the exact testnet genesis bytes. */
+    public record Upgrade(ProtocolParamUpdate parameters, String hash) {
+        public LeiosBls registrationBls(long magic) {
+            return magic == 6 && TESTNET_11_2.equals(hash) ? LeiosBls.DIJKSTRA_11_2 : LeiosBls.W49;
+        }
+    }
 
     public static ProtocolParamUpdate load(String path) {
         return load(path, null);
     }
 
     public static ProtocolParamUpdate load(String path, String expectedHash) {
+        return read(path, expectedHash).parameters();
+    }
+
+    public static Upgrade read(String path, String expectedHash) {
         boolean pinned = expectedHash != null && !expectedHash.isBlank();
         if (path == null || path.isBlank()) {
             if (pinned) throw new IllegalArgumentException("Dijkstra genesis hash requires a genesis file");
-            return null;
+            return new Upgrade(null, null);
         }
         try {
             byte[] bytes = Files.readAllBytes(Path.of(path));
-            if (pinned) {
-                var actual = HexFormat.of().formatHex(Blake2bUtil.blake2bHash256(bytes));
-                if (!actual.equalsIgnoreCase(expectedHash)) {
-                    throw new IllegalArgumentException("Dijkstra genesis hash mismatch for " + path + ", got " + actual);
-                }
+            var actual = HexFormat.of().formatHex(Blake2bUtil.blake2bHash256(bytes));
+            if (pinned && !actual.equalsIgnoreCase(expectedHash)) {
+                throw new IllegalArgumentException("Dijkstra genesis hash mismatch for " + path + ", got " + actual);
             }
             var root = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
                     DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
@@ -71,7 +83,7 @@ public final class DijkstraGenesis {
             var units = root.path("maxEndorserBlockExecutionUnits");
             var leverage = root.get("maxPledgeLeverage");
             var round = root.get("perasBootstrapRound");
-            return ProtocolParamUpdate.builder()
+            var parameters = ProtocolParamUpdate.builder()
                     .maxRefScriptSizePerBlock(word(root, "maxRefScriptSizePerBlock", 32))
                     .maxRefScriptSizePerTx(word(root, "maxRefScriptSizePerTx", 32))
                     .refScriptCostStride(word(root, "refScriptCostStride", 32))
@@ -98,6 +110,7 @@ public final class DijkstraGenesis {
                     .refInputsCostPerDatumByte(unsigned(root, "refInputsCostPerDatumByte", 64))
                     .costModels(model == null ? null : Map.of(3, model.toString()))
                     .build();
+            return new Upgrade(parameters, actual);
         } catch (IOException e) {
             throw new IllegalArgumentException("Cannot load Dijkstra genesis " + path, e);
         }

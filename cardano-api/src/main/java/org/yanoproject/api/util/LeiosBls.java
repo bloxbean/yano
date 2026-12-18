@@ -7,17 +7,30 @@ import supranational.blst.P2_Affine;
 
 import java.util.Arrays;
 
-/** W49 uses uncompressed registration bytes and signs the compressed key. */
-public final class LeiosBls {
-    private static final String PROOF = "BLS_POP_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
+/** Pool registration formats are part of the network's ledger rules. Both sign the compressed public key. */
+public enum LeiosBls {
+    W49(192, "BLS_POP_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_"),
+    // cardano-crypto-class 2.6.0.0 minSigPoPDST, only for the pinned 11.2 testnet.
+    DIJKSTRA_11_2(96, "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_");
 
-    private LeiosBls() {}
+    private final int keyBytes;
+    private final String domain;
 
-    public static P2_Affine verifyPossession(String publicKey, String possession) {
+    LeiosBls(int keyBytes, String domain) {
+        this.keyBytes = keyBytes;
+        this.domain = domain;
+    }
+
+    public int keyBytes() {
+        return keyBytes;
+    }
+
+    public P2_Affine verifyPossession(String publicKey, String possession) {
+        if (publicKey == null || possession == null) throw new IllegalArgumentException("Missing BLS key or proof");
         byte[] vk = HexUtil.decodeHexString(publicKey);
-        if (vk.length != 192 || possession == null) throw new IllegalArgumentException("Missing w49 key or proof");
+        if (vk.length != keyBytes) throw new IllegalArgumentException("Wrong BLS key length");
         byte[] proof = HexUtil.decodeHexString(possession);
-        if (proof.length != 96) throw new IllegalArgumentException("Wrong proof length");
+        if (proof.length != keyBytes / 2) throw new IllegalArgumentException("Wrong proof length");
         P2_Affine key;
         P1_Affine pop;
         try {
@@ -28,9 +41,11 @@ public final class LeiosBls {
             if (e.getMessage() == null || !e.getMessage().startsWith("BLST_ERROR:")) throw e;
             throw new IllegalArgumentException("Invalid BLS point encoding", e);
         }
-        if (!Arrays.equals(key.serialize(), vk) || !Arrays.equals(pop.serialize(), proof)
+        boolean compressed = this == DIJKSTRA_11_2;
+        if (!Arrays.equals(compressed ? key.compress() : key.serialize(), vk)
+                || !Arrays.equals(compressed ? pop.compress() : pop.serialize(), proof)
                 || key.is_inf() || !key.in_group() || pop.is_inf() || !pop.in_group()
-                || pop.core_verify(key, true, key.compress(), PROOF) != BLST_ERROR.BLST_SUCCESS)
+                || pop.core_verify(key, true, key.compress(), domain) != BLST_ERROR.BLST_SUCCESS)
             throw new IllegalArgumentException("Invalid BLS proof of possession");
         return key;
     }

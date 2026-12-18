@@ -10,6 +10,12 @@ import java.util.Set;
 
 /** A registration block's view of active and pending keys. Each pool counts at most once per key. */
 final class PoolKeyIndex {
+    private final int blsBytes;
+
+    PoolKeyIndex(int blsBytes) {
+        this.blsBytes = blsBytes;
+    }
+
     private final Map<String, Set<String>> owners = new HashMap<>();
     private final Map<String, PoolRegistrationData> active = new HashMap<>();
 
@@ -28,12 +34,12 @@ final class PoolKeyIndex {
         String vrf = normalize(next.vrfKeyHash(), 32);
         if (vrf == null) throw new IllegalArgumentException("Missing pool VRF key hash");
         requireAvailable(pool, vrf);
-        requireAvailable(pool, normalize(next.blsPublicKey(), 192));
+        requireAvailable(pool, normalize(next.blsPublicKey(), blsBytes));
         if (current == null) {
             active.put(pool, next);
         } else if (previous != null) {
             releasePending(pool, previous.vrfKeyHash(), current.vrfKeyHash(), 32);
-            releasePending(pool, previous.blsPublicKey(), current.blsPublicKey(), 192);
+            releasePending(pool, previous.blsPublicKey(), current.blsPublicKey(), blsBytes);
         }
         add(pool, next);
     }
@@ -46,7 +52,7 @@ final class PoolKeyIndex {
 
     private void add(String pool, PoolRegistrationData data) {
         reserve(pool, normalize(data.vrfKeyHash(), 32));
-        reserve(pool, normalize(data.blsPublicKey(), 192));
+        reserve(pool, normalize(data.blsPublicKey(), blsBytes));
     }
 
     private void reserve(String pool, String key) {

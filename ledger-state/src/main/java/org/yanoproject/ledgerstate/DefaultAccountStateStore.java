@@ -371,6 +371,16 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     private volatile UtxoState utxoState;
     private volatile ChainBlockReader chainBlockReader;
     private volatile long networkMagic;
+    private volatile LeiosBls registrationBls = LeiosBls.W49;
+
+    public void setRegistrationBls(LeiosBls registrationBls) {
+        this.registrationBls = registrationBls;
+    }
+
+    public LeiosBls registrationBls() {
+        return registrationBls;
+    }
+
     private PointerAddressResolver pointerAddressResolver; // initialized after RocksDB opens
 
     // Era provider for Conway detection — uses era metadata instead of protocolMajor >= 9.
@@ -3571,7 +3581,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 if (bls != null) {
                     if (bls.getPublicKey() == null || bls.getProofOfPossession() == null)
                         throw new IllegalArgumentException("Incomplete BLS pool registration");
-                    LeiosBls.verifyPossession(bls.getPublicKey(), bls.getProofOfPossession());
+                    registrationBls.verifyPossession(bls.getPublicKey(), bls.getProofOfPossession());
                     // POOLUPDATE at E+1 dates a rotated key to the mark at E+2. Replacing
                     // pending parameters with the active key must preserve its original age.
                     var active = keys.active(poolHash);
@@ -5026,7 +5036,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     }
 
     private PoolKeyIndex loadPoolKeys(int epoch) throws RocksDBException {
-        var index = new PoolKeyIndex();
+        var index = new PoolKeyIndex(registrationBls.keyBytes());
         int votingEpoch = Math.addExact(epoch, 2);
         forEachRegisteredPool((id, latest) -> index.load(id, activePoolRegistration(id, votingEpoch),
                 AccountStateCborCodec.decodePoolRegistration(latest)));

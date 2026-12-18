@@ -83,6 +83,14 @@ in a header enacts a fork. Derive the effective era from the ticked ledger
 or a configured direct-start test schedule. Check the body envelope against
 that era. Restore the same decision on restart and recompute it on rollback.
 
+Pin incompatible development ledger rules to the original genesis identity.
+The [11.2 Dijkstra testnet registration](../qa/dijkstra.md#dijkstra-testnet-registration-proofs)
+uses compressed BLS keys and a different proof domain. Select it only
+for the observed file digest on magic 6. Carry that decision through
+transaction checks, shadow replay and active and pending pool indexes.
+Keep W49 committee verification separate. Never infer a proof scheme
+from the incoming key length or retry a proof using a second scheme.
+
 Negotiate per connection using the capabilities implemented for that role.
 [Supervised fetch](https://github.com/bloxbean/yaci/pull/288) offers V16
 and accepts ordinary Dijkstra data over V15. Retry a V16 decode refusal

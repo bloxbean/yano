@@ -110,8 +110,8 @@ class MusashiForkTest {
             var genesisHash = Blake2bUtil.blake2bHash256(Files.readAllBytes(ROOT.resolve("shelley-genesis.json")));
             ledger = new LedgerStateSubsystem(config, options, chain, bus, log, chain, chain, chain, chain,
                     () -> utxo, () -> utxo, () -> genesisHash, null);
-            ledger.setDijkstraUpgrade(DijkstraGenesis.load(Path.of(getClass()
-                    .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString()));
+            ledger.setDijkstraUpgrade(DijkstraGenesis.read(Path.of(getClass()
+                    .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString(), null));
             accounts = (DefaultAccountStateStore) ledger.accountStateStore();
             engine = new JavaLedgerValidationEngine(new JulcScriptPhaseEvaluator(
                     ForecastHorizon.of(() -> 6480, ledger.epochParamProvider().getEpochSlotCalc())));
