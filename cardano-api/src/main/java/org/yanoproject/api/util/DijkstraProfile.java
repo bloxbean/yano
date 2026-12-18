@@ -7,8 +7,8 @@ import supranational.blst.P2_Affine;
 
 import java.util.Arrays;
 
-/** Pool registration formats are part of the network's ledger rules. Both sign the compressed public key. */
-public enum LeiosBls {
+/** Genesis-specific Dijkstra rules. Both profiles sign the compressed public key. */
+public enum DijkstraProfile {
     W49(192, "BLS_POP_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_"),
     // cardano-crypto-class 2.6.0.0 minSigPoPDST, only for the pinned 11.2 testnet.
     DIJKSTRA_11_2(96, "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_");
@@ -16,7 +16,7 @@ public enum LeiosBls {
     private final int keyBytes;
     private final String domain;
 
-    LeiosBls(int keyBytes, String domain) {
+    DijkstraProfile(int keyBytes, String domain) {
         this.keyBytes = keyBytes;
         this.domain = domain;
     }

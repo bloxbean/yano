@@ -25,6 +25,7 @@ import org.yanoproject.ledgerstate.DefaultAccountStateStore;
 import org.yanoproject.runtime.ledger.canonical.CanonicalLedgerView;
 import org.yanoproject.runtime.ledger.canonical.RocksCanonicalSnapshotSource;
 import org.yanoproject.runtime.ledger.canonical.SnapshotPurpose;
+import org.yanoproject.runtime.ledger.canonical.TickedLedgerView;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.EndorserLimits;
@@ -55,6 +56,44 @@ public final class DijkstraBlockTransition {
         }
     }
 
+    /**
+     * Resolve the first selected Dijkstra block before ticking the boundary. Epoch processing
+     * needs the era for SNAP ordering. The preview supplies the pending enactment, while
+     * checkAndCommit independently requires the resulting PV12 ledger after the tick.
+     * The caller owns header selection, Praos and the canonical write section through the tick.
+     */
+    public static void prepareFork(DirectRocksDBChainState chain, DefaultAccountStateStore accounts, RawBlock block) {
+        var gate = chain.canonicalStateGate();
+        if (!gate.isWriteHeldByCurrentThread()) throw new IllegalStateException("Missing canonical write section");
+        gate.eraBoundary().requireReady();
+        var tracker = accounts.getParamTracker();
+        if (tracker == null || !tracker.isEnabled() || !tracker.hasDijkstraUpgrade())
+            throw new LedgerStateUnavailableException("Missing Dijkstra genesis or protocol tracking");
+        var child = DijkstraBody.read(block).verifiedHeader();
+        int era = com.bloxbean.cardano.yaci.core.model.Era.Dijkstra.getValue();
+        if (chain.getEraStartSlot(era).isPresent() || block.leiosCertificate().isPresent())
+            throw new IllegalArgumentException("Expected the first Dijkstra block without a certificate");
+        var tip = chain.getTip();
+        if (tip == null || child.blockNumber() != tip.getBlockNumber() + 1 || child.slot() <= tip.getSlot()
+                || !Arrays.equals(tip.getBlockHash(), child.prevHash().orElseThrow())
+                || !Arrays.equals(block.header().bytes(), chain.getBlockHeaderByNumber(child.blockNumber())))
+            throw new LedgerStateUnavailableException("Fork block does not extend the selected ledger point");
+        try (var snapshot = gate.captureInWriteSection(SnapshotPurpose.SYNC).require("Conway parent");
+             var base = CanonicalLedgerView.over(snapshot);
+             var ticked = TickedLedgerView.of(base, child.slot())) {
+            var point = snapshot.tip();
+            if (point.slot() != tip.getSlot() || !HexUtil.encodeHexString(tip.getBlockHash()).equals(point.blockHash()))
+                throw new LedgerStateUnavailableException("Fork preview does not describe the Conway parent");
+            var preview = ticked.boundaryPreview().require("Dijkstra fork boundary");
+            if (!Integer.valueOf(11).equals(base.protocolParams().require("Conway parameters").getProtocolMajorVer())
+                    || !preview.hardForkEnacted()
+                    || !Integer.valueOf(12).equals(preview.protocolParams().orElseThrow(
+                            () -> new LedgerStateUnavailableException("Missing fork parameters")).protocolMajorVer()))
+                throw new LedgerStateUnavailableException("No PV11 to PV12 enactment at the selected boundary");
+        }
+        chain.setEraStartSlot(era, child.slot());
+    }
+
     /** Call inside the canonical section after completing the epoch tick and before advancing either projection. */
     public Checked check(RawHeader parent, byte[] bytes, byte[] companion, OverlayLedgerView before,
                          ValidationEnv env, DefaultAccountStateStore accounts) {
@@ -66,7 +105,7 @@ public final class DijkstraBlockTransition {
             throw new LedgerStateUnavailableException("Missing enacted PV12 parameters for epoch " + epoch);
         var committee = companion == null ? null : new LeiosCommittee(accounts.leiosStakeForVotingEpoch(epoch));
         var network = new ValidationEnv(env.currentSlot(), env.currentEpoch(), env.protocolMajor(), env.protocolMinor(),
-                env.networkId(), env.slotConfig(), env.phase2EnvDigest(), env.forecastBasisSlot(), accounts.registrationBls());
+                env.networkId(), env.slotConfig(), env.phase2EnvDigest(), env.forecastBasisSlot(), accounts.dijkstraProfile());
         return check(parent, bytes, companion, before, network, limits, committee);
     }
 
@@ -154,7 +193,7 @@ public final class DijkstraBlockTransition {
         }
         // The announcing slot is the EB's LEDGER slot. LEIOSCERT requires both headers in the same epoch.
         var txEnv = new ValidationEnv(certified ? parent.slot() : header.slot(), env.currentEpoch(), 12,
-                env.protocolMinor(), env.networkId(), env.slotConfig(), env.phase2EnvDigest(), parent.slot() + 1, env.registrationBls());
+                env.protocolMinor(), env.networkId(), env.slotConfig(), env.phase2EnvDigest(), parent.slot() + 1, env.dijkstraProfile());
         var view = before;
         int count = certified ? eb.transactions().size() : raw.txCount();
         var applied = new ArrayList<DijkstraChecks.Applied>(count);

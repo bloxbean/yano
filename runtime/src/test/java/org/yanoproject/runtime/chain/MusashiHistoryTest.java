@@ -240,7 +240,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
                 try {
                     if (visitor.visit(Arrays.copyOfRange(bytes, start, end), hash, slot)) return true;
                 } catch (Exception | AssertionError failure) {
-                    throw new AssertionError("Musashi slot " + slot, failure);
+                    throw new AssertionError("Archive slot " + slot, failure);
                 }
             }
         }
@@ -387,6 +387,16 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
     }
 
     private void replayTail(Path history, JsonNode tip) throws Exception {
+        try (var db = openArchive(history.resolve("leios.vol.db"));
+             var eb = db.prepareStatement(ENDORSER)) {
+            for (var bytes : readTail(history, previous, tip.required("hash").asText())) {
+                var header = RawBlock.of(bytes).rawHeader();
+                apply(bytes, header.hash(), header.slot(), eb);
+            }
+        }
+    }
+
+    static List<byte[]> readTail(Path history, RawHeader parent, String tipHash) throws Exception {
         // Volatile files include forks and already immutable records. Follow the CLI hash backwards.
         var available = new HashMap<String, byte[]>();
         try (var files = Files.newDirectoryStream(history.resolve("volatile"), "blocks-*.dat")) {
@@ -397,27 +407,21 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
                     byte[] bytes = item.bytes();
                     offset += item.length();
                     var header = RawBlock.of(bytes).rawHeader();
-                    if (header.blockNumber() > previous.blockNumber()) {
+                    if (header.blockNumber() > parent.blockNumber()) {
                         available.put(encodeHexString(header.hash()), bytes);
                     }
                 }
             }
         }
         var tail = new ArrayList<byte[]>();
-        var hash = tip.required("hash").asText();
-        while (!hash.equals(encodeHexString(previous.hash()))) {
+        var hash = tipHash;
+        while (!hash.equals(encodeHexString(parent.hash()))) {
             var bytes = available.remove(hash);
             assertNotNull(bytes, hash);
             tail.add(bytes);
             hash = encodeHexString(RawBlock.of(bytes).rawHeader().prevHash().orElseThrow());
         }
-        try (var db = openArchive(history.resolve("leios.vol.db"));
-             var eb = db.prepareStatement(ENDORSER)) {
-            for (var bytes : tail.reversed()) {
-                var header = RawBlock.of(bytes).rawHeader();
-                apply(bytes, header.hash(), header.slot(), eb);
-            }
-        }
+        return tail.reversed();
     }
 
     private static CredentialKey credentialKey(String key) {
@@ -641,7 +645,6 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
             if (block.era() == Era.Conway) {
                 if (node.visit(bytes, hash, slot)) node.checkPoint(false);
             } else {
-                if (block.rawHeader().blockNumber() == 9727) node.tick();
                 node.transactions += node.applyDijkstra(bytes, eb);
             }
             assertArrayEquals(hash, node.chain.getTip().getBlockHash());

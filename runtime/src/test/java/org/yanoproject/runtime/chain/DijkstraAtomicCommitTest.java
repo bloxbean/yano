@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.chain;
 
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
@@ -29,7 +30,10 @@ import org.yanoproject.archive.core.projection.ForkProcess;
 import org.yanoproject.archive.core.projection.ProjectionChunking;
 import org.yanoproject.archive.core.projection.ProjectionFactCodec;
 import org.yanoproject.archive.core.projection.ProjectionOutboxStore;
+import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
+import org.yanoproject.ledgerstate.EpochParamTracker;
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 
 import java.math.BigInteger;
@@ -77,6 +81,28 @@ class DijkstraAtomicCommitTest {
         assertThat(envelope.header().blockHash()).isEqualTo(hash);
         var chunks = envelope.section(ProjectionSectionType.TRANSACTION).orElseThrow().chunks();
         return ProjectionFactCodec.decodeTransactions(ProjectionChunking.join(chunks));
+    }
+
+    @Test
+    void configuredGenesisAndPv12HeaderCannotSelectTheForkAlone(@TempDir Path dir) throws Exception {
+        try (var chain = new DirectRocksDBChainState(dir.toString())) {
+            var store = accounts(chain);
+            var first = RawBlock.of(LeiosVoteFixture.bytes(9727));
+            var gate = chain.canonicalStateGate();
+            Runnable prepare = () -> DijkstraBlockTransition.prepareFork(chain, store, first);
+            assertThatThrownBy(prepare::run).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("write section");
+            assertThatThrownBy(() -> gate.runWrite(prepare)).isInstanceOf(LedgerStateUnavailableException.class)
+                    .hasMessageContaining("Missing Dijkstra genesis");
+            var tracker = new EpochParamTracker(null, true);
+            tracker.setDijkstraUpgrade(DijkstraGenesis.load(Path.of(getClass()
+                    .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString()));
+            store.setParamTracker(tracker);
+            assertThatThrownBy(() -> gate.runWrite(prepare)).isInstanceOf(LedgerStateUnavailableException.class)
+                    .hasMessageContaining("selected ledger point");
+            assertThat(chain.getEraStartSlot(Era.Dijkstra.getValue())).isEmpty();
+            assertThat(chain.getTip()).isNull();
+        }
     }
 
     @Test

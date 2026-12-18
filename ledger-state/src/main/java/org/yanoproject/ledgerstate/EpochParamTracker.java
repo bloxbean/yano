@@ -94,7 +94,7 @@ public class EpochParamTracker implements EpochParamProvider {
     }
 
     /** W49 direct-start networks seed all three stake snapshots even when starting in Conway. */
-    boolean hasDijkstraUpgrade() {
+    public boolean hasDijkstraUpgrade() {
         return dijkstraUpgrade != null;
     }
 

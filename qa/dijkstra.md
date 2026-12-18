@@ -747,8 +747,79 @@ profile. The historical testnet format does not authorize Leios voting.
 Run `DijkstraNetworkTest.registrationProofDependsOnTheOriginalGenesisAndNetwork`
 offline. It exercises the original registration, the network and raw
 genesis identity, an invalid proof and a re-encoded cross-domain proof.
-The historical profile applies to registration and state indexing only.
+This proof format applies to registration and state indexing only.
 Musashi committee selection continues to require W49 proofs.
+
+### Dijkstra testnet ledger replay
+
+The reference is the public Dijkstra network, magic 6. Use a stopped
+11.2.0 node with a copy of the four genesis files from the
+[Operations Book](https://book.play.dev.cardano.org/adv-dijkstra.html).
+Point `YANO_DIJKSTRA_HISTORY` at the directory containing
+`shelley-genesis.json`, `alonzo-genesis.json`, `conway-genesis.json`,
+`dijkstra-genesis.json` and `db/{immutable,volatile}`. The database
+must include the reference block. It can be newer if the block is
+immutable or still available on the volatile chain.
+
+With the local snapshots from [network negotiation](#network-negotiation),
+run `:runtime:test --tests '*DijkstraNetworkTest.replayTestnet'` with
+`-PjunitTaskTimeoutMinutes=105`. The test reads the secondary indexes
+and follows the volatile blocks back from the exact Haskell hash.
+Yano builds a separate empty ledger and derives slot timing, epoch
+length, magic and the phase-two forecast window from Shelley genesis.
+The ledger uses Conway through 64,738 and PV12 from 64,739. The wire
+scan verifies the same public history independently. This test relies
+on the reference node for chain selection and header consensus.
+
+The registered margin for pool
+`7aeb13126bd3767babd0cf62718b0c4e8359f1b1f6eee4724fcaff6b`
+changed from 1/100 to 1111/2000 at block 196,932 in epoch 47.
+[11.2 POOLREAP](https://github.com/IntersectMBO/cardano-ledger/blob/95b369053f/eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/PoolReap.hs#L138-L155)
+activates pending parameters [before SNAP](https://github.com/IntersectMBO/cardano-ledger/blob/95b369053f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules/Epoch.hs#L168-L239).
+[W49 applies POOLUPDATE after SNAP](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Rules/Epoch.hs#L245-L263).
+The margin therefore enters the epoch 49 set on 11.2 and the epoch
+50 set under W49 ordering. Applying the latter schedule to 11.2 shifted
+three reward balances in combination with the W49 reward floors.
+The 11.2 ledger exposes a minimum margin of 1.5% but
+[selects Shelley RUPD](https://github.com/IntersectMBO/cardano-ledger/blob/95b369053f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Era.hs#L295),
+which [uses the snapshot cost and margin](https://github.com/IntersectMBO/cardano-ledger/blob/95b369053f/eras/shelley/impl/src/Cardano/Ledger/Shelley/Rewards.hs#L316-L369).
+The W49 floors and leverage cap do not apply on this version. Keep the
+active and pending ownership checks intact throughout the registration
+epoch. Replay from before the fork when testing an older development
+database.
+
+The checked replay previews the pending hard fork under the canonical
+write lock. It requires a configured upgrade, a selected child linked
+to the parent, a valid body commitment, a PV11 parent and a governance
+enactment to PV12 in the next epoch. Only then does it record the first
+Dijkstra slot for epoch processing. The commit checks the actual PV12
+parameters again. Both networks use this path. The replay harness drives
+the tick and commit. The daemon safety stop remains in place.
+
+The comparison point on 18 December was block **246,136**, epoch 61,
+slot 5,292,551, hash
+`34b13040cedf6583bd690aa0cb16d4a9e916fd54987227ecf2eb07cd1b3e520f`.
+The reference node exported its ledger and whole UTxO between two
+identical tip queries. Include both inline datum and script bytes
+for the 26 outputs containing both fields.
+
+A fresh Linux JVM replay on 18 December matched every field below.
+It took about 2 minutes 15 seconds with the Haskell archive already
+local. The time excludes network download, reference-node sync and
+building the test classes. The negotiated V15 fetch through the same
+hash found no announcements or certificates. The real governance action
+`246f2783…#0` enacted protocol 12.0 on entry to epoch 15.
+
+| Check | Reference |
+|---|---|
+| Blocks from zero | 246,137 |
+| Conway and Dijkstra transactions | 659 and 404 |
+| Registered rewards and pool delegations | 528 |
+| Live outputs | 11,129 |
+| Treasury (lovelace) | 493,739,090,452,820 |
+| Reserves (lovelace) | 14,505,381,031,442,825 |
+| Deposits (lovelace) | 8,556,000,000 |
+| Current fees (lovelace) | 0 |
 
 ### Musashi header check
 

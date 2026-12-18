@@ -1,6 +1,8 @@
 package org.yanoproject.runtime.chain;
 
+import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.client.spec.NetworkId;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.util.HexUtil;
@@ -23,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.yanoproject.api.config.RuntimeOptions;
 import org.yanoproject.api.config.YanoConfig;
 import org.yanoproject.api.config.YanoPropertyKeys;
+import org.yanoproject.api.util.EpochSlotCalc;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.events.EpochTransitionEvent;
 import org.yanoproject.api.events.GenesisBlockEvent;
@@ -57,6 +60,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -64,7 +68,6 @@ import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.yanoproject.runtime.sync.validation.LeiosVoteFixture.musashiEpoch;
 
 /** Start from W49a genesis. Each child exits without closing its RocksDB handles. */
 @EnabledIfEnvironmentVariable(named = "YANO_MUSASHI_HISTORY", matches = ".+")
@@ -74,7 +77,10 @@ class MusashiForkTest {
     private static final String OUTPUTS = "80f21db2528c84947755aab8e9b64fe0e0f9adfecefbc9b152d8dbc7d3c7c171";
     private static final String LIMIT_PROPOSAL = "faa8f006157bccfe73534337594fab0116a4eb666db349e640a935c79757546d";
     private static final String RETURN_KEY = "50041011720526d2ca0a92284ddf363061b7746685b8365ffcbd3ff3";
-    private static final Path ROOT = Path.of(System.getenv("YANO_MUSASHI_HISTORY"));
+
+    private static Path musashiRoot() {
+        return Path.of(System.getenv("YANO_MUSASHI_HISTORY"));
+    }
 
     static final class Node implements AutoCloseable {
         final DirectRocksDBChainState chain;
@@ -85,17 +91,29 @@ class MusashiForkTest {
         final JavaLedgerValidationEngine engine;
         final DijkstraBlockTransition transition;
         final SyncBlockValidator conway = new SyncBlockValidator();
+        final SlotConfig slots;
+        final EpochSlotCalc epochs;
         int epoch;
         int transactions;
         int certificates;
         int endorsed;
 
         Node(Path dir) throws Exception {
+            this(dir, musashiRoot(), Path.of(MusashiForkTest.class
+                    .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()), null);
+        }
+
+        Node(Path dir, Path root, Path dijkstra, String expectedHash) throws Exception {
             var log = LoggerFactory.getLogger(MusashiForkTest.class);
-            var config = YanoConfig.builder().protocolMagic(164L).enableServer(false).enableClient(false)
-                    .shelleyGenesisFile(ROOT.resolve("shelley-genesis.json").toString())
-                    .alonzoGenesisFile(ROOT.resolve("alonzo-genesis.json").toString())
-                    .conwayGenesisFile(ROOT.resolve("conway-genesis.json").toString())
+            var genesis = ShelleyGenesisParser.parse(root.resolve("shelley-genesis.json").toFile());
+            long magic = genesis.networkMagic();
+            slots = new SlotConfig((int) Math.round(genesis.slotLength() * 1000), 0,
+                    Instant.parse(genesis.systemStart()).toEpochMilli());
+            var config = YanoConfig.builder().protocolMagic(magic).enableServer(false).enableClient(false)
+                    .dijkstraGenesisFile(dijkstra.toString()).dijkstraGenesisHash(expectedHash)
+                    .shelleyGenesisFile(root.resolve("shelley-genesis.json").toString())
+                    .alonzoGenesisFile(root.resolve("alonzo-genesis.json").toString())
+                    .conwayGenesisFile(root.resolve("conway-genesis.json").toString())
                     .useRocksDB(true).rocksDBPath(dir.toString()).build();
             var options = new RuntimeOptions(null, null, Map.of(
                     YanoPropertyKeys.AccountState.ENABLED, true,
@@ -107,29 +125,29 @@ class MusashiForkTest {
             chain = new DirectRocksDBChainState(dir.toString());
             utxo = new DefaultUtxoStore(chain, log, Map.of("yano.utxo.enabled", true));
             new UtxoEventHandler(bus, utxo);
-            var genesisHash = Blake2bUtil.blake2bHash256(Files.readAllBytes(ROOT.resolve("shelley-genesis.json")));
+            var genesisHash = Blake2bUtil.blake2bHash256(Files.readAllBytes(root.resolve("shelley-genesis.json")));
             ledger = new LedgerStateSubsystem(config, options, chain, bus, log, chain, chain, chain, chain,
                     () -> utxo, () -> utxo, () -> genesisHash, null);
-            ledger.setDijkstraUpgrade(DijkstraGenesis.read(Path.of(getClass()
-                    .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString(), null));
+            ledger.setDijkstraUpgrade(DijkstraGenesis.read(config.getDijkstraGenesisFile(), config.getDijkstraGenesisHash()));
             accounts = (DefaultAccountStateStore) ledger.accountStateStore();
+            long window = (long) Math.floor(3.0 * genesis.securityParam() / genesis.activeSlotsCoeff());
+            epochs = ledger.epochParamProvider().getEpochSlotCalc();
             engine = new JavaLedgerValidationEngine(new JulcScriptPhaseEvaluator(
-                    ForecastHorizon.of(() -> 6480, ledger.epochParamProvider().getEpochSlotCalc())));
-            transition = new DijkstraBlockTransition(engine, LeiosVoteFixture::musashiEpoch);
+                    ForecastHorizon.of(() -> window, epochs)));
+            transition = new DijkstraBlockTransition(engine, epochs::slotToEpoch);
             var gate = chain.canonicalStateGate();
             gate.configureLedgerEpochReader(() -> RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts));
-            gate.configureEpochCalculator(LeiosVoteFixture::musashiEpoch);
+            gate.configureEpochCalculator(epochs::slotToEpoch);
             var governance = ConwayGenesisGovernance.load(config.getConwayGenesisFile(),
-                    NetworkGenesisValuesFactory.knownInitialTreasury(164)).orElseThrow();
+                    NetworkGenesisValuesFactory.knownInitialTreasury(Math.toIntExact(magic))).orElseThrow();
             gate.installSnapshotSource(new RocksCanonicalSnapshotSource(chain.rocks()::db, () -> accounts,
                     () -> utxo, accounts::getProtocolParameters, () -> false, () -> governance));
             if (chain.getTip() == null) {
-                var genesis = ShelleyGenesisParser.parse(ROOT.resolve("shelley-genesis.json").toFile());
-                utxo.initializeFreshFullStateGenesis(genesis.initialFunds(), 164, Map.of(), Map.of(), 0, 0, "00".repeat(32));
+                utxo.initializeFreshFullStateGenesis(genesis.initialFunds(), magic, Map.of(), Map.of(), 0, 0, "00".repeat(32));
                 accounts.markPointerIndexFromGenesis();
             }
             gate.runWrite(() -> ledger.completeStartupRecovery(() -> utxo.reconcile(chain)));
-            if (chain.getTip() != null) epoch = musashiEpoch(chain.getTip().getSlot());
+            if (chain.getTip() != null) epoch = epochs.slotToEpoch(chain.getTip().getSlot());
         }
 
         void publish(Event event, long slot, long number, String hash) {
@@ -161,15 +179,14 @@ class MusashiForkTest {
             chain.canonicalStateGate().runWrite(() -> {
                 chain.storeBlockHeader(hash, number, slot, raw.header().bytes());
                 if (number == 0) ledger.handleEraTransition(event);
-                int next = musashiEpoch(slot);
+                int next = epochs.slotToEpoch(slot);
                 if (next != epoch) cross(next, slot, number, hex);
                 var parsed = SyncBlock.parse(bytes);
                 assertTrue(parsed.body().sizeMatches() && parsed.body().hashMatches());
                 if (raw.txCount() > 0) {
                     try (var state = PreBlockState.ofGate(chain::canonicalStateGate).capture(slot).require("parent")) {
-                        var config = MusashiLedgerReplay.environment(header);
                         var env = new ValidationEnv(slot, epoch, accounts.getParamTracker().getProtocolMajor(epoch),
-                                0, config.networkId(), config.slotConfig(), config.phase2EnvDigest(), state.forecastBasisSlot());
+                                0, NetworkId.TESTNET, slots, new byte[32], state.forecastBasisSlot());
                         var result = conway.validate(parsed, state.view(), env, List.of(engine), null);
                         var verdicts = result.engines().getFirst().txs();
                         assertEquals(raw.txCount(), verdicts.size());
@@ -228,9 +245,18 @@ class MusashiForkTest {
             assertEquals(BigInteger.valueOf(child ? 14_929_160_898_235_537L : 14_937_161_157_090_193L), pots.reserves());
         }
 
-        void tick() {
-            chain.setEraStartSlot(Era.Dijkstra.getValue(), 194421);
-            chain.canonicalStateGate().runWrite(() -> cross(9, 194421, 9727, CHILD));
+        void tick() throws Exception {
+            prepareFork(RawBlock.of(LeiosVoteFixture.bytes(9727)));
+        }
+
+        void prepareFork(RawBlock block) {
+            var header = block.rawHeader();
+            chain.storeBlockHeader(header.hash(), header.blockNumber(), header.slot(), block.header().bytes());
+            chain.canonicalStateGate().runWrite(() -> {
+                DijkstraBlockTransition.prepareFork(chain, accounts, block);
+                cross(epochs.slotToEpoch(header.slot()), header.slot(), header.blockNumber(),
+                        HexUtil.encodeHexString(header.hash()));
+            });
         }
 
         void commit() throws Exception {
@@ -239,7 +265,7 @@ class MusashiForkTest {
         }
 
         void tickDijkstra(RawHeader header) {
-            int next = musashiEpoch(header.slot());
+            int next = epochs.slotToEpoch(header.slot());
             if (next != epoch) {
                 chain.canonicalStateGate().runWrite(() -> cross(next, header.slot(), header.blockNumber(),
                         HexUtil.encodeHexString(header.hash())));
@@ -251,7 +277,8 @@ class MusashiForkTest {
             var parent = RawBlock.of(previous).rawHeader();
             var raw = RawBlock.of(bytes);
             var header = raw.rawHeader();
-            tickDijkstra(header);
+            if (chain.getEraStartSlot(Era.Dijkstra.getValue()).isEmpty()) prepareFork(raw);
+            else tickDijkstra(header);
             byte[] companion = null;
             int count = raw.txCount();
             if (raw.leiosCertificate().isPresent()) {
@@ -271,12 +298,12 @@ class MusashiForkTest {
             var header = raw.rawHeader();
             chain.storeBlockHeader(header.hash(), header.blockNumber(), header.slot(), raw.header().bytes());
             var checked = transition.checkAndCommit(chain, accounts, utxo, parent, bytes, companion,
-                    MusashiLedgerReplay.environment(header));
+                    new ValidationEnv(header.slot(), epoch, 12, 0, NetworkId.TESTNET, slots, new byte[32]));
             return checked.size();
         }
 
         void replayDijkstra() throws Exception {
-            assertTrue(MusashiHistoryTest.readImmutable(ROOT.resolve("history"), (bytes, hash, slot) -> {
+            assertTrue(MusashiHistoryTest.readImmutable(musashiRoot().resolve("history"), (bytes, hash, slot) -> {
                 if (slot <= 194421) return false;
                 transactions += applyDijkstra(bytes, null);
                 assertArrayEquals(hash, chain.getTip().getBlockHash());
@@ -301,7 +328,7 @@ class MusashiForkTest {
         }
 
         void firstEndorsements() throws Exception {
-            var history = ROOT.resolve("history");
+            var history = musashiRoot().resolve("history");
             try (var db = MusashiHistoryTest.openArchive(history.resolve("leios.imm.db"));
                  var eb = db.prepareStatement(MusashiHistoryTest.ENDORSER)) {
                 assertTrue(MusashiHistoryTest.readImmutable(history, (bytes, hash, slot) -> {
@@ -398,7 +425,7 @@ class MusashiForkTest {
                             Runtime.getRuntime().halt(51);
                         }
                     }, SubscriptionOptions.builder().build());
-                    MusashiHistoryTest.readImmutable(ROOT.resolve("history"), node::visit);
+                    MusashiHistoryTest.readImmutable(musashiRoot().resolve("history"), node::visit);
                 }
                 case "boundary" -> {
                     node.checkPoint(false);

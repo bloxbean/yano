@@ -2,7 +2,7 @@ package org.yanoproject.ledger.rules.view.model;
 
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.util.HexUtil;
-import org.yanoproject.api.util.LeiosBls;
+import org.yanoproject.api.util.DijkstraProfile;
 
 /** Keys reserved by one pool. A pending registration never releases the active keys. */
 public record PoolKeys(String activeVrf, String activeBls, String pendingVrf, String pendingBls) {
@@ -15,8 +15,8 @@ public record PoolKeys(String activeVrf, String activeBls, String pendingVrf, St
 
     // The view retains the original bytes. The POOL rule checks the network-specific encoding.
     private static int keyBytes(String key) {
-        return key.length() == 2 * LeiosBls.DIJKSTRA_11_2.keyBytes()
-                ? LeiosBls.DIJKSTRA_11_2.keyBytes() : LeiosBls.W49.keyBytes();
+        return key.length() == 2 * DijkstraProfile.DIJKSTRA_11_2.keyBytes()
+                ? DijkstraProfile.DIJKSTRA_11_2.keyBytes() : DijkstraProfile.W49.keyBytes();
     }
 
     public static PoolKeys from(PoolState pool, PoolKeys previous) {

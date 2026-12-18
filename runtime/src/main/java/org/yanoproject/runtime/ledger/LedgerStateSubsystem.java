@@ -76,7 +76,7 @@ public final class LedgerStateSubsystem implements Subsystem {
     public void setDijkstraUpgrade(DijkstraGenesis.Upgrade upgrade) {
         dijkstraUpgrade = upgrade;
         if (accountStateStore instanceof DefaultAccountStateStore store) {
-            store.setRegistrationBls(upgrade.registrationBls(config.getProtocolMagic()));
+            store.setDijkstraProfile(upgrade.dijkstraProfile(config.getProtocolMagic()));
         }
         if (effectiveEpochParamProvider() instanceof EpochParamTracker tracker) {
             tracker.setDijkstraUpgrade(upgrade.parameters());
@@ -435,7 +435,7 @@ public final class LedgerStateSubsystem implements Subsystem {
     private void wireDefaultAccountStateStore(DefaultAccountStateStore defaultStore,
                                               NetworkGenesisConfig networkGenesisConfig) {
         defaultStore.setChainBlockReader(chainBlockReader);
-        defaultStore.setRegistrationBls(dijkstraUpgrade.registrationBls(config.getProtocolMagic()));
+        defaultStore.setDijkstraProfile(dijkstraUpgrade.dijkstraProfile(config.getProtocolMagic()));
         UtxoState utxoState = utxoStateSupplier.get();
         if (utxoState != null) {
             defaultStore.setUtxoState(utxoState);

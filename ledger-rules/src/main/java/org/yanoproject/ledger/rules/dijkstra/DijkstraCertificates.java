@@ -39,7 +39,7 @@ final class DijkstraCertificates {
             publicKey = HexUtil.encodeHexString(bls.getPublicKey());
             proof = HexUtil.encodeHexString(bls.getProofOfPossession());
             try {
-                subject.ctx().env().registrationBls().verifyPossession(publicKey, proof);
+                subject.ctx().env().dijkstraProfile().verifyPossession(publicKey, proof);
             } catch (IllegalArgumentException e) {
                 failures.add(blsFailure("BlsKeyInvalidProofOfPossession", subject, publicKey, proof, child));
             }

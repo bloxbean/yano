@@ -90,6 +90,20 @@ for the observed file digest on magic 6. Carry that decision through
 transaction checks, shadow replay and active and pending pool indexes.
 Keep W49 committee verification separate. Never infer a proof scheme
 from the incoming key length or retry a proof using a second scheme.
+The same identity selects [pool activation before SNAP](../qa/dijkstra.md#dijkstra-testnet-ledger-replay)
+when the mark is taken in Dijkstra. Preserve the underlying history of
+active and pending keys. Use the Shelley reward update selected by 11.2,
+including the registered pool margin. W49 updates pools after SNAP and
+applies floors at reward time. Conway keeps its existing ordering.
+
+In the checked ledger path, preview the pending enactment from the
+canonical parent before setting the first Dijkstra slot. Require a
+selected direct child and a PV11 to PV12 hard fork. Run the real tick
+and require its enacted parameters before committing the body. The
+genesis supplies parameters, the governance action chooses the boundary,
+and the peer negotiation chooses transport capabilities. Keep the
+ordinary runtime stop until supervised validation and recovery use the
+same sequence.
 
 Negotiate per connection using the capabilities implemented for that role.
 [Supervised fetch](https://github.com/bloxbean/yaci/pull/288) offers V16
@@ -477,6 +491,7 @@ ledger pin update and before release qualification. Track gaps in #239.
 - [x] **A.8e.20h.3b.5** [Replay from genesis](../qa/dijkstra.md#checked-history-from-genesis) with Praos, endorsement and transaction validation in the same run. Match both epoch 57 Haskell hashes, pots, outputs and reward accounts. Count all 17,448,278 top-level verdicts and 29 nested bodies separately.
 - [x] **A.8e.20h.3b.6** [Fetch 749 blocks across three registered relays](../qa/dijkstra.md#pool-relay-handover). Interrupt three transactions in flight, resume from the durable cursor and match all ranking blocks and 249 companions against the checked cache.
 - [x] **A.8e.20h.3b.7** [Compare Musashi through epoch 60](../qa/dijkstra.md#musashi-epoch-60). Derive three successive committees from history and compare the segmented checked ledger through 62,914 with W49a. Re-fetch the public prefix independently and compare every companion. Continuous peer operation remains open.
+- [x] **A.8e.20h.3b.8** [Replay ordinary Dijkstra from genesis](../qa/dijkstra.md#dijkstra-testnet-ledger-replay) through 246,136. Require the hard fork preview and post-tick enactment in the checked path on both networks. Pin 11.2 pool snapshot and reward ordering, match the Haskell pots, 528 accounts and 11,129 outputs, and retain the W49 fork recovery and endorsement checks.
 - [ ] **A.8e.20h.3b** Sustain a live checked follower across independent peers and repeat the comparison at a shared Haskell point. The full archive and cached relay replay in 3b.5 covers execution, without exercising sustained network handover.
 - [ ] **A.9** [17 December upstream review and source ports](../ledger-conformance/docs/dijkstra-imp.md#upstream-review-on-17-december-2026). Recheck the Haskell and node-diversity pins during each review. Run Amaru and PRAGMA Dijkstra cases through their existing runners when available. Remove catalog gaps as the relevant dependencies ship.
 
