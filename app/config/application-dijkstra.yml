@@ -1,0 +1,34 @@
+# Temporary follower network. Remove this file and config/network/dijkstra/ together.
+# Source: https://book.play.dev.cardano.org/environments-pre/dijkstra/config.json
+yano:
+  network: dijkstra
+  storage:
+    path: ./chainstate-dijkstra
+  server:
+    enabled: false
+  remote:
+    host: dijkstra-node.play.dev.cardano.org
+    port: 3001
+    protocol-magic: 6
+  relay:
+    connection:
+      # Allow the negotiated fallback to reconnect through NAT.
+      source-port-reuse: false
+  genesis:
+    byron-genesis-file: config/network/dijkstra/byron-genesis.json
+    shelley-genesis-file: config/network/dijkstra/shelley-genesis.json
+    shelley-genesis-hash: "b47eb627b52bf9cfe5ffd865658b47b5747a088d150a9c27216de374e836c385"
+    alonzo-genesis-file: config/network/dijkstra/alonzo-genesis.json
+    conway-genesis-file: config/network/dijkstra/conway-genesis.json
+    dijkstra-genesis-file: config/network/dijkstra/dijkstra-genesis.json
+    dijkstra-genesis-hash: "ad58e282eff1f48c241faf6319f88ed54843821627a6be69470f05d7904e4601"
+    # Use genesis parameters and validate from origin, clearing the preprod defaults.
+    protocol-parameters-file: ""
+  upstream:
+    validation:
+      level: praos-ledger
+      opcert-counter-mode: strict
+      start:
+        mode: immediate
+        slot: -1
+        hash: ""

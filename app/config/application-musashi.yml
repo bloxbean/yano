@@ -1,0 +1,34 @@
+# Temporary follower network. Remove this file and config/network/musashi/ together.
+# Source: https://book.play.dev.cardano.org/environments-pre/leios/config.json
+yano:
+  network: musashi
+  storage:
+    path: ./chainstate-musashi
+  server:
+    enabled: false
+  remote:
+    host: leios-node.play.dev.cardano.org
+    port: 3001
+    protocol-magic: 164
+  relay:
+    connection:
+      # Allow the negotiated fallback to reconnect through NAT.
+      source-port-reuse: false
+  genesis:
+    byron-genesis-file: config/network/musashi/byron-genesis.json
+    shelley-genesis-file: config/network/musashi/shelley-genesis.json
+    shelley-genesis-hash: "a0aac062aed85247f04533125d9863e8a1d6c919626b4c8689cde7ca9363a79b"
+    alonzo-genesis-file: config/network/musashi/alonzo-genesis.json
+    conway-genesis-file: config/network/musashi/conway-genesis.json
+    dijkstra-genesis-file: config/network/musashi/dijkstra-genesis.json
+    dijkstra-genesis-hash: "62db904f6b629c4958faf8b322e25a273b2da0a176f351924437af7e9f141f23"
+    # Use genesis parameters and validate from origin, clearing the preprod defaults.
+    protocol-parameters-file: ""
+  upstream:
+    validation:
+      level: praos-ledger
+      opcert-counter-mode: strict
+      start:
+        mode: immediate
+        slot: -1
+        hash: ""
