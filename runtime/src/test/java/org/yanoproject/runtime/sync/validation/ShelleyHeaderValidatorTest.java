@@ -198,6 +198,8 @@ class ShelleyHeaderValidatorTest {
         // Preview slot 111472002. The same signed header must fail under the mainnet rule.
         String nonce = "d56e360a7ef9676b9b04015f848681ba8b75f28782550dd9446ca4cf61514fb0";
         assertCheckpoint("preview-1290", 1290, 10, nonce);
+        // Block 4261709 after enactment still advertises 10.8 at ledger PV11.
+        assertCheckpoint("preview-1291", 1291, 11, "fc0ce1563ace6e96e35cbaede21870049c45fc9ac31ac1ea93efc443f373fd8f");
         var result = validateCheckpoint("preview-1290", 1290, 10, nonce, false);
         assertThat(result.accepted()).isFalse();
         assertThat(result.stage()).isEqualTo("protocol-view");

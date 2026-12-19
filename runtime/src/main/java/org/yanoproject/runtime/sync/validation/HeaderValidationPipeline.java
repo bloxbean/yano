@@ -449,9 +449,9 @@ public final class HeaderValidationPipeline implements HeaderValidator {
                 compatible = major >= 7 || header.protocolMinor() == view.protocolMinor();
             } else {
                 // cardano-ledger 6176e413, Conway/Rules/Bbody.hs:317-321 (#5763).
-                // The next-major ceiling applies to mainnet and resumes on testnets at PV12.
-                compatible = major >= 9 && major <= 11 && header.protocolMajor() > major
-                        && (header.protocolMajor() == major + 1 || context.ledgerViewProvider().isTestnet())
+                // Testnets can advertise both newer and older versions until PV12.
+                compatible = major >= 9 && major <= 11
+                        && (context.ledgerViewProvider().isTestnet() || header.protocolMajor() == major + 1)
                         && envelopeIs(context.originalHeaderBytes(), TxBodyType.CONWAY);
             }
             if (!compatible) {

@@ -361,8 +361,10 @@ For Conway, apply the next-major ceiling on mainnet. Testnets disable that
 ceiling until PV12, as specified in [cardano-ledger 6176e413, Conway BBODY](https://github.com/IntersectMBO/cardano-ledger/blob/6176e413/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Bbody.hs#L317-L321)
 and [ledger issue 5763](https://github.com/IntersectMBO/cardano-ledger/issues/5763).
 Preview block 4,259,486 at slot 111,472,002 advertises PV12 in a Conway
-envelope at PV10. PV11 only takes effect in epoch 1,292. Validate the
-signature, nonce, stake, counter, size and envelope as usual. A PV12
+envelope at PV10. Block 4,261,709 in epoch 1,291 at slot 111,542,692
+advertises 10.8 after PV11 enactment. The epoch processor logs the earlier
+PV10 parameters before governance enactment. Validate the signature,
+nonce, stake, counter, size and envelope as usual. A PV12
 advertisement cannot activate Dijkstra.
 
 Library users need a lower-level API:
