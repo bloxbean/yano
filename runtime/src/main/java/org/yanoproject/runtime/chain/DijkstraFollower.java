@@ -5,6 +5,7 @@ import com.bloxbean.cardano.yaci.core.model.Era;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
 import org.yanoproject.runtime.ledger.canonical.RocksCanonicalSnapshotSource;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.validation.ValidationEnvFactory;
 
@@ -16,6 +17,26 @@ import java.util.function.BiConsumer;
 public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStateStore accounts,
                                DefaultUtxoStore utxos, DijkstraBlockTransition transition,
                                ValidationEnvFactory environments) {
+
+    /** Bootstrap an empty ranking block through the ordinary genesis event handlers.
+     * A transaction or certification requires a checked parent and must never take this path. */
+    public void storeGenesis(RawBlock raw, byte[] bytes, byte[] references, List<byte[]> endorsed) {
+        if (!chain.canonicalStateGate().isWriteHeldByCurrentThread())
+            throw new IllegalStateException("Missing canonical write section");
+        var tracker = accounts.getParamTracker();
+        if (tracker == null || !tracker.startsInDijkstra())
+            throw new IllegalStateException("Direct Dijkstra start requires PV12 genesis");
+        var body = DijkstraBody.read(raw);
+        var header = body.verifiedHeader();
+        if (chain.getTip() != null || header.blockNumber() != 0 || header.prevHash().isPresent()
+                || tracker.getEpochSlotCalc().slotToEpoch(header.slot()) != 0
+                || raw.txCount() != 0 || raw.leiosCertificate().isPresent() || references != null || !endorsed.isEmpty()
+                || body.size() > tracker.getMaxBlockSize(0) || raw.header().length() > tracker.getMaxBlockHeaderSize(0)
+                || chain.getBlockHeader(header.hash()) == null
+                || !Arrays.equals(chain.getBlockHeader(header.hash()), chain.getBlockHeaderByNumber(0L)))
+            throw new IllegalArgumentException("Expected selected empty Dijkstra genesis block");
+        chain.storeDijkstraGenesis(header.hash(), header.slot(), bytes);
+    }
 
     public BlockAppliedEvent apply(RawBlock raw, byte[] bytes, byte[] references, List<byte[]> endorsed,
                                    BiConsumer<Long, Long> tick) {
@@ -40,7 +61,7 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
 
         // A crash can leave a completed tick with the old body cursor. Do not re-run an epoch.
         int epoch = accounts.getParamTracker().getEpochSlotCalc().slotToEpoch(header.slot());
-        if (RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != epoch)
+        if (epoch > 0 && RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != epoch)
             tick.accept(header.slot(), header.blockNumber());
         return transition.commit(chain, accounts, utxos, parent, bytes, companion, environments).event();
     }

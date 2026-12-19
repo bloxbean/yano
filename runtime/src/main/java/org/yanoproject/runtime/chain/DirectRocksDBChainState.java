@@ -625,6 +625,17 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         }
     }
 
+    // Persist the era and its first body together so startup can replay genesis after a crash.
+    synchronized void storeDijkstraGenesis(byte[] hash, long slot, byte[] block) {
+        try (var batch = new WriteBatch(); var options = new WriteOptions()) {
+            batch.put(metadataHandle, eraStartKey(Era.Dijkstra.getValue()), longToBytes(slot));
+            stageBody(batch, hash, 0, slot, block, null);
+            db.write(options, batch);
+        } catch (RocksDBException e) {
+            throw new IllegalStateException("Cannot store Dijkstra genesis", e);
+        }
+    }
+
     // Only headers manage the selected height and slot indexes.
     void stageBody(WriteBatch batch, byte[] hash, long number, long slot, byte[] block, byte[] companion)
             throws RocksDBException {

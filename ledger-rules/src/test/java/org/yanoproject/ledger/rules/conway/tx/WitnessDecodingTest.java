@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.junit.jupiter.api.Test;
+import org.yanoproject.api.util.DijkstraProfile;
 
 import java.math.BigInteger;
 import java.util.List;
@@ -79,7 +80,10 @@ class WitnessDecodingTest {
         String body = "a3008001800200";
         for (String suffix : List.of("a10181" + nested + "f6f5", "a082a081" + nested + "f5")) {
             var tx = RawTx.of(HexUtil.decodeHexString("84" + body + suffix));
-            assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx)).doesNotThrowAnyException();
+            assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx, DijkstraProfile.W49))
+                    .doesNotThrowAnyException();
+            assertThatThrownBy(() -> HaskellPolicy.checkDijkstraTransaction(tx, DijkstraProfile.CURRENT))
+                    .isInstanceOf(TxDecodingException.class).hasMessageContaining("indefinite-length byte string");
         }
         byte[] ref = HexUtil.decodeHexString("8200" + nested);
         var script = RawScript.fromScriptRef(ref, Era.Dijkstra);

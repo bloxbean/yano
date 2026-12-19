@@ -323,6 +323,16 @@ class EndorserStoreTest {
     }
 
     @Test
+    void maximumV16PipelineFitsW51RequestBudget() {
+        // ouroboros-consensus 4fd0261f24 limits responder ingress to 1 MB. Charge a mux
+        // header for each request and use the largest legal bitmap and slot encoding.
+        var largest = new MsgLeiosBlockTxsRequest(new LeiosPoint(Long.MAX_VALUE, new byte[32]),
+                LeiosTxBitmap.firstN(17_142), MsgLeiosBlockTxsRequest.BitmapEncoding.BYTE_STRING);
+        int framedSize = largest.serialize().length + 8;
+        assertThat((long) framedSize * PipelinedLeiosFetchAgent.DEFAULT_MAX_IN_FLIGHT).isLessThan(1_000_000);
+    }
+
+    @Test
     void responderRejectsLegacyPeersBitmapsQueueOverflowAndLateCompletions() {
         var store = new InMemoryChainState();
         var work = new ArrayDeque<Runnable>();

@@ -98,6 +98,12 @@ public class EpochParamTracker implements EpochParamProvider {
         return dijkstraUpgrade != null;
     }
 
+    /** Only genesis may authorize a parentless Dijkstra block, never an advertised header version. */
+    public boolean startsInDijkstra() {
+        return enabled && hasDijkstraUpgrade() && baseProvider != null && getShelleyStartSlot() == 0
+                && baseProvider.getProtocolMajor(0) == 12;
+    }
+
     // Accumulated per-epoch resolved params (epoch → full effective snapshot stored as ProtocolParamUpdate).
     // Sorted so carry-forward lookups can resolve gap epochs via floorEntry.
     private final ConcurrentSkipListMap<Integer, ProtocolParamUpdate> epochParams = new ConcurrentSkipListMap<>();

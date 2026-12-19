@@ -284,6 +284,7 @@ class MusashiForkTest {
             var client = DefaultPeerClientFactory.supervisedLeios().create(new PeerEndpoint("localhost", 3001, 164), Point.ORIGIN);
             var manager = new BodyFetchManager(client, chain, bus);
             manager.setEpochParamProvider(accounts.getParamTracker());
+            manager.setGenesisBootstrapDataSupplier(ledger::currentGenesisBootstrapData);
             manager.initializePreviousEpoch(epoch);
             manager.setDijkstraFollower(new DijkstraFollower(chain, accounts, utxo, transition, (slot, view) -> {
                 var params = view.protocolParams().require("ledger parameters");

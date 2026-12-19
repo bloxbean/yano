@@ -143,7 +143,9 @@ public final class DijkstraBlockTransition {
                 gate.eraBoundary().requireReady();
                 var header = RawBlock.of(bytes, Era.Dijkstra).rawHeader();
                 int epoch = epochAt.applyAsInt(header.slot());
-                if (RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != epoch)
+                // Direct genesis initializes epoch zero without a boundary tick. The canonical
+                // snapshot below still has to contain the selected parent and effective PV12 parameters.
+                if (epoch > 0 && RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != epoch)
                     throw new LedgerStateUnavailableException("Incomplete epoch transition before ranking block");
                 var point = new ChainPoint(parent.blockNumber(), parent.slot(), HexUtil.encodeHexString(parent.hash()));
                 Checked checked;

@@ -1802,9 +1802,20 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                                      String blockHash,
                                      List<UtxoDeltaCodec.OutRef> created,
                                      List<UtxoDeltaCodec.OutRef> spent) throws RocksDBException {
-        if (db.get(cfMeta, META_LAST_APPLIED_BLOCK) == null
-                && db.get(cfMeta, META_POINTER_GENESIS_INITIALIZED) != null) {
-            stagePointerIndexMarker(batch, blockNumber, slot, blockHash);
+        if (db.get(cfMeta, META_LAST_APPLIED_BLOCK) == null) {
+            // Fresh full-state genesis carries the origin marker (0, 0, zero hash). A real
+            // block zero must replace it even though the height is unchanged. Preserve the
+            // initialization proof for a rollback to origin and a different first block.
+            boolean initialized = db.get(cfMeta, META_POINTER_GENESIS_INITIALIZED) != null;
+            if (!initialized && blockNumber == 0) {
+                var marker = PointerIndexMarker.decode(db.get(cfMeta, PointerIndexMarker.KEY));
+                if (marker != null && marker.blockNumber() == 0 && marker.slot() == 0
+                        && Arrays.equals(marker.blockHash(), new byte[32])) {
+                    batch.put(cfMeta, META_POINTER_GENESIS_INITIALIZED, new byte[]{1});
+                    initialized = true;
+                }
+            }
+            if (initialized) stagePointerIndexMarker(batch, blockNumber, slot, blockHash);
         }
         byte[] delta = UtxoDeltaCodec.encode(blockNumber, slot, blockHash, created, spent);
         byte[] key = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(blockNumber).array();
