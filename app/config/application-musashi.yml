@@ -17,11 +17,11 @@ yano:
   genesis:
     byron-genesis-file: config/network/musashi/byron-genesis.json
     shelley-genesis-file: config/network/musashi/shelley-genesis.json
-    shelley-genesis-hash: "a0aac062aed85247f04533125d9863e8a1d6c919626b4c8689cde7ca9363a79b"
+    shelley-genesis-hash: "58871f6880daafd25c786bb39cf837d44ea7f51947684e8740dc1b6cd94a8fec"
     alonzo-genesis-file: config/network/musashi/alonzo-genesis.json
     conway-genesis-file: config/network/musashi/conway-genesis.json
     dijkstra-genesis-file: config/network/musashi/dijkstra-genesis.json
-    dijkstra-genesis-hash: "62db904f6b629c4958faf8b322e25a273b2da0a176f351924437af7e9f141f23"
+    dijkstra-genesis-hash: "9b64ab35e5d86db3b367cb30e95fa8833f9392dd3eecd3039da07d8d3e247b7e"
     # Use genesis parameters and validate from origin, clearing the preprod defaults.
     protocol-parameters-file: ""
   upstream:

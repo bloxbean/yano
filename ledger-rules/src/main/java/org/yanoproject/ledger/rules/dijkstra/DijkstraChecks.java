@@ -102,7 +102,7 @@ public final class DijkstraChecks {
         var pp = new ConwayParams(params);
         try {
             var tx = RawTx.of(bytes);
-            HaskellPolicy.checkDijkstraTransaction(tx);
+            HaskellPolicy.checkDijkstraTransaction(tx, env.dijkstraProfile());
             var parent = tx.body(Era.Dijkstra);
             // Dijkstra/Rules/Mempool.hs checks only parent spending inputs before invoking LEDGER.
             if (rule == Rule.MEMPOOL && !MempoolRule.anySpendingInputUnspent(

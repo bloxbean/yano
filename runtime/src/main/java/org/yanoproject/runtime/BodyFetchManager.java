@@ -796,7 +796,12 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             tipBeforeStore = chainState.getTip();
             boolean freshChain = tipBeforeStore == null;
             BlockAppliedEvent applied;
-            if (ranking != null) {
+            if (ranking != null && freshChain) {
+                dijkstra.storeGenesis(ranking, blockBytes, references, endorsed);
+                blockStored = true;
+                previousEpoch = epochForSlot(slot);
+                applied = new BlockAppliedEvent(era, slot, blockNumber, hash, block);
+            } else if (ranking != null) {
                 applied = dijkstra.apply(ranking, blockBytes, references, endorsed, this::publishEpochTransitionEventsIfNeeded);
                 blockStored = true;
                 previousEpoch = epochForSlot(slot);

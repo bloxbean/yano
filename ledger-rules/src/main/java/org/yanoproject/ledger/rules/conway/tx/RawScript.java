@@ -30,7 +30,7 @@ import java.util.Set;
  * Haskell decodes a script: a Plutus script is a definite-length byte string; a native script decodes as Haskell's
  * {@code TimelockRaw} decoder does ({@code Summands}, Allegra/Scripts.hs:235-245: {@code [0, keyhash]},
  * {@code [1, [scripts]]}, {@code [2, [scripts]]}, {@code [3, n, [scripts]]}, {@code [4, slot]}, {@code [5, slot]}),
- * with definite-length key hashes before Dijkstra. From PV12 a key hash can be chunked. CCL's decoder also
+ * with definite-length key hashes before Dijkstra. Historical PV12 networks also accept chunked key hashes. CCL's decoder also
  * reads Dijkstra's guard, type 6, in any era, and so does this class, so that sync can still hash a reference script
  * holding one; {@link HaskellPolicy} refuses it in Conway ({@link #requireConwayTypes()}). The hash is CCL's,
  * from the original bytes; a native script is decoded and evaluated by CCL without recursion, so any nesting depth
@@ -164,6 +164,11 @@ public final class RawScript {
         return of((int) language, fields.get(1), era);
     }
 
+    // cardano-ledger #6326 restored definite key hashes in the 11.3 decoder.
+    void requireDefiniteNativeKeys() {
+        if (nativeScript != null) requireDefiniteByteStrings(view.span());
+    }
+
     /**
      * Haskell's decoders take a native script's key hashes as definite-length byte strings below decoder version 12;
      * CCL's decoder joins the chunks of an indefinite one. A key hash is the only byte string a native script holds,
@@ -178,8 +183,7 @@ public final class RawScript {
             if ((major == 2 || major == 3) && !indefinite) {
                 c.definiteString(major);
             } else if (major == 2) {
-                throw new TxDecodingException("an indefinite-length byte string in a native script (definite only "
-                        + "below decoder version 12)");
+                throw new TxDecodingException("an indefinite-length byte string in a native script");
             } else {
                 c.next();
                 if (!indefinite) {

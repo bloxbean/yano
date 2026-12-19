@@ -15,6 +15,8 @@ import com.bloxbean.cardano.client.transaction.raw.TxBodyField;
 import com.bloxbean.cardano.client.transaction.raw.WitnessSetField;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.yanoproject.api.util.DijkstraProfile;
+
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.HashSet;
@@ -43,7 +45,9 @@ import java.util.Set;
 public final class HaskellPolicy implements FormatPolicy {
 
     /** Conway's decoder version: {@code eraProtVerLow ConwayEra} (Era.hs:132). */
-    public static final HaskellPolicy CONWAY = new HaskellPolicy();
+    public static final HaskellPolicy CONWAY = new HaskellPolicy(false);
+    private static final HaskellPolicy CURRENT_DIJKSTRA = new HaskellPolicy(true);
+    private final boolean requireDefiniteNativeKeys;
 
     private static final int KEY_HASH_LENGTH = 28;
     private static final int HASH32_LENGTH = 32;
@@ -95,7 +99,8 @@ public final class HaskellPolicy implements FormatPolicy {
     /** A map's head with an 8-byte length, which cborg reports as {@code TypeMapLen64}. */
     private static final int MAP_HEAD_8_BYTES = 0xbb;
 
-    private HaskellPolicy() {
+    private HaskellPolicy(boolean requireDefiniteNativeKeys) {
+        this.requireDefiniteNativeKeys = requireDefiniteNativeKeys;
     }
 
     /** Walks a Conway transaction with this policy: its array, body, witness set, validity flag and aux data. */
@@ -109,7 +114,13 @@ public final class HaskellPolicy implements FormatPolicy {
 
     /** Walk the original parent and child records with the PV12 schema, before using typed accessors. */
     public static void checkDijkstraTransaction(RawTx tx) {
+        // Projection can read retained transactions from any PV12 chain. Admission and block
+        // validation additionally enforce the network-specific encoding in DijkstraChecks.
         RawTx.walk(tx.span(), Era.Dijkstra, CONWAY);
+    }
+
+    public static void checkDijkstraTransaction(RawTx tx, DijkstraProfile profile) {
+        RawTx.walk(tx.span(), Era.Dijkstra, profile == DijkstraProfile.CURRENT ? CURRENT_DIJKSTRA : CONWAY);
     }
 
     /**
@@ -350,11 +361,13 @@ public final class HaskellPolicy implements FormatPolicy {
             case SCRIPT_REF -> {
                 var script = RawScript.readScript(StrictCbor.span(embedded(value, "a script reference")), era);
                 if (era != Era.Dijkstra) script.requireConwayTypes();
+                else if (requireDefiniteNativeKeys) script.requireDefiniteNativeKeys();
             }
             case PLUTUS_DATA -> PlutusData.validate(value);
             case NATIVE_SCRIPT -> {
                 var script = RawScript.of(RawScript.NATIVE, value, era);
                 if (era != Era.Dijkstra) script.requireConwayTypes();
+                else if (requireDefiniteNativeKeys) script.requireDefiniteNativeKeys();
             }
             case PLUTUS_SCRIPT, BYTES -> StrictCbor.definiteLength(value);
             case METADATA -> Metadata.validate(value);

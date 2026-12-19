@@ -1454,3 +1454,27 @@ The figures are nearest-rank percentiles from one development machine.
 
 The sample excludes BLS and script validation, subscriber state, network waits,
 disk writes and process restart. Use it to reproduce the workload only.
+
+### Direct Dijkstra genesis
+
+The [Musashi W51 reset](https://github.com/input-output-hk/ouroboros-leios/releases/tag/rc-2026w51)
+on 18 December 2026 starts in PV12. Run `./yano.sh start:musashi` in a
+fresh distribution directory. The network magic is still 164. Keep any
+W49a database and its configuration in a separate directory.
+
+For a custom follower, configure the Shelley start at slot zero, Shelley
+protocol major 12 and the Dijkstra genesis upgrade. The selected block zero
+must be parentless, empty and uncertified in epoch zero. The follower stores
+the first body with its era marker, then uses the usual genesis handlers to
+seed ledger state. Subsequent blocks require the checked parent. A Conway
+start still needs the PV11 to PV12 enactment.
+
+`DirectDijkstraTest` replays the first two W51 BlockFetch responses captured
+from the public relay, including restart at zero, rollback to origin and
+negative PV11 and successor checks. The first point is slot 1,
+`1327e5e9dbc9f23c5cff490b80761c2b1cdeed5b292f299e8c91a519ad99c748`.
+The live genesis replay on 19 December reached block 4,574 at slot 94,308
+after crossing the first endorsement at 2,178 and four epoch boundaries.
+The W51 decoder follows [ledger #6326](https://github.com/IntersectMBO/cardano-ledger/pull/6326)
+for native key hashes. The historical W49 profile still accepts the chunked
+encoding in the archived chain.
