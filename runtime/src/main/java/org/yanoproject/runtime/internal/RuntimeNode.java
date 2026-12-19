@@ -2659,7 +2659,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             return null;
         }
         try {
-            return state.previewEpochNonceForSlot(slot);
+            return state.headerNonce(slot, CanonicalStateGate.of(chainState).tip().slot());
         } catch (RuntimeException e) {
             log.debug("Epoch nonce unavailable for header validation at slot {}: {}", slot, e.getMessage());
             return null;
@@ -2676,7 +2676,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             return new LedgerStateHeaderValidationLedgerViewProvider(
                     store, readStore, epochParams, strictOpCertCounter,
                     configuredDijkstra() ? ledgerStateSubsystem::currentGenesisBootstrapData : null,
-                    configuredDijkstra() ? CanonicalStateGate.of(chainState) : null);
+                    chainState);
         }
         return HeaderValidationLedgerViewProvider.none();
     }

@@ -130,8 +130,19 @@ For a canonical Shelley+ header after header-local crypto has passed:
 7. Record a delta with the previous counter value.
 8. Store `headerCounter` as the new counter for the issuer.
 
-For the current transitional implementation, steps 4 through 6 apply only when
-the provider has explicit counter evidence for the pool.
+During pipelined sync, step 3 looks up the last issue number on the selected
+header chain through the incoming header's parent. Fall back to the persisted
+counter if the issuer has no intervening header. Only steps 7 and 8 write
+durable state, as part of body application. Reconstruct the in-memory view
+from the selected ancestry on a branch switch or an epoch change. An
+unselected candidate cannot advance the counter.
+
+Preprod block 2,719,478 demonstrates the distinction. The issuer signed it
+with counter 284 while the latest applied body still showed 282. The same
+issuer had already signed blocks 2,718,665, 2,718,711 and 2,719,023 with
+283. Comparing 284 with the parent view preserves both rotation checks.
+A branch missing all three intervening rotations must still reject 284
+when its last known counter is 282.
 
 ## Interfaces
 

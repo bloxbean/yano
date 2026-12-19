@@ -417,10 +417,10 @@ public final class HeaderValidationPipeline implements HeaderValidator {
     }
 
     private static final class ProtocolViewStage implements HeaderStageValidator {
-        private static boolean conwayEnvelope(byte[] bytes) {
+        private static boolean envelopeIs(byte[] bytes, TxBodyType era) {
             var envelope = CborSpan.of(bytes);
             return envelope.majorType() == 4 && envelope.size() == 2 && envelope.get(0).majorType() == 0
-                    && envelope.get(0).asLong() == TxBodyType.CONWAY.getValue();
+                    && envelope.get(0).asLong() == era.getValue();
         }
 
 
@@ -434,14 +434,24 @@ public final class HeaderValidationPipeline implements HeaderValidator {
                         STAGE_PROTOCOL_VIEW,
                         "protocol view unavailable for slot " + header.slot());
             }
-            // On the Conway-to-Dijkstra path the second field identifies the producer software.
-            // Producers may also advertise Dijkstra capability before the Conway fork is enacted.
-            boolean compatible = context.blockHeader().getHeaderBody().getLeiosCertInBody() != null
-                    ? view.protocolMajor() == 12 && header.protocolMajor() >= view.protocolMajor()
-                    : header.protocolMajor() == view.protocolMajor()
-                        && (view.protocolMajor() >= 11 || header.protocolMinor() == view.protocolMinor())
-                        || view.protocolMajor() == 11 && header.protocolMajor() == 12
-                        && conwayEnvelope(context.originalHeaderBytes());
+            // A Praos issuer advertises support independently of enactment. Preview has
+            // Babbage PV8 headers advertising 9.0. Preprod has 9.1 at ledger PV9.0.
+            // Conway BBODY bounds the advertised major at the next major (HeaderProtVerTooHigh).
+            int major = view.protocolMajor();
+            boolean compatible;
+            if (context.blockHeader().getHeaderBody().getLeiosCertInBody() != null) {
+                compatible = major == 12 && header.protocolMajor() >= major;
+            } else if (major >= 7 && major <= 9 && envelopeIs(context.originalHeaderBytes(), TxBodyType.BABBAGE)) {
+                // Babbage has no next-major cap. Its signed headers can advertise PV10 at PV8.
+                // PV9 can also be scheduled one epoch before the first Conway block.
+                // HaskellPolicy.header already checks the decoder's version limit.
+                compatible = header.protocolMajor() >= Math.min(major, 8);
+            } else if (header.protocolMajor() == major) {
+                compatible = major >= 7 || header.protocolMinor() == view.protocolMinor();
+            } else {
+                compatible = major >= 9 && major <= 11 && header.protocolMajor() == major + 1
+                        && envelopeIs(context.originalHeaderBytes(), TxBodyType.CONWAY);
+            }
             if (!compatible) {
                 return HeaderValidationResult.rejected(
                         PROFILE_PRAOS_LEDGER,

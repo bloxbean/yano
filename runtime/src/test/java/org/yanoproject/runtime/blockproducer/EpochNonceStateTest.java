@@ -21,6 +21,21 @@ class EpochNonceStateTest {
     }
 
     @Test
+    void headerForecastRequiresAFrozenCandidateAndAtMostOneTransition() {
+        state.initFromGenesis("genesis".getBytes());
+        long cutoff = EPOCH_LENGTH - state.forecastWindowSlots();
+        assertArrayEquals(state.getEpochNonce(), state.headerNonce(1, 0));
+        assertNull(state.headerNonce(EPOCH_LENGTH, cutoff - 1));
+        assertNull(state.headerNonce(2 * EPOCH_LENGTH, EPOCH_LENGTH - 1));
+        byte[] next = state.headerNonce(EPOCH_LENGTH, cutoff);
+        assertNotNull(next);
+        assertEquals(0, state.getCurrentEpoch());
+        state.advanceEpochIfNeeded(EPOCH_LENGTH);
+        assertArrayEquals(next, state.headerNonce(EPOCH_LENGTH, EPOCH_LENGTH));
+        assertNull(state.headerNonce(EPOCH_LENGTH - 1, EPOCH_LENGTH));
+    }
+
+    @Test
     void initFromGenesis_setsAllNoncesToGenesisHash() {
         byte[] genesisBytes = "test-genesis-content".getBytes();
         byte[] expectedHash = Blake2bUtil.blake2bHash256(genesisBytes);

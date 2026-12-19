@@ -197,7 +197,7 @@ public class EpochNonceState {
      * @param newEpochEra  the era of the new epoch — required for TPraos detection. A null era is
      *                     treated as "unknown" and entropy is NOT applied.
      */
-    public void advanceEpochIfNeeded(long slot, byte[] extraEntropy, Era newEpochEra) {
+    public synchronized void advanceEpochIfNeeded(long slot, byte[] extraEntropy, Era newEpochEra) {
         int blockEpoch = epochForSlot(slot);
         if (blockEpoch > currentEpoch) {
             performTickn(extraEntropy, newEpochEra);
@@ -206,6 +206,16 @@ public class EpochNonceState {
             log.info("Epoch transition to epoch {}, new epochNonce={}",
                     currentEpoch, com.bloxbean.cardano.yaci.core.util.HexUtil.encodeHexString(epochNonce));
         }
+    }
+
+    /** A follower may forecast one boundary once the candidate nonce is frozen.
+     * Synchronize with TICKN so its new previous hash cannot be combined with the old epoch. */
+    public synchronized byte[] headerNonce(long slot, long appliedSlot) {
+        int target = epochForSlot(slot);
+        if (target == currentEpoch) return getEpochNonce();
+        if (target != currentEpoch + 1 || appliedSlot < firstSlotOfEpoch(target) - forecastWindowSlots())
+            return null;
+        return previewEpochNonceForSlot(slot);
     }
 
     /**

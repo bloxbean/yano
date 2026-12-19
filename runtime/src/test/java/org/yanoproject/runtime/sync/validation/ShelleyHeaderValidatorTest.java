@@ -181,6 +181,40 @@ class ShelleyHeaderValidatorTest {
         assertThat(result.reason()).contains("above threshold");
     }
 
+    // Signed network headers and reference epoch nonces. The ledger evidence is synthetic.
+    @Test
+    void advertisedVersionsAtCheckpointsAndAcrossTheConwayTransition() throws Exception {
+        assertCheckpoint("preprod-checkpoint", 165, 9, "a7c4477e9fcfd519bf7dcba0d4ffe35a399125534bc8c60fa89ff6b50a060a7a");
+        assertCheckpoint("preview-checkpoint", 404, 8, "3c12c7c75a1ea7cdc82008c43ee53f5d2e0136a2909e445dcd6c47732ef0b0ec");
+        // PV10 advertisement at Babbage PV8 (slot 52888989).
+        assertCheckpoint("preview-612", 612, 8, "28e7257562c20a5c78119b7b9d2737edf73c9205e0f13721e0c26067f8ac17ae");
+        // Last Babbage epoch (slot 55728700) and first Conway block (slot 55814440).
+        assertCheckpoint("preview-645", 645, 9, "42bd4fc94a198f82b9ec5fe9287f6aef7e5e538a0e8ae6e74f5999998d55dc81");
+        assertCheckpoint("preview-646", 646, 9, "db1a6eb2ae22812b349fd35a853b121e7777a4f1bfc46769b70532b8436f26af");
+    }
+
+    private static void assertCheckpoint(String network, int epoch, int major, String nonce) throws Exception {
+        byte[] bytes = Files.readAllBytes(Path.of("src/test/resources/praos/" + network + ".cbor"));
+        var fixture = new HeaderFixture(headerArrayFromWrapped(bytes), bytes, HexUtil.decodeHexString(nonce));
+        var evidence = ledgerViewProvider(BigInteger.ONE, BigInteger.ONE, true);
+        var provider = new HeaderValidationLedgerViewProvider() {
+            @Override public Optional<LeaderStakeView> leaderStakeFor(ShelleyHeaderView header) {
+                return evidence.leaderStakeFor(header);
+            }
+            @Override public Optional<ProtocolView> protocolViewFor(ShelleyHeaderView header) {
+                return Optional.of(new ProtocolView(epoch, major, 0, 1100));
+            }
+            @Override public Optional<OpCertStateView> opCertStateFor(ShelleyHeaderView header) {
+                return Optional.of(new OpCertStateView("pool", fixture.opcertCounter()));
+            }
+        };
+        var validator = HeaderValidationPipeline.forProfile("praos-ledger", SLOTS_PER_KES_PERIOD, 62,
+                slot -> fixture.epochNonce(), provider);
+        var result = validator.validateShelley(fixture.blockHeader(), bytes);
+        assertThat(result.accepted()).as(network + " " + result.reason()).isTrue();
+        assertThat(result.acceptedStages()).hasSize(7);
+    }
+
     @Test
     void praosLedgerValidationRejectsProtocolMismatch() {
         HeaderFixture fixture = validHeader();

@@ -322,22 +322,41 @@ The start policy is intentionally small:
 | Mode | Meaning |
 | --- | --- |
 | `immediate` | Apply the configured validation profile to every Shelley+ header. |
-| `era` | Trust history before the configured era. Start validation once the local chain crosses that era boundary. If `slot` and `hash` are configured, they act as a known first-era-block anchor. If they are omitted, Yano starts validation when the era boundary is observed locally. |
-| `checkpoint` | Trust history up to an explicit `slot`/`hash` anchor, then require validation after that point. This mode must fail fast if either field is missing. |
+| `era` | Trust history before the configured era. Start validation once the local chain crosses that era boundary. When supplied, `slot` and `hash` take precedence over the era. If they are omitted, Yano starts validation when the era boundary is observed locally. |
+| `checkpoint` | Trust earlier history and validate starting at the explicit `slot`/`hash` anchor. This mode must fail fast if either field is missing. |
 
-For public packaged profiles, Yano should include verified first Conway block
-anchors where they are available:
+The packaged profiles use the following validation checkpoints.
 
-| Network | Era | First Conway block slot | First Conway block hash |
+| Network | Checkpoint era | Slot | Header hash |
 | --- | --- | ---: | --- |
 | `mainnet` | Conway | `133660855` | `9aa420cf998dbcceec1abaf83ab26294d278d25527e779050ab334c1fadab16c` |
 | `preprod` | Conway | `69638426` | `ecde79b23e343becca15618fc26281ba1aaea2eb1b66ab8828d7a127f5dbc30f` |
-| `preview` | Conway | `34905604` | `cbc88c5f633ace6671f6cbb54a0913e4d7c57697869e951bc032e093f6db5f46` |
+| `preview` | Babbage | `34905604` | `cbc88c5f633ace6671f6cbb54a0913e4d7c57697869e951bc032e093f6db5f46` |
 
-These are first-block anchors, not necessarily the exact hard-fork epoch-boundary
-slot. There may be no block at the boundary slot itself. Networks without a
-verified packaged anchor must use `mode: era` without `slot`/`hash`, or require
-the operator to provide a checkpoint explicitly.
+Validation includes the checkpoint itself. Preview starts at block 1,512,217
+in epoch 404, well before the first Conway block at slot 55,814,440. Preprod
+starts at block 2,651,408 in epoch 165, after its first Conway block at slot
+68,774,413. Moving these anchors would change the trust policy.
+
+### Forecasting Praos headers during catch-up
+
+The body ledger owns the nonce. With either Praos profile, bound ChainSync's
+lead using the network's security parameter and active slot coefficient. Pause
+requests at half the `3k/f` forecast window to leave room for responses in
+flight. Once a header crosses a boundary, give BlockFetch a chance to apply
+the first body. A validator may use the current nonce or forecast one epoch
+after the candidate freezes. Missing evidence fails validation. Reconnects
+revalidate speculative headers from the last complete body.
+
+Use the ticked ledger for the next epoch's protocol and header size. At the
+Babbage to Conway transition the scheduled header fields can be known while
+the transaction view still needs the first Conway body. Preview epoch 645
+already has a scheduled PV9 update while blocks still use Babbage. Accept a
+PV8 advertisement in that overlap only in a Babbage envelope. The first
+Conway block follows in epoch 646. Babbage can advertise PV10 while PV8 is
+active, as seen at slot 52,888,989. The next-major ceiling comes from
+Conway's `HeaderProtVerTooHigh` rule. The software tag can differ from the
+ledger minor version. Neither field enacts a fork.
 
 Library users need a lower-level API:
 
@@ -646,12 +665,12 @@ state now retains the registered VRF key hash from Shelley genesis and on-chain
 pool registration certificates. Runtime wires a `HeaderValidationLedgerViewProvider`
 from Yano account-state reads when available. `leader-threshold` verifies the
 registered VRF key, active stake ratio, active slot coefficient, and VRF leader
-value. `protocol-view` checks protocol major/minor and max header size. The
-`opcert-state` stage is present in the `praos-ledger` profile. It currently
-skips when op-cert counter state is absent for backward compatibility with
-existing chain-state databases, and rejects when present counter evidence
-conflicts with the header. Strict Haskell-style counter validation is tracked in
-ADR-CONSENSUS-003 and requires rollback-safe op-cert counter persistence.
+value. `protocol-view` checks the advertised version against the ledger and
+wire era and enforces the maximum header size. For `opcert-state`, the
+selected parent chain supplies rotations ahead of body application.
+Compatibility mode can skip missing evidence on older databases. Strict
+mode starts a registered issuer at zero if no counter exists. See
+[ADR-CONSENSUS-003](003-rollback-safe-opcert-counter-state.md).
 
 ### Phase 7: Body Integrity Before Adoption
 

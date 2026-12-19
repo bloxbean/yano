@@ -28,6 +28,7 @@ import org.yanoproject.runtime.HeaderSyncManager;
 import org.yanoproject.runtime.PipelineDataListener;
 import org.yanoproject.runtime.SyncTipContext;
 import org.yanoproject.runtime.apply.LedgerApplyProcessor;
+import org.yanoproject.runtime.blockproducer.BackfillPolicy;
 import org.yanoproject.runtime.chain.EndorserStore;
 import org.yanoproject.runtime.config.ResourceProfile;
 import org.yanoproject.runtime.sync.validation.BodyValidator;
@@ -374,7 +375,8 @@ public class PeerSession {
 
         SyncTipContext syncTipContext = new SyncTipContext();
 
-        long gapThreshold = availability ? 1 : Math.max(pipelineConfig.getBodyBatchSize() / 10, 100);
+        boolean praos = headerValidator.requiresNonceForecast() && epochParamProvider != null;
+        long gapThreshold = availability || praos ? 1 : Math.max(pipelineConfig.getBodyBatchSize() / 10, 100);
 
         // Preserve the current throughput default while allowing the explicit
         // low-memory profile to retain fewer decoded blocks per range.
@@ -402,13 +404,25 @@ public class PeerSession {
         int headerWindow = availability ? 128 : 50000;
         headerSyncManager = new HeaderSyncManager(peerClient, chainState, headerWindow, syncTipContext,
                 bodyFetchManager, headerAppliedEventPublisher, headerValidator);
+        // Leave room for ChainSync responses already in flight when pause takes effect.
+        long forecastLead = praos ? BackfillPolicy.forecastWindowSlots(epochParamProvider.getSecurityParam(),
+                epochParamProvider.getActiveSlotsCoeff()) / 2 : Long.MAX_VALUE;
+        var slots = praos ? epochParamProvider.getEpochSlotCalc() : null;
         headerSyncManager.setEpochBoundaryHold(() -> {
             if (bodyFetchManager.isEpochBoundaryFenceActive()) return true;
             // The ordinary gap calculation needs a body cursor. Bound the first burst as well,
             // before the genesis block has supplied any nonce or stake updates.
-            if (dijkstra == null || chainState.getTip() != null) return false;
+            if (!praos && dijkstra == null) return false;
+            var body = chainState.getTip();
             var head = chainState.getHeaderTip();
-            return head != null && head.getBlockNumber() >= headerWindow;
+            if (head == null) return false;
+            if (body == null && head.getBlockNumber() >= headerWindow) return true;
+            if (!praos || body != null && head.getBlockNumber() <= body.getBlockNumber()) return false;
+            long applied = body == null ? 0 : body.getSlot();
+            // Allow the first next-epoch header through so BlockFetch can trigger the tick.
+            // Pause additional requests until that epoch's protocol view is available.
+            return head.getSlot() - applied >= forecastLead
+                    || slots.slotToEpoch(head.getSlot()) > slots.slotToEpoch(applied);
         });
         log.info("📋 HeaderSyncManager created");
 

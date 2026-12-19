@@ -210,7 +210,7 @@ public record ShelleyHeaderView(
      * The header in what chain sync delivers: a byte string, or {@code [era, bytes]}, around it, or the header itself.
      * {@link HaskellPolicy} decides whether it decodes.
      */
-    private static RawHeader read(byte[] originalHeaderBytes) {
+    static RawHeader read(byte[] originalHeaderBytes) {
         try {
             CborSpan root = StrictCbor.span(originalHeaderBytes);
             long dijkstra = TxBodyType.DIJKSTRA.getValue();
