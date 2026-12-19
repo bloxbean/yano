@@ -11,6 +11,7 @@ import org.yanoproject.runtime.ledger.canonical.SnapshotPurpose;
 import org.yanoproject.runtime.ledger.canonical.TickedLedgerView;
 import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.yaci.core.common.Constants;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.EpochParamProvider;
@@ -33,6 +34,7 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
     private final Supplier<GenesisBootstrapData> genesis;
     private final CanonicalStateGate gate;
     private final PendingOpCertCounters pendingCounters;
+    private final boolean testnet;
 
     public LedgerStateHeaderValidationLedgerViewProvider(LedgerStateProvider ledgerStateProvider,
                                                          AccountStateReadStore accountStateReadStore,
@@ -44,7 +46,8 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
                                                          AccountStateReadStore accountStateReadStore,
                                                          EpochParamProvider epochParamProvider,
                                                          boolean strictOpCertCounter) {
-        this(ledgerStateProvider, accountStateReadStore, epochParamProvider, strictOpCertCounter, null, null);
+        this(ledgerStateProvider, accountStateReadStore, epochParamProvider, strictOpCertCounter, null, null,
+                Constants.MAINNET_PROTOCOL_MAGIC);
     }
 
     public LedgerStateHeaderValidationLedgerViewProvider(LedgerStateProvider ledgerStateProvider,
@@ -52,7 +55,9 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
                                                          EpochParamProvider epochParamProvider,
                                                          boolean strictOpCertCounter,
                                                          Supplier<GenesisBootstrapData> genesis,
-                                                         ChainState chainState) {
+                                                         ChainState chainState,
+                                                         long protocolMagic) {
+        this.testnet = protocolMagic != Constants.MAINNET_PROTOCOL_MAGIC;
         this.genesis = genesis;
         this.gate = chainState == null ? null : CanonicalStateGate.of(chainState);
         this.pendingCounters = chainState == null ? null : new PendingOpCertCounters(chainState);
@@ -60,6 +65,11 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
         this.ledgerStateProvider = Objects.requireNonNull(ledgerStateProvider, "ledgerStateProvider");
         this.epochParamProvider = Objects.requireNonNull(epochParamProvider, "epochParamProvider");
         this.strictOpCertCounter = strictOpCertCounter;
+    }
+
+    @Override
+    public boolean isTestnet() {
+        return testnet;
     }
 
     @Override

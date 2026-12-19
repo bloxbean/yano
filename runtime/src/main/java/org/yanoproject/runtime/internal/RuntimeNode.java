@@ -2676,7 +2676,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             return new LedgerStateHeaderValidationLedgerViewProvider(
                     store, readStore, epochParams, strictOpCertCounter,
                     configuredDijkstra() ? ledgerStateSubsystem::currentGenesisBootstrapData : null,
-                    chainState);
+                    chainState, protocolMagic);
         }
         return HeaderValidationLedgerViewProvider.none();
     }

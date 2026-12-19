@@ -354,9 +354,16 @@ the transaction view still needs the first Conway body. Preview epoch 645
 already has a scheduled PV9 update while blocks still use Babbage. Accept a
 PV8 advertisement in that overlap only in a Babbage envelope. The first
 Conway block follows in epoch 646. Babbage can advertise PV10 while PV8 is
-active, as seen at slot 52,888,989. The next-major ceiling comes from
-Conway's `HeaderProtVerTooHigh` rule. The software tag can differ from the
+active, as seen at slot 52,888,989. The software tag can differ from the
 ledger minor version. Neither field enacts a fork.
+
+For Conway, apply the next-major ceiling on mainnet. Testnets disable that
+ceiling until PV12, as specified in [cardano-ledger 6176e413, Conway BBODY](https://github.com/IntersectMBO/cardano-ledger/blob/6176e413/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Bbody.hs#L317-L321)
+and [ledger issue 5763](https://github.com/IntersectMBO/cardano-ledger/issues/5763).
+Preview block 4,259,486 at slot 111,472,002 advertises PV12 in a Conway
+envelope at PV10. PV11 only takes effect in epoch 1,292. Validate the
+signature, nonce, stake, counter, size and envelope as usual. A PV12
+advertisement cannot activate Dijkstra.
 
 Library users need a lower-level API:
 

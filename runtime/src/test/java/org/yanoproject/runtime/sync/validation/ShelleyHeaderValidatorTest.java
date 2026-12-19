@@ -193,11 +193,31 @@ class ShelleyHeaderValidatorTest {
         assertCheckpoint("preview-646", 646, 9, "db1a6eb2ae22812b349fd35a853b121e7777a4f1bfc46769b70532b8436f26af");
     }
 
+    @Test
+    void previewAdvertisesDijkstraBeforePv11ButMainnetKeepsTheConwayCeiling() throws Exception {
+        // Preview slot 111472002. The same signed header must fail under the mainnet rule.
+        String nonce = "d56e360a7ef9676b9b04015f848681ba8b75f28782550dd9446ca4cf61514fb0";
+        assertCheckpoint("preview-1290", 1290, 10, nonce);
+        var result = validateCheckpoint("preview-1290", 1290, 10, nonce, false);
+        assertThat(result.accepted()).isFalse();
+        assertThat(result.stage()).isEqualTo("protocol-view");
+    }
+
     private static void assertCheckpoint(String network, int epoch, int major, String nonce) throws Exception {
+        var result = validateCheckpoint(network, epoch, major, nonce, true);
+        assertThat(result.accepted()).as(network + " " + result.reason()).isTrue();
+        assertThat(result.acceptedStages()).hasSize(7);
+    }
+
+    private static HeaderValidationResult validateCheckpoint(String network, int epoch, int major,
+                                                             String nonce, boolean testnet) throws Exception {
         byte[] bytes = Files.readAllBytes(Path.of("src/test/resources/praos/" + network + ".cbor"));
         var fixture = new HeaderFixture(headerArrayFromWrapped(bytes), bytes, HexUtil.decodeHexString(nonce));
         var evidence = ledgerViewProvider(BigInteger.ONE, BigInteger.ONE, true);
         var provider = new HeaderValidationLedgerViewProvider() {
+            @Override public boolean isTestnet() {
+                return testnet;
+            }
             @Override public Optional<LeaderStakeView> leaderStakeFor(ShelleyHeaderView header) {
                 return evidence.leaderStakeFor(header);
             }
@@ -210,9 +230,7 @@ class ShelleyHeaderValidatorTest {
         };
         var validator = HeaderValidationPipeline.forProfile("praos-ledger", SLOTS_PER_KES_PERIOD, 62,
                 slot -> fixture.epochNonce(), provider);
-        var result = validator.validateShelley(fixture.blockHeader(), bytes);
-        assertThat(result.accepted()).as(network + " " + result.reason()).isTrue();
-        assertThat(result.acceptedStages()).hasSize(7);
+        return validator.validateShelley(fixture.blockHeader(), bytes);
     }
 
     @Test

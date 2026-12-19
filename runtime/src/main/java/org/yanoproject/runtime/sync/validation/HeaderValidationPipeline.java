@@ -436,7 +436,6 @@ public final class HeaderValidationPipeline implements HeaderValidator {
             }
             // A Praos issuer advertises support independently of enactment. Preview has
             // Babbage PV8 headers advertising 9.0. Preprod has 9.1 at ledger PV9.0.
-            // Conway BBODY bounds the advertised major at the next major (HeaderProtVerTooHigh).
             int major = view.protocolMajor();
             boolean compatible;
             if (context.blockHeader().getHeaderBody().getLeiosCertInBody() != null) {
@@ -449,7 +448,10 @@ public final class HeaderValidationPipeline implements HeaderValidator {
             } else if (header.protocolMajor() == major) {
                 compatible = major >= 7 || header.protocolMinor() == view.protocolMinor();
             } else {
-                compatible = major >= 9 && major <= 11 && header.protocolMajor() == major + 1
+                // cardano-ledger 6176e413, Conway/Rules/Bbody.hs:317-321 (#5763).
+                // The next-major ceiling applies to mainnet and resumes on testnets at PV12.
+                compatible = major >= 9 && major <= 11 && header.protocolMajor() > major
+                        && (header.protocolMajor() == major + 1 || context.ledgerViewProvider().isTestnet())
                         && envelopeIs(context.originalHeaderBytes(), TxBodyType.CONWAY);
             }
             if (!compatible) {
