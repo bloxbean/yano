@@ -11,6 +11,8 @@ import org.yanoproject.runtime.ledger.canonical.SnapshotPurpose;
 import org.yanoproject.runtime.ledger.canonical.TickedLedgerView;
 import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.yaci.core.common.Constants;
+import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.account.AccountStateReadStore;
@@ -31,6 +33,8 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
     private final LedgerStakeDataProvider stake;
     private final Supplier<GenesisBootstrapData> genesis;
     private final CanonicalStateGate gate;
+    private final PendingOpCertCounters pendingCounters;
+    private final boolean testnet;
 
     public LedgerStateHeaderValidationLedgerViewProvider(LedgerStateProvider ledgerStateProvider,
                                                          AccountStateReadStore accountStateReadStore,
@@ -42,7 +46,8 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
                                                          AccountStateReadStore accountStateReadStore,
                                                          EpochParamProvider epochParamProvider,
                                                          boolean strictOpCertCounter) {
-        this(ledgerStateProvider, accountStateReadStore, epochParamProvider, strictOpCertCounter, null, null);
+        this(ledgerStateProvider, accountStateReadStore, epochParamProvider, strictOpCertCounter, null, null,
+                Constants.MAINNET_PROTOCOL_MAGIC);
     }
 
     public LedgerStateHeaderValidationLedgerViewProvider(LedgerStateProvider ledgerStateProvider,
@@ -50,13 +55,21 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
                                                          EpochParamProvider epochParamProvider,
                                                          boolean strictOpCertCounter,
                                                          Supplier<GenesisBootstrapData> genesis,
-                                                         CanonicalStateGate gate) {
+                                                         ChainState chainState,
+                                                         long protocolMagic) {
+        this.testnet = protocolMagic != Constants.MAINNET_PROTOCOL_MAGIC;
         this.genesis = genesis;
-        this.gate = gate;
+        this.gate = chainState == null ? null : CanonicalStateGate.of(chainState);
+        this.pendingCounters = chainState == null ? null : new PendingOpCertCounters(chainState);
         this.stake = new LedgerStakeDataProvider(accountStateReadStore);
         this.ledgerStateProvider = Objects.requireNonNull(ledgerStateProvider, "ledgerStateProvider");
         this.epochParamProvider = Objects.requireNonNull(epochParamProvider, "epochParamProvider");
         this.strictOpCertCounter = strictOpCertCounter;
+    }
+
+    @Override
+    public boolean isTestnet() {
+        return testnet;
     }
 
     @Override
@@ -104,8 +117,8 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
                 // still supplies the enacted header protocol and size limit.
                 if (snapshot.tip().ledgerEpoch() < epoch) {
                     var boundary = ticked.boundaryPreview().require("header boundary");
-                    return boundary.protocolParams().map(p -> new ProtocolView(epoch, p.protocolMajorVer(),
-                            p.protocolMinorVer(), p.maxBlockHeaderSize()));
+                    return boundary.headerParams().map(p -> new ProtocolView(epoch, p.major(),
+                            p.minor(), p.maxHeaderSize()));
                 }
                 var params = ticked.protocolParams().require("header forecast parameters");
                 return Optional.of(new ProtocolView(epoch, params.getProtocolMajorVer(),
@@ -124,6 +137,11 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
     @Override
     public Optional<OpCertStateView> opCertStateFor(ShelleyHeaderView header) {
         String poolHash = poolHash(header);
+        int epoch = epochParamProvider.getEpochSlotCalc().slotToEpoch(header.slot());
+        if (pendingCounters != null) {
+            Long pending = pendingCounters.forParent(header.blockNumber(), header.previousHash(), epoch, poolHash);
+            if (pending != null) return Optional.of(new OpCertStateView(poolHash, pending));
+        }
         var counter = ledgerStateProvider.getOpCertCounter(poolHash);
         if (counter.isPresent()) {
             return Optional.of(new OpCertStateView(poolHash, counter.getAsLong()));
@@ -132,13 +150,16 @@ public final class LedgerStateHeaderValidationLedgerViewProvider implements Head
             return Optional.empty();
         }
 
-        int epoch = epochParamProvider.getEpochSlotCalc().slotToEpoch(header.slot());
         return ledgerStateProvider.getPoolParams(poolHash, epoch)
                 .map(ignored -> new OpCertStateView(poolHash, 0L));
     }
 
     private static String poolHash(ShelleyHeaderView header) {
-        return HexUtil.encodeHexString(Blake2bUtil.blake2bHash224(header.issuerVkey()));
+        return poolHash(header.issuerVkey());
+    }
+
+    static String poolHash(byte[] issuerVkey) {
+        return HexUtil.encodeHexString(Blake2bUtil.blake2bHash224(issuerVkey));
     }
 
     static String vrfKeyHash(ShelleyHeaderView header) {

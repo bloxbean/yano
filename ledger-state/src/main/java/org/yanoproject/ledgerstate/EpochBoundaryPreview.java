@@ -190,6 +190,10 @@ public final class EpochBoundaryPreview {
 
     private final int newEpoch;
     private final String unavailableReason;
+    /** Header fields known even when the transaction view cannot cross an era transition. */
+    public record HeaderParams(int major, int minor, Integer maxHeaderSize) {}
+
+    private final HeaderParams scheduledHeader;
     private final ProtocolParamsSnapshot protocolParams;
     private final String protocolParamsUnavailableReason;
     private final Set<String> retiredPools;
@@ -203,6 +207,7 @@ public final class EpochBoundaryPreview {
     private EpochBoundaryPreview(Builder b) {
         this.newEpoch = b.newEpoch;
         this.unavailableReason = b.unavailableReason;
+        this.scheduledHeader = b.scheduledHeader;
         this.protocolParams = b.protocolParams;
         this.protocolParamsUnavailableReason = b.protocolParamsUnavailableReason;
         this.retiredPools = b.retiredPools != null ? Set.copyOf(b.retiredPools) : Set.of();
@@ -229,6 +234,12 @@ public final class EpochBoundaryPreview {
     /** @return true when a HardForkInitiation is enacted at this boundary */
     public boolean hardForkEnacted() {
         return governance != null && governance.hardFork();
+    }
+
+    public Optional<HeaderParams> headerParams() {
+        if (scheduledHeader != null) return Optional.of(scheduledHeader);
+        return protocolParams().map(p -> new HeaderParams(p.protocolMajorVer(), p.protocolMinorVer(),
+                p.maxBlockHeaderSize()));
     }
 
     /** @return the new epoch's effective parameters; empty when unavailable (see the reason) */
@@ -326,15 +337,23 @@ public final class EpochBoundaryPreview {
 
         // Parameters before governance: EpochBoundaryProcessor step 1 (finalizeEpoch).
         boolean tracked = inputs.tracker != null && inputs.tracker.isEnabled() && inputs.paramsBase != null;
-        int protocolMajor = tracked
+        var scheduled = tracked
                 ? inputs.tracker.previewView(inputs.paramsBase,
-                        inputs.tracker.previewEpochParams(inputs.paramsBase, List.of())).getProtocolMajor(newEpoch)
-                : inputs.staticParams.getProtocolMajor(newEpoch);
+                        inputs.tracker.previewEpochParams(inputs.paramsBase, List.of()))
+                : inputs.staticParams;
+        int protocolMajor = scheduled.getProtocolMajor(newEpoch);
 
         List<ProtocolParamUpdate> enactedUpdates = List.of();
         Optional<GovernanceSnapshotReader> governanceReader = ledger.governance();
         String transition = eraTransition(inputs, protocolMajor);
         if (transition != null) {
+            // A Babbage update can schedule PV9 before the first Conway block arrives.
+            // The overlay adds governance and cost models without changing these header fields.
+            if (tracked && protocolMajor == 9
+                    && (inputs.previousProtocolMajor == 8 || inputs.previousProtocolMajor == 9)) {
+                result.scheduledHeader = new HeaderParams(protocolMajor, scheduled.getProtocolMinor(newEpoch),
+                        scheduled.getMaxBlockHeaderSize(newEpoch));
+            }
             // Era overlays, the genesis bootstrap and the rules themselves change here; the era
             // provider learns the new era only when its first block is applied, so none of it is
             // dry-run.
@@ -661,6 +680,7 @@ public final class EpochBoundaryPreview {
     private static final class Builder {
         private final int newEpoch;
         private String unavailableReason;
+        private HeaderParams scheduledHeader;
         private ProtocolParamsSnapshot protocolParams;
         private String protocolParamsUnavailableReason;
         private Set<String> retiredPools;

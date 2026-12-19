@@ -45,6 +45,19 @@ class EpochParamTrackerTest {
         @Override public int getProtocolMinor(long epoch) { return 0; }
     };
 
+    @Test
+    void forecastAndLeaderInputsComeFromNetworkGenesis() {
+        var params = new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public long getSecurityParam() { return 432; }
+            @Override public double getActiveSlotsCoeff() { return 0.1; }
+        };
+        var tracker = new EpochParamTracker(params, true);
+        assertThat(tracker.getSecurityParam()).isEqualTo(432);
+        assertThat(tracker.getActiveSlotsCoeff()).isEqualTo(0.1);
+    }
+
     @BeforeEach
     void setUp() throws Exception {
         RocksDB.loadLibrary();

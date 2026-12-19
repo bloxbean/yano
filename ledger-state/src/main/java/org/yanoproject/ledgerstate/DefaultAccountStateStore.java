@@ -5177,6 +5177,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
              WriteOptions options = new WriteOptions().setSync(true)) {
             batch.put(cfState, markerKey, SNAPSHOT_GENERATION_BUILDING);
             db.write(options, batch);
+            // A rollback can rebuild the same epoch with the same row count but different stake.
+            readStore.invalidateStakeTotals(epoch);
         }
     }
 

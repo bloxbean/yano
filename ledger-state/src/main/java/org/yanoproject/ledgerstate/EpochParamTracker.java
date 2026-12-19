@@ -1103,6 +1103,16 @@ public class EpochParamTracker implements EpochParamProvider {
     }
 
     @Override
+    public long getSecurityParam() {
+        return baseProvider.getSecurityParam();
+    }
+
+    @Override
+    public double getActiveSlotsCoeff() {
+        return baseProvider.getActiveSlotsCoeff();
+    }
+
+    @Override
     public long getByronSlotsPerEpoch() {
         return baseProvider.getByronSlotsPerEpoch();
     }
