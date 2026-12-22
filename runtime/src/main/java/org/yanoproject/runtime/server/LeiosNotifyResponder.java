@@ -40,6 +40,7 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
     private boolean reading;
     private boolean writing;
     private boolean quitting;
+    private boolean drainingCancellations;
     private boolean checkingTip;
     private boolean tipChanged;
     private LeiosPoint lastOffered;
@@ -130,10 +131,21 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
         var channel = getChannel();
         if (writing || isDone() || channel == null || !channel.isWritable()) return;
         if (quitting) {
-            if (currentState == LeiosNotifyState.StBusy) send(new MsgCanceled());
-            else {
-                currentState = LeiosNotifyState.StQuit;
-                send(new MsgDone());
+            // Netty can complete writes inline. Drain those in this frame and let an
+            // asynchronous completion or writability change resume the remaining credits.
+            if (drainingCancellations) return;
+            drainingCancellations = true;
+            try {
+                while (!writing && !isDone() && channel.isWritable()) {
+                    if (outstanding == 0) {
+                        currentState = LeiosNotifyState.StQuit;
+                        send(new MsgDone());
+                        break;
+                    }
+                    send(new MsgCanceled());
+                }
+            } finally {
+                drainingCancellations = false;
             }
             return;
         }
@@ -208,13 +220,8 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
                 if (reply instanceof MsgDone) shutdown();
                 else {
                     currentState = --outstanding == 0 ? LeiosNotifyState.StIdle : LeiosNotifyState.StBusy;
-                    if (quitting && outstanding > 0) {
-                        // Avoid a chain of synchronous write callbacks on a large cancellation.
-                        getChannel().eventLoop().execute(this::dispatch);
-                    } else {
-                        onNewDataAvailable();
-                        dispatch();
-                    }
+                    if (!quitting) onNewDataAvailable();
+                    dispatch();
                 }
             }
         });

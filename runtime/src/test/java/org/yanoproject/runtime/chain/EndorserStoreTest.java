@@ -34,7 +34,9 @@ import com.bloxbean.cardano.yaci.helper.listener.BlockChainDataListener;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelInitializer;
+import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.SocketChannel;
@@ -437,7 +439,20 @@ class EndorserStoreTest {
     @Test
     void notificationWindowRepliesInOrderAndCancelsOnlyUnusedCredits(@TempDir Path dir) throws Exception {
         var work = new ArrayDeque<Runnable>();
-        var channel = new EmbeddedChannel();
+        var channel = new EmbeddedChannel() {
+            int depth;
+            int maxDepth;
+
+            @Override
+            public ChannelFuture writeAndFlush(Object message, ChannelPromise promise) {
+                maxDepth = Math.max(maxDepth, ++depth);
+                try {
+                    return super.writeAndFlush(message, promise);
+                } finally {
+                    --depth;
+                }
+            }
+        };
         try (var db = new DirectRocksDBChainState(dir.toString())) {
             var agent = notifications(db, channel, work, 16);
             for (int i = 0; i < 1000; ++i) agent.receiveResponse(new MsgLeiosNotificationRequestNext());
@@ -457,7 +472,44 @@ class EndorserStoreTest {
             assertThat(channel.outboundMessages()).isEmpty();
             agent.receiveResponse(new MsgQuit());
             channel.runPendingTasks();
+            assertThat(channel.maxDepth).as("inline completions must not nest writes").isEqualTo(1);
             for (int i = 0; i < 997; ++i) assertThat(notification(channel)).isEqualTo(new MsgCanceled().serialize());
+            assertThat(notification(channel)).isEqualTo(new MsgDone().serialize());
+            assertThat(agent.isDone()).isTrue();
+            assertThat(channel.outboundMessages()).isEmpty();
+        } finally {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void cancellationResumesAfterDelayedWritesAndBackpressure() {
+        var channel = new EmbeddedChannel() {
+            @Override
+            public ChannelFuture writeAndFlush(Object message, ChannelPromise promise) {
+                return write(message, promise); // The test controls when the write completes.
+            }
+        };
+        try {
+            var agent = notifications(new InMemoryChainState(), channel, new ArrayDeque<>(), 16);
+            agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+            agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+            agent.receiveResponse(new MsgQuit());
+            assertThat(channel.outboundMessages()).isEmpty();
+
+            var buffer = channel.unsafe().outboundBuffer();
+            buffer.setUserDefinedWritability(1, false);
+            channel.flush();
+            assertThat(notification(channel)).isEqualTo(new MsgCanceled().serialize());
+            channel.flush();
+            assertThat(channel.outboundMessages()).isEmpty();
+
+            buffer.setUserDefinedWritability(1, true);
+            agent.onChannelWritabilityChanged(channel);
+            channel.flush();
+            assertThat(notification(channel)).isEqualTo(new MsgCanceled().serialize());
+            assertThat(agent.isDone()).isFalse();
+            channel.flush();
             assertThat(notification(channel)).isEqualTo(new MsgDone().serialize());
             assertThat(agent.isDone()).isTrue();
             assertThat(channel.outboundMessages()).isEmpty();
