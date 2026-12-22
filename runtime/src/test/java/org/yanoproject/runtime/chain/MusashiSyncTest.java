@@ -145,7 +145,6 @@ final class MusashiSyncTest {
 
     @Test
     @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
-    @EnabledIfSystemProperty(named = "yano.localYaci", matches = "true")
     void supervisedPeerRestartAndReplay(@TempDir Path dir) throws Exception {
         byte[] hash;
         byte[] companion;
@@ -196,7 +195,6 @@ final class MusashiSyncTest {
 
     @Test
     @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
-    @EnabledIfSystemProperty(named = "yano.localYaci", matches = "true")
     void replacePeerDuringEndorserReply(@TempDir Path dir) throws Exception {
         var first = LeiosVoteFixture.read(31395).rawHeader();
         var relays = Arrays.stream(InetAddress.getAllByName(RELAY.host())).distinct().limit(4).toList();
@@ -212,7 +210,6 @@ final class MusashiSyncTest {
 
     @Test
     @EnabledIfSystemProperty(named = "yano.musashi", matches = "true")
-    @EnabledIfSystemProperty(named = "yano.localYaci", matches = "true")
     @EnabledIfEnvironmentVariable(named = "YANO_MUSASHI_RELAY_DB", matches = ".+")
     @Timeout(value = 40, unit = TimeUnit.MINUTES)
     void followPoolRelays(@TempDir Path dir) throws Exception {

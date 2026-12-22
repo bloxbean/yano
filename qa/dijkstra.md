@@ -146,18 +146,15 @@ public relay submission and production readiness require separate evidence.
 
 ### V16 transaction interoperability
 
-Use [Yaci #289](https://github.com/bloxbean/yaci/pull/289) at `5f81bc22`,
-[JuLC #402](https://github.com/bloxbean/julc/pull/402) and the CCL guard
-build. The W49a tests in this section ran on 18 December 2026. These
-snapshots are local. Repeat these checks when the dependencies are published.
+Use the [current pins](#node-1130). The TCP sessions now run by default
+and in `dijkstra-reference-jvm`. Only target an isolated, disconnected
+Haskell node for the external historical transaction test. The evidence
+below from 18 December 2026 used the W49a build.
 
 ```sh
 ./gradlew -PuseMavenLocal=true \
-  -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
-  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4380d2ff-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre23-16662156-SNAPSHOT \
   -PlocalYaciVersion=0.5.0-pre18-5f81bc2-SNAPSHOT \
-  -Dyano.qualifyLeiosResponder=true -Dyano.qualifyJulcDijkstra=true \
-  -Dyano.qualifyDijkstraWriter=true \
   :ledger-rules:test --tests '*JavaEngineFactoriesTest' \
   :runtime:test --tests '*EndorserStoreTest' --tests '*ServeSubsystemTest' \
   --tests '*Leios*' --tests '*YaciTxSubmissionHandlerTest'
@@ -195,8 +192,7 @@ and multi-relay soak testing remain release gates.
 
 ## Reproduce the evidence
 
-Use the repository's pinned Yaci `0.5.0-pre18-c6c1f43-SNAPSHOT` and CCL
-`0.8.0-pre9-SNAPSHOT`. Record resolved artifact hashes with each release. A snapshot
+Use the [current upstream pins](#node-1130). Record resolved artifact hashes with each release. A snapshot
 coordinate alone does not identify its contents. Requalify after any dependency,
 wire format, genesis, crypto library or protocol parameter change.
 
@@ -215,7 +211,7 @@ are offline.
 | Reference | What a passing run establishes | What still needs evidence |
 |---|---|---|
 | Yano JVM Conway devnet | The existing producer crosses two short epochs | Native, Docker, consumer and public network regressions |
-| Haskell 11.2.0 local devnet | Conway control, forced transition at epoch 1, spend and replay rejection | Enacted PV12 and identical Yano state |
+| Haskell 11.3.0 local devnet | Conway control, forced transition at epoch 1, spend and replay rejection | Enacted PV12 and identical Yano state |
 | DijkstraNet, magic 6 | Ten-field header and unified body verification | Live independent validation |
 | Musashi w49, magic 164 | Twelve-field headers, 31,395 announcement, 31,396 companion, 236 ordered IDs and exact replies | Continuous failover and multi-epoch validation |
 
@@ -380,7 +376,7 @@ checks repeated recovery at distinct IPs under the advertised hostname.
 The bootstrap topology and initial peer snapshot identify a single relay name, so the
 runs cannot establish independent operators or long-duration availability.
 
-With `-Dyano.qualifyLeiosResponder=true`, the loopback test serves the
+The loopback test serves the
 retained 31,395–31,396 pair from RocksDB using the Yaci V16 responder.
 It uses a real TCP socket and the same client as the public probe. Require
 both notifications, the references, a sparse last-transaction fetch and a

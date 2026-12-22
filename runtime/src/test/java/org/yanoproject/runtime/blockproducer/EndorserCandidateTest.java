@@ -60,6 +60,8 @@ class EndorserCandidateTest {
         var parent = "83a4008001800200178183a200800180" + witness + "f6" + witness + "f6";
         var second = "83a3008001800201" + witness + "f6";
         var batch = List.of(hex.parseHex(parent), hex.parseHex(second));
+        assertThatThrownBy(() -> EndorserCandidate.references(List.of(), limits(500, 500, 9, 15)))
+                .hasMessageContaining("Empty endorser references");
         assertThat(EndorserCandidate.references(batch, limits(500, 500, 9, 15)).entries()).hasSize(2);
         for (var limit : List.of(limits(500, 500, 8, 15), limits(500, 500, 9, 14))) {
             assertThatThrownBy(() -> EndorserCandidate.references(batch, limit)).hasMessageContaining("execution unit");

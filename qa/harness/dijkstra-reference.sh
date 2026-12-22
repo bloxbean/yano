@@ -5,9 +5,11 @@ RUN=$SP/runs/dijkstra-reference-jvm
 mkdir -p "$RUN" || exit 2
 cd "$REPO" || exit 2
 
-# The V16 server handshake additionally requires the locally published Yaci responder.
-# Exercise it in the combined W49 run. Every catalog case below must execute.
+# Include local TCP V16 sessions. The isolated external transaction test is opt-in.
 store_cases=(
+    notifyAndFetchRetainedPairOnOneTcpConnection
+    serverSessionNegotiatesBeforeDispatchingProtocol19
+    runningRelayAcceptsV16TransactionsAndServesCertifiedData
     exactV16RepliesAndSparseWindows
     pipelinedRepliesRunOffLoopInOrderAndUseTheResponderMuxFlag
     responderRejectsLegacyPeersBitmapsQueueOverflowAndLateCompletions
@@ -28,7 +30,7 @@ if ! ./gradlew --console=plain :ledger-state:test --tests '*DijkstraAccountsTest
     --tests '*DijkstraPoolRewardsTest' --tests '*LeiosStakeSnapshotTest' \
     :ledger-rules:test --tests '*JavaEngineFactoriesTest' --tests '*ConwayRuleSetManifestTest' \
     --tests '*DijkstraWitnessNeedsTest' --tests '*ScriptIntegrityTest' --tests '*PlutusScriptDecoderTest' \
-    :runtime:test --tests '*MusashiDijkstraTest' --tests '*DijkstraBlockTest' --tests '*EraBoundaryTest' \
+    :runtime:test --tests '*MusashiDijkstraTest' --tests '*DijkstraBlockTest' --tests '*DijkstraDirectTest' --tests '*EraBoundaryTest' \
     --tests '*LeiosVoteSignerTest' --tests '*ProtocolParamsMapperTest' "${store_filters[@]}" --tests '*LeiosCommitteeTest' \
     --tests '*EndorserCandidateTest.reproduceAnnouncementInExecutionOrder' \
     --tests '*EndorserCandidateTest.checksTheWholeEndorserExecutionBudgetBeforeCommittingReferences' \
@@ -51,7 +53,7 @@ for module, task, suites in [
     ("ledger-state", "test", ["DijkstraAccountsTest", "DijkstraPoolRewardsTest", "LeiosStakeSnapshotTest"]),
     ("ledger-rules", "test", ["JavaEngineFactoriesTest", "ConwayRuleSetManifestTest", "DijkstraWitnessNeedsTest",
                               "ScriptIntegrityTest", "PlutusScriptDecoderTest"]),
-    ("runtime", "test", ["MusashiDijkstraTest", "DijkstraBlockTest", "EraBoundaryTest", "ProtocolParamsMapperTest", "EndorserStoreTest",
+    ("runtime", "test", ["MusashiDijkstraTest", "DijkstraBlockTest", "DijkstraDirectTest", "EraBoundaryTest", "ProtocolParamsMapperTest", "EndorserStoreTest",
                         "LeiosCommitteeTest", "LeiosVoteSignerTest", "EndorserCandidateTest", "ServeSubsystemTest", "DefaultUtxoStoreTest"]),
     ("testkit", "dijkstraDevnetTest", ["DijkstraDevnetTest"]),
 ]:

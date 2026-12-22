@@ -7,6 +7,7 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot.Candidate;
@@ -66,7 +67,21 @@ public final class LeiosVoteFixture {
 
     public static ProtocolParamUpdate enactedParameters() throws Exception {
         // The CLI returned byte-identical parameters in epochs 14 and 30.
-        return DijkstraGenesis.load(parametersPath().toString());
+        return enactedParameters(parametersPath());
+    }
+
+    public static ProtocolParamUpdate enactedParameters(Path snapshot) throws IOException {
+        // CLI snapshots nest the V4 model under costModels. Only the genesis file uses the flat key.
+        var mapper = new ObjectMapper();
+        var params = mapper.readValue(snapshot.toFile(), ObjectNode.class);
+        params.set("plutusV4CostModel", params.required("costModels").required("PlutusV4"));
+        Path file = Files.createTempFile("musashi-enacted-", ".json");
+        try {
+            mapper.writeValue(file.toFile(), params);
+            return DijkstraGenesis.load(file.toString());
+        } finally {
+            Files.deleteIfExists(file);
+        }
     }
 
     public static Path parametersPath() throws Exception {

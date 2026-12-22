@@ -36,8 +36,8 @@ public final class EndorserLimits {
         return total;
     }
 
+    /** Budget checks also apply to historical ledger signals without a wire-level EB. */
     public static void checkTransactions(List<byte[]> transactions, ProtocolParamUpdate params) {
-        checkCount(transactions.size());
         var bytes = params.getMaxEndorserBlockTxsSize();
         var memory = params.getMaxEndorserBlockExMem();
         var steps = params.getMaxEndorserBlockExSteps();

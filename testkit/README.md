@@ -119,8 +119,8 @@ Use `testkit-ccl` when a test needs a Cardano Client Lib `BackendService`.
 
 Run `./gradlew :testkit:dijkstraDevnetTest` on a POSIX host. The existing testkit downloader
 uses `~/.yaci/test` by default. For a preinstalled release, set `CARDANO_NODE_CACHE` to the
-parent of `cardano-node-11.2.0/bin` containing the matching node and CLI. Verify the archive
-against the [release checksums](https://github.com/IntersectMBO/cardano-node/releases/tag/11.2.0).
+parent of `cardano-node-11.3.0/bin` containing the matching node and CLI. Verify the archive
+against the [release checksums](https://github.com/IntersectMBO/cardano-node/releases/tag/11.3.0).
 On macOS use locally runnable, signed binaries. The task checks the node revision and fails
 if either executable, either era or the immutable boundary pair is unavailable.
 
@@ -142,25 +142,22 @@ immutable and checks the full UTxO set again. The test pins SHA-256 over the CLI
 JSON stdout for both UTxO sets and the epoch-one parameters. Changing CLI formatting
 requires deliberate review. These hashes describe UTxO state, not every ledger substate.
 
-The [11.2.0 genesis template](https://github.com/IntersectMBO/cardano-node/blob/dac0d7ab2dfdee1f9eda901589e3c6ac8eaa1899/configuration/cardano/testnet-template-dijkstra.json)
-is vendored unchanged under `src/test/resources/dijkstra`. The release binary identifies
-the following library versions. Revisions come from the matching
-[Cardano Haskell Packages sources](https://github.com/IntersectMBO/cardano-haskell-packages/tree/e248b28ddbf79a277fd31b4ac6903720be087d54/_sources).
+The [11.3.0 template](https://github.com/IntersectMBO/cardano-node/blob/7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917/configuration/cardano/testnet-template-dijkstra.json)
+is vendored unchanged under `src/main/resources/dijkstra` for new private devnets.
+Keep supplied network files, including their limits and timings. The 11.3.0
+template uses 369 V4 coefficients and `refInputsCostPerMultiAssetByte`.
+These two fields account for the changed epoch-one parameter digest compared
+with the [11.2.0 captures](../ledger-conformance/src/test/resources/dijkstra/README.md).
+The spend and UTxO digests are unchanged.
 
 | Component | Version | Revision |
 |---|---|---|
-| cardano-node | 11.2.0 | `dac0d7ab2dfdee1f9eda901589e3c6ac8eaa1899` |
-| cardano-ledger-dijkstra | 0.4.0.0 | `54e24ba4858b5f5cb4c5f6f0adfa3d7cae669b7a` |
-| ouroboros-consensus | 5.2.0.0 | `952b7020172dd7ab135b66e736da070309b47909` |
-| ouroboros-network | 2.0.0.0 | `4646039f05eb809bd5252af17121644ec1dc0c2c` |
-| plutus-ledger-api | 1.71.0.0 | `261766ad1d582bce8c86bad1af7a3b0e5355b21c` |
+| cardano-node | 11.3.0 | `7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917` |
+| cardano-ledger-dijkstra | 0.6.0.0 | `3fba378154ad704ad9988594c4bc4427b65a6d5b` |
+| ouroboros-consensus | 6.0.0.0 | `11b9ebb28d8fcbff4df775d0591a9349af9ea30d` |
+| ouroboros-network | 3.0.0.0 | `e1d9cb90f7fbc6bdf9043dc4e9bcb6d1d00d496d` |
+| plutus-ledger-api | 1.73.0.0 | `889179340895f53f3fbf00502d220fedfbb5b737` |
 
 The ledger's `eras/dijkstra/impl/cddl/data/dijkstra.cddl` SHA-256 is
-`a34ac77a567eb41054e8ca756a66449e95919e4dbf339b5750b0d8a87807b3d1`.
-Its BLS key/proof sizes are 96/48 bytes and the genesis carries 251 V4 parameters.
-Keep the [active Leios capture](../ledger-conformance/src/test/resources/dijkstra/README.md)
-separate. Musashi w49 uses 192/96 and 369 respectively.
-The w49 x86_64 Linux release archive (SHA-256
-`4848c5a900ab9fad426d3530c44914a99aeaa2cf217f0cb00d5c59cf22296186`)
-identifies plutus-ledger-api 1.73.0.0 in its node binary, corresponding to Plutus
-`889179340895f53f3fbf00502d220fedfbb5b737` in the same package index.
+`bad5deb7da2d0ac188f9672d0ebc12af3bc4b902bfc0c1666d1c7a8de9edf5de`.
+BLS keys and proofs are 192 and 96 bytes respectively.

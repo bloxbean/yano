@@ -37,7 +37,7 @@ of Yaci's mapper. The capture has no db-sync verdicts.
 ## Local 11.2.0 ledger reference
 
 `devnet-11.2.0` contains three unchanged envelopes from the immutable chunks produced by
-[the live testkit run](../../../../../testkit/README.md#conway-and-dijkstra-reference-producer-adr-066-m01).
+[the historical testkit run](https://github.com/bloxbean/yano/blob/4bdc4eb50/testkit/README.md#conway-and-dijkstra-reference-producer-adr-066-m01).
 The last Conway block at slot 59 links directly to the first Dijkstra block at 60.
 Slot 68 contains the accepted spend. The intervening empty blocks are omitted.
 The producer's `TraceAdoptedBlock` events supply the expected hashes. The CLI supplies

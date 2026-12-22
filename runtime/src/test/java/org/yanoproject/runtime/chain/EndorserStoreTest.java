@@ -41,7 +41,6 @@ import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.ColumnFamilyHandle;
 import org.rocksdb.RocksDB;
@@ -252,7 +251,6 @@ class EndorserStoreTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyLeiosResponder", matches = "true")
     void notifyAndFetchRetainedPairOnOneTcpConnection(@TempDir Path dir) throws Exception {
         try (var db = new DirectRocksDBChainState(dir.toString());
              var worker = Executors.newSingleThreadExecutor()) {
@@ -280,7 +278,6 @@ class EndorserStoreTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyLeiosResponder", matches = "true")
     void serverSessionNegotiatesBeforeDispatchingProtocol19(@TempDir Path dir) throws Exception {
         try (var db = new DirectRocksDBChainState(dir.toString())) {
             seedParent(db);
@@ -714,7 +711,6 @@ class EndorserStoreTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyLeiosResponder", matches = "true")
     void runningRelayAcceptsV16TransactionsAndServesCertifiedData(@TempDir Path dir) throws Exception {
         int port;
         try (var socket = new ServerSocket(0)) {

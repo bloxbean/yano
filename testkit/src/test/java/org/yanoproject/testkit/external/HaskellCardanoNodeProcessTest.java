@@ -3,6 +3,7 @@ package org.yanoproject.testkit.external;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,10 +75,23 @@ class HaskellCardanoNodeProcessTest {
 
         process.ensureDijkstraGenesisIfNeeded();
 
-        String dijkstra = java.nio.file.Files.readString(
+        String dijkstra = Files.readString(
                 process.genesisDir().resolve(YanoGenesisFiles.DIJKSTRA_GENESIS_FILE));
         assertTrue(dijkstra.contains("\"maxRefScriptSizePerBlock\": 1048576"));
         assertTrue(dijkstra.contains("\"refScriptCostMultiplier\": 1.2"));
+    }
+
+    @Test
+    void node113KeepsTheSuppliedNetworkGenesis() throws Exception {
+        var process = new HaskellCardanoNodeProcess(tempDir, "11.3.0", tempDir.resolve("cache"));
+        process.ensureDijkstraGenesisIfNeeded();
+        Path genesis = process.genesisDir().resolve(YanoGenesisFiles.DIJKSTRA_GENESIS_FILE);
+        String template = Files.readString(genesis);
+        assertTrue(template.contains("refInputsCostPerMultiAssetByte"));
+        String custom = template + "\n";
+        Files.writeString(genesis, custom);
+        process.ensureDijkstraGenesisIfNeeded();
+        assertEquals(custom, Files.readString(genesis));
     }
 
     @Test

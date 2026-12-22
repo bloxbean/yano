@@ -452,8 +452,17 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
     }
 
     void ensureDijkstraGenesisIfNeeded() throws IOException {
-        if (includeDijkstraGenesis()) {
+        if (!includeDijkstraGenesis()) return;
+        if (!versionAtLeast(version, "11.3.0")) {
             YanoGenesisFiles.writeDefaultDijkstraGenesis(genesisDir());
+            return;
+        }
+        var target = genesisDir().resolve(YanoGenesisFiles.DIJKSTRA_GENESIS_FILE);
+        if (Files.exists(target)) return;
+        Files.createDirectories(genesisDir());
+        try (var stream = getClass().getResourceAsStream("/dijkstra/genesis-11.3.0.json")) {
+            if (stream == null) throw new IOException("Missing node 11.3.0 Dijkstra template");
+            Files.copy(stream, target);
         }
     }
 

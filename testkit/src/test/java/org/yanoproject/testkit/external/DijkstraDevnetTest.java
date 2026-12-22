@@ -31,7 +31,7 @@ class DijkstraDevnetTest {
     private static final String SCRIPT_ADDRESS = "70d441227553a0f1a965fee7d60a0f724b368dd1bddbc208730fccebcf";
     private static final String INPUT = "5bcc3b8aeeadc34dd88de8f11af926c63f970d72da194ea9e66a5a8da43f4ab0#0";
     private static final String TX_ID = "c302d1c921362818bdf846f6faea6ed55a54188836d0f696b12c210b6b08b8e1";
-    private static final String REVISION = "dac0d7ab2dfdee1f9eda901589e3c6ac8eaa1899";
+    private static final String REVISION = "7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917";
 
     @TempDir Path work;
 
@@ -50,7 +50,7 @@ class DijkstraDevnetTest {
         Files.createDirectories(evidence);
         Path cache = Path.of(System.getenv().getOrDefault("CARDANO_NODE_CACHE",
                 HaskellCardanoNodeProcess.defaultCacheRoot().toString()));
-        var node = new HaskellCardanoNodeProcess(work, "11.2.0", cache);
+        var node = new HaskellCardanoNodeProcess(work, "11.3.0", cache);
         Path binary = node.ensureBinary();
         Path cli = binary.resolveSibling("cardano-cli");
         Path version = evidence.resolve("version.txt");
@@ -81,7 +81,7 @@ class DijkstraDevnetTest {
                 var params = query(cli, evidence.resolve("params-" + epoch + ".json"), "protocol-parameters");
                 assertEquals(10, params.required("protocolVersion").required("major").asInt());
                 assertEquals(epoch == 1 && fork, params.has("leiosCommitteeSize"));
-                if (epoch == 1 && fork) assertEquals(251, params.at("/costModels/PlutusV4").size());
+                if (epoch == 1 && fork) assertEquals(369, params.at("/costModels/PlutusV4").size());
                 query(cli, evidence.resolve("utxo-" + epoch + ".json"), "utxo", "--whole-utxo");
             }
             if (fork) spendAndReplay(cli, evidence);
@@ -100,7 +100,7 @@ class DijkstraDevnetTest {
             assertNotNull(stream);
             Files.copy(stream, work.resolve("spend.json"));
         }
-        assertEquals("2cc130189af38594ffa494bd37fb5293bc98cfa657afed48ee9c7ea50fc18ec6",
+        assertEquals("7dcc2a88c936a3c4dc11062792a832a03c3bb9ea0188fcc9096331087673fe0f",
                 sha256(evidence.resolve("params-1.json")));
         assertEquals("cf0aa2c6447ec9d703a56a5d30989614229f6d90fa7e175d2b89e51878fdeda6",
                 sha256(evidence.resolve("utxo-1.json")));
@@ -136,11 +136,8 @@ class DijkstraDevnetTest {
         Path source = Path.of(System.getProperty("devnet.pv10"));
         Path genesis = node.genesisDir();
         YanoGenesisFiles.copyRequiredGenesis(source, genesis);
-        try (var stream = getClass().getResourceAsStream("/dijkstra/genesis-11.2.0.json")) {
-            assertNotNull(stream);
-            Files.copy(stream, genesis.resolve(YanoGenesisFiles.DIJKSTRA_GENESIS_FILE));
-        }
-        assertEquals("c7f7760ba5491cb31bff548f880410e0bf288e016e2b1646bd978d9d490a9bb7",
+        node.ensureDijkstraGenesisIfNeeded();
+        assertEquals("a1e766a099b5696a9a93d0a69ac5082fad53722480878de2d5b233f0ea52a882",
                 sha256(genesis.resolve(YanoGenesisFiles.DIJKSTRA_GENESIS_FILE)));
         Path vrf = Files.copy(source.resolve("vrf.skey"), work.resolve("vrf.skey"));
         Files.setPosixFilePermissions(vrf, PosixFilePermissions.fromString("rw-------"));

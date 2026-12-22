@@ -10,7 +10,6 @@ import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 import org.yanoproject.api.util.DijkstraProfile;
@@ -101,7 +100,6 @@ class DijkstraNetworkTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.localYaci", matches = "true")
     @EnabledIfEnvironmentVariable(named = "YANO_DIJKSTRA_TESTNET", matches = ".+")
     void followsOrdinaryBlocksWithTheSameOfferAsMusashi(@TempDir Path directory) throws Exception {
         var config = Path.of(System.getenv("YANO_DIJKSTRA_TESTNET"));

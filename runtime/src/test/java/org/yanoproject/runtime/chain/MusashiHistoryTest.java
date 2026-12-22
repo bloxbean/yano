@@ -949,7 +949,7 @@ class MusashiHistoryTest implements HeaderValidationLedgerViewProvider {
         assertEquals(epoch, mapper.readTree(dir.resolve("tip.json").toFile()).required("epoch").intValue());
         var source = dir.resolve("protocol-parameters.json");
         assertThat(params).usingRecursiveComparison().ignoringExpectedNullFields()
-                .isEqualTo(DijkstraGenesis.load(source.toString()));
+                .isEqualTo(LeiosVoteFixture.enactedParameters(source));
         var enacted = mapper.readTree(source.toFile());
         assertEquals(12, enacted.required("protocolVersion").required("major").intValue());
         assertEquals(mapper.readTree(params.getCostModels().get(3)),

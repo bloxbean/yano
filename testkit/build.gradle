@@ -25,7 +25,7 @@ tasks.named('test') {
 }
 tasks.register('dijkstraDevnetTest', Test) {
     group = 'verification'
-    description = 'Produce a Conway control and a forced Conway to Dijkstra fork with cardano-node 11.2.0'
+    description = 'Produce a Conway control and a forced Conway to Dijkstra fork with cardano-node 11.3.0'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     filter { includeTestsMatching '*DijkstraDevnetTest' }

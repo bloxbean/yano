@@ -16,6 +16,7 @@ final class EndorserCandidate {
     private EndorserCandidate() {}
 
     static RawEbReferences references(List<byte[]> selected, ProtocolParamUpdate params) {
+        EndorserLimits.checkCount(selected.size());
         EndorserLimits.checkTransactions(selected, params);
         var entries = new Map();
         for (var tx : selected) {

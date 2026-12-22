@@ -17,9 +17,10 @@ capabilities from negotiation. Release with published upstream artifacts
 after the testnet and public-network regressions pass.
 
 - [x] Compile JuLC batch and CCL native evaluation and block writing into ordinary builds.
-- [ ] Compare Dijkstra pool refunds and retired voter removal with EpochSpec.
-- [ ] Enforce the ranking and endorser transaction count bounds.
-- [ ] Verify genesis decoding and forecast failures.
+- [x] Compare Dijkstra pool refunds and retired voter removal with EpochSpec.
+- [x] Enforce the ranking and endorser transaction count bounds.
+- [x] Verify genesis decoding and forecast failures.
+- [x] Pin the private reference producer and CLI outputs to 11.3.0.
 - [ ] Qualify V16 relay, restart, rollback and a fresh 11.3.0 differential run.
 
 ## Decision
