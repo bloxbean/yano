@@ -1,6 +1,7 @@
 package org.yanoproject.ledgerstate.governance;
 
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
+import com.bloxbean.cardano.yaci.core.model.governance.VoterType;
 import org.yanoproject.ledgerstate.governance.epoch.DRepExpiryCalculator;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
@@ -309,17 +310,8 @@ public class GovernanceStateStore {
 
     void removeDRepVotes(int type, String hash, WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay)
             throws RocksDBException {
-        // Proposal keys have the same 34-byte action id as vote keys. Probe once per
-        // live proposal instead of scanning every voter's choices.
         byte[] credential = HexUtil.decodeHexString(hash);
-        try (var it = db.newIterator(cfState)) {
-            for (it.seek(new byte[]{PREFIX_GOV_ACTION}); it.isValid(); it.next()) {
-                var action = it.key();
-                if (action[0] != PREFIX_GOV_ACTION) break;
-                removeVote(voteKey(action, type, credential), batch, deltaOps, overlay);
-            }
-            it.status();
-        }
+        removeLiveVotes(type, credential, batch, deltaOps, overlay);
         // New proposals and votes in the same block are still in the write batch.
         for (int i = deltaOps.size() - 1; i >= 0; i--) {
             var op = deltaOps.get(i);
@@ -327,6 +319,27 @@ public class GovernanceStateStore {
             if (op.opType() == OP_PUT && vote.length == 64 && vote[0] == PREFIX_VOTE && vote[35] == type
                     && Arrays.equals(credential, 0, credential.length, vote, 36, vote.length))
                 removeVote(vote, batch, deltaOps, overlay);
+        }
+    }
+
+    /** Dijkstra POOLREAP runs between blocks, so all live proposals are already durable. */
+    public void removePoolVotes(String pool, WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay)
+            throws RocksDBException {
+        removeLiveVotes(VoterType.STAKING_POOL_KEY_HASH.ordinal(), HexUtil.decodeHexString(pool),
+                batch, deltaOps, overlay);
+    }
+
+    private void removeLiveVotes(int type, byte[] credential, WriteBatch batch, List<DeltaOp> deltaOps,
+                                 BatchStateOverlay overlay) throws RocksDBException {
+        // Proposal keys have the same 34-byte action id as vote keys. Probe once per
+        // live proposal instead of scanning every voter's choices.
+        try (var it = db.newIterator(cfState)) {
+            for (it.seek(new byte[]{PREFIX_GOV_ACTION}); it.isValid(); it.next()) {
+                var action = it.key();
+                if (action[0] != PREFIX_GOV_ACTION) break;
+                removeVote(voteKey(action, type, credential), batch, deltaOps, overlay);
+            }
+            it.status();
         }
     }
 

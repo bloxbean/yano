@@ -15,11 +15,17 @@ import com.bloxbean.cardano.yaci.core.model.certs.StakePoolId;
 import com.bloxbean.cardano.yaci.core.model.certs.StakeRegistration;
 import com.bloxbean.cardano.yaci.core.model.certs.VoteDelegCert;
 import com.bloxbean.cardano.yaci.core.model.governance.Drep;
+import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
+import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
+import com.bloxbean.cardano.yaci.core.model.governance.VoterType;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.archive.EpochArchiveStagingSink;
 import org.yanoproject.api.config.YanoPropertyKeys;
 import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
+import org.yanoproject.ledgerstate.governance.GovernanceBlockProcessor;
+import org.yanoproject.ledgerstate.governance.GovernanceStateStore.VoterKey;
+import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -235,6 +241,43 @@ class DefaultAccountStateStorePoolLifecycleTest {
         store.processPoolReap(12, epochStartSlot(12), calculator);
         assertThat(store.getRewardBalance(0, CREDENTIAL_HASHES.getFirst()))
                 .contains(expectedRefund);
+    }
+
+    @Test
+    void dijkstraReapRemovesOnlyTheRetiringPoolsVotesAndRollbackRestoresThem() throws Exception {
+        configureDijkstra();
+        prepareRetiringPool();
+        var governance = rocks.governanceStore();
+        store.setGovernanceBlockProcessor(new GovernanceBlockProcessor(governance, epochParams()));
+        var retiring = new VoterKey(VoterType.STAKING_POOL_KEY_HASH.ordinal(), POOL_HASH);
+        var staying = new VoterKey(VoterType.STAKING_POOL_KEY_HASH.ordinal(), "cc".repeat(28));
+        var drep = new VoterKey(VoterType.DREP_KEY_HASH.ordinal(), POOL_HASH);
+        String id = "99".repeat(32);
+        var proposal = new GovActionRecord(BigInteger.ONE, REWARD_ACCOUNT, 10, 20,
+                GovActionType.INFO_ACTION, null, null, null, 10L);
+        try (var batch = new WriteBatch(); var options = new WriteOptions()) {
+            for (int index = 0; index < 2; index++) {
+                governance.storeProposal(new GovActionId(id, index), proposal, batch, new ArrayList<>());
+                for (var voter : List.of(retiring, staying, drep)) {
+                    governance.storeVote(id, index, voter.voterType(), voter.voterHash(), 1,
+                            batch, new ArrayList<>(), null);
+                }
+            }
+            rocks.db().write(options, batch);
+        }
+        store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        for (int index = 0; index < 2; index++) {
+            assertThat(governance.getVotesForProposal(id, index)).containsOnlyKeys(staying, drep);
+        }
+        applyBlockWithCerts(3, epochStartSlot(12) + 1, poolRegistration());
+        assertThat(governance.getVotesForProposal(id, 0)).doesNotContainKey(retiring);
+        store.rollbackToSlot(epochStartSlot(12) - 1);
+        for (int index = 0; index < 2; index++) {
+            assertThat(governance.getVotesForProposal(id, index)).containsOnlyKeys(retiring, staying, drep);
+        }
+        applyBlockWithCerts(3, epochStartSlot(11) + 1, poolRegistration());
+        store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        assertThat(governance.getVotesForProposal(id, 0)).containsKey(retiring);
     }
 
     @Test

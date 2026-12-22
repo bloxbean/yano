@@ -209,6 +209,7 @@ final class PoolReapProcessor {
 
     private void reapPools(int epoch, Progress initial, MutableMetrics metrics) {
         Progress progress = initial;
+        var governance = store.isDijkstraOrLater(epoch) ? store.getGovernanceBlockProcessor() : null;
         while (true) {
             PoolReapPlan remaining = buildPlan(epoch);
             String durablePoolCursor = progress.lastPoolHash();
@@ -263,6 +264,9 @@ final class PoolReapProcessor {
                     }
 
                     try {
+                        if (governance != null) {
+                            governance.getGovernanceStore().removePoolVotes(entry.poolHash(), batch, deltaOps, overlay);
+                        }
                         store.deleteStateWithDelta(
                                 DefaultAccountStateStore.poolDepositKey(entry.poolHash()),
                                 batch, deltaOps, overlay);
