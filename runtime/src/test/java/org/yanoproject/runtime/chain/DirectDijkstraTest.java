@@ -31,7 +31,8 @@ class DirectDijkstraTest {
     void directGenesisSurvivesRestartAndAcceptsCheckedSuccessor() throws Exception {
         try (var node = open()) {
             assertThat(node.applyDijkstra(Files.readAllBytes(root().resolve("w51-0.cbor")), null)).isZero();
-            assertThat(node.chain.getEraStartSlot(Era.Dijkstra.getValue())).hasValue(1);
+            assertThat(node.chain.getTip().getSlot()).isOne();
+            assertThat(node.chain.getEraStartSlot(Era.Dijkstra.getValue())).hasValue(0);
             assertThat(node.accounts.dijkstraProfile()).isEqualTo(DijkstraProfile.CURRENT);
             var params = node.accounts.getParamTracker().getResolvedParams(0);
             assertThat(params.getProtocolMajorVer()).isEqualTo(12);
@@ -41,6 +42,7 @@ class DirectDijkstraTest {
         }
         try (var node = open()) {
             assertThat(node.chain.getTip().getBlockNumber()).isZero();
+            assertThat(node.chain.getFirstNonByronEraStartSlot()).hasValue(0);
             assertThat(node.applyDijkstra(Files.readAllBytes(root().resolve("w51-1.cbor")), null)).isZero();
             assertThat(node.chain.getTip().getBlockNumber()).isOne();
         }

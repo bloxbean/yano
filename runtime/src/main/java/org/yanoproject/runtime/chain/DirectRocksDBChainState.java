@@ -629,7 +629,8 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
     synchronized void storeDijkstraGenesis(byte[] hash, long slot, byte[] block, byte[] localHeader) {
         try (var batch = new WriteBatch(); var options = new WriteOptions()) {
             if (localHeader != null) stageHeader(batch, hash, 0L, slot, localHeader);
-            batch.put(metadataHandle, eraStartKey(Era.Dijkstra.getValue()), longToBytes(slot));
+            // A direct genesis has no Byron slots, even if block zero arrives several slots later.
+            batch.put(metadataHandle, eraStartKey(Era.Dijkstra.getValue()), longToBytes(0));
             stageBody(batch, hash, 0, slot, block, null);
             db.write(options, batch);
         } catch (RocksDBException e) {
