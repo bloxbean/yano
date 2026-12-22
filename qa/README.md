@@ -27,6 +27,8 @@ qa/release-qa.sh --render qa/results/<run-id> # re-render after adding triage no
 | `load` (opt-in) | `load-jvm` | `compat-tests/` load and chained-transaction cases on a fresh node |
 | `docker` | `docker-dist` | Compose bundle on devnet: launcher, read-only config and writable network mounts, API sweep, snapshot restore, edited and new profiles, instance ownership, older `config/env`, projection history, in-place upgrade from the unnamed-project layout |
 | `docker-public` (opt-in) | `docker-public` | Compose bundle syncing preprod (`wallet,small`), preview (`small`) and mainnet (`wallet,medium`) to a target epoch; needs internet |
+| `dijkstra` (opt-in) | `haskell-dijkstra-sync-{jvm,native}` | A private Haskell 11.3.0 producer enacts PV12 and a second Haskell node follows Yano across the fork and two further epochs |
+| | `dijkstra-reference-jvm` | Forced epoch transition, Conway control and offline Musashi replay |
 | `ledger-rules` (opt-in) | `ledger-rules-native` | ADR-056 Phase 7c: the same transaction workload (`NativeParityWorkloadTest`) against a JVM and a native devnet producer with `engine: java-julc` (the default, julc phase 2; admission shadow `scalus`, shadow sync `java-julc,java-scalus` on the producer and a follower), with `engine: java-scalus` (Scalus phase 2), and with the legacy `scalus` path, at protocol versions 9, 10 and 11; every verdict, shadow counter and dump must be identical, and native dumps must replay on the JVM. |
 
 A full default run takes about 2-3 hours, most of it in the Haskell tests.
@@ -147,8 +149,18 @@ to the ledger rules or the ledger state.
 
 ## Dijkstra reference checks
 
+Use the `test-haskell-dijkstra-sync` skill or run the following from the checkout
+with the [upstream build pins](dijkstra.md#node-1130). The two sync jobs
+require the exact 11.3.0 release, including the bundled CLI and Dijkstra genesis.
+
+```bash
+HASKELL_NODE_VERSION=11.3.0 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
+qa/release-qa.sh --only haskell-dijkstra-sync-jvm,haskell-dijkstra-sync-native
+```
+
+Select `--categories dijkstra` to include the reference checks.
 Run `qa/release-qa.sh --only epoch-crossing-jvm,dijkstra-reference-jvm` for the
 existing Conway development network and the opt-in [ADR-066 qualification checks](dijkstra.md).
 The second job uses the pinned node cache described in [testkit](../testkit/README.md).
 It does not change the default release categories. Check the capability matrix
-before interpreting a pass. The writer gate passes with the local CCL fix. The catalog snapshot still fails it.
+before interpreting a pass. CCL 0.8.0-pre9 includes the unified writer.

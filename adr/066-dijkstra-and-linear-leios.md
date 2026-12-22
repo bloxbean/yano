@@ -21,7 +21,10 @@ after the testnet and public-network regressions pass.
 - [x] Enforce the ranking and endorser transaction count bounds.
 - [x] Verify genesis decoding and forecast failures.
 - [x] Pin the private reference producer and CLI outputs to 11.3.0.
-- [ ] Qualify V16 relay, restart, rollback and a fresh 11.3.0 differential run.
+- [x] Compare a strict V16 follower at a common live Musashi tip with 11.3.0, including complete UTxO, and recover from a graceful and abrupt restart.
+- [x] Verify a governance-enacted PV11 to PV12 transition through a three-node chain. Run [the private fork suite](../qa/dijkstra.md#governance-fork-on-cardano-node-1130) through epoch 4 for reward split coverage.
+- [ ] Qualify continuous V16 relay after the announcement fix and compare an independently selected competing fork through rollback.
+- [ ] Repeat the public network and release checks with published artifacts.
 
 ## Decision
 

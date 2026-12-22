@@ -20,7 +20,7 @@ HTTP_A=${HTTP_A:-7171}
 N2N_A=${N2N_A:-13441}
 HTTP_B=${HTTP_B:-7172}
 N2N_B=${N2N_B:-13442}
-HS_PORT=3103
+HS_PORT=${HS_PORT:-3103}
 HS_EKG=12889
 HS_PROM=12899
 
@@ -101,11 +101,11 @@ prepare_haskell() { # <hs_dir> <yano_n2n_port> <genesis_dir>
   sed "s/13337/$yport/g" "$src/files/topology.json" > "$hs/files/topology.json"
 }
 
-start_haskell() { # <hs_dir> <logfile>
+start_haskell() { # <hs_dir> <logfile> [producer options...]
   cd "$1" || return 1
   ./bin/cardano-node run --topology files/topology.json --database-path db \
     --socket-path db/node.socket --host-addr 127.0.0.1 --port $HS_PORT \
-    --config configuration.json > "$2" 2>&1 &
+    --config configuration.json "${@:3}" > "$2" 2>&1 &
   HS_PID=$!
   cd - >/dev/null
   track_pid $HS_PID "haskell-$HS_PORT"

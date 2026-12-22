@@ -14,7 +14,7 @@
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 QA_DIR=$REPO/qa
 # The harness ports are fixed for release QA (common.sh honours inherited values for manual runs).
-unset HTTP_A N2N_A HTTP_B N2N_B
+unset HTTP_A N2N_A HTTP_B N2N_B HS_PORT
 export REPO QA_HOME=${QA_HOME:-$QA_DIR/work}
 export QA_BIN=${QA_BIN:-$QA_HOME/bin}
 
@@ -33,6 +33,8 @@ compat-native|compat|native|SDK compatibility: CCL, Mesh, Evolution|40|qa/harnes
 load-jvm|load|jvm|SDK load and chained transactions|60|qa/harness/compat.sh jvm "qa-$RUN_ID-load-jvm" --load-only
 docker-dist|docker|jvm|Docker Compose bundle on devnet: launcher, mounts, API, snapshots, upgrade|30|qa/harness/docker-dist.sh
 docker-public|docker-public|jvm|Docker Compose bundle on preprod, preview and mainnet|75|qa/harness/docker-public.sh
+haskell-dijkstra-sync-jvm|dijkstra|jvm|11.3.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh jvm
+haskell-dijkstra-sync-native|dijkstra|native|11.3.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh native
 dijkstra-reference-jvm|dijkstra|jvm|Dijkstra transition and Musashi offline replay|15|qa/harness/dijkstra-reference.sh
 ledger-rules-native|ledger-rules|native|Validation engines: JVM vs native parity (java-julc, java-scalus, scalus; PV 9-11)|90|qa/harness/ledger-rules-native-parity.sh'
 DEFAULT_CATEGORIES=l1,e2e,compat,docker
@@ -226,7 +228,7 @@ EOF
   case " $BUILD_FAILED " in *" jvm "*) [ "$mode" = jvm ] && blocked="JVM build failed" ;; esac
   [ -z "$blocked" ] && [ "$mode" = jvm ] && [ ! -f "$QA_BIN/yano.jar" ] && blocked="no JVM jar"
   case $id in docker-*) [ "$DOCKER_OK" = 1 ] || blocked="Docker is not running" ;; esac
-  case $id in haskell-sync-*|past-time-travel-*|sparse-backfill)
+  case $id in haskell-sync-*|haskell-dijkstra-sync-*|past-time-travel-*|sparse-backfill)
     [ "$HASKELL_OK" = 1 ] || blocked="Haskell node setup incomplete: $HASKELL_MISSING missing" ;; esac
   if [ -n "$blocked" ]; then
     say "SKIP  $id ($blocked)"; write_result "$id" "$cat" "$mode" "$title" BLOCKED "$blocked" 0 0 "$started"; continue
@@ -246,6 +248,7 @@ EOF
   reason=$(printf '%s' "$verdict" | sed -E 's/^VERDICT: [A-Z]+ *//; s/^\((.*)\)$/\1/')
   if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then status=TIMEOUT; reason="exceeded ${mins} min"
   elif grep -q 'IS BUSY' "$logf" && [ "$rc" = 2 ]; then status=BLOCKED; reason="harness port busy"
+  elif [ "$rc" = 2 ] && [ "${verdict#VERDICT: BLOCKED}" != "$verdict" ]; then status=BLOCKED
   elif [ "${verdict#VERDICT: PASS}" != "$verdict" ]; then status=PASS
   elif [ -n "$verdict" ]; then status=FAIL
   elif [ "$rc" = 0 ]; then status=PASS

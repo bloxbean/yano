@@ -30,6 +30,37 @@ with their Gradle `publishToMavenLocal` tasks. Run Yano with
   :ledger-conformance:test --tests '*DijkstraImpTest' :runtime:test --tests '*MusashiDijkstraTest'
 ```
 
+### Governance fork on cardano-node 11.3.0
+
+Use [the separate sync jobs](README.md#dijkstra-reference-checks) to run the same
+private network on the JVM and native binary. The Haskell producer starts in
+Conway at PV11. Only the private copies of the two hard-fork voting thresholds
+are zero. A fresh funded key submits a governance action with a 1,000 ADA
+deposit. The producer has no upstream peers. A second Haskell node can
+only reach it through Yano. Preserve strict Praos validation from origin.
+
+| Epoch | Required observation |
+|---|---|
+| 0 | The receiver and Yano agree on a Conway block. Genesis deposits are reconciled at the first boundary. |
+| 1 | The proposed action is ratified and the deposit is held. PV11 remains active. |
+| 2 | The same action is enacted. Check the PV12 header, all 369 Plutus V4 costs, proposal refund, accepted spend and rejected replay. |
+| 3 | The first reward update computed in Dijkstra still uses PV11 for the cost and margin split. |
+| 4 | The next update applies PV12 floors. The receiver has the unspent output from epoch 2. |
+
+Compare the receiver's hash at its exact height with Yano. Compare the
+producer's nonce, treasury, reserves and protocol version with Yano in
+each epoch. Starting at epoch 1, also compare the total deposit obligation,
+fees and every registered reward balance at the boundary. The only
+transactions are the proposal and the post-transition spend, both
+submitted outside the boundary samples. Check lovelace as integers.
+A previous run before [the split correction](https://github.com/bloxbean/yano/pull/444)
+followed the same chain but overestimated the epoch 3 treasury by
+37,908,075 lovelace and reserves by one lovelace.
+
+The separate forced transition in `DijkstraDevnetTest` retains PV10.
+Keep it for its deterministic fixtures. The governance run uses ordinary
+ranking blocks. Use the Musashi run to check certified endorser data.
+
 ## Daemon qualification
 
 Use the local dependencies below with [Yaci #292](https://github.com/bloxbean/yaci/pull/292)
@@ -232,7 +263,7 @@ are offline.
 | Reference | What a passing run establishes | What still needs evidence |
 |---|---|---|
 | Yano JVM Conway devnet | The existing producer crosses two short epochs | Native, Docker, consumer and public network regressions |
-| Haskell 11.3.0 local devnet | Conway control, forced transition at epoch 1, spend and replay rejection | Enacted PV12 and identical Yano state |
+| Haskell 11.3.0 local devnet | Conway control, forced transition and [governance fork](#governance-fork-on-cardano-node-1130) | Certified endorser traffic and nonzero voting thresholds |
 | DijkstraNet, magic 6 | Ten-field header and unified body verification | Live independent validation |
 | Musashi w49, magic 164 | Twelve-field headers, 31,395 announcement, 31,396 companion, 236 ordered IDs and exact replies | Continuous failover and multi-epoch validation |
 
