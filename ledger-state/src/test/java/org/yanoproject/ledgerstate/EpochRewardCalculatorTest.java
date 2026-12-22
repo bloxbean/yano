@@ -43,10 +43,10 @@ class EpochRewardCalculatorTest {
             }
         };
         assertThat(EpochRewardCalculator.PoolFloors.from(params, 1).cost()).isZero();
-        // Rewards computed in epoch 3 use the translated previous PParams (epoch 2).
+        // Previous PParams gain the extension at the fork but retain PV11 for the reward split.
         var translated = EpochRewardCalculator.PoolFloors.from(params, 2);
-        assertThat(translated.cost()).isEqualTo(params.getMinPoolCost(2));
-        assertThat(translated.margin()).isEqualByComparingTo("0.015");
+        assertThat(translated.cost()).isZero();
+        assertThat(translated.margin()).isZero();
         assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 2)).isEqualTo(3);
         assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 3)).isEqualTo(3);
         var floors = EpochRewardCalculator.PoolFloors.from(params, 3);

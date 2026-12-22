@@ -1009,8 +1009,7 @@ public class EpochRewardCalculator {
     // Dijkstra Rewards.hs applies floors at reward time. Do not change active stake to
     // approximate a leverage cap. That cap only changes sigma-prime inside maxPool'.
     record PoolFloors(BigInteger cost, UnitInterval minimumMargin) {
-        // W49 translates both current and previous PParams. The first reward update built
-        // in Dijkstra uses the previous epoch's economics plus the new fields from the upgrade.
+        // Dijkstra translates both current and previous PParams, including pledge leverage.
         static int extensionEpoch(EpochParamProvider params, int epoch) {
             return params.getProtocolMajor(epoch) == 11 && params.getProtocolMajor(epoch + 1L) == 12
                     ? epoch + 1 : epoch;
@@ -1019,7 +1018,10 @@ public class EpochRewardCalculator {
         static PoolFloors from(EpochParamProvider params, int epoch) {
             int extension = extensionEpoch(params, epoch);
             if (params.getProtocolMajor(extension) < 12) return new PoolFloors(BigInteger.ZERO, null);
-            var margin = params.getMinPoolMargin(extension);
+            // Ledger 3fba3781, Shelley/Rewards.hs:305-308,349-356. Both splits clamp only
+            // at PV12. Translated PV11 still uses registered values, even with a leverage cap.
+            if (extension != epoch) return new PoolFloors(BigInteger.ZERO, new UnitInterval(BigInteger.ZERO, BigInteger.ONE));
+            var margin = params.getMinPoolMargin(epoch);
             if (margin == null) throw new IllegalStateException("Missing Dijkstra minimum pool margin");
             return new PoolFloors(params.getMinPoolCost(epoch), margin);
         }
