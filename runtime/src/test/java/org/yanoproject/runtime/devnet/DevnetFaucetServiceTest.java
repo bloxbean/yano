@@ -12,17 +12,32 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DevnetFaucetServiceTest {
+    private static final String PAYMENT_ADDRESS =
+            "addr_test1qz2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3jcu5d8ps7zex2k2xt3uqxgjqnnj83ws8lhrn648jjxtwq2ytjqp";
+
+    @Test
+    void malformedShelleyAddressDoesNotMutateOrDegradeTheDevnet() {
+        var store = FakeUtxoStore.enabled();
+        var service = new DevnetFaucetService(() -> true, () -> true, () -> store,
+                (operation, message, failure) -> { throw new AssertionError("Bad input degraded the node", failure); });
+        String bad = "addr_test1qpzry9x8gf2tvdw0s3jn54khce6mua7lg5f0u37t9k0cc6qf9s6q";
+        var error = assertThrows(IllegalArgumentException.class, () -> service.fundAddress(bad, 1));
+        assertEquals("Malformed Shelley payment address: " + bad, error.getMessage());
+        assertEquals(null, store.address);
+        assertEquals("tx", service.fundAddress(PAYMENT_ADDRESS, 1).txHash());
+    }
+
     @Test
     void fundAddressInjectsFaucetUtxoAndReturnsReference() {
         FakeUtxoStore store = new FakeUtxoStore(true, "abc123");
         DevnetFaucetService service = new DevnetFaucetService(() -> true, () -> true, () -> store);
 
-        var result = service.fundAddress("addr_test1...", 42L);
+        var result = service.fundAddress(PAYMENT_ADDRESS, 42L);
 
         assertEquals("abc123", result.txHash());
         assertEquals(0, result.index());
         assertEquals(42L, result.lovelace());
-        assertEquals("addr_test1...", store.address);
+        assertEquals(PAYMENT_ADDRESS, store.address);
         assertEquals(42L, store.lovelace);
     }
 
@@ -56,7 +71,7 @@ class DevnetFaucetServiceTest {
                 producerSubsystem::hasProduction,
                 () -> store);
 
-        var result = service.fundAddress("addr_test1...", 7L);
+        var result = service.fundAddress(PAYMENT_ADDRESS, 7L);
 
         assertEquals("slotleader-tx", result.txHash());
         assertEquals(7L, result.lovelace());
