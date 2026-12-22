@@ -181,7 +181,10 @@ below from 18 December 2026 used the W49a build.
 1. The TCP test starts the normal server, submits a historical transaction
    to a recording admission handler and verifies the retained 31,395–31,396
    pair on a second connection. The protocol 18 window test issues 1,000
-   requests, consumes two replies, then cancels 998 and checks Done.
+   requests. The peer receives the original announcing header, then offers
+   for the body and transactions. The test cancels 997 unused credits and
+   checks Done. Headers older than 300 seconds remain eligible for retained
+   data fetches without triggering new offers.
 2. For the external check, use a disposable copy of a caught-up W49a
    database. Restart with networking disabled, empty topology and only
    loopback connectivity. Verify that the node reports CaughtUp. Set

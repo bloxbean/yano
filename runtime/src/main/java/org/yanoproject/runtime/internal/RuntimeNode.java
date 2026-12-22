@@ -1600,7 +1600,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             if (configuredDijkstra() && config.isEnableClient() && !config.isEnablePipelinedSync())
                 throw new IllegalStateException("Dijkstra requires pipelined sync");
             syncSubsystem.setDijkstraFollower(ledgerStateSubsystem.dijkstraFollower(validationEngines));
-            serveSubsystem.configureLeios(upgrade);
+            serveSubsystem.configureLeios(upgrade, this::slotToUnixTime);
             checkStoredEra();
         }
         try {

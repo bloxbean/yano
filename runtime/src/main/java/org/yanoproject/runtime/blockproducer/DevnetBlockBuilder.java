@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.blockproducer;
 
 import org.yanoproject.ledger.rules.dijkstra.ExecutionUnitTotal;
+import org.yanoproject.runtime.chain.ShelleyHeaderEnvelope;
 import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import co.nstant.in.cbor.model.*;
@@ -33,12 +34,6 @@ import java.util.Objects;
 @Slf4j
 public class DevnetBlockBuilder {
 
-    // BlockHeaderType (used in ChainSync MsgRollForward / SerialisedHeader):
-    //   Byron=0, Shelley=1, Allegra=2, Mary=3, Alonzo=4, Babbage=5, Conway=6
-    // It differs from the BlockType of the block envelope (Conway=7, RawBlockBody.block) because Byron has two block
-    // sub-types (EBB + Main) but one header type. This matches gouroboros: BlockHeaderTypeConway=6.
-    protected static final int CONWAY_HEADER_TYPE = 6;      // For ChainSync headers
-    private static final int DIJKSTRA_HEADER_TYPE = 7;
     private static final int HASH_LENGTH = 32;
     private static final int VKEY_LENGTH = 32;
     private static final int VRF_VKEY_LENGTH = 32;
@@ -189,12 +184,7 @@ public class DevnetBlockBuilder {
         byte[] blockHash = RawHeader.of(CborSpan.of(headerArrayBytes), body.era()).hash();
 
         byte[] blockCbor = body.block(headerArrayBytes);
-        Array wrappedHeader = new Array();
-        wrappedHeader.add(new UnsignedInteger(body.era() == Era.Dijkstra ? DIJKSTRA_HEADER_TYPE : CONWAY_HEADER_TYPE));
-        ByteString headerByteString = new ByteString(headerArrayBytes);
-        headerByteString.setTag(24L);
-        wrappedHeader.add(headerByteString);
-        byte[] wrappedHeaderCbor = CborSerializationUtil.serialize(wrappedHeader);
+        byte[] wrappedHeaderCbor = ShelleyHeaderEnvelope.encode(body.era(), headerArrayBytes);
 
         log.debug("Built block #{} at slot {} with {} txs, bodySize={}, blockHash={}",
                 blockNumber, slot, txCount, body.size(), HexUtil.encodeHexString(blockHash));

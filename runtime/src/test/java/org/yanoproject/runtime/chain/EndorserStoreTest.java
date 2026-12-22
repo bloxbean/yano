@@ -87,6 +87,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.nio.ByteBuffer;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -261,7 +262,7 @@ class EndorserStoreTest {
                 var server = new ServerBootstrap().group(group).channel(NioServerSocketChannel.class)
                         .childHandler(new ChannelInitializer<SocketChannel>() {
                             @Override protected void initChannel(SocketChannel channel) {
-                                var notify = new LeiosNotifyResponder(db, worker, 9000);
+                                var notify = new LeiosNotifyResponder(db, worker, 9000, slot -> Instant.now().getEpochSecond() - 10);
                                 var fetch = new LeiosFetchResponder(db, worker, 9000, 310000);
                                 new NodeServerSession(channel, N2NVersionTableConstant.forLeiosFetch(164),
                                         db, null, null, List.of(() -> fetch, () -> notify));
@@ -286,7 +287,7 @@ class EndorserStoreTest {
             try {
                 var work = new ArrayDeque<Runnable>();
                 var agent = new LeiosFetchResponder(db, work::add, 9000, 310000);
-                var notifications = new LeiosNotifyResponder(db, work::add, 9000);
+                var notifications = new LeiosNotifyResponder(db, work::add, 9000, slot -> Instant.now().getEpochSecond() - 10);
                 var versions = N2NVersionTableConstant.forLeiosFetch(164);
                 new NodeServerSession(channel, versions, db, null, null, List.of(() -> agent, () -> notifications));
                 channel.pipeline().fireChannelActive();
@@ -297,6 +298,9 @@ class EndorserStoreTest {
                 notifications.offer(point);
                 channel.writeInbound(frame(18, new MsgLeiosNotificationRequestNext().serialize()));
                 assertThat(work).hasSize(1);
+                work.remove().run();
+                assertThat(muxPayload(channel, 18)).isEqualTo(announcement());
+                channel.writeInbound(frame(18, new MsgLeiosNotificationRequestNext().serialize()));
                 work.remove().run();
                 assertThat(muxPayload(channel, 18)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
                 channel.writeInbound(frame(19, request.serialize()));
@@ -381,10 +385,17 @@ class EndorserStoreTest {
 
     private static LeiosNotifyResponder notifications(EndorserStore store, EmbeddedChannel channel,
                                                         ArrayDeque<Runnable> work, int version) {
-        var agent = new LeiosNotifyResponder(store, work::add, 9000);
+        var agent = new LeiosNotifyResponder(store, work::add, 9000, slot -> Instant.now().getEpochSecond() - 10);
         agent.setChannel(channel);
         agent.setProtocolVersion(new AcceptVersion(version, new N2NVersionData(164, false, 0, false)));
         return agent;
+    }
+
+    private byte[] announcement() {
+        var header = RawBlock.of(parent).header().bytes();
+        // [4, [7, #6.24(original Dijkstra header)]]
+        return ByteBuffer.allocate(9 + header.length)
+                .put(HexFormat.of().parseHex("82048207d81859")).putShort((short) header.length).put(header).array();
     }
 
     private static byte[] notification(EmbeddedChannel channel) {
@@ -408,16 +419,8 @@ class EndorserStoreTest {
             agent.receiveResponse(channel, agent.deserializeResponse(next.serialize()));
             assertThat(work).hasSize(1);
             work.remove().run();
-            assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
+            assertThat(notification(channel)).isEqualTo(announcement());
             agent.receiveResponse(next);
-            work.remove().run();
-            assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockTxsOffer(point).serialize());
-
-            agent.receiveResponse(next);
-            work.remove().run(); // No duplicate offer while the certified tip is unchanged.
-            assertThat(work).isEmpty();
-            assertThat(channel.outboundMessages()).isEmpty();
-            agent.offer(point);
             work.remove().run();
             assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
             agent.receiveResponse(next);
@@ -432,7 +435,7 @@ class EndorserStoreTest {
     }
 
     @Test
-    void w49NotificationWindowRepliesInOrderAndCancelsOnlyUnusedCredits(@TempDir Path dir) throws Exception {
+    void notificationWindowRepliesInOrderAndCancelsOnlyUnusedCredits(@TempDir Path dir) throws Exception {
         var work = new ArrayDeque<Runnable>();
         var channel = new EmbeddedChannel();
         try (var db = new DirectRocksDBChainState(dir.toString())) {
@@ -445,14 +448,41 @@ class EndorserStoreTest {
             apply(db);
             agent.onNewDataAvailable();
             while (!work.isEmpty()) work.remove().run();
+            assertThat(notification(channel)).isEqualTo(announcement());
             assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
             assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockTxsOffer(point).serialize());
+            agent.offer(point);
+            agent.onNewDataAvailable();
+            while (!work.isEmpty()) work.remove().run();
+            assertThat(channel.outboundMessages()).isEmpty();
             agent.receiveResponse(new MsgQuit());
             channel.runPendingTasks();
-            for (int i = 0; i < 998; ++i) assertThat(notification(channel)).isEqualTo(new MsgCanceled().serialize());
+            for (int i = 0; i < 997; ++i) assertThat(notification(channel)).isEqualTo(new MsgCanceled().serialize());
             assertThat(notification(channel)).isEqualTo(new MsgDone().serialize());
             assertThat(agent.isDone()).isTrue();
             assertThat(channel.outboundMessages()).isEmpty();
+        } finally {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void staleCertifiedTipRemainsFetchableWithoutAnOffer(@TempDir Path dir) throws Exception {
+        var channel = new EmbeddedChannel();
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            seedParent(db);
+            apply(db);
+            var agent = new LeiosNotifyResponder(db, Runnable::run, 9000,
+                    slot -> Instant.now().getEpochSecond() - 301);
+            agent.setChannel(channel);
+            agent.setProtocolVersion(new AcceptVersion(16, new N2NVersionData(164, false, 0, false)));
+            agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+            assertThat(channel.outboundMessages()).isEmpty();
+            assertThat(db.references(request, 9000).getEndorserBlock().getCbor()).isEqualTo(references);
+            agent.receiveResponse(new MsgQuit());
+            channel.runPendingTasks();
+            assertThat(notification(channel)).isEqualTo(new MsgCanceled().serialize());
+            assertThat(notification(channel)).isEqualTo(new MsgDone().serialize());
         } finally {
             channel.finishAndReleaseAll();
         }
@@ -729,7 +759,8 @@ class EndorserStoreTest {
             apply(db);
             var server = new ServeSubsystem(port, 164, db, admission, false, LoggerFactory.getLogger(getClass()));
             server.configureLeios(DijkstraGenesis.read(Path.of(getClass()
-                    .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString(), null));
+                    .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString(), null),
+                    slot -> Instant.now().getEpochSecond() - 10);
             try {
                 server.start();
                 exchangeTransaction(port, 10);

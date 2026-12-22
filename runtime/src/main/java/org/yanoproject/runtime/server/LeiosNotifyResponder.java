@@ -8,6 +8,7 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.LeiosNotifyAgentListe
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.LeiosNotifyState;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgCanceled;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgDone;
+import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBlockAnnouncement;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBlockOffer;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBlockTxsOffer;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosNotificationRequestNext;
@@ -15,20 +16,27 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgQuit;
 import io.netty.channel.Channel;
 import org.yanoproject.runtime.chain.EndorserStore;
 
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.Executor;
+import java.util.function.LongUnaryOperator;
 
-/** W49 availability hints for retained companions. */
+/** Consensus 11b9ebb2, LeiosNotify/Client/State.hs requires a prior announcement on this session. */
 public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentListener> {
-    // W49a cardano-node starts with 1,000 pipelined RequestNext messages.
+    // cardano-node 11.3.0 starts with 1,000 pipelined RequestNext messages.
     // Count credits only. No per-request task or payload is retained.
     private static final int WINDOW = 1000;
+    // LeiosNotify/Client/Announcements/Validation.hs, defaultLeiosAnnouncementAgeLimits.
+    private static final long MAX_SEND_AGE_SECONDS = 300;
+    private final LongUnaryOperator slotToUnixTime;
     private int outstanding;
     private final EndorserStore store;
     private final Executor worker;
     private final int referenceBytes;
     private LeiosPoint latest;
-    private LeiosPoint transactions;
+    private enum Stage { ANNOUNCEMENT, BODY, TRANSACTIONS }
+    private Stage stage = Stage.ANNOUNCEMENT;
+    private LeiosPoint current;
     private boolean reading;
     private boolean writing;
     private boolean quitting;
@@ -36,7 +44,9 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
     private boolean tipChanged;
     private LeiosPoint lastOffered;
 
-    public LeiosNotifyResponder(EndorserStore store, Executor worker, int referenceBytes) {
+    public LeiosNotifyResponder(EndorserStore store, Executor worker, int referenceBytes,
+                                LongUnaryOperator slotToUnixTime) {
+        this.slotToUnixTime = Objects.requireNonNull(slotToUnixTime);
         this.store = Objects.requireNonNull(store);
         this.worker = Objects.requireNonNull(worker);
         if (referenceBytes <= 0) throw new IllegalArgumentException("Invalid reference limit");
@@ -51,7 +61,7 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
     public synchronized void onNewDataAvailable() {
         // Only an accepted V16 RequestNext can enter Busy. Idle peers pay no read cost.
         if (currentState != LeiosNotifyState.StBusy || reading || writing || quitting
-                || latest != null || transactions != null) return;
+                || latest != null || current != null) return;
         if (checkingTip) {
             tipChanged = true;
             return;
@@ -69,7 +79,7 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
         try {
             var point = store.certifiedTip().orElse(null);
             synchronized (this) {
-                if (point != null && !point.equals(lastOffered) && latest == null && !reading) offer(point);
+                if (point != null && latest == null && !reading) offer(point);
             }
         } catch (RuntimeException unavailable) {
             synchronized (this) {
@@ -86,9 +96,10 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
         }
     }
 
-    /** Coalesce newer hints while finishing an advertised pair. Never enqueue transaction payloads. */
+    /** Coalesce newer hints while finishing the current announcement and offers. Never enqueue transaction payloads. */
     public synchronized void offer(LeiosPoint point) {
-        if (quitting || isDone() || point.equals(transactions)) return;
+        if (quitting || isDone() || point.equals(current)
+                || (lastOffered != null && point.getSlot() <= lastOffered.getSlot())) return;
         latest = point;
         dispatch();
     }
@@ -127,22 +138,42 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
             return;
         }
         if (reading || currentState != LeiosNotifyState.StBusy) return;
-        var point = transactions != null ? transactions : latest;
-        if (point == null) return;
-        if (transactions == null) latest = null;
+        if (current == null) {
+            if (latest == null) return;
+            current = latest;
+            latest = null;
+        }
+        var point = current;
+        var next = stage;
         reading = true;
         try {
-            worker.execute(() -> checkRetained(point));
+            worker.execute(() -> checkRetained(point, next));
         } catch (RuntimeException rejected) {
             abort();
         }
     }
 
-    private void checkRetained(LeiosPoint point) {
+    private void checkRetained(LeiosPoint point, Stage next) {
         try {
-            // Recheck selection and availability for each half, including after rollback or pruning.
-            var refs = store.references(new MsgLeiosBlockRequest(point), referenceBytes);
-            ready(point, refs.getEndorserBlock().getCbor().length);
+            long age = Instant.now().getEpochSecond() - slotToUnixTime.applyAsLong(point.getSlot());
+            if (age < 0 || age > MAX_SEND_AGE_SECONDS) {
+                synchronized (this) {
+                    reading = false;
+                    current = null;
+                    stage = Stage.ANNOUNCEMENT;
+                    dispatch();
+                }
+                return;
+            }
+            // Recheck the selected companion for each credit, including after rollback or pruning.
+            if (next == Stage.ANNOUNCEMENT) {
+                ready(point, new MsgLeiosBlockAnnouncement(store.announcement(point)));
+            } else {
+                var refs = store.references(new MsgLeiosBlockRequest(point), referenceBytes);
+                ready(point, next == Stage.BODY
+                        ? new MsgLeiosBlockOffer(point, refs.getEndorserBlock().getCbor().length)
+                        : new MsgLeiosBlockTxsOffer(point));
+            }
         } catch (RuntimeException unavailable) {
             synchronized (this) {
                 if (!quitting && !isDone()) abort();
@@ -150,22 +181,22 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
         }
     }
 
-    private synchronized void ready(LeiosPoint point, int size) {
+    private synchronized void ready(LeiosPoint point, Message message) {
         reading = false;
         if (quitting || isDone() || !getChannel().isActive()) return;
-        if (!getChannel().isWritable()) {
-            if (transactions == null && latest == null) latest = point;
-            return;
+        if (!getChannel().isWritable()) return;
+        switch (stage) {
+            case ANNOUNCEMENT -> {
+                lastOffered = point;
+                stage = Stage.BODY;
+            }
+            case BODY -> stage = Stage.TRANSACTIONS;
+            case TRANSACTIONS -> {
+                current = null;
+                stage = Stage.ANNOUNCEMENT;
+            }
         }
-        if (transactions == null) {
-            transactions = point;
-            lastOffered = point;
-            if (point.equals(latest)) latest = null;
-            send(new MsgLeiosBlockOffer(point, size));
-        } else {
-            transactions = null;
-            send(new MsgLeiosBlockTxsOffer(point));
-        }
+        send(message);
     }
 
     private void send(Message reply) {
@@ -193,6 +224,6 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
     public synchronized void shutdown() {
         currentState = LeiosNotifyState.StDone;
         latest = null;
-        transactions = null;
+        current = null;
     }
 }

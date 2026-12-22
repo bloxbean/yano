@@ -60,6 +60,11 @@ final class EndorserData {
         return item;
     }
 
+    LeiosRawCbor announcement(LeiosPoint requested) {
+        if (!point.equals(requested)) throw new IllegalArgumentException("Unknown endorser point");
+        return LeiosRawCbor.of(ShelleyHeaderEnvelope.encode(Era.Dijkstra, parent.span().bytes()));
+    }
+
     MsgLeiosBlock references(LeiosPoint requested, int maxBytes) {
         if (!point.equals(requested)) throw new IllegalArgumentException("Unknown endorser point");
         if (references.length > maxBytes) throw new IllegalArgumentException("Reference reply exceeds budget");

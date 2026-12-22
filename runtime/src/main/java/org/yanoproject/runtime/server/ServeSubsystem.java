@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongUnaryOperator;
 import java.util.function.Supplier;
 
 /**
@@ -46,6 +47,7 @@ public final class ServeSubsystem implements Subsystem {
     private final ChainState chainState;
     private final TransactionAdmission transactionAdmission;
     private ProtocolParamUpdate leios;
+    private LongUnaryOperator slotToUnixTime;
     private final boolean blockProducerMode;
     private final Supplier<TxDiffusion> txDiffusionSupplier;
     private final boolean relayAutoDiscovery;
@@ -163,8 +165,9 @@ public final class ServeSubsystem implements Subsystem {
     }
 
     /** Install only after checking genesis, storage and the validation engine, before opening the listener. */
-    public synchronized void configureLeios(DijkstraGenesis.Upgrade upgrade) {
+    public synchronized void configureLeios(DijkstraGenesis.Upgrade upgrade, LongUnaryOperator slotToUnixTime) {
         if (running.get()) throw new IllegalStateException("Configure Leios before server startup");
+        this.slotToUnixTime = Objects.requireNonNull(slotToUnixTime);
         leios = !appOnly && upgrade.dijkstraProfile(protocolMagic) != DijkstraProfile.DIJKSTRA_11_2
                 ? upgrade.parameters() : null;
     }
@@ -220,7 +223,7 @@ public final class ServeSubsystem implements Subsystem {
                 // includes a 32-byte hash, so the references limit covers that overhead.
                 int refs = Math.addExact(Math.toIntExact(leios.getMaxEndorserBlockReferencesSize()), 16);
                 int txs = Math.addExact(Math.toIntExact(leios.getMaxEndorserBlockTxsSize()), refs);
-                agentFactories.add(() -> new LeiosNotifyResponder(store, Thread::startVirtualThread, refs));
+                agentFactories.add(() -> new LeiosNotifyResponder(store, Thread::startVirtualThread, refs, slotToUnixTime));
                 agentFactories.add(() -> new LeiosFetchResponder(store, Thread::startVirtualThread, refs, txs));
                 N2NVersionTableConstant.withV16(versionTable);
             }

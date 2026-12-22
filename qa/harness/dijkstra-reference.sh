@@ -14,6 +14,9 @@ store_cases=(
     pipelinedRepliesRunOffLoopInOrderAndUseTheResponderMuxFlag
     responderRejectsLegacyPeersBitmapsQueueOverflowAndLateCompletions
     offersOnlyRetainedPairsAndRechecksRollback
+    notificationWindowRepliesInOrderAndCancelsOnlyUnusedCredits
+    staleCertifiedTipRemainsFetchableWithoutAnOffer
+    endorserReferenceMapsMustBeNonemptyAndFitTheLedgerIndex
     quietNotifyQuitCancelsOnceAndDropsLateCompletions
     rocksRestartAndRollback
     pruneAndRestoreKeepCompanionWithItsCertifier

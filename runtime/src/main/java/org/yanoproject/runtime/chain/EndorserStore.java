@@ -6,6 +6,7 @@ import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosRawCbor;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockRequest;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlockTxs;
@@ -76,6 +77,10 @@ public interface EndorserStore extends ChainState, PointRollbackCapable, Archive
             return Optional.of(readSelected(tip.getBlockHash(), canonicalMutationSequence().orElseThrow(),
                     (child, data) -> EndorserData.decode(child, data).point()));
         }
+    }
+
+    default LeiosRawCbor announcement(LeiosPoint point) {
+        return reply(point, data -> data.announcement(point));
     }
 
     /** W49 data source only. A runtime must separately authorize the peer and the served chain. */
