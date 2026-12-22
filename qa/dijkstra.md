@@ -38,13 +38,15 @@ using magic 42 and the development signing keys. Haskell is optional and
 only used for independent validation. The default `start:devnet` stays
 on Conway. Use one at a time on the default ports 7070 and 13337.
 
-The profile has a writable Shelley genesis, a separate Byron genesis and
+The profile has writable Shelley and Byron genesis files and
 its own `chainstate-devnet-dijkstra` and `history-devnet-dijkstra`. The
 Alonzo and Conway files come from the existing private Haskell fixtures.
 The [Dijkstra file](../app/config/network/devnet-dijkstra/dijkstra-genesis.json)
 is the unmodified [11.3.0 testnet template](https://github.com/IntersectMBO/cardano-node/blob/7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917/configuration/cardano/testnet-template-dijkstra.json).
 Its SHA-256 is `a1e766a099b5696a9a93d0a69ac5082fad53722480878de2d5b233f0ea52a882`.
-Keep the generated system start with the database on restart. Use a fresh
+On a fresh automatic start, the profile writes the same origin to Byron
+`startTime` and Shelley `systemStart`. Share the finalized files with followers,
+including Haskell, and keep both with the database on restart. Use a fresh
 extraction for a new chain. Never reuse the Conway database or development
 keys on a public network.
 
@@ -96,6 +98,143 @@ followed the same chain but overestimated the epoch 3 treasury by
 The separate forced transition in `DijkstraDevnetTest` retains PV10.
 Keep it for its deterministic fixtures. The governance run uses ordinary
 ranking blocks. Use the Musashi run to check certified endorser data.
+
+### Release checks on 22 December 2026
+
+These checks used the local build pins above. Keep public operation gated on
+release artifacts. The two fork scenarios use test-only voting settings or a
+direct genesis as documented above. Neither exercises a public vote.
+
+**Musashi W51.** The JVM at `50c564e38` and a fresh 11.3.0 receiver started
+at origin, with the receiver waiting for the first upstream block. They
+reached block 17,485 in one downstream session with 3,807 Leios transaction
+payloads. After a planned restart, the receiver observed fresh announcements
+from `64787539d` at slots 374,425, 374,512 and 374,576, followed by retrieval
+of each matching payload. The upstream and receiver agreed with Yano at block
+17,660. All 280,234 UTxOs matched.
+
+The macOS arm64 native distribution at `4bafa921e` followed from genesis
+through epoch 17 with strict Praos and Java/JuLC validation. An upstream
+restart after block 3,922 forced a reconnect. Yano recovered V16 without
+restarting. The 11.3.0 downstream had Yano as its only peer, requested one
+intersection and acquired 3,911 Leios transaction payloads. All three nodes
+reached block 17,850 at slot 378,654 in about 41 minutes. The point hash was
+`543e785fa52c1de07a6ee352c4cf47dc49654e55851d0b1145be29447c7079f4`.
+
+The frozen database and receiver agreed on all 280,234 outputs totaling
+29,997,165,697,849,887 lovelace. The ordered UTxO digest was
+`7d9ece8ff3e5004e6406b562787a1c5b150e1cc34b08b4e338cf55392a83e8f8`.
+The comparison included all 688 stake accounts, 141 pools, 271 delegations,
+the DRep and six vote delegations, three committee entries, all three nonces,
+treasury, reserves, fees, deposits and V1–V4 cost models. Active proposals
+and pending enactments were empty. Competing certified branches remain untested.
+
+**Public Conway profiles.** Ordinary V15 JVM replays from empty stores at
+`aa4232952` matched Koios at the following heights. The checks cover indexed
+state. They do not establish strict validation of every historical transaction.
+
+| Network | Block | Slot | Epochs checked | Proposals | Registered DReps |
+|---|---:|---:|---|---:|---:|
+| Preprod | 5,558,901 | 142,242,745 | 5–333 | 151 | 311 |
+| Preview | 4,983,134 | 131,271,655 | 1–1,519 | 1,629 | 9,429 |
+
+Every observed epoch nonce, treasury, reserve, fee and categorized deposit
+amount agreed with Koios. The distribution totals for the two most recent
+epochs on each network also matched. On each network the ten most frequent
+producing pools over 250 blocks supplied reward accounts for comparison.
+All 20 current withdrawable balances matched. Historical individual payouts
+were outside this sample.
+
+The JVM distribution at `4bafa921e` resumed copies of these databases.
+Preprod matched at block 5,559,120, slot 142,247,526 and preview at block
+4,983,247, slot 131,274,699. The repeated epoch, governance and reward
+sample checks found no mismatches.
+
+**Historical Dijkstra network.** Magic 6 still uses 251 Plutus V4 entries.
+Stock 11.3.0 rejected the original file. V15 comparison with 11.2.4 matched
+at block 261,467, slot 5,640,901, including 11,129 UTxOs, 528 accounts and
+14 pools. Replacing its genesis with the 369-entry template changes the
+network and would invalidate this comparison.
+
+**Local profiles.** On both ZIPs at `4bafa921e`, start Dijkstra, stop it,
+run the Conway profile in the same extraction, then resume Dijkstra.
+The two genesis hashes and databases remained independent. Both producers
+advanced past a deliberately malformed faucet request with HTTP 400 and
+a healthy runtime.
+
+### Private V16 rollback
+
+Use two sequential native or JVM producers with the private development keys.
+On a fresh direct-PV12 chain with 2,400 slots per epoch and k=200, fund a
+temporary payment key with 5,000,000,000 lovelace in genesis. Stop production
+and copy the closed database before spending. Run the following topology
+on loopback, with each arrow pointing from the source of blocks to its consumer.
+
+```text
+producer A or B → 11.3.0 selector → strict Yano relay → 11.3.0 receiver
+```
+
+1. Resume A. Spend the funding input with a 1,000,000 lovelace fee. Check
+   the payment on the relay and both Haskell nodes. Save the receiver's
+   block height and hash. Stop A within the rollback window.
+2. Resume the untouched copy on another port at a later slot. Spend the
+   same genesis input with a 2,000,000 lovelace fee. Reload only the
+   selector's topology to follow B. The selector must validate the longer
+   branch independently. Keep the relay and receiver connections open.
+3. Require V16 and `SwitchedToAFork` on both Haskell nodes. Check the relay's
+   `REAL_REORG` notification and the replacement hash at the original height.
+   The old transaction must return HTTP 404. The new transaction must be present
+   on the relay. Each Haskell node must report only the replacement output
+   worth 4,998,000,000 lovelace for the funded address.
+4. Match the receiver's new hash, epoch nonce, PV12 costs and account pots.
+   Check block time against Shelley system start plus the rounded slot offset.
+
+The first run at `4bafa921e` rolled back from block 76 to 26. The two
+Haskell nodes adopted the same new branch at slot 186. A separate timestamp
+check exposed a stale Byron template. That led to the shared start time in
+`5b99d37b6`. In the next run, block zero at slot 4 was timestamped as
+though four Byron slots preceded it. Commit `13717c64d` preserves the
+header slot but records the direct era at slot zero. Use fresh stores to
+test this change. Earlier prototype databases retain their old era marker.
+
+Both runtimes passed the repeat with matching block times and 100% sync
+reported by the receiver. The peers used ordinary ranking blocks.
+
+| Yano relay | Producer | Rollback by height | Haskell fork selection slot | Receiver before and after |
+|---|---|---|---:|---|
+| JVM | Native | 76 → 26 | 185 | 74 → 85 |
+| Native | JVM | 74 → 27 | 198 | 72 → 83 |
+
+### Release QA and limits
+
+On macOS arm64, `4bafa921e` passed 17 of 18 jobs in the initial run.
+
+```sh
+HASKELL_NODE_VERSION=11.3.0 qa/release-qa.sh --categories l1,e2e,compat,docker,dijkstra,ledger-rules
+qa/release-qa.sh --only haskell-dijkstra-sync-native
+```
+
+Both Haskell syncs, sparse backfill, the Docker distribution, endpoints,
+SDK compatibility and the PV9–11 native ledger matrix passed. The native
+governance relay took 40 seconds to start, consuming the fixture's first
+epoch. The receiver was at slot 22 and the producer at slot 208 during
+the first checkpoint. The assertion correctly failed. On the unchanged
+binary, the isolated retry passed all five checkpoints, ending at block
+805. The JVM passed through block 804 on the initial run. Both checked
+the payment, replay rejection and two reward boundaries. Retain the first
+failure when reporting the retry.
+
+The seven-module JVM regression run at `13717c64d` had 2,914 passes and
+26 skips, including cached results for consensus, ledger-state and P2P.
+The rebuilt JVM and macOS arm64 native ZIPs both passed profile switching.
+The 11.3.0 standalone checks ran again on those binaries with the new
+clock assertions. The receiver matched the JVM at blocks 10, 371 and 676
+and native at 8, 352 and 683 in epochs 0, 1 and 2, including restart.
+The full public and Musashi syncs above preceded the clock fixes.
+
+Keep the independent [JuLC context and budget comparison](https://github.com/bloxbean/julc/issues/389)
+open. Rerun qualification with published dependencies. Competing certified
+branches and public block production are outside these checks.
 
 ## Daemon qualification
 

@@ -24,7 +24,9 @@ after the testnet and public-network regressions pass.
 - [x] Compare a strict V16 follower at a common live Musashi tip with 11.3.0, including complete UTxO, and recover from a graceful and abrupt restart.
 - [x] Verify a governance-enacted PV11 to PV12 transition through a three-node chain. Run [the private fork suite](../qa/dijkstra.md#governance-fork-on-cardano-node-1130) through epoch 4 for reward split coverage.
 - [x] Run a [standalone PV12 producer](../qa/dijkstra.md#standalone-dijkstra-devnet) with a passive 11.3.0 receiver, payment, replay rejection and restart.
-- [ ] Compare an independently selected competing fork through rollback on V16.
+- [x] Confirm fresh V16 announcements and matched retrieval, followed by native replay to block 17,850, including upstream recovery and downstream ledger agreement. See [the 22 December checks](../qa/dijkstra.md#release-checks-on-22-december-2026).
+- [x] Compare an independently selected [private V16 fork](../qa/dijkstra.md#private-v16-rollback) through rollback with conflicting payments.
+- [ ] Repeat competing fork selection with certified Leios data.
 - [ ] Repeat the public network and release checks with published artifacts.
 
 Keep `devnet` on Conway until mainnet activates Dijkstra. The opt-in
