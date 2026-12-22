@@ -348,7 +348,15 @@ run_backfill_case() { # <name> <requested-interval> <slot-length-seconds> <resta
     local before_stop=0 after_stop=0
     if [ -f "$case_dir/haskell.log" ]; then before_stop=$(wc -l < "$case_dir/haskell.log"); fi
     if stop_tracked_pid "$pid" "yano:$name" 60; then
-      if [ -f "$case_dir/haskell.log" ]; then after_stop=$(wc -l < "$case_dir/haskell.log"); fi
+      if [ -f "$case_dir/haskell.log" ]; then
+        # The remote peer may observe EOF after the producer has exited.
+        # Keep the producer offline until the close is logged or the wait expires.
+        for _ in 1 2 3 4 5; do
+          tail -n "+$((before_stop + 1))" "$case_dir/haskell.log" | grep -q 'BearerClosed' && break
+          sleep 1
+        done
+        after_stop=$(wc -l < "$case_dir/haskell.log")
+      fi
       record_stage "$case_dir" graceful-shutdown PASS
       record_crash_check "$case_dir" shutdown-clean "$case_dir" "$yano_log"
       # past-time-travel is a first-boot mode: ProducerStartupPlan defers whenever the

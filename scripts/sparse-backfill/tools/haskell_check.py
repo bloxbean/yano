@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -89,6 +90,16 @@ def adopted_from_log(log_path):
     return adopted
 
 
+def wait_for_adoptions(log_path, target):
+    # The CLI can see the target before ChainDB emits its next sampled tip.
+    for _ in range(5):
+        adopted = adopted_from_log(log_path)
+        if max(adopted, default=-1) >= target:
+            return adopted
+        time.sleep(1)
+    return adopted_from_log(log_path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -122,7 +133,7 @@ def main():
                        "status": "PASS" if ok else "FAIL", "detail": str(detail)})
         return ok
 
-    adopted = adopted_from_log(args.haskell_log)
+    adopted = wait_for_adoptions(args.haskell_log, args.reach_slot)
     add("chain-extended lines parsed", bool(adopted),
         "parsed %d adopted tips; if 0, the tracer format changed -- fix the parser" % len(adopted))
 
