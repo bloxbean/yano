@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,6 +25,29 @@ class GenesisSlotDurationTest {
         Path path = directory.resolve("shelley-genesis.json");
         mapper.writeValue(path.toFile(), json);
         return GenesisConfig.load(path.toString(), null, null);
+    }
+
+    @Test
+    void privateProducerAndFollowersUseOneOriginAcrossRestart() throws Exception {
+        GenesisConfig config = genesis(0.2);
+        String shelley = directory.resolve("shelley-genesis.json").toString();
+        Path byron = Files.writeString(directory.resolve("byron-genesis.json"), """
+                {"startTime":1704067200,"protocolConsts":{"k":100}}
+                """);
+        long start = config.resolveAndPersistGenesisTimestamp(0, true, shelley, byron.toString());
+        GenesisConfig follower = GenesisConfig.load(shelley, byron.toString(), null);
+        assertThat(follower.getNetworkStartTimeSeconds() * 1000).isEqualTo(start);
+        assertThat(follower.getSystemStartEpochMillis()).isEqualTo(start);
+        assertThat(follower.getByronGenesisData().k()).isEqualTo(100);
+        assertThat(follower.resolveAndPersistGenesisTimestamp(0, false, shelley, byron.toString())).isEqualTo(start);
+    }
+
+    @Test
+    void refuseToForgeWhenThePrivateByronFileCannotBeUpdated() throws Exception {
+        GenesisConfig config = genesis(0.2);
+        String shelley = directory.resolve("shelley-genesis.json").toString();
+        assertThatThrownBy(() -> config.resolveAndPersistGenesisTimestamp(0, true, shelley, directory.toString()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("genesis clocks");
     }
 
     @Test

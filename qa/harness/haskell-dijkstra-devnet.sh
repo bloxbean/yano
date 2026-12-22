@@ -24,6 +24,9 @@ start_producer() {
   wait_ready "$HTTP_A" 45
 }
 start_producer yano
+start=$(jq -er '.systemStart | fromdateiso8601' "$G/shelley-genesis.json")
+slot_length=$(jq -er '.slotLength' "$G/shelley-genesis.json")
+jq -e --argjson start "$start" '.startTime == $start' "$G/byron-genesis.json"
 prepare_haskell "$HS" "$N2N_A" "$G"
 jq '.TestDijkstraHardForkAtEpoch=0' "$HS/configuration.json" > "$HS/direct.json"
 mv "$HS/direct.json" "$HS/configuration.json"
@@ -39,6 +42,7 @@ checkpoint() {
   done
   jq -e --argjson e "$epoch" '.epoch==$e and .era=="Dijkstra" and .block>0' "$RUN/$tag-tip.json" >/dev/null
   curl -fsS "$API/blocks/$(jq -er .block "$RUN/$tag-tip.json")" > "$RUN/$tag-block.json"
+  jq -e --argjson start "$start" --argjson length "$slot_length" '.time == ($start + (.slot * $length | round))' "$RUN/$tag-block.json"
   capture_dijkstra_ledger "$tag"
   python3 "$REPO/qa/tools/check_dijkstra_fork.py" "$RUN" "$tag" Dijkstra "$epoch" 12 direct
 }
