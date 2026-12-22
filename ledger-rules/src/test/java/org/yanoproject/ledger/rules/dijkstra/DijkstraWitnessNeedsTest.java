@@ -7,6 +7,8 @@ import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.api.util.DijkstraProfile;
+import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.conway.tx.RawRedeemer;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
@@ -67,13 +69,19 @@ class DijkstraWitnessNeedsTest {
         var guard = new DijkstraScript(id, OptionalInt.empty(), guarding, script);
         var spend = new DijkstraScript(id, OptionalInt.empty(), spending, script);
         var sub = new DijkstraScript(subId, OptionalInt.of(0), spending, script);
-        assertThat(DijkstraChecks.checkForecast(batch, List.of(spend), 500)).isNull();
-        assertThat(DijkstraChecks.checkForecast(batch, List.of(guard), 501)).isNull();
-        for (var task : List.of(guard, sub)) {
-            var failure = DijkstraChecks.checkForecast(batch, List.of(task), 500);
-            assertThat(failure.qualifiedName()).isEqualTo("UTXOS.CollectErrors");
-            assertThat(failure.detail()).contains(subId, "TimeTranslationPastHorizon ttl 500");
-        }
+        var current = DijkstraProfile.CURRENT;
+        assertThat(DijkstraChecks.checkForecast(batch, List.of(spend), 500, current)).isNull();
+        assertThat(DijkstraChecks.checkForecast(batch, List.of(guard, sub), 501, current)).isNull();
+        var summary = DijkstraChecks.checkForecast(batch, List.of(guard), 500, current);
+        assertThat(summary.failures()).extracting(LedgerFailure::qualifiedName).containsExactly("UTXOS.CollectErrors");
+        assertThat(summary.failure().detail()).contains(subId, "TimeTranslationPastHorizon ttl 500");
+        var own = DijkstraChecks.checkForecast(batch, List.of(sub), 500, current);
+        assertThat(own.failures()).extracting(LedgerFailure::qualifiedName)
+                .containsExactly("SUBUTXO.SubOutsideForecast", "UTXOS.CollectErrors");
+        assertThat(own.failure().detail()).isEqualTo("500");
+        assertThat(own.failures().getLast()).isEqualTo(summary.failure());
+        var old = DijkstraChecks.checkForecast(batch, List.of(sub), 500, DijkstraProfile.W49);
+        assertThat(old.failures()).containsExactly(summary.failure());
     }
 
     @Test

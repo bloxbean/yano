@@ -9,6 +9,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawCredential;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
 import com.bloxbean.cardano.client.util.HexUtil;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.api.util.StrictEd25519;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
@@ -124,7 +125,6 @@ public final class DijkstraChecks {
             if (failure != null) failures.add(failure);
             var guards = guards(tx);
             var required = new LinkedHashSet<Credential>();
-            LedgerFailure unavailable = null;
             boolean legacy = false;
             var entities = new DijkstraEntities(tx, env, view, params);
             var proposals = new Proposals(view);
@@ -161,9 +161,7 @@ public final class DijkstraChecks {
                     if (rejection != null) return rejection;
                 } else if (failure != null) return new Rejected(failure);
                 failure = checkNativeScripts(member, hashes, scripts, verified, localGuards);
-                // Keep checking independent predicates when this build lacks the PV12 evaluator.
-                if (failure != null && failure.rule() == LedgerRuleName.ENGINE) unavailable = failure;
-                else if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
+                if (failure != null) return new Rejected(member == tx ? failure : childFailure(failure));
             }
             if (!failures.isEmpty()) {
                 BatchBalance.checkConservation(batch, resolved, view, pp, legacy, failures);
@@ -189,12 +187,12 @@ public final class DijkstraChecks {
             if (!failures.isEmpty()) return new Rejected(failures);
             failure = BatchLimits.transaction(tx, pp, units, size);
             if (failure != null) return new Rejected(failure);
-            if (unavailable != null) return new Rejected(unavailable);
             if (!programs.isEmpty() && evaluator == null)
                 return new Rejected(LedgerFailure.eraNotSupported("PV12 evaluator unavailable"));
             if (!programs.isEmpty()) {
-                failure = checkForecast(batch, programs, evaluator.forecastHorizonSlot(env.forecastBasisSlot()));
-                if (failure != null) return new Rejected(failure);
+                var forecast = checkForecast(batch, programs, evaluator.forecastHorizonSlot(env.forecastBasisSlot()),
+                        env.dijkstraProfile());
+                if (forecast != null) return forecast;
             }
             var result = programs.isEmpty() ? new ScriptPhaseResult.Passed(List.of())
                     : evaluator.evaluateDijkstra(bytes, List.copyOf(programs), List.copyOf(resolved.values()),
@@ -210,28 +208,41 @@ public final class DijkstraChecks {
         }
     }
 
-    // W49 TxInfo.transGuardingTopTxInfo translates every sub-transaction for a top-level guard.
-    // Ordinary purposes translate only the member whose script context is being collected.
-    static LedgerFailure checkForecast(List<RawTx> batch, List<DijkstraScript> programs, long horizon) {
+    // Ledger 3fba3781, Imp/{UtxoSpec,SubUtxoSpec}. A member with redeemers first
+    // fails its own upper-bound rule. Guard translation can also reach script-free children.
+    static Rejected checkForecast(List<RawTx> batch, List<DijkstraScript> programs, long horizon,
+                                  DijkstraProfile profile) {
         if (horizon < 0) return null;
         int parent = batch.size() - 1;
-        var translated = new LinkedHashSet<Integer>();
+        var executing = new LinkedHashSet<Integer>();
+        boolean parentGuard = false;
         for (var task : programs) {
-            translated.add(task.child().orElse(parent));
-            if (task.child().isEmpty() && task.redeemer().tag() == WitnessNeeds.GUARDING) {
-                for (int child = 0; child < parent; child++) translated.add(child);
-                break;
+            executing.add(task.child().orElse(parent));
+            if (task.child().isEmpty() && task.redeemer().tag() == WitnessNeeds.GUARDING) parentGuard = true;
+        }
+        var failures = new ArrayList<LedgerFailure>();
+        if (profile == DijkstraProfile.CURRENT) {
+            for (int index : executing) {
+                var upper = batch.get(index).body(Era.Dijkstra).ttl();
+                if (upper.isPresent() && Long.compareUnsigned(upper.getAsLong(), horizon) >= 0) {
+                    failures.add(BatchLimits.failure(index < parent, "OutsideForecast",
+                            Long.toUnsignedString(upper.getAsLong())));
+                }
             }
         }
-        for (int index : translated) {
+        if (parentGuard) {
+            for (int child = 0; child < parent; child++) executing.add(child);
+        }
+        for (int index : executing) {
             var body = batch.get(index).body(Era.Dijkstra);
             var error = ScriptCollection.horizonError(body.validityStart().orElse(0), body.ttl().orElse(0), horizon);
             if (error.isPresent()) {
                 var scope = index == parent ? "" : "SubTxContextError " + HexUtil.encodeHexString(batch.get(index).txId()) + " ";
-                return ConwayPredicate.COLLECT_ERRORS.failure("BadTranslation " + scope + error.get());
+                failures.add(ConwayPredicate.COLLECT_ERRORS.failure("BadTranslation " + scope + error.get()));
+                break;
             }
         }
-        return null;
+        return failures.isEmpty() ? null : new Rejected(failures);
     }
 
     private static Set<Credential> guards(RawTx tx) {

@@ -106,8 +106,8 @@ class JulcBatchPhaseTest {
         var bounded = new JulcScriptPhaseEvaluator(basis -> basis + 10);
         // The validation slot is 100000. With basis 99995 the first untranslatable slot is 100005.
         assertThat(spend(5, 5, true, bounded, 100_004)).isEqualTo("applied");
-        assertThat(spend(5, 5, true, bounded, 100_005)).isEqualTo("UTXOS.CollectErrors");
-        assertThat(spend(4, 5, false, bounded, 100_006)).isEqualTo("UTXOS.CollectErrors");
+        assertThat(spend(5, 5, true, bounded, 100_005)).isEqualTo("UTXO.OutsideForecast");
+        assertThat(spend(4, 5, false, bounded, 100_006)).isEqualTo("UTXO.OutsideForecast");
     }
 
     private String spend(int memory, int steps, boolean valid) {
@@ -137,8 +137,11 @@ class JulcBatchPhaseTest {
         var assessment = DijkstraChecks.assess(bytes, env, view, params, engine);
         if (ttl >= 100_005) {
             assertThat(assessment).isInstanceOf(DijkstraChecks.Rejected.class);
-            assertThat(((DijkstraChecks.Rejected) assessment).failure().detail())
-                    .contains("TimeTranslationPastHorizon", "slot 100005");
+            var failures = ((DijkstraChecks.Rejected) assessment).failures();
+            assertThat(failures).extracting(failure -> failure.qualifiedName())
+                    .containsExactly("UTXO.OutsideForecast", "UTXOS.CollectErrors");
+            assertThat(failures.getFirst().detail()).isEqualTo(Integer.toString(ttl));
+            assertThat(failures.getLast().detail()).contains("TimeTranslationPastHorizon", "slot 100005");
         } else if (valid == (memory >= 5 && steps >= 5)) {
             assertThat(assessment).isInstanceOf(DijkstraChecks.Applied.class);
             var applied = (DijkstraChecks.Applied) assessment;
