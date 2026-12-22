@@ -1,5 +1,6 @@
 package org.yanoproject.ledger.conformance.blueprint;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.spec.NetworkId;
@@ -284,7 +285,7 @@ public final class BlueprintVectorRunner {
             return StateCheck.notApplicable(StateCheck.PARAMS_CHANGED);
         }
         try {
-            List<String> differences = FinalStateCheck.compare(fin, reached, touched);
+            List<String> differences = FinalStateCheck.compare(fin, reached, touched, Era.Conway);
             return new StateCheck(differences.isEmpty() ? StateCheck.Outcome.MATCHED : StateCheck.Outcome.DIFFERS,
                     differences);
         } catch (RuntimeException e) {

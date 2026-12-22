@@ -122,6 +122,11 @@ public final class ScalusLedgerValidationEngine implements LedgerValidationEngin
         ValidationEnv env = request.env();
         ProtocolParams params = view.protocolParams().require("protocol parameters");
 
+        int major = env.ledgerProtocolMajor(params);
+        if (major >= 12 || request.rule() == TxValidationRequest.Rule.DIJKSTRA_LEDGER) {
+            return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported(
+                    "Scalus does not validate Dijkstra contexts at PV" + major));
+        }
         Transaction tx;
         try {
             tx = Transaction.deserialize(txCbor);
@@ -132,7 +137,6 @@ public final class ScalusLedgerValidationEngine implements LedgerValidationEngin
 
         List<LedgerFailure> failures = new ArrayList<>();
         if (request.rule() == TxValidationRequest.Rule.MEMPOOL) {
-            int major = params.getProtocolMajorVer() != null ? params.getProtocolMajorVer() : env.protocolMajor();
             MempoolRule.Result mempool = MempoolRule.apply(body, view, major);
             if (!mempool.continueToLedger()) {
                 return new TxValidationOutcome.Invalid(mempool.failures());
@@ -145,7 +149,6 @@ public final class ScalusLedgerValidationEngine implements LedgerValidationEngin
         resolve(view, body.getReferenceInputs(), resolved);
         resolve(view, body.getCollateral(), resolved);
 
-        int major = params.getProtocolMajorVer() != null ? params.getProtocolMajorVer() : env.protocolMajor();
         byte[] txId = TxIdentity.txId(txCbor);
         byte[] resolvedDigest = ReapplyPolicy.resolvedInputsDigest(ReapplyPolicy.allInputs(body), resolved);
         ValidatedTx previous = request.previous();

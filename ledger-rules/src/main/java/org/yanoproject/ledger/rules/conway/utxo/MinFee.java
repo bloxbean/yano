@@ -1,5 +1,6 @@
 package org.yanoproject.ledger.rules.conway.utxo;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.ledger.rules.conway.ConwayLedgerConstants;
 import org.yanoproject.ledger.rules.conway.ConwayParams;
 import org.yanoproject.ledger.rules.conway.TransitionContext;
@@ -71,7 +72,14 @@ public final class MinFee {
     public static BigInteger tierRefScriptFee(ConwayLedgerConstants constants, BigDecimal baseFee, long size) {
         Fraction multiplier = new Fraction(constants.refScriptCostMultiplierNumerator(),
                 constants.refScriptCostMultiplierDenominator());
-        long stride = constants.refScriptCostStride();
+        return tierRefScriptFee(constants.refScriptCostStride(), multiplier, baseFee, size);
+    }
+
+    public static BigInteger tierRefScriptFee(ReferenceScriptParams params, BigDecimal baseFee, long size) {
+        return tierRefScriptFee(params.stride(), new Fraction(params.numerator(), params.denominator()), baseFee, size);
+    }
+
+    private static BigInteger tierRefScriptFee(long stride, Fraction multiplier, BigDecimal baseFee, long size) {
         Fraction acc = Fraction.ZERO;
         Fraction price = Fraction.of(baseFee);
         long n = size;

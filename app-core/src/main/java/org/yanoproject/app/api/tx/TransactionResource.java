@@ -1,25 +1,10 @@
 package org.yanoproject.app.api.tx;
 
 import com.bloxbean.cardano.yaci.core.model.Block;
-import com.bloxbean.cardano.yaci.core.model.TransactionBody;
+import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.TransactionInput;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
-import org.yanoproject.api.ChainQuery;
-import org.yanoproject.api.LedgerQuery;
-import org.yanoproject.api.TxGateway;
-import org.yanoproject.api.utxo.UtxoState;
-import org.yanoproject.api.utxo.model.AssetAmount;
-import org.yanoproject.api.utxo.model.Outpoint;
-import org.yanoproject.api.utxo.model.Utxo;
-import org.yanoproject.app.api.ApiGroup;
-import org.yanoproject.app.spi.RequiresCardano;
-import org.yanoproject.app.api.tx.dto.TxAmountDto;
-import org.yanoproject.app.api.tx.dto.TxDto;
-import org.yanoproject.app.api.tx.dto.TxInputsOutputsDto;
-import org.yanoproject.app.api.tx.dto.TxStatusDto;
-import org.yanoproject.app.api.tx.dto.TxUtxoDto;
-import org.yanoproject.app.archive.HistoryArchiveService;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
@@ -27,6 +12,23 @@ import jakarta.ws.rs.core.Response;
 import org.eclipse.microprofile.openapi.annotations.extensions.Extension;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.yanoproject.api.ChainQuery;
+import org.yanoproject.api.LedgerQuery;
+import org.yanoproject.api.TxGateway;
+import org.yanoproject.api.chain.BlockTransactions;
+import org.yanoproject.api.util.StoredBlockUtil;
+import org.yanoproject.api.utxo.UtxoState;
+import org.yanoproject.api.utxo.model.AssetAmount;
+import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.api.utxo.model.Utxo;
+import org.yanoproject.app.api.ApiGroup;
+import org.yanoproject.app.api.tx.dto.TxAmountDto;
+import org.yanoproject.app.api.tx.dto.TxDto;
+import org.yanoproject.app.api.tx.dto.TxInputsOutputsDto;
+import org.yanoproject.app.api.tx.dto.TxStatusDto;
+import org.yanoproject.app.api.tx.dto.TxUtxoDto;
+import org.yanoproject.app.archive.HistoryArchiveService;
+import org.yanoproject.app.spi.RequiresCardano;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -147,97 +149,47 @@ public class TransactionResource {
                     .build();
         }
 
-        List<Utxo> outputs = utxoState.getOutputsByTxHash(txHash);
-        if (outputs.isEmpty()) {
-            return Response.status(Response.Status.NOT_FOUND)
-                    .entity(Map.of("error", "Transaction not found",
-                            "status_code", 404,
-                            "message", "The requested component has not been found."))
-                    .build();
-            }
-
-            try {
-                long blockNumber = outputs.get(0).blockNumber();
-                byte[] blockCbor = chainQuery != null ? chainQuery.getBlockByNumber(blockNumber) : null;
-                if (blockCbor == null) {
-                    return Response.status(Response.Status.NOT_FOUND)
-                            .entity(Map.of("error", "Block not found for transaction"))
-                            .build();
+        try {
+            List<Utxo> outputs = utxoState.getOutputsByTxHash(txHash);
+            long blockNumber;
+            String archivedHash = null;
+            if (!outputs.isEmpty()) {
+                blockNumber = outputs.getFirst().blockNumber();
+            } else {
+                // A sub-transaction can have no outputs, or all its outputs may have been spent.
+                var tip = chainQuery == null ? null : chainQuery.getLocalTip();
+                if (tip == null || chainQuery.getBlockEra(tip.getBlockNumber()) != Era.Dijkstra
+                        || !historyArchive.enabled() || !txHash.matches("[0-9a-fA-F]{64}")) return notFound();
+                var lookup = historyArchive.findTransaction(HexUtil.decodeHexString(txHash));
+                if (lookup.state() == HistoryArchiveService.TransactionLookup.State.UNAVAILABLE) {
+                    return Response.status(Response.Status.SERVICE_UNAVAILABLE)
+                            .entity(Map.of("error", lookup.detail())).build();
                 }
-
-            Block block = BlockSerializer.INSTANCE.deserialize(blockCbor);
-            if (block == null || block.getTransactionBodies() == null) {
+                if (lookup.state() != HistoryArchiveService.TransactionLookup.State.FOUND) return notFound();
+                blockNumber = ((Number) lookup.row().value("block_number")).longValue();
+                archivedHash = HexUtil.encodeHexString((byte[]) lookup.row().value("block_hash"));
+            }
+            byte[] blockCbor = chainQuery != null ? chainQuery.getBlockByNumber(blockNumber) : null;
+            if (blockCbor == null) {
                 return Response.status(Response.Status.NOT_FOUND)
-                        .entity(Map.of("error", "Block deserialization failed"))
-                        .build();
+                        .entity(Map.of("error", "Block not found for transaction")).build();
             }
-
-            // Find the tx in the block
-            TransactionBody targetTx = null;
-            int txIndex = 0;
-            for (int i = 0; i < block.getTransactionBodies().size(); i++) {
-                TransactionBody txBody = block.getTransactionBodies().get(i);
-                if (txHash.equals(txBody.getTxHash())) {
-                    targetTx = txBody;
-                    txIndex = i;
-                    break;
+            Block block = StoredBlockUtil.decodeCompleteBlock(blockCbor, chainQuery::readCertifiedBlock);
+            if (archivedHash != null) {
+                if (block.getEra() != Era.Dijkstra) return notFound();
+                if (!archivedHash.equals(block.getHeader().getHeaderBody().getBlockHash())) {
+                    return Response.status(Response.Status.SERVICE_UNAVAILABLE)
+                            .entity(Map.of("error", "Archived transaction location no longer matches the chain")).build();
                 }
             }
-
-            if (targetTx == null) {
+            var effect = BlockTransactions.find(block, txHash).orElse(null);
+            if (effect == null) {
                 return Response.status(Response.Status.NOT_FOUND)
                         .entity(Map.of("error", "Transaction not found in block"))
                         .build();
             }
 
-            // Compute output amounts
-            List<TxAmountDto> outputAmounts = new ArrayList<>();
-            java.math.BigInteger totalLovelace = java.math.BigInteger.ZERO;
-            if (targetTx.getOutputs() != null) {
-                for (var out : targetTx.getOutputs()) {
-                    if (out.getAmounts() != null) {
-                        for (var amt : out.getAmounts()) {
-                            if ("lovelace".equals(amt.getUnit()) && amt.getQuantity() != null) {
-                                totalLovelace = totalLovelace.add(amt.getQuantity());
-                            }
-                        }
-                    }
-                }
-            }
-            outputAmounts.add(new TxAmountDto("lovelace", totalLovelace.toString()));
-
-            // Compute block time from genesis
-            long slot = block.getHeader().getHeaderBody().getSlot();
-            String blockHash = block.getHeader().getHeaderBody().getBlockHash();
-
-            // Fee
-            String fees = targetTx.getFee() != null ? targetTx.getFee().toString() : "0";
-
-            // Validity interval
-            String invalidBefore = targetTx.getValidityIntervalStart() > 0
-                    ? String.valueOf(targetTx.getValidityIntervalStart()) : null;
-            String invalidHereafter = targetTx.getTtl() > 0
-                    ? String.valueOf(targetTx.getTtl()) : null;
-
-            // UTXO count: inputs + outputs
-            int inputCount = targetTx.getInputs() != null ? targetTx.getInputs().size() : 0;
-            int outputCount = targetTx.getOutputs() != null ? targetTx.getOutputs().size() : 0;
-
-            TxDto dto = new TxDto(
-                    txHash,
-                    blockHash,
-                    blockNumber,
-                    ledgerQuery.slotToUnixTime(slot),
-                    slot,
-                    txIndex,
-                    outputAmounts,
-                    fees,
-                    0, // size — not tracked in deserialized block
-                    invalidBefore,
-                    invalidHereafter,
-                    inputCount + outputCount,
-                    true // valid_contract — if it's in a block, it passed validation
-            );
+            var dto = toTxDto(txHash, blockNumber, block, effect);
             return Response.ok(dto).build();
         } catch (Exception e) {
             log.warn("Failed to build tx info for {}: {}", txHash, e.getMessage());
@@ -245,6 +197,56 @@ public class TransactionResource {
                     .entity(Map.of("error", "Failed to retrieve transaction info"))
                     .build();
         }
+    }
+
+    private static Response notFound() {
+        return Response.status(Response.Status.NOT_FOUND)
+                .entity(Map.of("error", "Transaction not found", "status_code", 404,
+                        "message", "The requested component has not been found.")).build();
+    }
+
+    TxDto toTxDto(String txHash, long blockNumber, Block block, BlockTransactions.Entry effect) {
+        var targetTx = effect.body();
+        boolean dijkstra = block.getEra() == Era.Dijkstra;
+        var amounts = TransactionAmounts.of(block.getEra(), effect);
+        var reportedInputs = dijkstra ? effect.spentInputs() : targetTx.getInputs();
+        var location = dijkstra ? new TxDto.DijkstraLocation(effect.endorser() ? "EB" : "RB",
+                effect.parentIndex(), effect.topLevel() ? null : effect.parent().getTxHash(),
+                effect.topLevel() ? null : effect.subIndex()) : null;
+        var outputAmounts = List.of(new TxAmountDto("lovelace", amounts.outputLovelace().toString()));
+
+        // Compute block time from genesis
+        long slot = block.getHeader().getHeaderBody().getSlot();
+        String blockHash = block.getHeader().getHeaderBody().getBlockHash();
+
+        // Fee
+        String fees = amounts.fee().toString();
+
+        // Validity interval
+        String invalidBefore = targetTx.getValidityIntervalStart() > 0
+                ? String.valueOf(targetTx.getValidityIntervalStart()) : null;
+        String invalidHereafter = targetTx.getTtl() > 0
+                ? String.valueOf(targetTx.getTtl()) : null;
+
+        // UTXO count: inputs + outputs
+        int inputCount = reportedInputs == null ? 0 : reportedInputs.size();
+        int outputCount = amounts.outputCount();
+
+        return new TxDto(
+                txHash,
+                blockHash,
+                blockNumber,
+                ledgerQuery.slotToUnixTime(slot),
+                slot,
+                effect.effectIndex(),
+                outputAmounts,
+                fees,
+                0, // size — not tracked in deserialized block
+                invalidBefore,
+                invalidHereafter,
+                inputCount + outputCount,
+                !dijkstra || !effect.invalid(), location
+        );
     }
 
     @GET
@@ -268,9 +270,13 @@ public class TransactionResource {
         List<TxUtxoDto> outputDtos = outputs.stream().map(this::toTxUtxoDto).toList();
 
         // Resolve inputs: get blockNumber from first output, load block, find tx, extract inputs
-        List<TxUtxoDto> inputDtos = resolveInputs(txHash, outputs.get(0).blockNumber(), utxoState);
-
-        return Response.ok(new TxInputsOutputsDto(txHash, inputDtos, outputDtos)).build();
+        try {
+            var inputDtos = resolveInputs(txHash, outputs.get(0).blockNumber(), utxoState);
+            return Response.ok(new TxInputsOutputsDto(txHash, inputDtos, outputDtos)).build();
+        } catch (StoredBlockUtil.IncompleteBlockException failure) {
+            return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
+                    .entity(Map.of("error", "Incomplete certified block")).build();
+        }
     }
 
     private List<TxUtxoDto> resolveInputs(String txHash, long blockNumber, UtxoState utxoState) {
@@ -281,25 +287,20 @@ public class TransactionResource {
             byte[] blockCbor = chainQuery.getBlockByNumber(blockNumber);
             if (blockCbor == null) return inputDtos;
 
-            Block block = BlockSerializer.INSTANCE.deserialize(blockCbor);
+            Block block = StoredBlockUtil.decodeCompleteBlock(blockCbor, chainQuery::readCertifiedBlock);
             if (block == null || block.getTransactionBodies() == null) return inputDtos;
 
-            // Find the transaction in the block
-            TransactionBody targetTx = null;
-            for (TransactionBody txBody : block.getTransactionBodies()) {
-                if (txHash.equals(txBody.getTxHash())) {
-                    targetTx = txBody;
-                    break;
-                }
-            }
-            if (targetTx == null || targetTx.getInputs() == null) return inputDtos;
-
-            // Look up each input UTXO
-            for (TransactionInput input : targetTx.getInputs()) {
+            var effect = BlockTransactions.find(block, txHash).orElse(null);
+            if (effect == null) return inputDtos;
+            var inputs = block.getEra() == Era.Dijkstra ? effect.spentInputs() : effect.body().getInputs();
+            if (inputs == null) return inputDtos;
+            for (TransactionInput input : inputs) {
                 Outpoint outpoint = new Outpoint(input.getTransactionId(), input.getIndex());
                 utxoState.getUtxoSpentOrUnspent(outpoint)
                         .ifPresent(utxo -> inputDtos.add(toTxUtxoDto(utxo)));
             }
+        } catch (StoredBlockUtil.IncompleteBlockException failure) {
+            throw failure;
         } catch (Exception e) {
             log.warn("Failed to resolve inputs for tx {}: {}", txHash, e.getMessage());
         }

@@ -60,6 +60,7 @@ public final class ScriptCollection {
     public static final String COLLECT_ERRORS = "CollectErrors";
 
     private static final List<BigInteger> PLC_1_0_0 = List.of(BigInteger.ONE, BigInteger.ZERO, BigInteger.ZERO);
+    private static final List<BigInteger> PLC_1_2_0 = List.of(BigInteger.ONE, BigInteger.TWO, BigInteger.ZERO);
     private static final List<BigInteger> PLC_1_1_0 = List.of(BigInteger.ONE, BigInteger.ONE, BigInteger.ZERO);
     private static final Comparator<TransactionInput> TX_IN_ORDER = Comparator
             .comparing((TransactionInput in) -> in.getTransactionId().toLowerCase(Locale.ROOT))
@@ -98,6 +99,7 @@ public final class ScriptCollection {
             case 3 -> "reward";
             case 4 -> "voting";
             case 5 -> "proposing";
+            case 6 -> "guarding";
             default -> throw new IllegalArgumentException("redeemer tag " + tag);
         };
     }
@@ -138,7 +140,9 @@ public final class ScriptCollection {
      */
     public static Optional<String> plutusCoreVersionError(int language, byte[] script, int protocolMajor) {
         return PlutusScriptDecoder.programVersion(script)
-                .filter(v -> !(v.equals(PLC_1_0_0) || v.equals(PLC_1_1_0) && (language == 3 || protocolMajor >= 11)))
+                .filter(v -> !(v.equals(PLC_1_0_0)
+                        || v.equals(PLC_1_1_0) && (language == 3 || protocolMajor >= 11)
+                        || v.equals(PLC_1_2_0) && protocolMajor == 12))
                 .map(v -> "PlutusCoreLanguageNotAvailableError " + v.get(0) + "." + v.get(1) + "." + v.get(2)
                         + " PlutusV" + language + " protocol version " + protocolMajor);
     }
@@ -272,14 +276,19 @@ public final class ScriptCollection {
      */
     public static Optional<String> horizonError(Transaction tx, long exclusiveUpperSlot) {
         TransactionBody body = tx.getBody();
-        long lower = body.getValidityStartInterval();
-        long upper = body.getTtl();
-        if (lower > 0 && lower >= exclusiveUpperSlot) {
-            return Optional.of("TimeTranslationPastHorizon validity start " + lower + " is at or past the forecast "
+        return horizonError(Math.max(0, body.getValidityStartInterval()), Math.max(0, body.getTtl()), exclusiveUpperSlot);
+    }
+
+    /** Raw Dijkstra bounds are unsigned slots. Zero is always translatable on a live chain. */
+    public static Optional<String> horizonError(long lower, long upper, long exclusiveUpperSlot) {
+        if (lower != 0 && Long.compareUnsigned(lower, exclusiveUpperSlot) >= 0) {
+            return Optional.of("TimeTranslationPastHorizon validity start " + Long.toUnsignedString(lower)
+                    + " is at or past the forecast "
                     + "horizon (slot " + exclusiveUpperSlot + ")");
         }
-        if (upper > 0 && upper >= exclusiveUpperSlot) {
-            return Optional.of("TimeTranslationPastHorizon ttl " + upper + " is at or past the forecast horizon (slot "
+        if (upper != 0 && Long.compareUnsigned(upper, exclusiveUpperSlot) >= 0) {
+            return Optional.of("TimeTranslationPastHorizon ttl " + Long.toUnsignedString(upper)
+                    + " is at or past the forecast horizon (slot "
                     + exclusiveUpperSlot + ")");
         }
         return Optional.empty();

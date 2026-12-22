@@ -1,5 +1,8 @@
 package org.yanoproject.runtime.utxo;
 
+import org.yanoproject.api.util.StoredBlockUtil;
+import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.api.chain.BlockTransactions;
 import co.nstant.in.cbor.model.Map;
 import org.yanoproject.api.utxo.UtxoReadView;
 import co.nstant.in.cbor.model.UnsignedInteger;
@@ -8,7 +11,6 @@ import com.bloxbean.cardano.client.address.AddressType;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.yaci.core.common.Constants;
 import com.bloxbean.cardano.yaci.core.model.*;
-import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.model.serializers.ByronBlockSerializer;
 import com.bloxbean.cardano.yaci.core.model.serializers.ByronEbBlockSerializer;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
@@ -40,7 +42,6 @@ import org.yanoproject.api.utxo.model.AssetAmount;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
 import org.yanoproject.api.plugin.UtxoFilterContext;
-import org.yanoproject.api.util.StoredBlockUtil;
 import org.yanoproject.api.archive.CanonicalProjectionContributor;
 import org.yanoproject.api.archive.ProjectionStagingWriter;
 import org.yanoproject.runtime.db.RocksDbSupplier;
@@ -1400,6 +1401,22 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
     public synchronized void applyBlock(BlockAppliedEvent e) {
         if (!enabled) return;
         if (e.block() == null) return; // header-only or EBB
+        try (var batch = new WriteBatch()) {
+            applyBlock(e, batch, false);
+        }
+    }
+
+    /** Commit the caller's staged chain and account updates together with the UTxO and index deltas. */
+    public synchronized void applyDijkstraBlock(RocksDB database, WriteBatch batch, ChainPoint parent,
+                                                BlockAppliedEvent event) {
+        if (!enabled || database != db || event.era() != Era.Dijkstra || filterChain != null && !filterChain.isEmpty())
+            throw new IllegalStateException("Expected complete Dijkstra UTxOs in the chain database");
+        if (!parent.equals(appliedChainPoint()))
+            throw new IllegalStateException("UTxO cursor does not match the ranking block parent");
+        applyBlock(event, batch, true);
+    }
+
+    private void applyBlock(BlockAppliedEvent e, WriteBatch batch, boolean checked) {
         freezeIndexContributors();
         ChainPoint previousPoint = indexes.registry().enabled() ? appliedChainPoint() : null;
         UtxoChangeBuilder changes = new UtxoChangeBuilder(indexes.registry().enabled(), indexes.registry().requirements());
@@ -1444,7 +1461,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
             }
         }
 
-        try (WriteBatch batch = new WriteBatch(); WriteOptions wo = new WriteOptions(); UtxoProcessor.ApplyContext ctx = processor.prepare(e, cfUnspent)) {
+        try (WriteOptions wo = new WriteOptions(); UtxoProcessor.ApplyContext ctx = processor.prepare(e, cfUnspent)) {
             long slot = e.slot();
             long blockNo = e.blockNumber();
             String blockHash = e.blockHash();
@@ -1462,9 +1479,6 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
             } catch (Throwable ignored) {
             }
 
-            List<Integer> invList = block.getInvalidTransactions();
-            Set<Integer> invalidIdx = (invList != null) ? new HashSet<>(invList) : Collections.emptySet();
-            List<TransactionBody> txs = block.getTransactionBodies();
             List<UtxoDeltaCodec.OutRef> createdRefs = new ArrayList<>();
             List<UtxoDeltaCodec.OutRef> spentRefs = new ArrayList<>();
             java.util.Map<StakeCredentialId, BigInteger> stakeBalanceDeltas = newStakeBalanceDeltaMap();
@@ -1486,9 +1500,9 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
             // The pre-fetched ctx only sees cfUnspent state BEFORE this block's outputs.
             java.util.HashMap<String, byte[]> intraBlockOutputs = new java.util.HashMap<>();
 
-            for (int i = 0; i < txs.size(); i++) {
-                var tx = txs.get(i);
-                boolean invalid = invalidIdx.contains(i);
+            for (var effect : BlockTransactions.effects(block, e.era())) {
+                var tx = effect.body();
+                boolean invalid = effect.invalid();
                 if (!invalid) {
                     if (tx.getInputs() != null) {
                         for (var in : tx.getInputs()) {
@@ -1509,6 +1523,8 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                             } else {
                                 intraBlockOutputs.remove(intraKey);
                             }
+                            if (prev == null && checked)
+                                throw new IllegalStateException("Missing checked input " + intraKey);
                             if (prev == null && !deliberatelyRemoved) {
                                 observeShelleyUnresolvedInput(e, in.getTransactionId(), in.getIndex());
                             }
@@ -1563,7 +1579,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                                 }
                             }
 
-                            byte[] referenceScriptHash = getReferenceScriptHash(out);
+                            byte[] referenceScriptHash = stageReferenceScript(batch, out.getScriptRef(), e.era());
                             byte[] val = UtxoCborCodec.encodeUtxoRecord(out.getAddress(), lovelace, amounts, out.getDatumHash(),
                                     out.getInlineDatum() != null ? HexUtil.decodeHexString(out.getInlineDatum()) : null,
                                     referenceScriptHash, false, slot, blockNo, blockHash);
@@ -1572,14 +1588,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                             batch.put(cfUnspent, outKey, val);
                             // Track for intra-block spend detection
                             intraBlockOutputs.put(tx.getTxHash() + ":" + outIdx, val);
-                            // Capture on creation as well as on spend. An output created and
-                            // consumed inside one block is never read back from the store, so
-                            // the spend path alone leaves it unresolvable - observed on preprod
-                            // block 1,809,762, where an invalid transaction's collateral return
                             // is spent in the same block.
-                            if (referenceScriptHash != null && out.getScriptRef() != null) {
-                                batch.put(cfScriptRef, referenceScriptHash, HexUtil.decodeHexString(out.getScriptRef()));
-                            }
                             //log.info("UTXO created: {}:{}", tx.getTxHash(), outIdx);
                             if (indexAddressHash) {
                                 byte[] addrHash = UtxoKeyUtil.addrHash28(out.getAddress());
@@ -1616,6 +1625,8 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                             } else {
                                 intraBlockOutputs.remove(intraKey);
                             }
+                            if (prev == null && checked)
+                                throw new IllegalStateException("Missing checked input " + intraKey);
                             if (prev == null && !deliberatelyRemoved) {
                                 observeShelleyUnresolvedInput(e, in.getTransactionId(), in.getIndex());
                             }
@@ -1655,7 +1666,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                             if ("lovelace".equals(a.getUnit())) lovelace = a.getQuantity();
                         int outIdx = tx.getOutputs() != null ? tx.getOutputs().size() : 0;
 
-                        byte[] referenceScriptHash = getReferenceScriptHash(out);
+                        byte[] referenceScriptHash = stageReferenceScript(batch, out.getScriptRef(), e.era());
                         byte[] val = UtxoCborCodec.encodeUtxoRecord(out.getAddress(), lovelace, amounts, out.getDatumHash(),
                                 out.getInlineDatum() != null ? HexUtil.decodeHexString(out.getInlineDatum()) : null,
                                 referenceScriptHash, true, slot, blockNo, blockHash);
@@ -1668,9 +1679,6 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                         // skipped, leaving the output unspent forever.
                         intraBlockOutputs.put(tx.getTxHash() + ":" + outIdx, val);
                         consumedAddresses.recordCreated(tx.getTxHash(), outIdx, out.getAddress());
-                        if (referenceScriptHash != null && out.getScriptRef() != null) {
-                            batch.put(cfScriptRef, referenceScriptHash, HexUtil.decodeHexString(out.getScriptRef()));
-                        }
                         if (indexAddressHash) {
                             byte[] addrHash = UtxoKeyUtil.addrHash28(out.getAddress());
                             byte[] addrIdxKey = UtxoKeyUtil.addressIndexKey(addrHash, slot, tx.getTxHash(), outIdx);
@@ -1794,9 +1802,20 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                                      String blockHash,
                                      List<UtxoDeltaCodec.OutRef> created,
                                      List<UtxoDeltaCodec.OutRef> spent) throws RocksDBException {
-        if (db.get(cfMeta, META_LAST_APPLIED_BLOCK) == null
-                && db.get(cfMeta, META_POINTER_GENESIS_INITIALIZED) != null) {
-            stagePointerIndexMarker(batch, blockNumber, slot, blockHash);
+        if (db.get(cfMeta, META_LAST_APPLIED_BLOCK) == null) {
+            // Fresh full-state genesis carries the origin marker (0, 0, zero hash). A real
+            // block zero must replace it even though the height is unchanged. Preserve the
+            // initialization proof for a rollback to origin and a different first block.
+            boolean initialized = db.get(cfMeta, META_POINTER_GENESIS_INITIALIZED) != null;
+            if (!initialized && blockNumber == 0) {
+                var marker = PointerIndexMarker.decode(db.get(cfMeta, PointerIndexMarker.KEY));
+                if (marker != null && marker.blockNumber() == 0 && marker.slot() == 0
+                        && Arrays.equals(marker.blockHash(), new byte[32])) {
+                    batch.put(cfMeta, META_POINTER_GENESIS_INITIALIZED, new byte[]{1});
+                    initialized = true;
+                }
+            }
+            if (initialized) stagePointerIndexMarker(batch, blockNumber, slot, blockHash);
         }
         byte[] delta = UtxoDeltaCodec.encode(blockNumber, slot, blockHash, created, spent);
         byte[] key = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(blockNumber).array();
@@ -1908,18 +1927,23 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
     }
 
     /**
-     * The reference script's hash, from its original bytes ({@link RawScript}: CCL's raw script hash). Decoding the
-     * script and hashing its re-encoding would give another hash for a script whose encoding is not canonical.
+     * Hash the original bytes and retain them on creation, including for outputs spent
+     * inside this block. Such outputs never reach the committed unspent set.
      */
-    private static byte[] getReferenceScriptHash(TransactionOutput out) {
-        if (out.getScriptRef() != null) {
-            try {
-                return RawScript.fromScriptRef(HexUtil.decodeHexString(out.getScriptRef())).hash();
-            } catch (RuntimeException ex) {
-                throw new IllegalArgumentException("Invalid reference script: " + out.getScriptRef(), ex);
-            }
+    private byte[] stageReferenceScript(WriteBatch batch, String scriptRef, Era era) throws RocksDBException {
+        if (scriptRef == null) return null;
+        byte[] bytes;
+        byte[] hash;
+        try {
+            bytes = HexUtil.decodeHexString(scriptRef);
+            var languageEra = era == Era.Dijkstra ? com.bloxbean.cardano.client.spec.Era.Dijkstra
+                    : com.bloxbean.cardano.client.spec.Era.Conway;
+            hash = RawScript.fromScriptRef(bytes, languageEra).hash();
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException("Invalid reference script: " + scriptRef, ex);
         }
-        return null;
+        batch.put(cfScriptRef, hash, bytes);
+        return hash;
     }
 
     @Override
@@ -2525,10 +2549,12 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
                 byte[] inlineDatum = utxo.inlineDatumCbor() != null
                         ? HexUtil.decodeHexString(utxo.inlineDatumCbor()) : null;
 
+                // Bootstrap carries no era. Preserve all supported languages in this storage import.
+                byte[] scriptHash = stageReferenceScript(batch, utxo.scriptRefCbor(), Era.Dijkstra);
                 byte[] val = UtxoCborCodec.encodeUtxoRecord(
                         utxo.address(), utxo.lovelace(), amounts,
                         utxo.datumHash(), inlineDatum,
-                        null, false, slot, blockNumber, blockHash);
+                        scriptHash, false, slot, blockNumber, blockHash);
 
                 byte[] outKey = UtxoKeyUtil.outpointKey(utxo.txHash(), utxo.outputIndex());
                 batch.put(cfUnspent, outKey, val);
@@ -2783,7 +2809,7 @@ public final class DefaultUtxoStore implements UtxoState, UtxoStoreWriter, Pruna
             }
             Block block;
             try {
-                block = BlockSerializer.INSTANCE.deserialize(blockBytes);
+                block = EndorserStore.decodeCompleteBlock(chainState, blockBytes);
             } catch (RuntimeException t) {
                 throw new RuntimeException("UTXO reconcile failed to deserialize block " + bn, t);
             }

@@ -31,14 +31,8 @@ create_haskell_instance() { # <instance-dir> <genesis-dir> <yano-n2n-port> <ekg>
     cp "$HASKELL_SHARED_DIR/files/dijkstra-genesis.json" "$dir/files/"
   fi
 
-  python3 - "$HASKELL_SHARED_DIR/configuration.json" "$dir/configuration.json" "$ekg" "$prometheus" <<'PY'
-import json, sys
-source, dest, ekg, prometheus = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-config = json.load(open(source))
-config["hasEKG"] = ekg
-config["hasPrometheus"] = ["127.0.0.1", prometheus]
-json.dump(config, open(dest, "w"), indent=2, sort_keys=True)
-PY
+  python3 "$PROJECT_ROOT/scripts/haskell-compatibility/prepare-instance.py" \
+    "$HASKELL_SHARED_DIR/configuration.json" "$dir/configuration.json" "$ekg" "$prometheus" || return 1
 
   cat > "$dir/files/topology.json" <<TOPO
 {

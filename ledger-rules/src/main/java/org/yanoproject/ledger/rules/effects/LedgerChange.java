@@ -3,6 +3,7 @@ package org.yanoproject.ledger.rules.effects;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.transaction.spec.governance.Vote;
 
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
 import org.yanoproject.ledger.rules.view.model.DRepTarget;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
@@ -61,6 +62,14 @@ public sealed interface LedgerChange {
         }
     }
 
+    /** Signed PV12 change applied to a registered account after checking the original and running balances. */
+    record AccountBalanceDelta(CredentialKey credential, BigInteger delta) implements LedgerChange {
+        public AccountBalanceDelta {
+            Objects.requireNonNull(credential, "credential");
+            Objects.requireNonNull(delta, "delta");
+        }
+    }
+
     /** First registration of a pool, charged the pool deposit (Shelley/Rules/Pool.hs:263-275). */
     record PoolRegistered(PoolId pool, PoolRegistration params, BigInteger deposit) implements LedgerChange {
         public PoolRegistered {
@@ -88,7 +97,12 @@ public sealed interface LedgerChange {
     }
 
     /** DRep registered with the protocol DRep deposit and its computed expiry (GovCert.hs:210-232). */
-    record DRepRegistered(CredentialKey credential, BigInteger deposit, long expiryEpoch) implements LedgerChange {
+    record DRepRegistered(CredentialKey credential, BigInteger deposit, long expiryEpoch,
+                          GovernanceAnchor anchor) implements LedgerChange {
+        public DRepRegistered(CredentialKey credential, BigInteger deposit, long expiryEpoch) {
+            this(credential, deposit, expiryEpoch, null);
+        }
+
         public DRepRegistered {
             Objects.requireNonNull(credential, "credential");
             Objects.requireNonNull(deposit, "deposit");
@@ -99,7 +113,11 @@ public sealed interface LedgerChange {
      * {@code UpdateDRepCert}: new anchor and refreshed expiry (GovCert.hs:256-272). Unlike
      * registration, the expiry always subtracts the dormant epochs, even in PV9.
      */
-    record DRepUpdated(CredentialKey credential, long expiryEpoch) implements LedgerChange {
+    record DRepUpdated(CredentialKey credential, long expiryEpoch, GovernanceAnchor anchor) implements LedgerChange {
+        public DRepUpdated(CredentialKey credential, long expiryEpoch) {
+            this(credential, expiryEpoch, null);
+        }
+
         public DRepUpdated {
             Objects.requireNonNull(credential, "credential");
         }

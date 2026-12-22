@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawItems;
 import com.bloxbean.cardano.client.transaction.raw.RawVrfCert;
 import com.bloxbean.cardano.client.util.HexUtil;
+import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.model.BlockHeader;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
@@ -14,6 +15,7 @@ import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -83,6 +85,25 @@ public record ShelleyHeaderView(
         requireHexEquals("vrf-vkey", header.vrfVkey(), decoded.getVrfVkey());
         requireHexEquals("body-hash", header.bodyHash(), decoded.getBlockBodyHash());
         requireEquals("body-size", header.bodySize(), decoded.getBlockBodySize());
+
+        if (!Objects.equals(header.leiosCertInBody().orElse(null), decoded.getLeiosCertInBody())) {
+            throw new HeaderValidationFailure("leios-certificate", "certificate flag mismatch");
+        }
+        if (header.leiosCertInBody().isPresent()) {
+            if (!Objects.equals(decoded.getHighestSupportedMajorVersion(), header.protocolMajor())
+                    || !Objects.equals(decoded.getSoftwareTag(), header.protocolMinor())) {
+                throw new HeaderValidationFailure("header-version", "header version info mismatch");
+            }
+            var announcement = header.ebReferencesAnnouncement();
+            var mapped = decoded.getEbAnnouncement();
+            if (announcement.isPresent() != (mapped != null)) {
+                throw new HeaderValidationFailure("eb-announcement", "announcement presence mismatch");
+            }
+            if (mapped != null) {
+                requireHexEquals("eb-hash", announcement.get().hash(), mapped.getHash());
+                requireEquals("eb-size", announcement.get().size(), mapped.getSize());
+            }
+        }
 
         String computedHashHex = HexUtil.encodeHexString(header.hash());
         if (!computedHashHex.equalsIgnoreCase(decoded.getBlockHash())) {
@@ -189,20 +210,26 @@ public record ShelleyHeaderView(
      * The header in what chain sync delivers: a byte string, or {@code [era, bytes]}, around it, or the header itself.
      * {@link HaskellPolicy} decides whether it decodes.
      */
-    private static RawHeader read(byte[] originalHeaderBytes) {
+    static RawHeader read(byte[] originalHeaderBytes) {
         try {
             CborSpan root = StrictCbor.span(originalHeaderBytes);
-            return HaskellPolicy.header(switch (root.majorType()) {
-                case MAJOR_BYTES -> StrictCbor.span(RawItems.bytes(root));
-                case MAJOR_ARRAY -> {
-                    List<CborSpan> items = RawItems.array(root, "header");
-                    boolean wrapped = items.size() == 2 && items.get(1).majorType() == MAJOR_BYTES
-                            && items.get(0).majorType() != MAJOR_ARRAY;
-                    yield wrapped ? StrictCbor.span(RawItems.bytes(items.get(1))) : root;
+            long dijkstra = TxBodyType.DIJKSTRA.getValue();
+            if (root.majorType() == MAJOR_ARRAY) {
+                List<CborSpan> items = RawItems.array(root, "header");
+                if (items.size() == 2 && items.get(1).majorType() == MAJOR_BYTES
+                        && items.get(0).majorType() != MAJOR_ARRAY) {
+                    long era = StrictCbor.word64(items.get(0));
+                    if (era < 0 || era > dijkstra) throw new HeaderValidationFailure("era", "unknown ChainSync era");
+                    var span = StrictCbor.span(RawItems.bytes(items.get(1)));
+                    return era == dijkstra ? DijkstraBody.readHeader(span) : HaskellPolicy.header(span);
                 }
-                default -> throw new HeaderValidationFailure("shape", "unsupported Shelley header CBOR root");
-            });
-        } catch (TxDecodingException | CborRuntimeException e) {
+            } else if (root.majorType() == MAJOR_BYTES) {
+                root = StrictCbor.span(RawItems.bytes(root));
+            }
+            // Without a discriminator only the twelve-field layout is unambiguous.
+            return RawHeader.of(root).leiosCertInBody().isPresent()
+                    ? DijkstraBody.readHeader(root) : HaskellPolicy.header(root);
+        } catch (TxDecodingException | CborRuntimeException | IllegalArgumentException e) {
             throw new HeaderValidationFailure("shape", e.getMessage());
         }
     }

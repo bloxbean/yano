@@ -2,6 +2,7 @@ package org.yanoproject.runtime.blockproducer;
 
 import com.bloxbean.cardano.client.api.model.Utxo;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
+import com.bloxbean.cardano.client.transaction.spec.TransactionBody;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
 import org.yanoproject.api.utxo.UtxoState;
 import org.yanoproject.api.utxo.model.Outpoint;
@@ -64,22 +65,13 @@ public class TransactionEvaluationService {
         Set<Utxo> inputUtxos = new HashSet<>();
         List<org.yanoproject.api.utxo.model.Utxo> resolvedInputUtxos =
                 new ArrayList<>();
-        List<TransactionInput> allInputs = new ArrayList<>();
-
-        if (transaction.getBody().getInputs() != null) {
-            allInputs.addAll(transaction.getBody().getInputs());
-        }
-        if (transaction.getBody().getReferenceInputs() != null) {
-            allInputs.addAll(transaction.getBody().getReferenceInputs());
-        }
-        if (transaction.getBody().getCollateral() != null) {
-            allInputs.addAll(transaction.getBody().getCollateral());
-        }
-
         Set<Outpoint> requiredOutpoints = new LinkedHashSet<>();
-        for (TransactionInput input : allInputs) {
-            requiredOutpoints.add(new Outpoint(input.getTransactionId(), input.getIndex()));
+        var children = transaction.getBody().getSubTransactions();
+        boolean batch = children != null && !children.isEmpty();
+        if (batch) {
+            for (var child : children) collectInputs(child.getBody(), requiredOutpoints);
         }
+        collectInputs(transaction.getBody(), requiredOutpoints);
 
         Map<Outpoint, org.yanoproject.api.utxo.model.Utxo> resolved =
                 Objects.requireNonNull(utxoView, "utxoView").resolve(requiredOutpoints);
@@ -96,7 +88,18 @@ public class TransactionEvaluationService {
         }
 
         try (var ignored = ScriptReferenceResolverScope.open(resolvedInputUtxos)) {
-            return evaluator.evaluate(txCbor, inputUtxos);
+            return batch ? evaluator.evaluateBatch(txCbor, inputUtxos) : evaluator.evaluate(txCbor, inputUtxos);
         }
+    }
+
+    private static void collectInputs(TransactionBody body, Set<Outpoint> points) {
+        collect(body.getInputs(), points);
+        collect(body.getReferenceInputs(), points);
+        collect(body.getCollateral(), points);
+    }
+
+    private static void collect(Collection<TransactionInput> inputs, Set<Outpoint> points) {
+        if (inputs == null) return;
+        for (var input : inputs) points.add(new Outpoint(input.getTransactionId(), input.getIndex()));
     }
 }

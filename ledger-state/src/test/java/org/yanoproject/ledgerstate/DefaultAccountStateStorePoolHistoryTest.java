@@ -1,25 +1,33 @@
 package org.yanoproject.ledgerstate;
 
 import com.bloxbean.cardano.yaci.core.model.Block;
+import com.bloxbean.cardano.yaci.core.model.BlsKey;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.PoolParams;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.certs.Certificate;
 import com.bloxbean.cardano.yaci.core.model.certs.PoolRegistration;
 import com.bloxbean.cardano.yaci.core.model.certs.PoolRetirement;
+import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
+import supranational.blst.P1;
+import supranational.blst.P2;
+import supranational.blst.SecretKey;
 
 import java.math.BigInteger;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DefaultAccountStateStorePoolHistoryTest {
 
@@ -30,6 +38,122 @@ class DefaultAccountStateStorePoolHistoryTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void dijkstraRegistrationMovesIntoTheMarkBeforeOrAfterSnapAccordingToTheGenesis() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(), LoggerFactory.getLogger(getClass()), true);
+            store.setEraProvider(new EraProvider() {
+                @Override public Integer resolveFirstEpochOrNull(int era) {
+                    return era == Era.Dijkstra.getValue() ? 15 : null;
+                }
+            });
+            applyDijkstra(store, 1, 15, registration(POOL_HASH, FIRST_VRF, null));
+            applyDijkstra(store, 2, 47, registration(POOL_HASH, SECOND_VRF, null));
+            assertThat(store.getPoolParams(POOL_HASH, 49).orElseThrow().vrfKeyHash()).isEqualTo(FIRST_VRF);
+            assertThat(store.getPoolParams(POOL_HASH, 50).orElseThrow().vrfKeyHash()).isEqualTo(SECOND_VRF);
+
+            store.setDijkstraProfile(DijkstraProfile.DIJKSTRA_11_2);
+            assertThat(store.getPoolParams(POOL_HASH, 48).orElseThrow().vrfKeyHash()).isEqualTo(FIRST_VRF);
+            assertThat(store.getPoolParams(POOL_HASH, 49).orElseThrow().vrfKeyHash()).isEqualTo(SECOND_VRF);
+            // The pending pair still reserves its key and cannot release the active pair mid-epoch.
+            assertThatThrownBy(() -> applyDijkstra(store, 3, 47, registration("33".repeat(28), FIRST_VRF, null)))
+                    .hasRootCauseMessage("Pool key already registered by another pool");
+            applyDijkstra(store, 4, 48, registration("33".repeat(28), FIRST_VRF, null));
+        }
+    }
+
+    @Test
+    void votingKeysKeepTheirRegistrationEpochThroughReregistrationAndHistory() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(),
+                    LoggerFactory.getLogger(DefaultAccountStateStorePoolHistoryTest.class), true);
+            for (int epoch = 10; epoch <= 12; epoch++) {
+                var key = bls(epoch < 12 ? 1 : 2);
+                var registration = PoolRegistration.builder().poolParams(PoolParams.builder()
+                        .operator(POOL_HASH).vrfKeyHash(FIRST_VRF).blsKey(key).build()).build();
+                var tx = TransactionBody.builder().certificates(new ArrayList<>(Arrays.asList(registration))).build();
+                var block = Block.builder().era(Era.Dijkstra).transactionBodies(Arrays.asList(tx)).build();
+                store.applyBlock(new BlockAppliedEvent(Era.Dijkstra, epochStartSlot(epoch), epoch - 9,
+                        "hash" + epoch, block));
+                var stored = store.getPoolRegistrationData(POOL_HASH).orElseThrow();
+                assertThat(stored.blsRegisteredIn()).isEqualTo(epoch < 12 ? 10 : 14);
+                assertThat(stored.blsPublicKey()).isEqualTo(key.getPublicKey());
+                assertThat(stored.blsProof()).isEqualTo(key.getProofOfPossession());
+            }
+            assertThat(store.getPoolRegistrationDataAtEpoch(POOL_HASH, 14).orElseThrow().blsPublicKey())
+                    .isEqualTo(bls(1).getPublicKey());
+            assertThat(store.getPoolRegistrationDataAtEpoch(POOL_HASH, 15).orElseThrow().blsPublicKey())
+                    .isEqualTo(bls(2).getPublicKey());
+        }
+    }
+
+    @Test
+    void activeAndPendingKeysSurviveRestartAndRollbackWithoutDuplicateOwnership() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(), LoggerFactory.getLogger(getClass()), true);
+            String other = "33".repeat(28);
+            var first = registration(POOL_HASH, FIRST_VRF, bls(1));
+            var pending = registration(POOL_HASH, SECOND_VRF, bls(2));
+            var conflict = registration(other, "33".repeat(32), bls(1));
+            var duplicateVrf = registration(other, FIRST_VRF, null);
+            applyDijkstra(store, 1, 10, first);
+            applyDijkstra(store, 2, 11, pending);
+            var reopened = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(), LoggerFactory.getLogger(getClass()), true);
+            for (var duplicate : new PoolRegistration[]{conflict, duplicateVrf,
+                    registration(other, SECOND_VRF, null), registration(other, "33".repeat(32), bls(2))}) {
+                assertThatThrownBy(() -> applyDijkstra(reopened, 3, 11, duplicate))
+                        .hasRootCauseMessage("Pool key already registered by another pool");
+                assertThat(reopened.getPoolRegistrationData(other)).isEmpty();
+            }
+
+            // Returning to the active key releases the pending pair within this very block.
+            var released = registration(other, SECOND_VRF, bls(2));
+            applyDijkstra(reopened, 3, 11, first, released);
+            assertThat(reopened.getPoolRegistrationData(POOL_HASH).orElseThrow().blsRegisteredIn()).isEqualTo(10);
+            reopened.rollbackToSlot(epochStartSlot(11) + 2);
+            assertThat(reopened.getPoolRegistrationData(other)).isEmpty();
+            assertThatThrownBy(() -> applyDijkstra(reopened, 3, 11, released))
+                    .hasRootCauseMessage("Pool key already registered by another pool");
+            // At the next boundary the pending key is active and the former pair can be reused.
+            applyDijkstra(reopened, 4, 12, registration(other, FIRST_VRF, bls(1)));
+        }
+    }
+
+    @Test
+    void wrongProofAndDuplicateInOneBlockCannotCommitEarlierRegistrations() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(), LoggerFactory.getLogger(getClass()), true);
+            var first = registration(POOL_HASH, FIRST_VRF, bls(1));
+            var invalid = new BlsKey(bls(2).getPublicKey(), bls(1).getProofOfPossession());
+            assertThatThrownBy(() -> applyDijkstra(store, 1, 10, first, registration("44".repeat(28), SECOND_VRF, invalid)))
+                    .hasRootCauseMessage("Invalid BLS proof of possession");
+            assertThatThrownBy(() -> applyDijkstra(store, 1, 10, first, registration("44".repeat(28), SECOND_VRF, bls(1))))
+                    .hasRootCauseMessage("Pool key already registered by another pool");
+            assertThat(store.getPoolRegistrationData(POOL_HASH)).isEmpty();
+        }
+    }
+
+    private static BlsKey bls(int id) {
+        byte[] seed = new byte[32];
+        seed[0] = (byte) id;
+        var secret = new SecretKey();
+        secret.keygen(seed);
+        var key = new P2(secret);
+        var proof = new P1().hash_to(key.compress(), "BLS_POP_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_").sign_with(secret);
+        return new BlsKey(HexFormat.of().formatHex(key.serialize()), HexFormat.of().formatHex(proof.serialize()));
+    }
+
+    private static PoolRegistration registration(String id, String vrf, BlsKey key) {
+        return PoolRegistration.builder().poolParams(PoolParams.builder()
+                .operator(id).vrfKeyHash(vrf).blsKey(key).build()).build();
+    }
+
+    private static void applyDijkstra(DefaultAccountStateStore store, int number, int epoch, Certificate... certs) {
+        var tx = TransactionBody.builder().certificates(Arrays.asList(certs)).build();
+        var block = Block.builder().era(Era.Dijkstra).transactionBodies(Arrays.asList(tx)).build();
+        store.applyBlock(new BlockAppliedEvent(Era.Dijkstra, epochStartSlot(epoch) + number, number, "hash" + number, block));
+    }
 
     @Test
     void poolReregistrationAfterRetirement_usesFreshLifecycleActivationEpoch() throws Exception {

@@ -3,6 +3,7 @@ package org.yanoproject.p2p.connection;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Tip;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.AcceptVersion;
 import com.bloxbean.cardano.yaci.core.protocol.txsubmission.TxSubmissionListener;
 import com.bloxbean.cardano.yaci.helper.AppProtocolManager;
 import com.bloxbean.cardano.yaci.helper.PeerClient;
@@ -62,6 +63,11 @@ final class ConnectionTrackingPeerClientFactory implements PeerClientFactory {
                 manager.markOutboundFailed(connectionId, e);
                 throw e;
             }
+        }
+
+        @Override
+        public Optional<AcceptVersion> getProtocolVersion() {
+            return delegate.getProtocolVersion();
         }
 
         @Override

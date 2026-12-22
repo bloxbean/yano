@@ -80,8 +80,11 @@ public final class ProducerStartupCoordinator {
             }
         }
 
+        // Only the bundled private profile owns a writable Byron template.
+        boolean privateDijkstra = config.isDevMode() && "devnet-dijkstra".equals(config.getNetwork());
         actions.setResolvedGenesisTimestamp(genesisConfig.resolveAndPersistGenesisTimestamp(
-                config.getGenesisTimestamp(), freshStart, config.getShelleyGenesisFile()));
+                config.getGenesisTimestamp(), freshStart, config.getShelleyGenesisFile(),
+                privateDijkstra ? config.getByronGenesisFile() : null));
         actions.refreshGenesisBootstrapDataFromGenesis();
 
         DevnetBlockBuilder blockBuilder = actions.createDevnetBlockBuilder(freshStart);

@@ -5,6 +5,7 @@ import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.TransactionOutput;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.archive.ConsumedOutputAddresses;
 import org.yanoproject.api.archive.PointerCredentialSource;
 import org.yanoproject.archive.core.address.ArchiveAddressParser;
@@ -16,7 +17,6 @@ import org.yanoproject.archive.core.dataset.AddressSubjectRows;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 /**
  * Resolves a block's address participations at capture time.
@@ -56,32 +56,27 @@ final class ProjectionAddressParticipation {
                             ProjectionPointerResolution.credentialTypeNameOf(credential),
                             ProjectionPointerResolution.credentialHashOf(credential));
         };
-        List<TransactionBody> transactions = block.getTransactionBodies() == null
-                ? List.of() : block.getTransactionBodies();
-        Set<Integer> invalid = block.getInvalidTransactions() == null
-                ? Set.of() : Set.copyOf(block.getInvalidTransactions());
+        var transactions = BlockTransactions.effects(block, block.getEra());
         int era = block.getEra() == null ? Era.Conway.getValue() : block.getEra().getValue();
 
         List<AddressParticipationFact.Transaction> result = new ArrayList<>(transactions.size());
-        for (int txIndex = 0; txIndex < transactions.size(); txIndex++) {
-            TransactionBody tx = transactions.get(txIndex);
-            boolean valid = !invalid.contains(txIndex);
+        for (var effect : transactions) {
+            int txIndex = effect.effectIndex();
+            TransactionBody tx = effect.body();
+            boolean valid = !effect.invalid();
             List<AddressParticipationFact.Participation> participations = new ArrayList<>();
 
-            var spent = valid ? tx.getInputs() : tx.getCollateralInputs();
-            if (spent != null) {
-                for (var input : spent) {
-                    String address = consumed.addressOf(input.getTransactionId(), input.getIndex());
-                    if (address == null) {
-                        throw new IllegalStateException("address-transaction projection could not resolve"
-                                + " consumed output " + input.getTransactionId() + '#' + input.getIndex()
-                                + "; the address of a spent output must be captured during apply");
-                    }
-                    participations.add(new AddressParticipationFact.Participation(
-                            (valid ? AddressSubjectRows.Role.INPUT
-                                    : AddressSubjectRows.Role.COLLATERAL_INPUT).name(),
-                            participant(address, era, addressKeys, pointers)));
+            for (var input : effect.spentInputs()) {
+                String address = consumed.addressOf(input.getTransactionId(), input.getIndex());
+                if (address == null) {
+                    throw new IllegalStateException("address-transaction projection could not resolve"
+                            + " consumed output " + input.getTransactionId() + '#' + input.getIndex()
+                            + "; the address of a spent output must be captured during apply");
                 }
+                participations.add(new AddressParticipationFact.Participation(
+                        (valid ? AddressSubjectRows.Role.INPUT
+                                : AddressSubjectRows.Role.COLLATERAL_INPUT).name(),
+                        participant(address, era, addressKeys, pointers)));
             }
 
             if (valid && tx.getOutputs() != null) {

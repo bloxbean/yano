@@ -1,4 +1,5 @@
 import java.time.Duration
+import java.util.regex.Pattern
 
 plugins {
     id 'java-library'
@@ -53,6 +54,31 @@ repositories {
 }
 
 allprojects { candidate ->
+    def localYaci = providers.gradleProperty('localYaciVersion').orNull
+    def localCcl = providers.gradleProperty('localCclVersion').orNull
+    def localJulc = providers.gradleProperty('localJulcVersion').orNull
+    if (localYaci || localCcl || localJulc) {
+        repositories.exclusiveContent {
+            forRepository { repositories.mavenLocal() }
+            filter {
+                if (localYaci) includeVersionByRegex 'com[.]bloxbean[.]cardano', 'yaci-.*', Pattern.quote(localYaci)
+                if (localCcl) includeVersionByRegex 'com[.]bloxbean[.]cardano', 'cardano-client-.*', Pattern.quote(localCcl)
+                if (localJulc) includeVersionByRegex 'org[.]julclang', 'julc-.*', Pattern.quote(localJulc)
+            }
+        }
+        // Transitive requests can otherwise win Gradle version selection over a local qualifier.
+        configurations.configureEach {
+            resolutionStrategy.eachDependency { details ->
+                def id = details.requested
+                if (localYaci && id.group == 'com.bloxbean.cardano' && id.name.startsWith('yaci-'))
+                    details.useVersion(localYaci)
+                if (localCcl && id.group == 'com.bloxbean.cardano' && id.name.startsWith('cardano-client-'))
+                    details.useVersion(localCcl)
+                if (localJulc && id.group == 'org.julclang' && id.name.startsWith('julc-'))
+                    details.useVersion(localJulc)
+            }
+        }
+    }
     candidate.tasks.named('cyclonedxDirectBom') {
         includeConfigs = ['runtimeClasspath']
         includeBomSerialNumber = false

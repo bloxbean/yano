@@ -1,11 +1,17 @@
 package org.yanoproject.ledgerstate.governance;
 
+import org.yanoproject.api.chain.BlockTransactions;
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawProposal;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.certs.*;
 import com.bloxbean.cardano.yaci.core.model.governance.*;
 import com.bloxbean.cardano.yaci.core.model.governance.actions.*;
 import org.yanoproject.api.EpochParamProvider;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.BatchStateOverlay;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.DeltaOp;
 import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
@@ -61,23 +67,19 @@ public class GovernanceBlockProcessor {
      */
     public void processBlock(Block block, long slot, int currentEpoch,
                              WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
-        List<Integer> invList = block.getInvalidTransactions();
-        Set<Integer> invalidIdx = (invList != null) ? new HashSet<>(invList) : Collections.emptySet();
-        List<TransactionBody> txs = block.getTransactionBodies();
-
-        if (txs == null) return;
-
         // Accumulate donations across all txs in the block first, then write once.
         // This avoids WriteBatch visibility issues when multiple txs donate in the same block
         // (db.get reads committed state, not in-flight batch).
         BigInteger blockDonations = BigInteger.ZERO;
+        Era sourceEra = block.getEra() == com.bloxbean.cardano.yaci.core.model.Era.Dijkstra
+                ? Era.Dijkstra : Era.Conway;
 
-        for (int txIdx = 0; txIdx < txs.size(); txIdx++) {
-            if (invalidIdx.contains(txIdx)) continue;
-            TransactionBody tx = txs.get(txIdx);
+        for (var effect : BlockTransactions.effects(block, block.getEra())) {
+            if (effect.invalid()) continue;
+            TransactionBody tx = effect.body();
 
             // 1. Process proposal submissions
-            processProposals(tx, slot, currentEpoch, batch, deltaOps);
+            processProposals(tx, sourceEra, slot, currentEpoch, effect.effectIndex(), batch, deltaOps);
 
             // 2. Accumulate donations
             BigInteger donation = tx.getDonation();
@@ -95,11 +97,15 @@ public class GovernanceBlockProcessor {
 
     // ===== Proposal Processing =====
 
-    private void processProposals(TransactionBody tx, long slot, int currentEpoch,
+    private void processProposals(TransactionBody tx, Era sourceEra, long slot, int currentEpoch, int effectIndex,
                                   WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
         List<ProposalProcedure> proposals = tx.getProposalProcedures();
         if (proposals == null || proposals.isEmpty()) return;
 
+        var originals = proposalBytes(tx);
+        if (!originals.isEmpty() && originals.size() != proposals.size()) {
+            throw new IllegalArgumentException("Inconsistent proposal count in " + tx.getTxHash());
+        }
         int govActionLifetime = paramProvider.getGovActionLifetime(currentEpoch);
 
         for (int idx = 0; idx < proposals.size(); idx++) {
@@ -116,6 +122,8 @@ public class GovernanceBlockProcessor {
                 prevIndex = prevId.getGov_action_index();
             }
 
+            var original = originals.isEmpty() ? null : RawProposal.of(originals.get(idx), sourceEra);
+            var metadata = sourceEra == Era.Dijkstra && original != null ? original.anchor() : null;
             GovActionRecord record = new GovActionRecord(
                     pp.getDeposit() != null ? pp.getDeposit() : BigInteger.ZERO,
                     pp.getRewardAccount() != null ? pp.getRewardAccount() : "",
@@ -124,8 +132,9 @@ public class GovernanceBlockProcessor {
                     action.getType(),
                     prevTxHash,
                     prevIndex,
-                    action, // fully parsed GovAction object (for enactment)
-                    slot
+                    action, slot, sourceEra == Era.Dijkstra ? effectIndex : 0, sourceEra,
+                    original == null ? null : HexUtil.encodeHexString(original.govAction().span().bytes()),
+                    metadata == null ? null : new GovernanceAnchor(metadata.url(), HexUtil.encodeHexString(metadata.dataHash()))
             );
 
             GovActionId id = new GovActionId(tx.getTxHash(), idx);
@@ -138,6 +147,12 @@ public class GovernanceBlockProcessor {
                     tx.getTxHash().substring(0, 8), idx, action.getType(),
                     currentEpoch, record.expiresAfterEpoch());
         }
+    }
+
+    private static List<CborSpan> proposalBytes(TransactionBody tx) {
+        if (tx.getCbor() == null) return List.of();
+        var proposals = CborSpan.of(HexUtil.decodeHexString(tx.getCbor())).field(20).orElseThrow();
+        return proposals.untagIf(258).items();
     }
 
     private GovActionId extractPrevGovActionId(GovAction action) {
@@ -186,7 +201,7 @@ public class GovernanceBlockProcessor {
                         voter.getType().ordinal(),
                         voter.getHash(),
                         voteValue,
-                        batch, deltaOps
+                        batch, deltaOps, overlay
                 );
             }
 
@@ -287,11 +302,16 @@ public class GovernanceBlockProcessor {
      * Process DRep deregistration — record the deregistration slot for v9 bug tracking,
      * then remove the governance DRep state.
      */
-    public void processDRepDeregistration(UnregDrepCert cert, long slot,
+    public void processDRepDeregistration(UnregDrepCert cert, long slot, boolean dijkstra,
                                           WriteBatch batch, List<DeltaOp> deltaOps,
                                           BatchStateOverlay overlay) throws RocksDBException {
         int credType = credTypeFromCert(cert.getDrepCredential());
         String hash = cert.getDrepCredential().getHash();
+
+        if (dijkstra) {
+            var voter = credType == 0 ? VoterType.DREP_KEY_HASH : VoterType.DREP_SCRIPT_HASH;
+            governanceStore.removeDRepVotes(voter.ordinal(), hash, batch, deltaOps, overlay);
+        }
 
         // Store the deregistration slot in case of future re-registration (v9 bug)
         // We store a minimal record with the deregistration slot so that if re-registered,

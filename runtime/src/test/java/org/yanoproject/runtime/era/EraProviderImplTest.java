@@ -44,6 +44,17 @@ class EraProviderImplTest {
     }
 
     @Test
+    void dijkstraOnlyHistoryDerivesEpochFromSlotEvenAfterAnEmptyBoundary() {
+        chainState.setEraStartSlot(Era.Dijkstra.value, 86405);
+        var service = new EraProviderImpl(chainState, PREVIEW_CALC);
+        assertThat(chainState.getFirstNonByronEraStartSlot()).hasValue(86405);
+        assertThat(service.getEarliestKnownEra()).contains(Era.Dijkstra);
+        assertThat(service.resolveFirstEpochOrNull(Era.Dijkstra.value)).isEqualTo(1);
+        assertThat(service.isEraOrLater(0, Era.Dijkstra.value)).isFalse();
+        assertThat(service.isEraOrLater(1, Era.Dijkstra.value)).isTrue();
+    }
+
+    @Test
     void noEraMetadata_allEmpty() {
         var svc = new EraProviderImpl(chainState, PREVIEW_CALC);
 

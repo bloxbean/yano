@@ -46,7 +46,7 @@ check() { # label
   LAST_YSLOT=$(echo "$yt" | jq -r .slot)
 }
 sleep 20; check t+20s
-echo "haskell chain extended lines: $(grep -c 'Chain extended' "$RUN/haskell.log")"
+echo "haskell chain extended lines: $(grep -Ec 'Chain extended|ChainDB[.]AddBlockEvent[.]AddedToCurrentChain' "$RUN/haskell.log")"
 WL_PID=
 if [ -n "${HS_WORKLOAD:-}" ]; then
   YANO_URL="http://localhost:$HTTP_A" bash -c "$HS_WORKLOAD" > "$RUN/workload.log" 2>&1 &
@@ -69,7 +69,7 @@ fi
 sleep 5; check final
 BLOCKS=$(yano_tip $HTTP_A | jq -r .blockNumber)
 echo "missed slots (yano): $(( LAST_YSLOT - BLOCKS )) of $LAST_YSLOT"
-HERR=$(grep -iE 'error|invalid|reject' "$RUN/haskell.log" | grep -vE 'Node configuration|EKGView|TraceNoLedgerView' )
+HERR=$(python3 "$REPO/scripts/haskell-compatibility/trace_errors.py" "$RUN/haskell.log") || exit 1
 echo "haskell error-like lines: $(printf '%s' "$HERR" | grep -c .)"; printf '%s\n' "$HERR" | cut -c1-260 | head -5
 echo "yano ERROR lines: $(grep -c ' ERROR ' "$RUN/yano.log")"; grep ' ERROR ' "$RUN/yano.log" | cut -c1-220 | head -5
 echo "yano epoch transitions: $(grep -c 'Epoch transition detected' "$RUN/yano.log")"

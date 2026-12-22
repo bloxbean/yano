@@ -47,7 +47,7 @@ public final class UtxoEventHandler implements AutoCloseable {
     @DomainEventListener(order = 100)
     public void onBlockApplied(BlockAppliedEvent e) {
         if (writer != null && writer.isEnabled()) {
-            writer.applyBlock(e);
+            if (!e.ledgerCommitted()) writer.applyBlock(e);
             publishAcknowledgement(new UtxoStateAppliedEvent(e), "UTXO apply");
         }
     }

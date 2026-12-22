@@ -15,6 +15,7 @@ dependencies {
 
     // ADR-056 Phase 7c: the julc ScriptPhaseEvaluator's tests build Conway transactions over the mutation world
     testImplementation testFixtures(project(':ledger-rules'))
+    testImplementation libs.jackson.databind
 }
 
 publishing {
@@ -25,5 +26,11 @@ publishing {
                 description = 'Yano Script Evaluators - Aiken and julc Plutus script evaluators for ExUnits computation, and the julc phase-2 ScriptPhaseEvaluator'
             }
         }
+    }
+}
+
+tasks.named('processTestResources') {
+    from(rootProject.file('ledger-conformance/src/test/resources')) {
+        include 'dijkstra/w49-release-genesis.json'
     }
 }

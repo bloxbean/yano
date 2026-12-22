@@ -1,5 +1,13 @@
 package org.yanoproject.runtime.ledger;
 
+import org.yanoproject.runtime.chain.DijkstraFollower;
+import org.yanoproject.runtime.chain.DijkstraBlockTransition;
+import org.yanoproject.runtime.chain.DirectRocksDBChainState;
+import org.yanoproject.runtime.validation.ValidationEngines;
+import org.yanoproject.ledger.rules.LedgerValidationEngines;
+import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
+import com.bloxbean.cardano.yaci.core.model.Block;
+
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.yaci.core.model.HeaderBody;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
@@ -10,6 +18,7 @@ import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
 import com.bloxbean.cardano.yaci.events.api.EventMetadata;
 import com.bloxbean.cardano.yaci.events.api.PublishOptions;
+import org.yanoproject.runtime.chain.EndorserStore;
 import org.yanoproject.api.ChainBlockReader;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.account.AccountStateStore;
@@ -42,6 +51,7 @@ import org.yanoproject.runtime.config.DefaultEpochParamProvider;
 import org.yanoproject.runtime.config.InMemoryDevnetGenesis;
 import org.yanoproject.runtime.config.NetworkGenesisConfig;
 import org.yanoproject.runtime.config.NetworkGenesisValuesFactory;
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
 import org.yanoproject.runtime.era.EraProviderImpl;
 import org.yanoproject.runtime.kernel.Subsystem;
 import org.yanoproject.runtime.kernel.SubsystemHealth;
@@ -67,6 +77,37 @@ import java.util.function.Supplier;
  */
 public final class LedgerStateSubsystem implements Subsystem {
     private final YanoConfig config;
+    private DijkstraGenesis.Upgrade dijkstraUpgrade = new DijkstraGenesis.Upgrade(null, null);
+
+    public DijkstraFollower dijkstraFollower(ValidationEngines engines) {
+        if (dijkstraUpgrade.parameters() == null) return null;
+        if (!(chainState instanceof DirectRocksDBChainState direct)
+                || !(accountStateStore instanceof DefaultAccountStateStore accounts) || !accounts.isEnabled()
+                || accounts.getParamTracker() == null || !accounts.getParamTracker().hasDijkstraUpgrade()
+                || accounts.getGovernanceBlockProcessor() == null || !accounts.isAdaPotTrackingEnabled()
+                || accounts.getRewardCalculator() == null
+                || !resolveBoolean(runtimeOptions.globals(), YanoPropertyKeys.EpochSnapshot.AMOUNTS_ENABLED, false)
+                || !(utxoStoreSupplier.get() instanceof DefaultUtxoStore utxos) || !utxos.isEnabled()
+                || engines == null || !LedgerValidationEngines.JAVA_JULC.equals(engines.admissionEngineName())
+                || !(engines.admissionEngine() instanceof JavaLedgerValidationEngine engine))
+            throw new IllegalStateException("Dijkstra sync requires RocksDB, UTxO, accounts, AdaPot, governance, rewards, stake snapshots, epoch parameters and java-julc");
+        var epochs = effectiveEpochParamProvider().getEpochSlotCalc();
+        engine.enableDijkstraAdmission(accounts.dijkstraProfile());
+        if (config.isDevMode() && config.isEnableBlockProducer() && !config.isEnableClient())
+            engine.enableDijkstraDevnet();
+        return new DijkstraFollower(direct, accounts, utxos,
+                new DijkstraBlockTransition(engines.admissionEngine(), epochs::slotToEpoch), engines.envFactory());
+    }
+
+    public void setDijkstraUpgrade(DijkstraGenesis.Upgrade upgrade) {
+        dijkstraUpgrade = upgrade;
+        if (accountStateStore instanceof DefaultAccountStateStore store) {
+            store.setDijkstraProfile(upgrade.dijkstraProfile(config.getProtocolMagic()));
+        }
+        if (effectiveEpochParamProvider() instanceof EpochParamTracker tracker) {
+            tracker.setDijkstraUpgrade(upgrade.parameters());
+        }
+    }
     private final RuntimeOptions runtimeOptions;
     private final ChainState chainState;
     private final ChainBlockReader chainBlockReader;
@@ -420,6 +461,7 @@ public final class LedgerStateSubsystem implements Subsystem {
     private void wireDefaultAccountStateStore(DefaultAccountStateStore defaultStore,
                                               NetworkGenesisConfig networkGenesisConfig) {
         defaultStore.setChainBlockReader(chainBlockReader);
+        defaultStore.setDijkstraProfile(dijkstraUpgrade.dijkstraProfile(config.getProtocolMagic()));
         UtxoState utxoState = utxoStateSupplier.get();
         if (utxoState != null) {
             defaultStore.setUtxoState(utxoState);
@@ -496,6 +538,7 @@ public final class LedgerStateSubsystem implements Subsystem {
             defaultStore.setParamTracker(paramTrackerInstance);
             log.info("Epoch param tracker enabled (in-memory only)");
         }
+        if (paramTrackerInstance != null) paramTrackerInstance.setDijkstraUpgrade(dijkstraUpgrade.parameters());
         if (paramTrackerInstance != null && config.isDevMode()) {
             // Devnet block producer can jump epochs (restart/restore at wall-clock slots),
             // leaving gap epochs without finalized entries. Carry-forward resolves them
@@ -899,6 +942,11 @@ public final class LedgerStateSubsystem implements Subsystem {
         @Override
         public ChainTip getLocalTip() {
             return chainState.getTip();
+        }
+
+        @Override
+        public Block readCertifiedBlock(byte[] hash) {
+            return EndorserStore.readCertifiedBlock(chainState, hash);
         }
 
         @Override

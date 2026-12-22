@@ -15,6 +15,8 @@ import com.bloxbean.cardano.client.transaction.raw.TxBodyField;
 import com.bloxbean.cardano.client.transaction.raw.WitnessSetField;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.yanoproject.api.util.DijkstraProfile;
+
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.HashSet;
@@ -43,7 +45,9 @@ import java.util.Set;
 public final class HaskellPolicy implements FormatPolicy {
 
     /** Conway's decoder version: {@code eraProtVerLow ConwayEra} (Era.hs:132). */
-    public static final HaskellPolicy CONWAY = new HaskellPolicy();
+    public static final HaskellPolicy CONWAY = new HaskellPolicy(false);
+    private static final HaskellPolicy CURRENT_DIJKSTRA = new HaskellPolicy(true);
+    private final boolean requireDefiniteNativeKeys;
 
     private static final int KEY_HASH_LENGTH = 28;
     private static final int HASH32_LENGTH = 32;
@@ -75,7 +79,7 @@ public final class HaskellPolicy implements FormatPolicy {
     /** A cost model's language is a {@code Word8} ({@code Map Word8 [Int64]}, Plutus/CostModels.hs:302-304). */
     private static final long MAX_LANGUAGE = 0xFF;
     /** {@code succVersion (ProtVerHigh ConwayEra)}, Conway's highest major version being 11 (Era.hs:133). */
-    private static final long MAX_HARD_FORK_MAJOR = 12;
+    private static final long CONWAY_MAX_HARD_FORK_MAJOR = 12;
     /** A proposal procedure, an item of the body's set of them. */
     private static final RecordSpec PROPOSAL = TxBodyField.PROPOSAL_PROCEDURES.spec().record();
     /** A hard fork initiation, the member of the governance action union. */
@@ -95,7 +99,8 @@ public final class HaskellPolicy implements FormatPolicy {
     /** A map's head with an 8-byte length, which cborg reports as {@code TypeMapLen64}. */
     private static final int MAP_HEAD_8_BYTES = 0xbb;
 
-    private HaskellPolicy() {
+    private HaskellPolicy(boolean requireDefiniteNativeKeys) {
+        this.requireDefiniteNativeKeys = requireDefiniteNativeKeys;
     }
 
     /** Walks a Conway transaction with this policy: its array, body, witness set, validity flag and aux data. */
@@ -105,6 +110,17 @@ public final class HaskellPolicy implements FormatPolicy {
         } catch (CborRuntimeException e) {
             throw new TxDecodingException(e.getMessage(), e);
         }
+    }
+
+    /** Walk the original parent and child records with the PV12 schema, before using typed accessors. */
+    public static void checkDijkstraTransaction(RawTx tx) {
+        // Projection can read retained transactions from any PV12 chain. Admission and block
+        // validation additionally enforce the network-specific encoding in DijkstraChecks.
+        RawTx.walk(tx.span(), Era.Dijkstra, CONWAY);
+    }
+
+    public static void checkDijkstraTransaction(RawTx tx, DijkstraProfile profile) {
+        RawTx.walk(tx.span(), Era.Dijkstra, profile == DijkstraProfile.CURRENT ? CURRENT_DIJKSTRA : CONWAY);
     }
 
     /**
@@ -187,12 +203,12 @@ public final class HaskellPolicy implements FormatPolicy {
      * transactions are segregated, so this form is a submitted transaction's alone.
      *
      * <p>No unknown field, none outside its era, none repeated ({@code invalidField}, {@code decodeRecordSum},
-     * {@code decodeMapByKey}), but a redeemer's key: the map of redeemers keeps its last value ({@code Map.fromList},
+     * {@code decodeMapByKey}), except a pre-PV12 redeemer key, whose map keeps its last value ({@code Map.fromList},
      * Alonzo/TxWits.hs:566-573). A hard fork's major version is at most {@code succVersion (ProtVerHigh ConwayEra)}
      * ({@code decodeProtVer @ConwayEra}, BaseTypes.hs:253-263, Procedures.hs:938-940); a header's may be one more.
      * The form a value takes, where it may take more than one (a record by major type, such as a value, an output,
      * auxiliary data or redeemers), is checked for its era only: its items are checked where its parent's entry is,
-     * and a map of redeemers keeps a repeated key. An output or the redeemers, though, is a map only by a head that
+     * and before PV12 a map of redeemers keeps a repeated key. An output or the redeemers, though, is a map only by a head that
      * cborg reports as {@code TypeMapLen} or {@code TypeMapLenIndef}: the 8-byte head, {@code TypeMapLen64}, takes the
      * list form's decoder, which fails (Babbage/TxOut.hs:554-556, Alonzo/TxWits.hs:556-562).
      */
@@ -212,7 +228,7 @@ public final class HaskellPolicy implements FormatPolicy {
             checkField(field.type(), value, record, null);
             return;
         }
-        if (occurrence > 0 && field.type() != FieldType.REDEEMER_VALUE) {
+        if (occurrence > 0 && (era == Era.Dijkstra || field.type() != FieldType.REDEEMER_VALUE)) {
             throw new TxDecodingException("repeated " + at(record, key, value));
         }
         checkField(field.type(), value, record, key);
@@ -224,9 +240,10 @@ public final class HaskellPolicy implements FormatPolicy {
         }
         if (record == HARD_FORK && field.type() == FieldType.PROTOCOL_VERSION) {
             int major = RawProtocolVersion.of(value).major();
-            if (major > MAX_HARD_FORK_MAJOR) {
+            long maximum = era == Era.Dijkstra ? MAX_VERSION : CONWAY_MAX_HARD_FORK_MAJOR;
+            if (major > maximum) {
                 throw new TxDecodingException("Protocol version " + major + " exceeds the maximum expected version of "
-                        + MAX_HARD_FORK_MAJOR);
+                        + maximum);
             }
         }
     }
@@ -284,6 +301,22 @@ public final class HaskellPolicy implements FormatPolicy {
     public void check(FieldType type, CborSpan value, Era era) {
         switch (type) {
             case UINT, COIN, SEQUENCE_NUMBER, KES_PERIOD -> StrictCbor.word64(value);
+            case OPTIONAL_UINT32 -> {
+                if (!value.isNull()) atMost(value, MAX_WORD32);
+            }
+            case POSITIVE_UINT32 -> {
+                atMost(value, MAX_WORD32);
+                if (StrictCbor.word64(value) == 0) throw new TxDecodingException("zero positive Word32");
+            }
+            case OPTIONAL_NONNEGATIVE_INTERVAL -> {
+                if (!value.isNull()) rational(value, false);
+            }
+            case POSITIVE_INTERVAL -> {
+                rational(value, false);
+                if (BoundedFields.ratio(value, "positive interval")[0].signum() == 0) {
+                    throw new TxDecodingException("zero positive interval");
+                }
+            }
             case UINT16 -> atMost(value, MAX_WORD16);
             case UINT32, MINOR_PROTOCOL_VERSION -> atMost(value, MAX_WORD32);
             case MAJOR_PROTOCOL_VERSION -> atMost(value, MAX_VERSION);
@@ -325,10 +358,17 @@ public final class HaskellPolicy implements FormatPolicy {
             }
             case DATA -> PlutusData.validate(embedded(value, "an inline datum"));
             // Conway's native scripts have no guard (RawScript.requireConwayTypes)
-            case SCRIPT_REF -> RawScript.readScript(StrictCbor.span(embedded(value, "a script reference")))
-                    .requireConwayTypes();
+            case SCRIPT_REF -> {
+                var script = RawScript.readScript(StrictCbor.span(embedded(value, "a script reference")), era);
+                if (era != Era.Dijkstra) script.requireConwayTypes();
+                else if (requireDefiniteNativeKeys) script.requireDefiniteNativeKeys();
+            }
             case PLUTUS_DATA -> PlutusData.validate(value);
-            case NATIVE_SCRIPT -> RawScript.of(RawScript.NATIVE, value).requireConwayTypes();
+            case NATIVE_SCRIPT -> {
+                var script = RawScript.of(RawScript.NATIVE, value, era);
+                if (era != Era.Dijkstra) script.requireConwayTypes();
+                else if (requireDefiniteNativeKeys) script.requireDefiniteNativeKeys();
+            }
             case PLUTUS_SCRIPT, BYTES -> StrictCbor.definiteLength(value);
             case METADATA -> Metadata.validate(value);
             case OPTIONAL_AUXILIARY_DATA -> {
@@ -338,24 +378,42 @@ public final class HaskellPolicy implements FormatPolicy {
             }
             case BOOL -> value.asBoolean();
             case REDEEMERS -> {
+                if (era == Era.Dijkstra) {
+                    if (StrictCbor.major(value) != MAJOR_MAP || value.size() == 0)
+                        throw new TxDecodingException("Dijkstra redeemers must be a non-empty map");
+                    // Alonzo/TxWits.hs at PV12 compares decoded pointers, including non-minimal integers.
+                    var seen = new HashSet<Long>();
+                    for (var entry : StrictCbor.map(value)) {
+                        var pointer = entry.getKey().items();
+                        if (pointer.size() != 2) throw new TxDecodingException("Malformed redeemer pointer");
+                        long tag = StrictCbor.unsignedLong(pointer.getFirst());
+                        long index = StrictCbor.unsignedLong(pointer.getLast());
+                        if (tag > 6 || index > MAX_WORD32 || !seen.add(RawRedeemer.key((int) tag, index)))
+                            throw new TxDecodingException("Invalid or repeated Dijkstra redeemer pointer");
+                    }
+                }
                 if (value.isTagged()) {
                     throw new TxDecodingException("redeemers at " + value.offset() + " are in a tag");
                 }
             }
             case REDEEMER_TAG -> {
-                if (StrictCbor.unsignedLong(value) > MAX_REDEEMER_TAG) {
+                if (StrictCbor.unsignedLong(value) > (era == Era.Dijkstra ? 6 : MAX_REDEEMER_TAG)) {
                     throw new TxDecodingException("redeemer tag " + StrictCbor.unsigned(value) + " at "
                             + value.offset());
                 }
             }
             case REDEEMER_VALUE, EX_UNITS, EX_UNIT_PRICES, ANCHOR, OPTIONAL_ANCHOR, GOV_ACTION_ID,
                  OPTIONAL_GOV_ACTION_ID, VOTING_PROCEDURE, CONSTITUTION -> {
-                if (!value.isNull()) {
+                if (!value.isNull() && !(era == Era.Dijkstra && type == FieldType.REDEEMER_VALUE)) {
                     definite(value, type.name() + " is a RecD record");
                 }
             }
             // ExUnits' decNat: at most maxBound :: Int64
             case EX_UNIT -> StrictCbor.unsignedLong(value);
+            case ACCOUNT_BALANCE_INTERVAL -> {
+                if (StrictCbor.major(value) == 4 && value.items().stream().allMatch(CborSpan::isNull))
+                    throw new TxDecodingException("Account balance interval requires at least one bound");
+            }
             case REWARD_ACCOUNT -> rewardAccount(value);
             case DNS_NAME -> BoundedFields.dnsName(value);
             case UNIT_INTERVAL -> rational(value, true);

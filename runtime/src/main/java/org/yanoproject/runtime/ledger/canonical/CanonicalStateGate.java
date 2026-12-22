@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.ledger.canonical;
 
+import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
@@ -102,6 +103,12 @@ public final class CanonicalStateGate {
     @FunctionalInterface
     interface Computation<T> {
         Lookup<T> compute() throws Exception;
+    }
+
+    private final EraBoundary eraBoundary = new EraBoundary();
+
+    public EraBoundary eraBoundary() {
+        return eraBoundary;
     }
 
     private volatile CanonicalTip tip = CanonicalTip.UNKNOWN;
@@ -485,8 +492,8 @@ public final class CanonicalStateGate {
         if (unavailable != null) {
             return Lookup.unavailable("canonical snapshot unavailable: " + unavailable);
         }
-        if (purpose == SnapshotPurpose.SHADOW_SYNC) {
-            return Lookup.unavailable("SHADOW_SYNC snapshots are captured inside the block's write section "
+        if (purpose == SnapshotPurpose.SHADOW_SYNC || purpose == SnapshotPurpose.SYNC) {
+            return Lookup.unavailable(purpose + " snapshots are captured inside the block's write section "
                     + "(captureInWriteSection)");
         }
         int cap = maxLiveSnapshots;

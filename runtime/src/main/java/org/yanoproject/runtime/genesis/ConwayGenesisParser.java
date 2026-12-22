@@ -143,7 +143,7 @@ public class ConwayGenesisParser {
         return decimalToUnitInterval(d);
     }
 
-    private static NonNegativeInterval decimalToNonNegativeInterval(BigDecimal value) {
+    static NonNegativeInterval decimalToNonNegativeInterval(BigDecimal value) {
         UnitInterval interval = decimalToUnitInterval(value);
         return interval != null
                 ? new NonNegativeInterval(interval.getNumerator(), interval.getDenominator())

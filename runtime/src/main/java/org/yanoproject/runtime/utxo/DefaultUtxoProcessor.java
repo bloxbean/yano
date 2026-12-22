@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.utxo;
 
+import org.yanoproject.api.chain.BlockTransactions;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.rocksdb.ColumnFamilyHandle;
@@ -25,13 +26,10 @@ final class DefaultUtxoProcessor implements UtxoProcessor {
         if (txs == null || txs.isEmpty()) return k -> null;
 
         // Collect outpoint keys for inputs of valid txs and collateral inputs of invalid txs
-        Set<Integer> invalidIdx = new HashSet<>();
-        if (block.getInvalidTransactions() != null) invalidIdx.addAll(block.getInvalidTransactions());
-
         List<byte[]> keys = new ArrayList<>();
-        for (int i = 0; i < txs.size(); i++) {
-            var tx = txs.get(i);
-            boolean invalid = invalidIdx.contains(i);
+        for (var effect : BlockTransactions.effects(block, event.era())) {
+            var tx = effect.body();
+            boolean invalid = effect.invalid();
             if (!invalid) {
                 if (tx.getInputs() != null) for (var in : tx.getInputs()) {
                     byte[] key = UtxoKeyUtil.outpointKey(in.getTransactionId(), in.getIndex());

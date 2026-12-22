@@ -65,6 +65,8 @@ public class YanoConfig implements NodeConfig {
     private String shelleyGenesisFile;     // Path to shelley-genesis.json
     private String byronGenesisFile;       // Path to byron-genesis.json (optional, for relay mode)
     private String alonzoGenesisFile;      // Path to alonzo-genesis.json (optional)
+    private String dijkstraGenesisFile;    // Optional reference file, independent of activation
+    private String dijkstraGenesisHash;    // Expected Blake2b-256 of the original file
     private String conwayGenesisFile;      // Path to conway-genesis.json (optional)
     private String protocolParametersFile; // Path to protocol params JSON
     private boolean txEvaluationEnabled;   // Enable ledger rule validation for submitted transactions

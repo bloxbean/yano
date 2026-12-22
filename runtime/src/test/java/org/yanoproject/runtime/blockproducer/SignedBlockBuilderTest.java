@@ -14,15 +14,23 @@ import com.bloxbean.cardano.client.crypto.kes.Sum6KesSigner;
 import com.bloxbean.cardano.client.crypto.vrf.VrfResult;
 import com.bloxbean.cardano.client.crypto.vrf.VrfVerifier;
 import com.bloxbean.cardano.client.crypto.vrf.cardano.CardanoVrfInput;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
-import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
+import org.yanoproject.runtime.chain.InMemoryChainState;
+import org.yanoproject.runtime.era.EraBoundary;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
+import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
@@ -82,6 +90,12 @@ class SignedBlockBuilderTest {
 
     private static SignedBlockBuilder createFreshBuilder(NonceStateStore store,
                                                         ProtocolVersionSupplier protocolVersionSupplier) {
+        EpochNonceState freshNonce = freshNonce();
+        return new SignedBlockBuilder(keys, SLOTS_PER_KES_PERIOD, MAX_KES_EVOLUTIONS,
+                freshNonce, store, protocolVersionSupplier);
+    }
+
+    private static EpochNonceState freshNonce() {
         EpochNonceState freshNonce = new EpochNonceState(EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOTS_COEFF);
         try {
             Path base = Paths.get("src/test/resources/devnet");
@@ -90,8 +104,74 @@ class SignedBlockBuilderTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
-        return new SignedBlockBuilder(keys, SLOTS_PER_KES_PERIOD, MAX_KES_EVOLUTIONS,
-                freshNonce, store, protocolVersionSupplier);
+        return freshNonce;
+    }
+
+    private static SignedBlockBuilder isolatedDijkstraBuilder() {
+        var nonce = freshNonce();
+        return new SignedBlockBuilder(keys, SLOTS_PER_KES_PERIOD, MAX_KES_EVOLUTIONS, nonce, null) {
+            @Override
+            protected ProtocolVersion resolveProtocolVersion(long slot) {
+                return new ProtocolVersion(12, 9);
+            }
+        };
+    }
+
+    @Test
+    void certifierIsEmptyAndVerifiesWithTheSameCommitteeAndHeaderReader(@TempDir Path dir) throws Exception {
+        var parent = LeiosVoteFixture.read(31395);
+        var key = LeiosVoteFixture.secret(1);
+        var pool = LeiosVoteFixture.candidate("11", key, key);
+        var committee = new LeiosCommittee(new LeiosStakeSnapshot(6, 2, 1, List.of(pool)));
+        var params = LeiosVoteFixture.enactedParameters();
+        LeiosCommittee.Vote vote;
+        try (var signer = LeiosVoteSigner.initialize(dir.resolve("votes"), new byte[32], () -> Instant.EPOCH)) {
+            var window = new LeiosVoteSigner.Window(Instant.EPOCH, Instant.EPOCH.plusSeconds(1));
+            vote = signer.vote(pool.poolId(), key, committee, slot -> 6, window, parent,
+                    LeiosVoteFixture.transactions31396(), params);
+        }
+        var writer = isolatedDijkstraBuilder();
+        assertThrows(IllegalArgumentException.class, () -> writer.buildCertifyingBlock(
+                parent, 655206, committee, List.of(vote), params, 1000, slot -> 6));
+        var result = writer.buildCertifyingBlock(parent, 655229, committee, List.of(vote), params, 1000, slot -> 6);
+        var block = DijkstraBody.verify(result.blockCbor(), HexUtil.encodeHexString(result.blockHash()));
+        assertThat(block.txCount()).isZero();
+        assertThat(block.rawHeader().leiosCertInBody()).contains(true);
+        assertThat(block.rawHeader().ebReferencesAnnouncement()).isEmpty();
+        assertThat(block.rawHeader().blockNumber()).isEqualTo(31396);
+        committee.verify(parent, block, params, 1000, slot -> 6);
+        var header = block.rawHeader();
+        var vk = new Sum6KesSigner().deriveVerificationKey(keys.getKesSkey());
+        int period = (int) (header.slot() / SLOTS_PER_KES_PERIOD - keys.getOpCert().getKesPeriod());
+        assertTrue(CryptoExtConfiguration.INSTANCE.getKesVerifier()
+                .verify(header.bodySignature(), header.bodySpan().bytes(), vk, period));
+        writer.rollbackPendingNonceState();
+    }
+
+    @Test
+    void isolatedDijkstraSignatureCoversTheFullHeaderAndRejectedStoreRollsBackNonce() {
+        var signed = isolatedDijkstraBuilder();
+        var result = signed.buildBlock(0, 0, null, List.of());
+        var block = RawBlock.of(result.blockCbor(), Era.Dijkstra);
+        var header = block.rawHeader();
+        assertThat(header.highestSupportedMajorVersion()).hasValue(12);
+        assertThat(header.selfReportedSoftwareTag()).hasValue(0);
+        assertThat(header.leiosCertInBody()).contains(false);
+        assertThat(header.ebReferencesAnnouncement()).isEmpty();
+        assertThat(header.bodyHash()).isEqualTo(block.bodyHash());
+        var verifier = CryptoExtConfiguration.INSTANCE.getKesVerifier();
+        var key = new Sum6KesSigner().deriveVerificationKey(keys.getKesSkey());
+        var message = header.bodySpan().bytes();
+        assertTrue(verifier.verify(header.bodySignature(), message, key, 0));
+        message[message.length - 2] ^= 1;
+        assertFalse(verifier.verify(header.bodySignature(), message, key, 0));
+
+        var state = new InMemoryChainState();
+        assertThrows(IllegalArgumentException.class, () -> BlockProducerHelper.storeProducedBlock(state, signed, result));
+        assertThat(state.getHeaderTip()).isNull();
+        assertThat(state.getTip()).isNull();
+        assertThat(signed.buildBlock(0, 0, null, List.of()).blockHash()).isEqualTo(result.blockHash());
+        signed.rollbackPendingNonceState();
     }
 
     @Test
@@ -122,6 +202,13 @@ class SignedBlockBuilderTest {
         freshBuilder.commitPendingNonceState();
 
         BlockTestUtil.assertCarriesTransactionsAsSubmitted(result.blockCbor(), txs);
+    }
+
+    @Test
+    void unsupportedProtocolStopsBeforeSigningOrNonceStaging() {
+        var builder = createFreshBuilder(null, ProtocolVersionSupplier.fixed(12, 0));
+        assertThrows(EraBoundary.UnsupportedEra.class, () -> builder.buildBlock(1, 77, new byte[32], List.of()));
+        assertThrows(EraBoundary.UnsupportedEra.class, () -> builder.buildBlock(1, 77, new byte[32], List.of(), null));
     }
 
     @Test

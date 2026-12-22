@@ -20,15 +20,19 @@ dependencies {
 
     implementation libs.cardano.client.core
     implementation libs.cardano.client.crypto.ext
+    implementation libs.blst.java
     api project(':ledger-rules')
     api project(':ledger-state')
     implementation libs.jackson.databind
 
     testImplementation libs.project.reactor.test
     testImplementation project(':script-evaluators')
+    testImplementation testFixtures(project(':archive-modules:archive-core'))
     // ADR-056 Phase 6a: the mempool gates validate real Conway transactions with the java engine
     testImplementation testFixtures(project(':ledger-rules'))
+    testImplementation testFixtures(project(':ledger-state'))
     testImplementation libs.netty
+    if (System.getenv('YANO_MUSASHI_HISTORY')) testRuntimeOnly libs.sqlite.jdbc
 
     // Generate @DomainEventListener bindings at build time
     annotationProcessor libs.yaci.events.processor
@@ -179,3 +183,21 @@ tasks.register('verifyWalletHistory', JavaExec) {
             providers.gradleProperty('walletVerifyOutput').getOrElse('')
 }
 
+
+// Share the captured wire bytes without linking runtime to the conformance module.
+tasks.named('processTestResources') {
+    from(rootProject.file('qa/haskell/w49-direct.patch')) { into 'dijkstra' }
+    from(rootProject.file("app/config/network/musashi")) { into "dijkstra/w51" }
+    from(rootProject.file('ledger-conformance/src/test/resources')) {
+        include 'dijkstra/**/*.cbor', 'dijkstra/*-genesis.json', 'dijkstra/musashi-w49/*.json', 'dijkstra/musashi-w49/*.cbor.gz'
+    }
+}
+
+tasks.named('test') {
+    if (System.getenv('YANO_MUSASHI_HISTORY')) {
+        maxHeapSize = Boolean.getBoolean('yano.musashi') ? '4g' : '2g'
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf('External Musashi archive') { true }
+    }
+    systemProperty 'yano.musashi', providers.systemProperty('yano.musashi').getOrElse('false')
+}

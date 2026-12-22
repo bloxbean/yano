@@ -1,6 +1,8 @@
 package org.yanoproject.ledgerstate;
 
 import com.bloxbean.cardano.yaci.core.model.Era;
+import com.bloxbean.cardano.yaci.core.types.UnitInterval;
+import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.account.LedgerStateProvider;
@@ -27,6 +29,32 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EpochRewardCalculatorTest {
+    @Test
+    void sharedPoolFloorsOnlyApplyAtPv12AndNeverApproximateLeverage() {
+        EpochParamProvider params = new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public int getProtocolMajor(long epoch) { return epoch < 3 ? 11 : 12; }
+            @Override public UnitInterval getMinPoolMargin(long epoch) {
+                return new UnitInterval(BigInteger.valueOf(3), BigInteger.valueOf(200));
+            }
+            @Override public NonNegativeInterval getMaxPledgeLeverage(long epoch) {
+                return epoch < 4 ? null : new NonNegativeInterval(BigInteger.TEN, BigInteger.ONE);
+            }
+        };
+        assertThat(EpochRewardCalculator.PoolFloors.from(params, 1).cost()).isZero();
+        // Previous PParams gain the extension at the fork but retain PV11 for the reward split.
+        var translated = EpochRewardCalculator.PoolFloors.from(params, 2);
+        assertThat(translated.cost()).isZero();
+        assertThat(translated.margin()).isZero();
+        assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 2)).isEqualTo(3);
+        assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 3)).isEqualTo(3);
+        var floors = EpochRewardCalculator.PoolFloors.from(params, 3);
+        assertThat(floors.margin()).isEqualByComparingTo("0.015");
+        assertThat(floors.cost()).isEqualTo(params.getMinPoolCost(3));
+        assertThat(EpochRewardCalculator.PoolFloors.from(params, 4)).isEqualTo(floors);
+    }
+
     private static final int SNAPSHOT_EPOCH = 9;
 
     @TempDir

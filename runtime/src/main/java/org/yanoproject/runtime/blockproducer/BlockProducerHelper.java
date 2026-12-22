@@ -2,6 +2,7 @@ package org.yanoproject.runtime.blockproducer;
 
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
+import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.network.server.NodeServer;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
@@ -18,6 +19,7 @@ import org.yanoproject.api.events.PostEpochTransitionEvent;
 import org.yanoproject.api.events.PreEpochTransitionEvent;
 import org.yanoproject.api.genesis.GenesisBootstrapData;
 import org.yanoproject.api.utxo.UtxoState;
+import org.yanoproject.runtime.chain.DijkstraFollower;
 import org.yanoproject.runtime.chain.MemPool;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.yanoproject.runtime.tx.BlockTransactionSelector;
@@ -78,7 +80,17 @@ public final class BlockProducerHelper {
         log.info("Block producer epoch tracking reset to epoch {} at slot {}", previousEpoch, tipSlot);
     }
 
+    private static Era producedEra(DevnetBlockBuilder.BlockBuildResult result) {
+        Long index = EraBoundary.envelopeIndex(result.blockCbor());
+        if (index != null && index == Era.Dijkstra.value) return Era.Dijkstra;
+        if (index == null || index != Era.Conway.value)
+            throw new IllegalArgumentException("Unsupported produced block era " + index);
+        return Era.Conway;
+    }
+
     private static void storeBlock(ChainState chainState, DevnetBlockBuilder.BlockBuildResult result) {
+        if (producedEra(result) != Era.Conway)
+            throw new IllegalArgumentException("Unsupported produced block era without Dijkstra devnet");
         chainState.storeBlockHeader(result.blockHash(), result.blockNumber(), result.slot(), result.wrappedHeaderCbor());
         chainState.storeBlock(result.blockHash(), result.blockNumber(), result.slot(), result.blockCbor());
     }
@@ -96,9 +108,19 @@ public final class BlockProducerHelper {
     public static void storeProducedBlock(ChainState chainState,
                                           DevnetBlockBuilder blockBuilder,
                                           DevnetBlockBuilder.BlockBuildResult result) {
+        storeAndApply(chainState, blockBuilder, result, null);
+    }
+
+    static BlockAppliedEvent storeAndApply(ChainState chainState, DevnetBlockBuilder blockBuilder,
+                                           DevnetBlockBuilder.BlockBuildResult result, DijkstraFollower ledger) {
+        BlockAppliedEvent committed = null;
         if (blockBuilder instanceof SignedBlockBuilder signedBlockBuilder) {
             try {
-                storeBlock(chainState, result);
+                if (ledger != null) {
+                    committed = ledger.commitDevnetBlock(result.blockCbor(), result.blockHash());
+                } else {
+                    storeBlock(chainState, result);
+                }
             } catch (RuntimeException | Error e) {
                 signedBlockBuilder.rollbackPendingNonceState();
                 throw e;
@@ -107,6 +129,7 @@ public final class BlockProducerHelper {
         } else {
             storeBlock(chainState, result);
         }
+        return committed;
     }
 
     public static void publishEvent(EventBus eventBus, DevnetBlockBuilder.BlockBuildResult result,
@@ -116,6 +139,11 @@ public final class BlockProducerHelper {
 
     public static void publishEvent(EventBus eventBus, DevnetBlockBuilder.BlockBuildResult result,
                               int txCount, String origin, boolean includeGenesisEvent) {
+        publishEvent(eventBus, result, txCount, origin, includeGenesisEvent, null);
+    }
+
+    static void publishEvent(EventBus eventBus, DevnetBlockBuilder.BlockBuildResult result,
+                             int txCount, String origin, boolean includeGenesisEvent, BlockAppliedEvent committed) {
         if (eventBus == null) return;
 
         String hashHex = HexUtil.encodeHexString(result.blockHash());
@@ -129,7 +157,7 @@ public final class BlockProducerHelper {
 
         try {
             eventBus.publish(
-                    new BlockProducedEvent(Era.Conway.getValue(), result.slot(), result.blockNumber(),
+                    new BlockProducedEvent(producedEra(result).getValue(), result.slot(), result.blockNumber(),
                             result.blockHash(), txCount),
                     meta, opts);
 
@@ -137,11 +165,11 @@ public final class BlockProducerHelper {
                 publishGenesisBlockEventIfNeeded(eventBus, result, hashHex, meta, opts);
             }
 
-            Block block = BlockSerializer.INSTANCE.deserialize(result.blockCbor());
-            eventBus.publish(
-                    new BlockAppliedEvent(Era.Conway, result.slot(), result.blockNumber(),
-                            hashHex, block),
-                    meta, opts);
+            if (committed == null) {
+                Block block = BlockSerializer.INSTANCE.deserialize(result.blockCbor());
+                committed = new BlockAppliedEvent(block.getEra(), result.slot(), result.blockNumber(), hashHex, block);
+            }
+            eventBus.publish(committed, meta, opts);
         } catch (Exception e) {
             log.debug("Failed to publish block events: {}", e.getMessage());
             if (result.blockNumber() == 0) {
@@ -176,7 +204,7 @@ public final class BlockProducerHelper {
             return;
         }
         int epoch = epochProvider.getEpochSlotCalc().slotToEpoch(result.slot());
-        eventBus.publish(new GenesisBlockEvent(Era.Conway, epoch, result.slot(), result.blockNumber(), hashHex,
+        eventBus.publish(new GenesisBlockEvent(producedEra(result), epoch, result.slot(), result.blockNumber(), hashHex,
                         bootstrapData, producerPoolHashSupplier.get()),
                 meta, opts);
         previousEpoch = epoch;

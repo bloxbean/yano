@@ -126,8 +126,14 @@ public final class ValueBalance {
                 }
             }
         }
+        return registrationDeposits(pp, stakeRegistrations, drepRegistrations, newPools.size(), proposals);
+    }
+
+    /** Both Conway and Dijkstra charge these rates. Count each newly registered pool once per batch. */
+    public static BigInteger registrationDeposits(ConwayParams pp, long stakeRegistrations, long drepRegistrations,
+                                                   int newPoolCount, int proposals) {
         BigInteger total = pp.keyDeposit().multiply(BigInteger.valueOf(stakeRegistrations))
-                .add(pp.poolDeposit().multiply(BigInteger.valueOf(newPools.size())))
+                .add(pp.poolDeposit().multiply(BigInteger.valueOf(newPoolCount)))
                 .add(pp.drepDeposit().multiply(BigInteger.valueOf(drepRegistrations)));
         if (proposals > 0) {
             total = total.add(pp.govActionDeposit().multiply(BigInteger.valueOf(proposals)));

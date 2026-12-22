@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.chain;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
@@ -64,6 +65,10 @@ public final class TransactionOutputProjector {
      *                    output whose bytes are not at hand)
      */
     public static Utxo project(String txHash, int outputIndex, TransactionOutput output, byte[] inlineDatum) {
+        return project(txHash, outputIndex, output, inlineDatum, Era.Conway);
+    }
+
+    public static Utxo project(String txHash, int outputIndex, TransactionOutput output, byte[] inlineDatum, Era era) {
         if (output == null || output.getValue() == null) {
             throw new IllegalArgumentException("transaction output or value is null");
         }
@@ -95,7 +100,7 @@ public final class TransactionOutputProjector {
         if (output.getScriptRef() != null) {
             try {
                 // from the original bytes, as the UTxO store hashes it (a re-encoding can change the hash)
-                referenceScriptHash = RawScript.fromScriptRef(output.getScriptRef()).hashHex();
+                referenceScriptHash = RawScript.fromScriptRef(output.getScriptRef(), era).hashHex();
             } catch (RuntimeException e) {
                 throw new IllegalArgumentException("invalid reference script", e);
             }

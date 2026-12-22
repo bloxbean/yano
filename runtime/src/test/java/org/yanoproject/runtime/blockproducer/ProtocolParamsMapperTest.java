@@ -3,11 +3,14 @@ package org.yanoproject.runtime.blockproducer;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;
 import com.bloxbean.cardano.yaci.core.model.PoolVotingThresholds;
+import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -16,8 +19,60 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ProtocolParamsMapperTest {
+
+    @Test
+    void feeTiersAreScopedToDijkstraAndPreserveTheSuppliedDecimal() throws IOException {
+        String json = """
+                {"protocolMajorVer":12,"refScriptCostStride":25600,
+                 "refScriptCostMultiplier":1.200000000000000001,"minFeeRefScriptCostPerByte":"15"}
+                """;
+        var pv12 = ProtocolParamsMapper.fromNodeProtocolParam(json);
+        assertEquals(25600, pv12.getRefScriptCostStride());
+        assertEquals(new BigDecimal("1.200000000000000001"), pv12.getRefScriptCostMultiplier());
+        assertEquals(new BigDecimal("15"), pv12.getMinFeeRefScriptCostPerByte());
+        var conway = ProtocolParamsMapper.fromNodeProtocolParam(json.replace(":12,", ":11,"));
+        assertNull(conway.getRefScriptCostStride());
+        assertNull(conway.getRefScriptCostMultiplier());
+        assertThrows(ArithmeticException.class, () ->
+                ProtocolParamsMapper.fromNodeProtocolParam(json.replace("25600", "4294967295")));
+    }
+
+    @Test
+    void snapshotRetainsTheEnactedLimitAndExactTierAtTheSelectedEpoch() throws IOException {
+        String json = """
+                {"protocolVersion":{"major":12,"minor":0},"maxRefScriptSizePerTx":4294967295,
+                 "refScriptCostStride":25600,"refScriptCostMultiplier":1.200000000000000001}
+                """;
+        var snapshot = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json, 5);
+        var rules = new ReferenceScriptParams(4_294_967_295L, 25_600, new BigInteger("1200000000000000001"),
+                BigInteger.TEN.pow(18));
+        assertEquals(rules, snapshot.referenceScripts());
+        assertEquals(rules, snapshot.withEpoch(6).referenceScripts());
+        assertNull(ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json.replace(":12,", ":11,"), 4).referenceScripts());
+        assertThrows(IllegalArgumentException.class, () -> ProtocolParamsMapper.fromNodeProtocolParamSnapshot(
+                json.replace("4294967295", "4294967296"), 5));
+    }
+
+    @Test
+    void refusesToRoundAnEnactedRatioThatCclCannotRepresent() {
+        var provider = new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public int getProtocolMajor(long epoch) { return 12; }
+            @Override public Long getMaxRefScriptSizePerTx(long epoch) { return 204_800L; }
+            @Override public Long getRefScriptCostStride(long epoch) { return 25_600L; }
+            @Override public NonNegativeInterval getRefScriptCostMultiplier(long epoch) {
+                return new NonNegativeInterval(BigInteger.valueOf(4), BigInteger.valueOf(3));
+            }
+        };
+        assertEquals(new ReferenceScriptParams(204_800, 25_600, BigInteger.valueOf(4), BigInteger.valueOf(3)),
+                ReferenceScriptParams.from(provider, 5));
+        assertThrows(ArithmeticException.class, () -> ProtocolParamsMapper.fromEpochParamProvider(provider, 5));
+    }
 
     @Test
     void nodeProtocolParamJsonUsesCardanoNodeFieldNames() throws Exception {

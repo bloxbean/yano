@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.sync.validation;
 
+import java.util.Set;
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.EpochParamProvider;
@@ -73,6 +74,29 @@ class LedgerStateHeaderValidationLedgerViewProviderTest {
 
         assertThat(provider.opCertStateFor(headerWithIssuer(issuerVkey)))
                 .hasValue(new HeaderValidationLedgerViewProvider.OpCertStateView(issuerHash, 0L));
+    }
+
+    @Test
+    void headerStakeComesFromSetInsteadOfTheEpochBeingValidated() {
+        var issuer = new byte[32];
+        var ledger = new MinimalLedgerStateProvider() {
+            @Override public Optional<PoolParams> getPoolParams(String poolHash, int epoch) {
+                return Optional.of(new PoolParams(BigInteger.ZERO, 0, BigInteger.ZERO,
+                        BigInteger.ZERO, "", Set.of(), "aa".repeat(32)));
+            }
+        };
+        var snapshots = new AccountStateReadStore() {
+            @Override public Optional<BigInteger> getTotalActiveStake(int epoch) {
+                return epoch == -2 ? Optional.of(BigInteger.TEN) : Optional.empty();
+            }
+            @Override public Optional<PoolStake> getPoolActiveStake(int epoch, String pool) {
+                return epoch == -2 ? Optional.of(new PoolStake(epoch, pool, BigInteger.ONE)) : Optional.empty();
+            }
+        };
+        var view = new LedgerStateHeaderValidationLedgerViewProvider(ledger, snapshots,
+                new MinimalEpochParamProvider()).leaderStakeFor(headerWithIssuer(issuer)).orElseThrow();
+        assertThat(view.poolStake()).isEqualTo(BigInteger.ONE);
+        assertThat(view.totalStake()).isEqualTo(BigInteger.TEN);
     }
 
     private static ShelleyHeaderView headerWithIssuer(byte[] issuerVkey) {

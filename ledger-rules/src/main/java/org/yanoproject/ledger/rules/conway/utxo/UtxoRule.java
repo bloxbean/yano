@@ -41,6 +41,10 @@ public final class UtxoRule {
 
     /** {@code babbageMinUTxOValue}: {@code (160 + sizedSize txOut) · coinsPerUTxOByte}, with the output's original size. */
     public static BigInteger minUtxo(ConwayParams pp, RawOutput out) {
-        return MIN_UTXO_OVERHEAD.add(BigInteger.valueOf(out.size())).multiply(pp.coinsPerUtxoByte());
+        return minUtxo(pp, out.size());
+    }
+
+    public static BigInteger minUtxo(ConwayParams pp, int encodedSize) {
+        return MIN_UTXO_OVERHEAD.add(BigInteger.valueOf(encodedSize)).multiply(pp.coinsPerUtxoByte());
     }
 }

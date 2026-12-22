@@ -1,8 +1,13 @@
 package org.yanoproject.ledgerstate.governance.ratification;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
+import com.bloxbean.cardano.yaci.core.model.governance.actions.ParameterChangeAction;
+import com.bloxbean.cardano.yaci.core.model.governance.actions.TreasuryWithdrawalsAction;
+import com.bloxbean.cardano.yaci.core.model.governance.actions.UpdateCommittee;
+import org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor;
 import org.yanoproject.ledgerstate.governance.GovernanceStateStore;
 import org.yanoproject.ledgerstate.governance.GovernanceStateStore.CredentialKey;
 import org.yanoproject.ledgerstate.governance.epoch.DRepDistributionCalculator.DRepDistKey;
@@ -161,7 +166,7 @@ public class RatificationEngine {
      * @param committeeThreshold Committee quorum threshold
      * @param lastEnactedActions Last enacted action per type
      * @param currentEpoch       Current epoch (at boundary)
-     * @param isBootstrapPhase   Whether in protocol v9 bootstrap
+     * @param protocolVersion    Major version at this boundary
      * @param committeeMinSize   Min committee size (post-bootstrap check)
      * @param committeeState     "NORMAL" or "NO_CONFIDENCE"
      * @param treasury           Current treasury balance (for treasury withdrawal check)
@@ -179,7 +184,7 @@ public class RatificationEngine {
             BigDecimal committeeThreshold,
             Map<GovActionType, GovActionId> lastEnactedActions,
             int currentEpoch,
-            boolean isBootstrapPhase,
+            int protocolVersion,
             int committeeMinSize,
             int committeeMaxTermLength,
             String committeeState,
@@ -189,11 +194,17 @@ public class RatificationEngine {
             DrepVoteThresholds effectiveDrepVotingThresholds)
             throws RocksDBException {
 
+        boolean isBootstrapPhase = protocolVersion < 10;
+        boolean dijkstra = protocolVersion >= 12;
+        if (dijkstra) lastEnactedActions = new HashMap<>(lastEnactedActions);
+
         // Sort proposals by priority (lower = higher priority) then by slot
         List<Map.Entry<GovActionId, GovActionRecord>> sorted = new ArrayList<>(activeProposals.entrySet());
         sorted.sort(Comparator.comparingInt((Map.Entry<GovActionId, GovActionRecord> e) ->
                         getActionPriority(e.getValue().actionType()))
-                .thenComparingLong(e -> e.getValue().proposalSlot()));
+                .thenComparingLong(e -> e.getValue().proposalSlot())
+                .thenComparingInt(e -> e.getValue().effectIndex())
+                .thenComparingInt(e -> e.getValue().sourceEra() == Era.Dijkstra ? e.getKey().getGov_action_index() : 0));
 
         List<RatificationResult> results = new ArrayList<>();
         boolean delayed = false;
@@ -217,10 +228,30 @@ public class RatificationEngine {
                     committeeMembers, committeeThreshold, lastEnactedActions, currentEpoch,
                     isBootstrapPhase, committeeMinSize, committeeMaxTermLength,
                     committeeState, treasury, drepThresholds, spoThresholds,
-                    effectiveDrepVotingThresholds, delayed);
+                    effectiveDrepVotingThresholds, delayed, dijkstra);
 
             Status status = decision.status();
             results.add(new RatificationResult(id, proposal, status, decision.reason()));
+
+            // W49 RATIFY runs ENACT on its private working state before visiting the tail.
+            // The durable enactment and actual payments still happen at the next boundary.
+            if (dijkstra && status == Status.RATIFIED) {
+                var purpose = EnactmentProcessor.purposeOf(proposal.actionType());
+                if (purpose != null) lastEnactedActions.put(purpose, id);
+                treasury = treasury.subtract(treasuryWithdrawalTotal(proposal));
+                var update = EnactmentProcessor.enactedParamUpdate(proposal);
+                if (update != null) {
+                    if (update.getCommitteeMinSize() != null) committeeMinSize = update.getCommitteeMinSize();
+                    boolean present = !"NO_CONFIDENCE".equals(committeeState);
+                    if (update.getDrepVotingThresholds() != null) {
+                        effectiveDrepVotingThresholds = update.getDrepVotingThresholds();
+                        drepThresholds = GovernanceEpochProcessor.buildDRepThresholdMap(false, effectiveDrepVotingThresholds, present);
+                    }
+                    if (update.getPoolVotingThresholds() != null) {
+                        spoThresholds = GovernanceEpochProcessor.buildSPOThresholdMap(update.getPoolVotingThresholds(), present);
+                    }
+                }
+            }
 
             // Delaying actions prevent subsequent ratifications
             if (status == Status.RATIFIED && isDelayingAction(proposal.actionType())) {
@@ -262,7 +293,7 @@ public class RatificationEngine {
             Map<GovActionType, BigDecimal> drepThresholds,
             Map<GovActionType, BigDecimal> spoThresholds,
             DrepVoteThresholds effectiveDrepVotingThresholds,
-            boolean delayed) throws RocksDBException {
+            boolean delayed, boolean dijkstra) throws RocksDBException {
 
         GovActionType type = proposal.actionType();
 
@@ -299,270 +330,18 @@ public class RatificationEngine {
         Map<GovernanceStateStore.VoterKey, Integer> votes =
                 governanceStore.getVotesForProposal(id.getTransactionId(), id.getGov_action_index());
 
-        // Evaluate per action type
-        boolean accepted = switch (type) {
-            case HARD_FORK_INITIATION_ACTION -> evaluateHardFork(
-                    votes, drepDist, activeDRepKeys, poolStakeDist, poolDRepDelegation,
-                    committeeMembers, committeeThreshold, committeeState,
-                    currentEpoch, isBootstrapPhase, committeeMinSize,
-                    drepThresholds, spoThresholds);
-
-            case PARAMETER_CHANGE_ACTION -> evaluateParameterChange(
-                    votes, drepDist, activeDRepKeys, poolStakeDist, poolDRepDelegation,
-                    committeeMembers, committeeThreshold, committeeState,
-                    currentEpoch, isBootstrapPhase, committeeMinSize,
-                    drepThresholds, spoThresholds, proposal, effectiveDrepVotingThresholds);
-
-            case TREASURY_WITHDRAWALS_ACTION -> evaluateTreasuryWithdrawal(
-                    votes, drepDist, activeDRepKeys, committeeMembers, committeeThreshold,
-                    committeeState, currentEpoch, isBootstrapPhase,
-                    committeeMinSize, treasury, proposal, drepThresholds);
-
-            case NO_CONFIDENCE -> evaluateNoConfidence(
-                    votes, drepDist, activeDRepKeys, poolStakeDist, poolDRepDelegation,
-                    currentEpoch, isBootstrapPhase, drepThresholds, spoThresholds);
-
-            case UPDATE_COMMITTEE -> evaluateUpdateCommittee(
-                    votes, drepDist, activeDRepKeys, poolStakeDist, poolDRepDelegation,
-                    currentEpoch, isBootstrapPhase, committeeState,
-                    committeeMaxTermLength, proposal,
-                    drepThresholds, spoThresholds);
-
-            case NEW_CONSTITUTION -> evaluateNewConstitution(
-                    votes, drepDist, activeDRepKeys, committeeMembers, committeeThreshold,
-                    committeeState, currentEpoch, isBootstrapPhase,
-                    committeeMinSize, drepThresholds);
-
-            case INFO_ACTION -> false; // Already handled above
-        };
-
-        Status status = accepted ? Status.RATIFIED : (isLastChance ? Status.EXPIRED : Status.ACTIVE);
-        logRatificationDecision(id, proposal, status, votes, drepDist, activeDRepKeys,
+        var decision = tallyProposal(proposal, votes, drepDist, activeDRepKeys,
                 poolStakeDist, poolDRepDelegation, committeeMembers, committeeThreshold,
-                lastEnactedActions, currentEpoch, isBootstrapPhase, committeeMinSize,
-                committeeMaxTermLength, committeeState, treasury, drepThresholds,
-                spoThresholds, effectiveDrepVotingThresholds, delayed);
+                currentEpoch, isBootstrapPhase, committeeMinSize, committeeMaxTermLength,
+                committeeState, treasury, drepThresholds, spoThresholds, effectiveDrepVotingThresholds, dijkstra);
+        boolean accepted = decision.failure() == null;
+        Status status = accepted ? Status.RATIFIED : (isLastChance ? Status.EXPIRED : Status.ACTIVE);
+        logRatificationDecision(id, proposal, status, votes.size(), committeeThreshold, committeeMinSize, decision);
         return new Decision(status, accepted ? "accepted"
                 : isLastChance ? "last_chance_threshold_not_met" : "threshold_not_met");
     }
 
     private record Decision(Status status, String reason) { }
-
-    // ===== Per-Action-Type Evaluators =====
-
-    private boolean evaluateHardFork(
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<DRepDistKey, BigInteger> drepDist,
-            Set<DRepDistKey> activeDRepKeys,
-            Map<String, BigInteger> poolStakeDist,
-            Map<String, Integer> poolDRepDelegation,
-            Map<CredentialKey, CommitteeMemberRecord> committeeMembers,
-            BigDecimal committeeThreshold, String committeeState,
-            int currentEpoch, boolean isBootstrapPhase, int committeeMinSize,
-            Map<GovActionType, BigDecimal> drepThresholds,
-            Map<GovActionType, BigDecimal> spoThresholds) {
-
-        boolean committeePassed = checkCommittee(votes, committeeMembers, committeeThreshold, committeeState,
-                currentEpoch, isBootstrapPhase, committeeMinSize);
-        log.debug("HardFork eval: committee={}, threshold={}, bootstrap={}", committeePassed, committeeThreshold, isBootstrapPhase);
-        if (!committeePassed) return false;
-
-        boolean spoPassed = checkSPO(votes, poolStakeDist, poolDRepDelegation,
-                GovActionType.HARD_FORK_INITIATION_ACTION, isBootstrapPhase, spoThresholds);
-        log.debug("HardFork eval: spo={}, spoThreshold={}", spoPassed, spoThresholds.get(GovActionType.HARD_FORK_INITIATION_ACTION));
-        if (!spoPassed) return false;
-
-        if (!isBootstrapPhase) {
-            boolean drepPassed = checkDRep(votes, drepDist, activeDRepKeys,
-                    GovActionType.HARD_FORK_INITIATION_ACTION, drepThresholds);
-            log.debug("HardFork eval: drep={}", drepPassed);
-            if (!drepPassed) return false;
-        }
-        return true;
-    }
-
-    private boolean evaluateParameterChange(
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<DRepDistKey, BigInteger> drepDist,
-            Set<DRepDistKey> activeDRepKeys,
-            Map<String, BigInteger> poolStakeDist,
-            Map<String, Integer> poolDRepDelegation,
-            Map<CredentialKey, CommitteeMemberRecord> committeeMembers,
-            BigDecimal committeeThreshold, String committeeState,
-            int currentEpoch, boolean isBootstrapPhase, int committeeMinSize,
-            Map<GovActionType, BigDecimal> drepThresholds,
-            Map<GovActionType, BigDecimal> spoThresholds,
-            GovActionRecord proposal,
-            DrepVoteThresholds effectiveDrepVotingThresholds) {
-
-        if (!checkCommittee(votes, committeeMembers, committeeThreshold, committeeState,
-                currentEpoch, isBootstrapPhase, committeeMinSize)) return false;
-        if (isBootstrapPhase) return true;
-
-        // DRep threshold for a ParameterChange is the MAX threshold across affected groups
-        // (network / economic / technical / governance). Security group is handled by SPO.
-        // Per Cardano Conway spec; see Haskell `votingDRepThreshold` and Amaru
-        // `governance/ratification/dreps.rs::voting_threshold`.
-        List<ProtocolParamGroupClassifier.ParamGroup> affectedGroups = List.of();
-        if (proposal.govAction() instanceof com.bloxbean.cardano.yaci.core.model.governance.actions.ParameterChangeAction pca
-                && pca.getProtocolParamUpdate() != null) {
-            affectedGroups = ProtocolParamGroupClassifier.getAffectedGroups(pca.getProtocolParamUpdate());
-        }
-        BigDecimal perProposalDrepThreshold =
-                ProtocolParamGroupClassifier.computeDRepThreshold(affectedGroups, effectiveDrepVotingThresholds);
-        var tally = tallyCalculator.computeDRepTally(votes, drepDist, GovActionType.PARAMETER_CHANGE_ACTION, activeDRepKeys);
-        if (!VoteTallyCalculator.drepThresholdMet(tally, perProposalDrepThreshold)) return false;
-
-        // SPO vote required only for security-group parameter changes.
-        if (ProtocolParamGroupClassifier.isSpoVotingRequired(affectedGroups)) {
-            if (!checkSPO(votes, poolStakeDist, poolDRepDelegation,
-                    GovActionType.PARAMETER_CHANGE_ACTION, isBootstrapPhase, spoThresholds)) return false;
-        }
-        return true;
-    }
-
-    private boolean evaluateTreasuryWithdrawal(
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<DRepDistKey, BigInteger> drepDist,
-            Set<DRepDistKey> activeDRepKeys,
-            Map<CredentialKey, CommitteeMemberRecord> committeeMembers,
-            BigDecimal committeeThreshold, String committeeState,
-            int currentEpoch, boolean isBootstrapPhase, int committeeMinSize,
-            BigInteger treasury, GovActionRecord proposal,
-            Map<GovActionType, BigDecimal> drepThresholds) {
-
-        if (!checkCommittee(votes, committeeMembers, committeeThreshold, committeeState,
-                currentEpoch, isBootstrapPhase, committeeMinSize)) return false;
-        if (!isBootstrapPhase && !checkDRep(votes, drepDist, activeDRepKeys,
-                GovActionType.TREASURY_WITHDRAWALS_ACTION, drepThresholds)) return false;
-
-        // Treasury balance check: totalWithdrawal <= treasury
-        if (proposal.govAction() instanceof com.bloxbean.cardano.yaci.core.model.governance.actions.TreasuryWithdrawalsAction twa) {
-            BigInteger totalWithdrawal = BigInteger.ZERO;
-            if (twa.getWithdrawals() != null) {
-                for (BigInteger amount : twa.getWithdrawals().values()) {
-                    totalWithdrawal = totalWithdrawal.add(amount);
-                }
-            }
-            if (totalWithdrawal.compareTo(treasury) > 0) {
-                return false; // Cannot withdraw more than treasury balance
-            }
-        }
-        return true;
-    }
-
-    private boolean evaluateNoConfidence(
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<DRepDistKey, BigInteger> drepDist,
-            Set<DRepDistKey> activeDRepKeys,
-            Map<String, BigInteger> poolStakeDist,
-            Map<String, Integer> poolDRepDelegation,
-            int currentEpoch, boolean isBootstrapPhase,
-            Map<GovActionType, BigDecimal> drepThresholds,
-            Map<GovActionType, BigDecimal> spoThresholds) {
-
-        // No committee vote for NoConfidence
-        if (!isBootstrapPhase && !checkDRep(votes, drepDist, activeDRepKeys,
-                GovActionType.NO_CONFIDENCE, drepThresholds)) return false;
-        if (!checkSPO(votes, poolStakeDist, poolDRepDelegation,
-                GovActionType.NO_CONFIDENCE, isBootstrapPhase, spoThresholds)) return false;
-        return true;
-    }
-
-    private boolean evaluateUpdateCommittee(
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<DRepDistKey, BigInteger> drepDist,
-            Set<DRepDistKey> activeDRepKeys,
-            Map<String, BigInteger> poolStakeDist,
-            Map<String, Integer> poolDRepDelegation,
-            int currentEpoch, boolean isBootstrapPhase, String committeeState,
-            int committeeMaxTermLength, GovActionRecord proposal,
-            Map<GovActionType, BigDecimal> drepThresholds,
-            Map<GovActionType, BigDecimal> spoThresholds) {
-
-        // No committee vote for UpdateCommittee
-        if (!isBootstrapPhase && !checkDRep(votes, drepDist, activeDRepKeys,
-                GovActionType.UPDATE_COMMITTEE, drepThresholds)) return false;
-        if (!checkSPO(votes, poolStakeDist, poolDRepDelegation,
-                GovActionType.UPDATE_COMMITTEE, isBootstrapPhase, spoThresholds)) return false;
-
-        return !updateCommitteeTermExceedsMax(proposal, currentEpoch, committeeMaxTermLength);
-    }
-
-    private boolean evaluateNewConstitution(
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<DRepDistKey, BigInteger> drepDist,
-            Set<DRepDistKey> activeDRepKeys,
-            Map<CredentialKey, CommitteeMemberRecord> committeeMembers,
-            BigDecimal committeeThreshold, String committeeState,
-            int currentEpoch, boolean isBootstrapPhase, int committeeMinSize,
-            Map<GovActionType, BigDecimal> drepThresholds) {
-
-        if (!checkCommittee(votes, committeeMembers, committeeThreshold, committeeState,
-                currentEpoch, isBootstrapPhase, committeeMinSize)) return false;
-        if (!isBootstrapPhase && !checkDRep(votes, drepDist, activeDRepKeys,
-                GovActionType.NEW_CONSTITUTION, drepThresholds)) return false;
-        return true;
-    }
-
-    // ===== Threshold Check Helpers =====
-
-    private boolean checkCommittee(
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<CredentialKey, CommitteeMemberRecord> members,
-            BigDecimal threshold, String committeeState,
-            int currentEpoch, boolean isBootstrapPhase, int committeeMinSize) {
-
-        if ("NO_CONFIDENCE".equals(committeeState)) return false;
-
-        // Post-bootstrap: check min committee size
-        if (!isBootstrapPhase) {
-            long activeCount = members.values().stream()
-                    .filter(m -> !m.resigned() && m.expiryEpoch() >= currentEpoch)
-                    .filter(CommitteeMemberRecord::hasHotKey)
-                    .count();
-            if (activeCount < committeeMinSize) return false;
-        }
-
-        var tally = tallyCalculator.computeCommitteeTally(votes, members, currentEpoch);
-        return VoteTallyCalculator.committeeThresholdMet(tally, threshold);
-    }
-
-    private boolean checkDRep(
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<DRepDistKey, BigInteger> drepDist,
-            Set<DRepDistKey> activeDRepKeys,
-            GovActionType actionType,
-            Map<GovActionType, BigDecimal> thresholds) {
-
-        BigDecimal threshold = thresholds.getOrDefault(actionType, BigDecimal.ONE);
-        var tally = tallyCalculator.computeDRepTally(votes, drepDist, actionType, activeDRepKeys);
-        boolean result = VoteTallyCalculator.drepThresholdMet(tally, threshold);
-
-        if (log.isDebugEnabled()) {
-            BigInteger denom = tally.yesStake().add(tally.noStake());
-            String ratio = denom.signum() == 0 ? "N/A" :
-                    new BigDecimal(tally.yesStake()).divide(new BigDecimal(denom),
-                            java.math.MathContext.DECIMAL128).toPlainString();
-            log.debug("  DRep tally [{}]: yes={}, no={}, abstain={}, ratio={}, threshold={}, passed={}",
-                    actionType, tally.yesStake(), tally.noStake(), tally.abstainStake(),
-                    ratio, threshold, result);
-        }
-        return result;
-    }
-
-    private boolean checkSPO(
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<String, BigInteger> poolStakeDist,
-            Map<String, Integer> poolDRepDelegation,
-            GovActionType actionType, boolean isBootstrapPhase,
-            Map<GovActionType, BigDecimal> thresholds) {
-
-        BigDecimal threshold = thresholds.getOrDefault(actionType, BigDecimal.ONE);
-        var tally = tallyCalculator.computeSPOTally(votes, poolStakeDist, poolDRepDelegation,
-                actionType, isBootstrapPhase);
-        return VoteTallyCalculator.spoThresholdMet(tally, threshold);
-    }
 
     private void logEarlyRatificationDecision(GovActionId id, GovActionRecord proposal, Status status,
                                               Map<GovActionType, GovActionId> lastEnactedActions,
@@ -591,31 +370,8 @@ public class RatificationEngine {
 
     private void logRatificationDecision(
             GovActionId id, GovActionRecord proposal, Status status,
-            Map<GovernanceStateStore.VoterKey, Integer> votes,
-            Map<DRepDistKey, BigInteger> drepDist,
-            Set<DRepDistKey> activeDRepKeys,
-            Map<String, BigInteger> poolStakeDist,
-            Map<String, Integer> poolDRepDelegation,
-            Map<CredentialKey, CommitteeMemberRecord> committeeMembers,
-            BigDecimal committeeThreshold,
-            Map<GovActionType, GovActionId> lastEnactedActions,
-            int currentEpoch, boolean isBootstrapPhase,
-            int committeeMinSize, int committeeMaxTermLength,
-            String committeeState,
-            BigInteger treasury,
-            Map<GovActionType, BigDecimal> drepThresholds,
-            Map<GovActionType, BigDecimal> spoThresholds,
-            DrepVoteThresholds effectiveDrepVotingThresholds,
-            boolean delayed) {
-
+            int voteCount, BigDecimal committeeThreshold, int committeeMinSize, ProposalTally diagnostics) {
         if (!log.isInfoEnabled()) return;
-
-        RatificationDiagnostics diagnostics = buildDiagnostics(proposal, votes, drepDist, activeDRepKeys,
-                poolStakeDist, poolDRepDelegation, committeeMembers, committeeThreshold,
-                lastEnactedActions, currentEpoch, isBootstrapPhase, committeeMinSize,
-                committeeMaxTermLength, committeeState, treasury, drepThresholds,
-                spoThresholds, effectiveDrepVotingThresholds, delayed);
-
         var committee = diagnostics.committeeTally();
         var drep = diagnostics.drepTally();
         var spo = diagnostics.spoTally();
@@ -624,9 +380,9 @@ public class RatificationEngine {
                         "committee=yes:{},no:{},abstain:{},ratio:{},threshold:{},active:{},min:{} " +
                         "drep=yes:{},no:{},abstain:{},ratio:{},threshold:{} " +
                         "spo=yes:{},no:{},abstain:{},total:{},ratio:{},threshold:{} " +
-                        "spoRequired={} groups={} delayed={}",
-                shortTx(id), id.getGov_action_index(), proposal.actionType(), status, diagnostics.reason(),
-                proposal.proposedInEpoch(), proposal.expiresAfterEpoch(), votes.size(),
+                        "spoRequired={} groups={}",
+                shortTx(id), id.getGov_action_index(), proposal.actionType(), status, diagnostics.failure() == null ? "accepted" : diagnostics.failure(),
+                proposal.proposedInEpoch(), proposal.expiresAfterEpoch(), voteCount,
                 committee != null ? committee.yesCount() : null,
                 committee != null ? committee.noCount() : null,
                 committee != null ? committee.abstainCount() : null,
@@ -641,10 +397,10 @@ public class RatificationEngine {
                 spo != null ? spo.abstainStake() : null,
                 spo != null ? spo.totalStake() : null,
                 ratioString(diagnostics.spoRatio()), diagnostics.spoThreshold(),
-                diagnostics.spoRequired(), diagnostics.affectedGroups(), delayed);
+                diagnostics.spoRequired(), diagnostics.affectedGroups());
     }
 
-    private RatificationDiagnostics buildDiagnostics(
+    private ProposalTally tallyProposal(
             GovActionRecord proposal,
             Map<GovernanceStateStore.VoterKey, Integer> votes,
             Map<DRepDistKey, BigInteger> drepDist,
@@ -653,7 +409,6 @@ public class RatificationEngine {
             Map<String, Integer> poolDRepDelegation,
             Map<CredentialKey, CommitteeMemberRecord> committeeMembers,
             BigDecimal committeeThreshold,
-            Map<GovActionType, GovActionId> lastEnactedActions,
             int currentEpoch, boolean isBootstrapPhase,
             int committeeMinSize, int committeeMaxTermLength,
             String committeeState,
@@ -661,7 +416,7 @@ public class RatificationEngine {
             Map<GovActionType, BigDecimal> drepThresholds,
             Map<GovActionType, BigDecimal> spoThresholds,
             DrepVoteThresholds effectiveDrepVotingThresholds,
-            boolean delayed) {
+            boolean dijkstra) {
 
         GovActionType type = proposal.actionType();
         var committeeTally = tallyCalculator.computeCommitteeTally(votes, committeeMembers, currentEpoch);
@@ -674,82 +429,50 @@ public class RatificationEngine {
         BigDecimal drepRatio = null;
         BigDecimal spoRatio = null;
         List<ProtocolParamGroupClassifier.ParamGroup> affectedGroups = List.of();
-        boolean spoRequired = false;
 
-        boolean isExpired = (currentEpoch - proposal.expiresAfterEpoch()) > 1;
-        String reason;
-        if (isExpired) {
-            reason = "expired";
-        } else if (type == GovActionType.INFO_ACTION) {
-            reason = "info_action_not_ratifiable";
-        } else if (delayed) {
-            reason = "delayed_by_prior_action";
-        } else if (!prevActionValid(proposal, lastEnactedActions)) {
-            reason = "prev_action_invalid";
-        } else {
-            reason = "accepted";
-            if (requiresCommitteeVote(type)) {
-                reason = committeeFailureReason(committeeState, isBootstrapPhase, activeCommitteeCount,
-                        committeeMinSize, committeeTally, committeeThreshold);
-                if (reason == null) reason = "accepted";
-            }
-
-            if ("accepted".equals(reason) && requiresDRepVote(type, isBootstrapPhase)) {
-                drepThreshold = drepThreshold(type, proposal, drepThresholds, effectiveDrepVotingThresholds);
-                if (type == GovActionType.PARAMETER_CHANGE_ACTION) {
-                    affectedGroups = affectedParamGroups(proposal);
-                }
-                drepTally = tallyCalculator.computeDRepTally(votes, drepDist, type, activeDRepKeys);
-                drepRatio = drepRatio(drepTally);
-                if (!VoteTallyCalculator.drepThresholdMet(drepTally, drepThreshold)) {
-                    reason = "drep_threshold";
-                }
-            }
-
-            if ("accepted".equals(reason)) {
-                spoRequired = requiresSpoVote(type, proposal, affectedGroups);
-                if (spoRequired) {
-                    spoThreshold = spoThresholds.getOrDefault(type, BigDecimal.ONE);
-                    spoTally = tallyCalculator.computeSPOTally(votes, poolStakeDist, poolDRepDelegation,
-                            type, isBootstrapPhase);
-                    spoRatio = spoRatio(spoTally);
-                    if (!VoteTallyCalculator.spoThresholdMet(spoTally, spoThreshold)) {
-                        reason = "spo_threshold";
-                    }
-                }
-            }
-
-            if ("accepted".equals(reason) && type == GovActionType.TREASURY_WITHDRAWALS_ACTION
-                    && treasuryWithdrawalTotal(proposal).compareTo(treasury) > 0) {
-                reason = "treasury_balance";
-            }
-
-            if ("accepted".equals(reason) && type == GovActionType.UPDATE_COMMITTEE
-                    && updateCommitteeTermExceedsMax(proposal, currentEpoch, committeeMaxTermLength)) {
-                reason = "committee_term";
-            }
+        String reason = null;
+        if (requiresCommitteeVote(type)) {
+            reason = committeeFailureReason(committeeState, isBootstrapPhase, activeCommitteeCount,
+                    committeeMinSize, committeeTally, committeeThreshold);
         }
 
-        if (drepTally == null && requiresDRepVote(type, isBootstrapPhase)) {
-            drepThreshold = drepThreshold(type, proposal, drepThresholds, effectiveDrepVotingThresholds);
+        if (requiresDRepVote(type, isBootstrapPhase)) {
             if (type == GovActionType.PARAMETER_CHANGE_ACTION) {
                 affectedGroups = affectedParamGroups(proposal);
+                drepThreshold = ProtocolParamGroupClassifier.computeDRepThreshold(affectedGroups, effectiveDrepVotingThresholds);
+            } else {
+                drepThreshold = drepThresholds.getOrDefault(type, BigDecimal.ONE);
             }
             drepTally = tallyCalculator.computeDRepTally(votes, drepDist, type, activeDRepKeys);
             drepRatio = drepRatio(drepTally);
-        }
-
-        if (spoTally == null) {
-            spoRequired = requiresSpoVote(type, proposal, affectedGroups);
-            if (spoRequired) {
-                spoThreshold = spoThresholds.getOrDefault(type, BigDecimal.ONE);
-                spoTally = tallyCalculator.computeSPOTally(votes, poolStakeDist, poolDRepDelegation,
-                        type, isBootstrapPhase);
-                spoRatio = spoRatio(spoTally);
+            if (reason == null && !VoteTallyCalculator.drepThresholdMet(drepTally, drepThreshold, dijkstra)) {
+                reason = "drep_threshold";
             }
         }
 
-        return new RatificationDiagnostics(reason, committeeTally, activeCommitteeCount, committeeRatio,
+        boolean spoRequired = !(isBootstrapPhase && type == GovActionType.PARAMETER_CHANGE_ACTION)
+                && requiresSpoVote(type, affectedGroups);
+        if (spoRequired) {
+            spoThreshold = spoThresholds.getOrDefault(type, BigDecimal.ONE);
+            spoTally = tallyCalculator.computeSPOTally(votes, poolStakeDist, poolDRepDelegation,
+                    type, isBootstrapPhase);
+            spoRatio = spoRatio(spoTally);
+            if (reason == null && !VoteTallyCalculator.spoThresholdMet(spoTally, spoThreshold, dijkstra)) {
+                reason = "spo_threshold";
+            }
+        }
+
+        if (reason == null && type == GovActionType.TREASURY_WITHDRAWALS_ACTION
+                && treasuryWithdrawalTotal(proposal).compareTo(treasury) > 0) {
+            reason = "treasury_balance";
+        }
+
+        if (reason == null && type == GovActionType.UPDATE_COMMITTEE
+                && updateCommitteeTermExceedsMax(proposal, currentEpoch, committeeMaxTermLength)) {
+            reason = "committee_term";
+        }
+
+        return new ProposalTally(reason, committeeTally, activeCommitteeCount, committeeRatio,
                 drepThreshold, drepTally, drepRatio, spoThreshold, spoTally, spoRatio,
                 affectedGroups, spoRequired);
     }
@@ -770,28 +493,18 @@ public class RatificationEngine {
         };
     }
 
-    private static boolean requiresSpoVote(GovActionType type, GovActionRecord proposal,
+    private static boolean requiresSpoVote(GovActionType type,
                                            List<ProtocolParamGroupClassifier.ParamGroup> affectedGroups) {
         return switch (type) {
             case HARD_FORK_INITIATION_ACTION, NO_CONFIDENCE, UPDATE_COMMITTEE -> true;
             case PARAMETER_CHANGE_ACTION -> ProtocolParamGroupClassifier.isSpoVotingRequired(
-                    affectedGroups != null && !affectedGroups.isEmpty() ? affectedGroups : affectedParamGroups(proposal));
+                    affectedGroups);
             case TREASURY_WITHDRAWALS_ACTION, NEW_CONSTITUTION, INFO_ACTION -> false;
         };
     }
 
-    private static BigDecimal drepThreshold(GovActionType type, GovActionRecord proposal,
-                                            Map<GovActionType, BigDecimal> drepThresholds,
-                                            DrepVoteThresholds effectiveDrepVotingThresholds) {
-        if (type == GovActionType.PARAMETER_CHANGE_ACTION) {
-            return ProtocolParamGroupClassifier.computeDRepThreshold(
-                    affectedParamGroups(proposal), effectiveDrepVotingThresholds);
-        }
-        return drepThresholds.getOrDefault(type, BigDecimal.ONE);
-    }
-
     private static List<ProtocolParamGroupClassifier.ParamGroup> affectedParamGroups(GovActionRecord proposal) {
-        if (proposal.govAction() instanceof com.bloxbean.cardano.yaci.core.model.governance.actions.ParameterChangeAction pca
+        if (proposal.govAction() instanceof ParameterChangeAction pca
                 && pca.getProtocolParamUpdate() != null) {
             return ProtocolParamGroupClassifier.getAffectedGroups(pca.getProtocolParamUpdate());
         }
@@ -810,7 +523,7 @@ public class RatificationEngine {
 
     private static BigInteger treasuryWithdrawalTotal(GovActionRecord proposal) {
         BigInteger totalWithdrawal = BigInteger.ZERO;
-        if (proposal.govAction() instanceof com.bloxbean.cardano.yaci.core.model.governance.actions.TreasuryWithdrawalsAction twa
+        if (proposal.govAction() instanceof TreasuryWithdrawalsAction twa
                 && twa.getWithdrawals() != null) {
             for (BigInteger amount : twa.getWithdrawals().values()) {
                 totalWithdrawal = totalWithdrawal.add(amount);
@@ -826,7 +539,7 @@ public class RatificationEngine {
      */
     private static boolean updateCommitteeTermExceedsMax(GovActionRecord proposal, int currentEpoch,
                                                          int committeeMaxTermLength) {
-        if (proposal.govAction() instanceof com.bloxbean.cardano.yaci.core.model.governance.actions.UpdateCommittee uc
+        if (proposal.govAction() instanceof UpdateCommittee uc
                 && uc.getNewMembersAndTerms() != null) {
             long maxExpiry = currentEpoch + Integer.toUnsignedLong(committeeMaxTermLength);
             for (Long expiryEpoch : uc.getNewMembersAndTerms().values()) {
@@ -872,8 +585,8 @@ public class RatificationEngine {
         return tx != null && tx.length() > 8 ? tx.substring(0, 8) : String.valueOf(tx);
     }
 
-    private record RatificationDiagnostics(
-            String reason,
+    private record ProposalTally(
+            String failure,
             VoteTallyCalculator.CommitteeTally committeeTally,
             long activeCommitteeCount,
             BigDecimal committeeRatio,
@@ -898,12 +611,7 @@ public class RatificationEngine {
             return true;
         }
 
-        // Map action type to the purpose type for last-enacted lookup
-        GovActionType purposeType = switch (type) {
-            case NO_CONFIDENCE, UPDATE_COMMITTEE -> GovActionType.UPDATE_COMMITTEE; // shared purpose
-            default -> type;
-        };
-
+        GovActionType purposeType = EnactmentProcessor.purposeOf(type);
         GovActionId lastEnacted = lastEnactedActions.get(purposeType);
         String prevTxHash = proposal.prevActionTxHash();
         Integer prevIdx = proposal.prevActionIndex();

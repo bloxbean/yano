@@ -16,6 +16,7 @@ import org.yanoproject.ledger.rules.phase2.ForecastHorizon;
 import org.yanoproject.ledger.rules.phase2.ScriptCollection;
 import org.yanoproject.ledger.rules.phase2.ScriptCollection.NeededScript;
 import org.yanoproject.ledger.rules.phase2.ScriptOutcome;
+import org.yanoproject.ledger.rules.phase2.DijkstraScript;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseResult;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
@@ -65,6 +66,17 @@ public final class JulcScriptPhaseEvaluator implements ScriptPhaseEvaluator {
     /** @param horizon the network's forecast horizon, or {@code null} to skip that check */
     public JulcScriptPhaseEvaluator(ForecastHorizon horizon) {
         this.horizon = horizon;
+    }
+
+    @Override
+    public long forecastHorizonSlot(long basisSlot) {
+        return ScriptCollection.horizonSlot(horizon, basisSlot);
+    }
+
+    @Override
+    public ScriptPhaseResult evaluateDijkstra(byte[] bytes, List<DijkstraScript> scripts, List<UtxoEntry> inputs,
+                                              ProtocolParams params, SlotConfig slots) {
+        return JulcBatchPhase.evaluate(machine, bytes, scripts, inputs, params, slots);
     }
 
     @Override
@@ -180,7 +192,7 @@ public final class JulcScriptPhaseEvaluator implements ScriptPhaseEvaluator {
             needed.add(new Needed(script.tag(), script.index(), plutus));
         }
         List<String> errors = ScriptCollection.collectErrors(raw.decoded(), resolvedInputs, params, major, neededPlutus,
-                ScriptCollection.horizonSlot(horizon, validationSlot));
+                forecastHorizonSlot(validationSlot));
         if (!errors.isEmpty()) {
             return new Preparation(List.of(ScriptCollection.collectErrorsFailure(errors)), needed, neededPlutus);
         }

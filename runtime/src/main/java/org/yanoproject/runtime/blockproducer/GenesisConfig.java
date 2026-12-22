@@ -6,6 +6,7 @@ import org.yanoproject.runtime.genesis.ShelleyGenesisData;
 import org.yanoproject.runtime.genesis.ShelleyGenesisParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
@@ -313,6 +314,15 @@ public class GenesisConfig {
      * @return resolved genesis timestamp in epoch millis
      */
     public long resolveAndPersistGenesisTimestamp(long configTimestamp, boolean freshStart, String shelleyGenesisFile) {
+        return resolveAndPersistGenesisTimestamp(configTimestamp, freshStart, shelleyGenesisFile, null);
+    }
+
+    /**
+     * A private direct-Dijkstra producer owns both genesis files. Haskell and
+     * Yano followers use Byron startTime, while the producer resumes from Shelley.
+     */
+    public long resolveAndPersistGenesisTimestamp(long configTimestamp, boolean freshStart,
+                                                  String shelleyGenesisFile, String devnetByronFile) {
         // Explicit override — use it directly, no file write
         if (configTimestamp > 0) {
             log.info("Using explicit genesis timestamp: {}", configTimestamp);
@@ -323,11 +333,23 @@ public class GenesisConfig {
         if (freshStart) {
             long now = System.currentTimeMillis();
             if (shelleyGenesisFile != null && !shelleyGenesisFile.isBlank()) {
+                boolean persistByron = devnetByronFile != null && !devnetByronFile.isBlank();
                 try {
-                    String isoTimestamp = Instant.ofEpochMilli(now).truncatedTo(ChronoUnit.SECONDS).toString();
+                    Instant start = Instant.ofEpochMilli(now).truncatedTo(ChronoUnit.SECONDS);
+                    String isoTimestamp = start.toString();
+                    if (persistByron) {
+                        File file = new File(devnetByronFile);
+                        ObjectNode byron = (ObjectNode) MAPPER.readTree(file);
+                        byron.put("startTime", start.getEpochSecond());
+                        MAPPER.writerWithDefaultPrettyPrinter().writeValue(file, byron);
+                        now = start.toEpochMilli();
+                    }
                     ShelleyGenesisParser.updateSystemStart(new File(shelleyGenesisFile), isoTimestamp);
                     log.info("Persisted genesis systemStart={} to {}", isoTimestamp, shelleyGenesisFile);
                 } catch (IOException e) {
+                    if (persistByron) {
+                        throw new IllegalStateException("Cannot initialize Dijkstra devnet genesis clocks", e);
+                    }
                     log.warn("Failed to persist genesis timestamp to {}: {}", shelleyGenesisFile, e.getMessage());
                 }
             }

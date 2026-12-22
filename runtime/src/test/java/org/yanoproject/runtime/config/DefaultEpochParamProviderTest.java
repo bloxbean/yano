@@ -2,9 +2,13 @@ package org.yanoproject.runtime.config;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.*;
@@ -140,6 +144,44 @@ class DefaultEpochParamProviderTest {
             assertThat((List<?>) provider.getAlonzoCostModels(0).get("PlutusV2")).hasSize(332);
             assertThat((List<?>) provider.getConwayCostModels(0).get("PlutusV3")).hasSize(350);
             assertThat(provider.getCostModels(0)).containsKeys("PlutusV1", "PlutusV2", "PlutusV3");
+        }
+
+        @Test
+        void directConwayStartAppliesExtraModelsAfterTheEraDefaults(@TempDir Path dir) throws IOException {
+            var alonzo = dir.resolve("alonzo.json");
+            Files.writeString(alonzo, """
+                    {
+                      "costModels": {"PlutusV1": [1], "PlutusV2": [2]},
+                      "extraConfig": {"costModels": {"PlutusV1": [10], "PlutusV3": [30]}}
+                    }
+                    """);
+            var config = NetworkGenesisConfig.load(genesis("devnet", "shelley-genesis.json"), null,
+                    alonzo.toString(), genesis("devnet", "conway-genesis.json"));
+            var provider = DefaultEpochParamProvider.fromNetworkGenesisConfig(config, 0);
+
+            assertThat(provider.getCostModelsRaw(0)).containsEntry("PlutusV1", List.of(10L))
+                    .containsEntry("PlutusV2", List.of(2L)).containsEntry("PlutusV3", List.of(30L));
+            assertThat(provider.getConwayCostModels(0)).containsEntry("PlutusV3", List.of(30L));
+        }
+
+        @Test
+        void onlyInjectExtraModelsWhenStartingAtOrAfterAlonzo(@TempDir Path dir) throws IOException {
+            var alonzo = dir.resolve("alonzo.json");
+            Files.writeString(alonzo, """
+                    {
+                      "costModels": {"PlutusV1": [1]},
+                      "extraConfig": {"costModels": {"PlutusV1": [10]}}
+                    }
+                    """);
+
+            var shelley = NetworkGenesisConfig.load(genesis("preprod", "shelley-genesis.json"), null,
+                    alonzo.toString(), null);
+            var direct = NetworkGenesisConfig.load(genesis("preview", "shelley-genesis.json"), null,
+                    alonzo.toString(), null);
+            assertThat(DefaultEpochParamProvider.fromNetworkGenesisConfig(shelley, 0).getAlonzoCostModels(0))
+                    .containsEntry("PlutusV1", List.of(1L));
+            assertThat(DefaultEpochParamProvider.fromNetworkGenesisConfig(direct, 0).getAlonzoCostModels(0))
+                    .containsEntry("PlutusV1", List.of(10L));
         }
 
         @Test

@@ -9,6 +9,9 @@ import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
 import com.bloxbean.cardano.yaci.events.api.VetoableEvent;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
+import com.bloxbean.cardano.yaci.core.model.SubTransaction;
+import com.bloxbean.cardano.yaci.core.model.LeiosEndorserBlockRef;
+import java.util.Set;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
@@ -543,6 +546,31 @@ class DefaultMemPoolTest {
         assertThatThrownBy(() -> captured.get().apply(seed))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no longer active");
+    }
+
+    @Test
+    void confirmedChildSpendEvictsConflictButAnnouncementAndInvalidParentDoNot() {
+        var pool = new DefaultMemPool();
+        Map<Outpoint, Utxo> canonical = new HashMap<>();
+        var seed = seed(canonical, 17);
+        byte[] tx = transaction(seed, 200_001, List.of(), List.of());
+        assertThat(admit(pool, tx, canonical).accepted()).isTrue();
+        var policy = new DefaultMempoolEvictionPolicy(pool, 0, 100);
+        var empty = Block.builder().era(Era.Dijkstra).transactionBodies(List.of()).build();
+        policy.onBlockApplied(new BlockAppliedEvent(Era.Dijkstra, 1, 1, "11".repeat(32), empty));
+        assertThat(pool.size()).isOne();
+        var child = com.bloxbean.cardano.yaci.core.model.TransactionBody.builder().txHash("cc".repeat(32))
+                .inputs(Set.of(com.bloxbean.cardano.yaci.core.model.TransactionInput.builder()
+                        .transactionId(seed.txHash()).index(seed.index()).build())).build();
+        var parent = com.bloxbean.cardano.yaci.core.model.TransactionBody.builder().txHash("aa".repeat(32))
+                .subTransactions(List.of(SubTransaction.builder().body(child).build())).build();
+        var block = empty.toBuilder().transactionBodies(List.of(parent))
+                .leiosEndorserBlock(new LeiosEndorserBlockRef("ab".repeat(32), 1L, 10, 1)).build();
+        policy.onBlockApplied(new BlockAppliedEvent(Era.Dijkstra, 2, 2, "22".repeat(32),
+                block.toBuilder().invalidTransactions(List.of(0)).build()));
+        assertThat(pool.size()).isOne();
+        policy.onBlockApplied(new BlockAppliedEvent(Era.Dijkstra, 3, 3, "33".repeat(32), block));
+        assertThat(pool.isEmpty()).isTrue();
     }
 
     @Test

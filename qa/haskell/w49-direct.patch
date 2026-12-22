@@ -1,0 +1,165 @@
+diff --git a/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/EbSpec.hs b/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/EbSpec.hs
+index efd94ea003..63d8c29f15 100644
+--- a/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/EbSpec.hs
++++ b/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/EbSpec.hs
+@@ -122,6 +122,9 @@ spec = describe "EB" $ do
+               case err of
+                 InvalidEndorserBlockReferences failures _ -> fmap (injectFailure @"EB") failures == expected
+
++        nes <- getsNES id
++        observeEb False nes eb (Left expected)
++
+       expectSameStateWithoutValidation eb = do
+         nes <- getsNES id
+         globals <- gets (^. impGlobalsL)
+@@ -130,6 +133,7 @@ spec = describe "EB" $ do
+         failures `shouldBeExpr` []
+         applyEndorserBlockNoValidation @TestBlockHeader @era globals nes eb
+           `shouldBeExpr` validatedNes
++        observeEb True nes eb (Right validatedNes)
+
+       injectEbFailure :: InjectRuleFailure "EB" t era => t era -> EraRuleFailure "EB" era
+       injectEbFailure = injectFailure
+diff --git a/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/ImpTest.hs b/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/ImpTest.hs
+index 8abef95077..401e74d099 100644
+--- a/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/ImpTest.hs
++++ b/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/ImpTest.hs
+@@ -17,7 +17,7 @@
+
+ module Test.Cardano.Ledger.Dijkstra.ImpTest (
+   module Test.Cardano.Ledger.Conway.ImpTest,
+-  DijkstraEraImp,
++  DijkstraEraImp (observeEb),
+   impDijkstraSatisfyNativeScript,
+   fixupSubTransactions,
+   balanceSubTransactions,
+@@ -58,9 +58,9 @@ import Cardano.Ledger.Allegra.Scripts (
+   pattern RequireTimeStart,
+  )
+ import Cardano.Ledger.BaseTypes
+-import Cardano.Ledger.Binary (DecCBOR, EncCBOR)
++import Cardano.Ledger.Binary (DecCBOR, EncCBOR, serialize')
+ import Cardano.Ledger.Block (
+-  Block,
++  Block (..),
+   EbReferencesAnnouncement (..),
+   ebReferencesAnnouncementBlockHeaderL,
+  )
+@@ -126,7 +126,9 @@ import qualified Data.Set as Set
+ import qualified Data.SimpleOMap.Strict as SimpleOMap
+ import Data.Traversable (mapAccumM)
+ import Lens.Micro
+-import Test.Cardano.Ledger.BlockHeader (TestBlockHeader)
++import Test.Cardano.Ledger.BlockHeader (TestBlockHeader (..))
++import qualified Data.ByteString.Char8 as Bytes
++import System.Environment (lookupEnv)
+ import Test.Cardano.Ledger.Conway.ImpTest
+ import Test.Cardano.Ledger.Core.Binary.RoundTrip (roundTripEraExpectation)
+ import Test.Cardano.Ledger.Dijkstra.Era
+@@ -135,7 +137,37 @@ import Test.Cardano.Ledger.Imp.Common
+ import Test.Cardano.Ledger.Plutus (ScriptTestContext (..))
+ import Test.Cardano.Ledger.Plutus.Examples (alwaysFailsWithDatum, alwaysSucceedsWithDatum)
+
++-- The synthetic TestBlockHeader has no wire instance. Preserve its individual
++-- values and the exact signal body without manufacturing a signed header.
++wire :: EncCBOR a => a -> Bytes.ByteString
++wire = serialize' (eraProtVerLow @DijkstraEra)
++
++direct ::
++  (Show f, EncCBOR f) =>
++  NewEpochState DijkstraEra -> [Bytes.ByteString] ->
++  Either (NonEmpty f) (NewEpochState DijkstraEra) ->
++  ImpTestM DijkstraEra ()
++direct prior signal outcome = liftIO $ do
++  destination <- lookupEnv "YANO_IMP_DIR"
++  forM_ destination $ \dir -> do
++    let utxo = utxosUtxo . lsUTxOState . esLState . nesEs
++        fields = case outcome of
++          Left failures -> [Bytes.pack $ unlines $ map show $ toList failures, wire $ toList failures]
++          Right next -> [Bytes.empty, wire next]
++    Bytes.appendFile (dir ++ "/../direct.cbor") $
++      wire ([wire prior, wire (utxo prior)] ++ fields ++ signal)
++
+ instance ShelleyEraImp DijkstraEra where
++  observeGenesis st = liftIO $ do
++    destination <- lookupEnv "YANO_IMP_DIR"
++    forM_ destination $ \dir -> Bytes.writeFile (dir ++ "/../genesis.cbor") (wire st)
++  observeBlock prior (Block h body) =
++    direct prior
++      [ wire body, wire (tbhHash h), wire (tbhSlot h), wire (tbhVersionInfo h)
++      , wire (tbhEbRefsAnn h), wire (tbhBlockBodyContainsLeiosCert h)
++      , wire (tbhBSize h), wire (tbhBHash h), wire (tbhIssuer h)
++      ]
++
+   initGenesis = pure exampleDijkstraGenesis
+
+   initNewEpochState = defaultInitNewEpochState $ \nes ->
+@@ -239,8 +271,15 @@ class
+   , DijkstraApplyBlock TestBlockHeader era
+   ) =>
+   DijkstraEraImp era
++  where
++  observeEb ::
++    Bool -> NewEpochState era -> EndorserBlock era ->
++    Either (NonEmpty (PredicateFailure (EraRule "EB" era))) (NewEpochState era) ->
++    ImpTestM era ()
+
+-instance DijkstraEraImp DijkstraEra
++instance DijkstraEraImp DijkstraEra where
++  observeEb validate prior eb =
++    direct prior [wire validate, wire (eb ^. referencesEndorserBlockL), wire $ toList $ unEbTransactions (eb ^. transactionsEndorserBlockL)]
+
+ -- Partial implementation used for checking predicate failures
+ instance InjectRuleFailure "LEDGER" Shelley.ShelleyDelegPredFailure DijkstraEra where
+@@ -716,7 +755,11 @@ trySubmitEndorserBlock ::
+ trySubmitEndorserBlock eb = do
+   st <- getsNES id
+   globals <- gets (^. impGlobalsL)
+-  case applyEndorserBlockEither @TestBlockHeader @era EPDiscard ValidateAll globals st eb of
++  let result = applyEndorserBlockEither @TestBlockHeader @era EPDiscard ValidateAll globals st eb
++  observeEb True st eb $ case result of
++    Left (EndorserBlockTransitionError failures) -> Left failures
++    Right (next, _) -> Right next
++  case result of
+     Right (newSt, _) -> do
+       modifyNES $ const newSt
+       pure []
+diff --git a/eras/shelley/impl/testlib/Test/Cardano/Ledger/Shelley/ImpTest.hs b/eras/shelley/impl/testlib/Test/Cardano/Ledger/Shelley/ImpTest.hs
+index 597791a24c..4c3cd4a585 100644
+--- a/eras/shelley/impl/testlib/Test/Cardano/Ledger/Shelley/ImpTest.hs
++++ b/eras/shelley/impl/testlib/Test/Cardano/Ledger/Shelley/ImpTest.hs
+@@ -584,6 +584,16 @@ class
+   ) =>
+   ShelleyEraImp era
+   where
++  observeBlock ::
++    NewEpochState era ->
++    Block TestBlockHeader era ->
++    Either (NonEmpty (PredicateFailure (EraRule "BBODY" era))) (NewEpochState era) ->
++    ImpTestM era ()
++  observeBlock _ _ _ = pure ()
++
++  observeGenesis :: NewEpochState era -> ImpTestM era ()
++  observeGenesis _ = pure ()
++
+   initGenesis ::
+     (HasKeyPairs s, MonadState s m, HasStatefulGen g m, MonadFail m) =>
+     m (Genesis era)
+@@ -1839,6 +1849,9 @@ tryTxsInBlock modifyBlock txs finalState blockIssuer = do
+   globals <- use impGlobalsL
+
+   let res = applyBlockEither EPReturn ValidateAll globals nes block
++  observeBlock nes block $ case res of
++    Left (BlockTransitionError failures) -> Left failures
++    Right (next, _) -> Right next
+
+   case res of
+     Left (BlockTransitionError predFailures) -> do
+@@ -2447,6 +2460,7 @@ injectFreshGenesisStakePools n = do
+     pure (stakePoolParams, (stakingKeyHash, poolId), (mkAddr paymentKeyHash stakingKeyHash, stake))
+   let (pools, delegations, funds) = unzip3 stakePools
+   injectGenesisStaking pools delegations funds
++  getsNES id >>= observeGenesis
+   pure $ Map.fromList [(poolId, stake) | ((_, poolId), (_, stake)) <- zip delegations funds]
+
+ freshPoolParams ::

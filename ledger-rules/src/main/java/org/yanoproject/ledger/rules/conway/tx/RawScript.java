@@ -1,6 +1,8 @@
 package org.yanoproject.ledger.rules.conway.tx;
 
+import com.bloxbean.cardano.client.address.Credential;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.exception.CborDeserializationException;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
 import com.bloxbean.cardano.client.transaction.spec.script.NativeScript;
@@ -27,7 +29,7 @@ import java.util.Set;
  * Haskell decodes a script: a Plutus script is a definite-length byte string; a native script decodes as Haskell's
  * {@code TimelockRaw} decoder does ({@code Summands}, Allegra/Scripts.hs:235-245: {@code [0, keyhash]},
  * {@code [1, [scripts]]}, {@code [2, [scripts]]}, {@code [3, n, [scripts]]}, {@code [4, slot]}, {@code [5, slot]}),
- * which CCL's native script decoder implements, with its key hashes definite-length byte strings. CCL's decoder also
+ * with definite-length key hashes before Dijkstra. Historical PV12 networks also accept chunked key hashes. CCL's decoder also
  * reads Dijkstra's guard, type 6, in any era, and so does this class, so that sync can still hash a reference script
  * holding one; {@link HaskellPolicy} refuses it in Conway ({@link #requireConwayTypes()}). The hash is CCL's,
  * from the original bytes; a native script is decoded and evaluated by CCL without recursion, so any nesting depth
@@ -39,6 +41,7 @@ public final class RawScript {
     public static final int PLUTUS_V1 = 1;
     public static final int PLUTUS_V2 = 2;
     public static final int PLUTUS_V3 = 3;
+    public static final int PLUTUS_V4 = 4;
 
     private final com.bloxbean.cardano.client.transaction.raw.RawScript view;
     private final byte[] bytes;
@@ -58,15 +61,16 @@ public final class RawScript {
      *
      * @param language 0 native, 1–3 Plutus V1–V3
      * @param span     the native script, or the Plutus script's byte string, as encoded
+     * @param era the era that supplies the decoding rules
      * @throws TxDecodingException when Haskell would not decode it
      */
-    static RawScript of(int language, CborSpan span) {
+    static RawScript of(int language, CborSpan span, Era era) {
         if (language < NATIVE || language > PLUTUS_V3) {
             throw new TxDecodingException("script language " + language + " is not a Conway language");
         }
         if (language != NATIVE) {
             StrictCbor.definiteLength(span);
-        } else {
+        } else if (era != Era.Dijkstra) {
             requireDefiniteByteStrings(span);
         }
         return accepted(new com.bloxbean.cardano.client.transaction.raw.RawScript(language, span));
@@ -78,7 +82,7 @@ public final class RawScript {
      * @param view CCL's view of the script
      * @throws TxDecodingException when a native script does not decode
      */
-    static RawScript accepted(com.bloxbean.cardano.client.transaction.raw.RawScript view) {
+    public static RawScript accepted(com.bloxbean.cardano.client.transaction.raw.RawScript view) {
         CborSpan span = view.span();
         if (view.type() != NATIVE) {
             return new RawScript(view, span.byteString(), null);
@@ -127,6 +131,10 @@ public final class RawScript {
      * @throws TxDecodingException when the bytes are not a Conway script
      */
     public static RawScript fromScriptRef(byte[] scriptRef) {
+        return fromScriptRef(scriptRef, Era.Conway);
+    }
+
+    public static RawScript fromScriptRef(byte[] scriptRef, Era era) {
         CborSpan ref = StrictCbor.span(scriptRef);
         if (StrictCbor.major(ref) == 6) {
             if (ref.tag() != 24) {
@@ -134,17 +142,30 @@ public final class RawScript {
             }
             ref = StrictCbor.span(StrictCbor.definiteBytes(ref.untag()));
         }
-        return readScript(ref);
+        return readScript(ref, era);
     }
 
     /** Reads {@code script = [language, script]}, a reference script's content. */
     static RawScript readScript(CborSpan script) {
+        return readScript(script, Era.Conway);
+    }
+
+    static RawScript readScript(CborSpan script, Era era) {
         List<CborSpan> fields = StrictCbor.array(script, 2, "a script is [language, script]");
         long language = StrictCbor.unsignedLong(fields.get(0));
+        if (language == PLUTUS_V4 && era == Era.Dijkstra) {
+            StrictCbor.definiteLength(fields.get(1));
+            return accepted(new com.bloxbean.cardano.client.transaction.raw.RawScript(PLUTUS_V4, fields.get(1)));
+        }
         if (language > PLUTUS_V3) {
             throw new TxDecodingException("script language " + language + " is not supported in Conway");
         }
-        return of((int) language, fields.get(1));
+        return of((int) language, fields.get(1), era);
+    }
+
+    // cardano-ledger #6326 restored definite key hashes in the 11.3 decoder.
+    void requireDefiniteNativeKeys() {
+        if (nativeScript != null) requireDefiniteByteStrings(view.span());
     }
 
     /**
@@ -161,8 +182,7 @@ public final class RawScript {
             if ((major == 2 || major == 3) && !indefinite) {
                 c.definiteString(major);
             } else if (major == 2) {
-                throw new TxDecodingException("an indefinite-length byte string in a native script (definite only "
-                        + "below decoder version 12)");
+                throw new TxDecodingException("an indefinite-length byte string in a native script");
             } else {
                 c.next();
                 if (!indefinite) {
@@ -215,12 +235,17 @@ public final class RawScript {
         return NativeScriptEvaluator.evaluate(nativeScript, vkeyHashes, slot(txStart), slot(txExpire));
     }
 
+    public boolean evaluateDijkstra(Set<String> keys, Long start, Long end, Set<Credential> guards) {
+        if (!isNative()) throw new IllegalStateException("not a native script");
+        return NativeScriptEvaluator.evaluateDijkstra(nativeScript, keys, start, end, guards);
+    }
+
     /** A {@code Word64} slot as the evaluator's unsigned {@code long}. */
     private static Long slot(BigInteger slot) {
         return slot != null ? slot.longValue() : null;
     }
 
-    /** @return {@code PlutusV1}, {@code PlutusV2}, {@code PlutusV3} or {@code Native} */
+    /** @return {@code PlutusV1}, {@code PlutusV2}, {@code PlutusV3}, {@code PlutusV4} or {@code Native} */
     public String languageName() {
         return isNative() ? "Native" : "PlutusV" + language();
     }

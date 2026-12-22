@@ -15,7 +15,39 @@ Quarkus-based wrapper for Yano with two built-in profiles:
 ./gradlew :app:quarkusBuild -x test
 ```
 
+### Dijkstra dependency checks (ADR-066 M0.2)
+
+Run these from the repository root. The first command compares catalog coordinates and writes
+`app/build/reports/adr066/dependencies.tsv` with SHA-256 for Yaci core, CCL ledger-cbor and
+transaction-spec, JuLC VM and both Scalus libraries. The downstream check compares these exact
+JARs with the staged consumer. Use a fresh staging directory. Run the native check against the
+`lib` directory produced by the current Quarkus native build before cleaning the build tree.
+
+```bash
+./gradlew :app:verifyDijkstraDependencies verifyCardanoClientLibAlignment
+./gradlew :app:appCoreConsumerCheck "-PstagingRepository=file://$(mktemp -d)"
+# After building :app:yanoNativeDistZip with native packaging enabled
+./gradlew :app:verifyDijkstraDependencies -PnativeInputLib=app/build/yano-native-image-source-jar/lib
+```
+
+The native check fails on absent, duplicate or different inputs. The consumer uses its configured
+resolution rules. [#274](https://github.com/bloxbean/yano/pull/274) covers unforced CCL alignment.
+The [reference evidence](../ledger-conformance/src/test/resources/dijkstra/README.md) records the
+development snapshots. Repeat these checks when snapshots move.
+
+| Dependency | Demonstrated by the wire cases | Still required before enabling the role |
+|---|---|---|
+| CCL | Raw block, header and ordered EB references | Strict PV12 validation in each context and unified writing |
+| Yaci | Client decoding and mapping fetched EB transactions | Ordered delivery through Yano's peer client and server codecs |
+| JuLC | JVM dependency resolution | PV12 profiles, V4 execution and estimation tracked by ADR-066 J1–J5 |
+| Scalus | JVM dependency resolution | Separate Dijkstra verdict and execution parity before selecting it |
+
 ## Quick Start — Devnet Mode
+
+`./yano.sh start:devnet` runs Conway. For an experimental single-node PV12
+chain, run `./yano.sh start:devnet-dijkstra`. See the [separate data
+directories and verification steps](../qa/dijkstra.md#standalone-dijkstra-devnet).
+
 
 Runs a local block producer (protocol magic 42) with pre-funded genesis addresses:
 

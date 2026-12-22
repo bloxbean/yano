@@ -11,7 +11,8 @@
 //      crates/amaru-ledger/tests/data/transaction>     AMARU_TAG in node-diversity/corpora.env (fetch-corpora.sh
 //                                                       fetches it to <dir>/amaru)
 //   ./gradlew :ledger-conformance:conformanceReport ... regenerates docs/baseline-2026-09.md,
-//                                                       docs/blueprint-vectors-2026-09.md and
+//                                                       docs/blueprint-vectors-2026-09.md,
+//                                                       docs/dijkstra-imp-results.md and
 //                                                       ledger-rules/docs/conway-rule-coverage.md
 //                                                       (the -2026-09 suffix names the series start; each
 //                                                       report's "Generated" header is authoritative)
@@ -39,6 +40,7 @@ dependencies {
     // ADR-060 §6: the cbor-decoding report's diagnostic columns decode with yaci, as sync does
     testImplementation libs.yaci.core
     testImplementation libs.jackson.databind
+    testImplementation "com.github.luben:zstd-jni:1.5.6-10"
     testImplementation libs.cardano.client.address
 }
 
@@ -59,6 +61,13 @@ def nodeDiversityCorpora = providers.gradleProperty('nodeDiversityCorpora')
 def corpusPin = { String name -> (file('node-diversity/corpora.env').text =~ /(?m)^${name}=(\S+)/)[0][1] }
 // Strict since the ADR-056 Phase 5 gate: an in-scope constructor without a @Covers test fails the build.
 def strict = providers.gradleProperty('conformance.strict').getOrElse('true')
+
+tasks.named('processTestResources') {
+    from(rootProject.file('qa/haskell')) {
+        include 'w49-imp.patch', 'w49-plutus.patch'
+        into 'dijkstra'
+    }
+}
 
 tasks.withType(Test).configureEach {
     if (scenariosDir) {
@@ -102,15 +111,17 @@ tasks.withType(Test).configureEach {
 
 tasks.register('conformanceReport', Test) {
     group = 'verification'
-    description = 'Regenerates the ADR-056 baseline report and the Conway rule coverage matrix (needs the Amaru scenarios).'
+    description = 'Regenerates baseline, coverage, blueprint and Dijkstra Imp reports (needs the Amaru scenarios).'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     filter {
         includeTestsMatching '*ConformanceBaselineTest'
         includeTestsMatching '*CoverageMatrixTest'
         includeTestsMatching '*BlueprintVectorGateTest'
+        includeTestsMatching '*DijkstraImpTest'
     }
     systemProperty 'conformance.writeDocs', 'true'
+    systemProperty 'conformance.dijkstra.file', file('docs/dijkstra-imp-results.md').absolutePath
     systemProperty 'conformance.baseline.file', file('docs/baseline-2026-09.md').absolutePath
     systemProperty 'conformance.coverage.file', rootProject.file('ledger-rules/docs/conway-rule-coverage.md').absolutePath
     systemProperty 'conformance.blueprint.file', file('docs/blueprint-vectors-2026-09.md').absolutePath

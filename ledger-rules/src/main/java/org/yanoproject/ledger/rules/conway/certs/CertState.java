@@ -1,8 +1,10 @@
 package org.yanoproject.ledger.rules.conway.certs;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.spec.NetworkId;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 
+import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.ConwayParams;
 import org.yanoproject.ledger.rules.conway.TransitionContext;
 import org.yanoproject.ledger.rules.conway.tx.RawCredential;
@@ -42,12 +44,16 @@ public final class CertState {
     }
 
     /** @return the ledger's network id, 0 (testnet) or 1 (mainnet) */
-    public static int network(TransitionContext ctx) {
-        return ctx.env().networkId() == NetworkId.MAINNET ? 1 : 0;
+    public static int network(CertificateContext ctx) {
+        return network(ctx.env());
+    }
+
+    public static int network(ValidationEnv env) {
+        return env.networkId() == NetworkId.MAINNET ? 1 : 0;
     }
 
     /** @return the typed epoch-effective protocol parameters */
-    static ConwayParams params(TransitionContext ctx) {
+    static ConwayParams params(CertificateContext ctx) {
         return new ConwayParams(ctx.params());
     }
 
@@ -78,10 +84,14 @@ public final class CertState {
      *
      * @param changesState false when Haskell's transition returns its input state for this certificate
      */
-    static void advance(TransitionContext ctx, Certificate certificate, boolean changesState) {
+    public static void advance(CertificateContext ctx, Certificate certificate, boolean changesState) {
+        advance(ctx, certificate, changesState, Era.Conway);
+    }
+
+    public static void advance(CertificateContext ctx, Certificate certificate, boolean changesState, Era era) {
         IntraTxFold fold = ctx.certState();
         List<LedgerChange> changes = changesState
-                ? TxEffectsDeriver.certificateChanges(fold.current(), certificate, ctx.params(), ctx.env())
+                ? TxEffectsDeriver.certificateChanges(fold.current(), certificate, ctx.params(), ctx.env(), era)
                 : List.of();
         ctx.certState(fold.step(changes));
     }

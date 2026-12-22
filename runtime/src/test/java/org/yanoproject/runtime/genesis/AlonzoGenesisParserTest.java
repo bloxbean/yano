@@ -15,6 +15,26 @@ class AlonzoGenesisParserTest {
     Path tempDir;
 
     @Test
+    void parsesMusashiDecimalExecutionPricesAsExactRatios() throws Exception {
+        Path file = tempDir.resolve("alonzo-genesis.json");
+        Files.writeString(file, """
+                {
+                  "costModels": {"PlutusV1": [1, 2]},
+                  "executionPrices": {"priceMemory": 0.0577, "priceSteps": 7.21e-5}
+                }
+                """);
+
+        var data = AlonzoGenesisParser.parse(file.toFile());
+
+        assertThat(data.priceMem()).isEqualByComparingTo("0.0577");
+        assertThat(data.priceStep()).isEqualByComparingTo("0.0000721");
+        assertThat(data.priceMemInterval().getNumerator()).isEqualTo(577);
+        assertThat(data.priceMemInterval().getDenominator()).isEqualTo(10_000);
+        assertThat(data.priceStepInterval().getNumerator()).isEqualTo(721);
+        assertThat(data.priceStepInterval().getDenominator()).isEqualTo(10_000_000);
+    }
+
+    @Test
     void parsesPartialObjectCostModelsInInputOrder() throws Exception {
         Path file = tempDir.resolve("alonzo-genesis.json");
         Files.writeString(file, """
@@ -41,6 +61,8 @@ class AlonzoGenesisParserTest {
 
         AlonzoGenesisData data = AlonzoGenesisParser.parse(file.toFile());
 
+        assertThat(data.priceMem()).isEqualByComparingTo("0.0577");
+        assertThat(data.priceStep()).isEqualByComparingTo("0.0000721");
         assertThat(data.costModels()).containsEntry("PlutusV1", List.of(20L, 10L, 30L));
     }
 }

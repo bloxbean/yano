@@ -2,9 +2,17 @@ package org.yanoproject.ledger.rules.fixtures.blueprint;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.common.cbor.CborSerializationUtil;
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.CertKind;
+import com.bloxbean.cardano.client.transaction.raw.RawCertificate;
+import com.bloxbean.cardano.client.transaction.raw.RawProposal;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
+import com.bloxbean.cardano.client.transaction.spec.cert.BlsKey;
+import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.transaction.spec.governance.ProposalProcedure;
+import com.bloxbean.cardano.client.transaction.spec.governance.Vote;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.HardForkInitiationAction;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.NewConstitution;
@@ -13,7 +21,9 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.Parameter
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCommittee;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.fixtures.blueprint.DijkstraLedgerDecoder.Input;
 import org.yanoproject.ledger.rules.fixtures.amaru.AmaruScenarioLoader;
 import org.yanoproject.ledger.rules.util.ProposalParamUpdateKeys;
 import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
@@ -30,7 +40,9 @@ import org.yanoproject.ledger.rules.view.model.PoolId;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
+import org.yanoproject.ledger.rules.view.model.Voter;
 
+import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -94,21 +106,30 @@ public final class NewEpochStateDecoder {
      * @param populated   per decoded part, its number of entries (only non-empty parts), e.g. {@code utxo=1}
      * @param unsupported why a part could not be decoded (empty when the view was built)
      * @param keys        the keys of the decoded state (for comparing a whole state with another view)
+     * @param poolDelegations stake credentials indexed from W49 pools' delegator sets
+     * @param drepDelegations stake credentials indexed from W49 registered DReps' delegator sets
+     * @param votes       choices by action and voter, including existing choices that a new vote may replace
      * @param notes       approximations the decoder made in parts the transaction rules do not read (a rounded
      *                    voting threshold, see {@link ConwayPParamsDecoder})
      */
     public record Decoded(InMemoryLedgerView view, ProtocolParams params, long epoch, Map<String, Integer> populated,
-                          List<String> unsupported, Keys keys, List<String> notes) {
+                          List<String> unsupported, Keys keys, List<String> notes, Map<Ballot, Vote> votes,
+                          Map<CredentialKey, PoolId> poolDelegations, Map<CredentialKey, CredentialKey> drepDelegations) {
         public Decoded {
             populated = Collections.unmodifiableMap(new LinkedHashMap<>(populated));
             unsupported = List.copyOf(unsupported);
             notes = List.copyOf(notes);
+            votes = Map.copyOf(votes);
+            poolDelegations = Map.copyOf(poolDelegations);
+            drepDelegations = Map.copyOf(drepDelegations);
         }
 
         public boolean ok() {
             return unsupported.isEmpty();
         }
     }
+
+    public record Ballot(GovActionId action, Voter voter) {}
 
     /**
      * The keys of a decoded state, in state order: what an {@link InMemoryLedgerView} can look up but not enumerate.
@@ -139,12 +160,60 @@ public final class NewEpochStateDecoder {
 
     /** Decodes a {@code NewEpochState}; never throws for malformed input (see {@link Decoded#unsupported()}). */
     public Decoded decode(byte[] cbor) {
-        return new Run(cbor).decode();
+        return new Run(pparamsByHash).decode(cbor);
+    }
+
+    /** Portable UTxO captured at the start of an Imp block. */
+    public static InMemoryLedgerView dijkstraUtxo(byte[] encoded) {
+        var run = new Run(ignored -> Optional.empty());
+        run.part("UTxO", encoded, run::utxo);
+        if (!run.unsupported.isEmpty()) throw new IllegalArgumentException(String.join(", ", run.unsupported));
+        return run.view.build();
+    }
+
+    /** Reuse the account decoder for NEWEPOCH without constructing a synthetic LedgerEnv. */
+    public static Map<CredentialKey, AccountState> dijkstraAccounts(byte[] encoded) {
+        var run = new Run(ignored -> Optional.empty());
+        run.part("DState", encoded, run::dState);
+        if (!run.unsupported.isEmpty()) throw new IllegalArgumentException(String.join(", ", run.unsupported));
+        var view = run.view.build();
+        var accounts = new LinkedHashMap<CredentialKey, AccountState>();
+        for (var key : run.accountKeys) accounts.put(key, view.account(key).orElseThrowUnavailable().orElseThrow());
+        return Map.copyOf(accounts);
+    }
+
+    /** The same PState projection for NEWEPOCH, which has no LedgerEnv. */
+    public static Map<PoolId, PoolState> dijkstraPoolState(byte[] encoded) {
+        var run = new Run(ignored -> Optional.empty());
+        run.part("PState", encoded, run::dijkstraPools);
+        if (!run.unsupported.isEmpty()) throw new IllegalArgumentException(String.join(", ", run.unsupported));
+        var view = run.view.build();
+        var pools = new LinkedHashMap<PoolId, PoolState>();
+        for (var id : run.poolKeys) pools.put(id, view.pool(id).orElseThrowUnavailable().orElseThrow());
+        return Map.copyOf(pools);
+    }
+
+    /** W49 keeps the Conway account, vote, proposal and committee representations. */
+    static Decoded dijkstraView(Input input, byte[] certificates, byte[] governance, byte[] utxo) {
+        var run = new Run(ignored -> Optional.empty());
+        run.part("certificate state", certificates, r -> run.certState(r, Era.Dijkstra));
+        run.part("governance state", governance, r -> {
+            run.governanceFields(r);
+            // The LEDGER environment supplies the parameters effective for this exact step.
+            for (int i = 0; i < 4; i++) r.skip();
+        });
+        run.part("UTxO", utxo, run::utxo);
+        run.params = input.params();
+        run.epoch = input.env().currentEpoch();
+        run.view.treasury(input.treasury()).referenceScripts(input.referenceScripts());
+        var result = run.finish(Era.Dijkstra);
+        if (!result.ok()) throw new IllegalArgumentException(String.join(", ", result.unsupported()));
+        return result;
     }
 
     /** One decode: collects the builder, the counts and the failures. */
-    private final class Run {
-        private final byte[] cbor;
+    private static final class Run {
+        private final Function<String, Optional<byte[]>> pparamsByHash;
         private final InMemoryLedgerView.Builder view = InMemoryLedgerView.builder();
         private final Map<String, Integer> populated = new LinkedHashMap<>();
         private final List<String> unsupported = new ArrayList<>();
@@ -155,17 +224,20 @@ public final class NewEpochStateDecoder {
         private final Map<CredentialKey, Long> committeeTerms = new LinkedHashMap<>();
         /** Cold credential → authorised hot credential, or {@code null} when the member resigned. */
         private final Map<CredentialKey, CredentialKey> committeeAuth = new LinkedHashMap<>();
+        private final Map<CredentialKey, PoolId> poolDelegations = new LinkedHashMap<>();
+        private final Map<CredentialKey, CredentialKey> drepDelegations = new LinkedHashMap<>();
+        private final Map<Ballot, Vote> votes = new LinkedHashMap<>();
         private final List<ProposalCandidate> proposals = new ArrayList<>();
         private final Set<Outpoint> utxoKeys = new LinkedHashSet<>();
         private final Set<CredentialKey> accountKeys = new LinkedHashSet<>();
         private final Set<PoolId> poolKeys = new LinkedHashSet<>();
         private final Set<CredentialKey> drepKeys = new LinkedHashSet<>();
 
-        Run(byte[] cbor) {
-            this.cbor = cbor;
+        Run(Function<String, Optional<byte[]>> pparamsByHash) {
+            this.pparamsByHash = pparamsByHash;
         }
 
-        Decoded decode() {
+        Decoded decode(byte[] cbor) {
             try {
                 CborReader r = new CborReader(cbor);
                 r.readArray(7, "NewEpochState");
@@ -183,6 +255,10 @@ public final class NewEpochStateDecoder {
             } catch (RuntimeException e) {
                 unsupported.add("NewEpochState: " + e.getMessage());
             }
+            return finish(Era.Conway);
+        }
+
+        private Decoded finish(Era era) {
             if (params == null && unsupported.isEmpty()) {
                 unsupported.add("protocol parameters: missing");
             }
@@ -191,11 +267,11 @@ public final class NewEpochStateDecoder {
             }
             if (unsupported.isEmpty()) {
                 joinCommittee();
-                joinProposals();
+                joinProposals(era);
             }
             return new Decoded(unsupported.isEmpty() ? view.build() : null, params, epoch, populated, unsupported,
                     new Keys(utxoKeys, accountKeys, poolKeys, drepKeys,
-                            proposals.stream().map(ProposalCandidate::id).toList()), notes);
+                            proposals.stream().map(ProposalCandidate::id).toList()), notes, votes, poolDelegations, drepDelegations);
         }
 
         private void epochState(byte[] bytes) {
@@ -205,7 +281,7 @@ public final class NewEpochStateDecoder {
             r.readArray(2, "LedgerState");
             byte[] certState = r.readRaw();
             byte[] utxoState = r.readRaw();
-            part("cert state", certState, this::certState);
+            part("cert state", certState, reader -> certState(reader, Era.Conway));
             part("UTxO state", utxoState, this::utxoState);
             // snapshots and non-myopic member rewards follow; the rules read neither
         }
@@ -241,14 +317,26 @@ public final class NewEpochStateDecoder {
 
         // ----------------------------------------------------------------------------------- cert state
 
-        private void certState(CborReader r) {
+        private void certState(CborReader r, Era era) {
             r.readArray(3, "ConwayCertState");
-            part("VState", r.readRaw(), this::vState);
-            part("PState", r.readRaw(), this::pState);
+            part("VState", r.readRaw(), votes -> vState(votes, era));
+            part("PState", r.readRaw(), era == Era.Dijkstra ? this::dijkstraPools : this::pState);
             part("DState", r.readRaw(), this::dState);
         }
 
-        private void vState(CborReader r) {
+        // A stake credential may occur in only one set per delegation kind.
+        private static <T> void delegators(CborReader r, T target, Map<CredentialKey, T> index) {
+            long tag = r.readOptionalTag();
+            if (tag != -1 && tag != 258) throw new IllegalArgumentException("Unexpected delegator set tag " + tag);
+            long size = r.readArray();
+            for (long i = 0; r.hasNext(size, i); i++) {
+                var stake = credential(r);
+                if (index.putIfAbsent(stake, target) != null)
+                    throw new IllegalArgumentException("Duplicate delegator " + stake);
+            }
+        }
+
+        private void vState(CborReader r, Era era) {
             r.readArray(3, "VState");
             long dreps = r.readMap();
             int n = 0;
@@ -256,10 +344,14 @@ public final class NewEpochStateDecoder {
                 CredentialKey credential = credential(r);
                 r.readArray(4, "DRepState");
                 long expiry = r.readUint();
-                r.skip(); // anchor
+                GovernanceAnchor anchor = null;
+                if (era == Era.Dijkstra) {
+                    if (r.readStrictMaybeHeader()) anchor = anchor(r);
+                } else r.skip();
                 BigInteger deposit = r.readBigInteger();
-                r.skip(); // delegators (the reverse index; the accounts carry the delegations)
-                view.drep(new DRepState(credential, deposit, expiry));
+                if (era == Era.Dijkstra) delegators(r, credential, drepDelegations);
+                else r.skip();
+                view.drep(new DRepState(credential, deposit, expiry, anchor));
                 drepKeys.add(credential);
             }
             count("dreps", n);
@@ -284,6 +376,50 @@ public final class NewEpochStateDecoder {
             count("dormant epochs", dormant > 0 ? 1 : 0);
         }
 
+        // W49 StakePoolState stores a reward credential and an active key with its registration epoch.
+        // Reconstruct the registration fields for the existing CCL decoder. Only pending updates carry proofs.
+        private void dijkstraPools(CborReader r) {
+            r.readArray(5, "W49 PState");
+            r.skip(); // VRF index, derived from active and pending parameters by the view
+            Map<PoolId, PoolRegistration> params = new LinkedHashMap<>();
+            Map<PoolId, BigInteger> deposits = new LinkedHashMap<>();
+            long size = r.readMap();
+            for (long i = 0; r.hasNext(size, i); i++) {
+                var bytes = r.readBytes();
+                var id = PoolId.of(bytes);
+                r.readArray(11, "StakePoolState");
+                var fields = new ByteArrayOutputStream();
+                fields.writeBytes(new byte[]{(byte) 0x89, 0x58, 28});
+                fields.writeBytes(bytes);
+                fields.writeBytes(r.readRaw()); // VRF
+                BlsKey key = null;
+                if (r.readStrictMaybeHeader()) {
+                    r.readArray(2, "registered BLS key");
+                    key = new BlsKey(r.readBytes(), null);
+                    r.readUint(); // registration epoch
+                }
+                for (int j = 0; j < 3; j++) fields.writeBytes(r.readRaw()); // pledge, cost, margin
+                r.readArray(2, "reward credential");
+                int kind = r.readInt();
+                if (kind != 0 && kind != 1) throw new IllegalArgumentException("Unknown reward credential");
+                fields.writeBytes(new byte[]{0x58, 29, (byte) (0xe0 | (kind << 4))}); // Imp is Testnet
+                fields.writeBytes(r.readBytes());
+                fields.writeBytes(r.readRaw()); // owners
+                fields.writeBytes(r.readRaw()); // relays
+                if (r.readStrictMaybeHeader()) fields.writeBytes(r.readRaw());
+                else fields.write(0xf6);
+                var pool = poolParams(fields.toByteArray(), false);
+                pool.setBlsKey(key);
+                params.put(id, pool);
+                deposits.put(id, r.readBigInteger());
+                delegators(r, id, poolDelegations);
+            }
+            var pending = poolParamsMap(r.readRaw(), "pending pools", true);
+            var retiring = retirements(r.readRaw());
+            r.skip(); // BLS index, derived from the same registrations
+            addPools(params, pending, retiring, deposits);
+        }
+
         private void pState(CborReader r) {
             r.readArray(4, "PState");
             // The four maps of the vectors' ledger: registered params, future params, retiring, deposits. The later
@@ -292,20 +428,29 @@ public final class NewEpochStateDecoder {
             byte[] future = r.readRaw();
             byte[] retiring = r.readRaw();
             byte[] deposits = r.readRaw();
-            Map<PoolId, PoolRegistration> params = poolParamsMap(registered, "registered pool params");
-            Map<PoolId, PoolRegistration> futureParams = poolParamsMap(future, "future pool params");
+            Map<PoolId, PoolRegistration> params = poolParamsMap(registered, "registered pool params", false);
+            Map<PoolId, PoolRegistration> futureParams = poolParamsMap(future, "future pool params", false);
+            Map<PoolId, BigInteger> depositOf = new LinkedHashMap<>();
+            CborReader dr = new CborReader(deposits);
+            long size = dr.readMap();
+            for (long i = 0; dr.hasNext(size, i); i++) {
+                depositOf.put(PoolId.of(dr.readBytes()), dr.readBigInteger());
+            }
+            addPools(params, futureParams, retirements(retiring), depositOf);
+        }
+
+        private Map<PoolId, Long> retirements(byte[] retiring) {
             Map<PoolId, Long> retiringAt = new LinkedHashMap<>();
             CborReader rr = new CborReader(retiring);
             long size = rr.readMap();
             for (long i = 0; rr.hasNext(size, i); i++) {
                 retiringAt.put(PoolId.of(rr.readBytes()), rr.readUint());
             }
-            Map<PoolId, BigInteger> depositOf = new LinkedHashMap<>();
-            CborReader dr = new CborReader(deposits);
-            size = dr.readMap();
-            for (long i = 0; dr.hasNext(size, i); i++) {
-                depositOf.put(PoolId.of(dr.readBytes()), dr.readBigInteger());
-            }
+            return retiringAt;
+        }
+
+        private void addPools(Map<PoolId, PoolRegistration> params, Map<PoolId, PoolRegistration> futureParams,
+                              Map<PoolId, Long> retiringAt, Map<PoolId, BigInteger> depositOf) {
             for (Map.Entry<PoolId, PoolRegistration> pool : params.entrySet()) {
                 BigInteger deposit = depositOf.get(pool.getKey());
                 if (deposit == null) {
@@ -330,7 +475,7 @@ public final class NewEpochStateDecoder {
             count("retiring pools", retiringAt.size());
         }
 
-        private Map<PoolId, PoolRegistration> poolParamsMap(byte[] bytes, String what) {
+        private Map<PoolId, PoolRegistration> poolParamsMap(byte[] bytes, String what, boolean dijkstra) {
             CborReader r = new CborReader(bytes);
             long size = r.readMap();
             Map<PoolId, PoolRegistration> result = new LinkedHashMap<>();
@@ -340,7 +485,7 @@ public final class NewEpochStateDecoder {
                     throw new IllegalArgumentException(what + ": a " + key.length + "-byte key (the later PState "
                             + "layout, which starts with the VRF-key index, is not supported)");
                 }
-                result.put(PoolId.of(key), poolParams(r.readRaw()));
+                result.put(PoolId.of(key), poolParams(r.readRaw(), dijkstra));
             }
             return result;
         }
@@ -349,15 +494,19 @@ public final class NewEpochStateDecoder {
          * {@code PoolParams} is encoded as the nine fields of a {@code pool_registration} certificate
          * ({@code CBORGroup}); CCL decodes it as the certificate {@code [3, ...fields]}.
          */
-        private PoolRegistration poolParams(byte[] raw) {
+        private PoolRegistration poolParams(byte[] raw, boolean dijkstra) {
             CborReader r = new CborReader(raw);
-            r.readArray(9, "PoolParams");
+            long fields = r.readArray();
+            if (fields != 9 && !(dijkstra && fields == 10))
+                throw new IllegalArgumentException("Invalid pool parameter count " + fields);
             int fieldsStart = r.position();
             byte[] cert = new byte[2 + raw.length - fieldsStart];
-            cert[0] = (byte) 0x8a; // array(10)
+            cert[0] = (byte) (0x80 + fields + 1);
             cert[1] = 0x03;        // pool_registration
             System.arraycopy(raw, fieldsStart, cert, 2, raw.length - fieldsStart);
             try {
+                if (dijkstra) return (PoolRegistration) Certificate.from(
+                        RawCertificate.lenient(CertKind.POOL_REGISTRATION, CborSpan.of(cert), Era.Dijkstra));
                 return PoolRegistration.deserialize(CborSerializationUtil.deserialize(cert));
             } catch (Exception e) {
                 throw new IllegalArgumentException("CCL cannot decode PoolParams " + HexUtil.encodeHexString(raw), e);
@@ -469,11 +618,15 @@ public final class NewEpochStateDecoder {
 
         // ------------------------------------------------------------------------------ governance state
 
-        private void govState(CborReader r) {
+        private void governanceFields(CborReader r) {
             r.readArray(7, "ConwayGovState");
             part("proposals", r.readRaw(), this::proposals);
             part("committee", r.readRaw(), this::committee);
             part("constitution", r.readRaw(), this::constitution);
+        }
+
+        private void govState(CborReader r) {
+            governanceFields(r);
             part("current protocol parameters", r.readRaw(), pp -> params = protocolParams(pp));
             r.skip(); // previous protocol parameters
             byte[] future = r.readRaw();
@@ -507,15 +660,31 @@ public final class NewEpochStateDecoder {
             for (long i = 0; r.hasNext(size, i); i++) {
                 r.readArray(7, "GovActionState");
                 GovActionId id = govActionId(r);
-                r.skip(); // committee votes
-                r.skip(); // DRep votes
-                r.skip(); // stake pool votes
+                votes(r, id, Voter.Role.CONSTITUTIONAL_COMMITTEE);
+                votes(r, id, Voter.Role.DREP);
+                votes(r, id, Voter.Role.STAKE_POOL);
                 byte[] procedure = r.readRaw();
                 long proposedIn = r.readUint();
                 long expiresAfter = r.readUint();
                 proposals.add(new ProposalCandidate(id, procedure, proposedIn, expiresAfter));
             }
             count("proposals", proposals.size());
+        }
+
+        private void votes(CborReader r, GovActionId id, Voter.Role role) {
+            long count = r.readMap();
+            for (long i = 0; r.hasNext(count, i); i++) {
+                var key = role == Voter.Role.STAKE_POOL
+                        ? new CredentialKey(CredentialType.KEY, r.readBytesHex()) : credential(r);
+                var ballot = new Ballot(id, new Voter(role, key));
+                var choice = switch (r.readInt()) {
+                    case 0 -> Vote.NO;
+                    case 1 -> Vote.YES;
+                    case 2 -> Vote.ABSTAIN;
+                    default -> throw new IllegalArgumentException("Unknown vote for " + ballot);
+                };
+                if (votes.put(ballot, choice) != null) throw new IllegalArgumentException("Duplicate " + ballot);
+            }
         }
 
         private void committee(CborReader r) {
@@ -553,10 +722,10 @@ public final class NewEpochStateDecoder {
             members.values().forEach(view::committeeMember);
         }
 
-        private void joinProposals() {
+        private void joinProposals(Era era) {
             for (ProposalCandidate p : proposals) {
                 try {
-                    view.proposal(p.toState());
+                    view.proposal(p.toState(era));
                 } catch (RuntimeException e) {
                     unsupported.add("proposal " + p.id() + ": " + e.getMessage());
                 }
@@ -564,10 +733,15 @@ public final class NewEpochStateDecoder {
         }
     }
 
+    private static GovernanceAnchor anchor(CborReader r) {
+        r.readArray(2, "Anchor");
+        return new GovernanceAnchor(r.readText(), r.readBytesHex());
+    }
+
     /** A proposal read from the state; its procedure is decoded with CCL once the whole state has been read. */
     private record ProposalCandidate(GovActionId id, byte[] procedure, long proposedIn, long expiresAfter) {
 
-        ProposalState toState() {
+        ProposalState toState(Era era) {
             CborReader r = new CborReader(procedure);
             r.readArray(4, "ProposalProcedure");
             r.skip(); // deposit
@@ -575,14 +749,18 @@ public final class NewEpochStateDecoder {
             byte[] actionBytes = r.readRaw();
             ProposalProcedure decoded;
             try {
-                decoded = ProposalProcedure.deserialize(CborSerializationUtil.deserialize(procedure));
+                decoded = era == Era.Dijkstra
+                        ? ProposalProcedure.from(RawProposal.of(CborSpan.of(procedure), era))
+                        : ProposalProcedure.deserialize(CborSerializationUtil.deserialize(procedure));
             } catch (Exception e) {
                 throw new IllegalArgumentException("CCL cannot decode the proposal procedure", e);
             }
             GovAction action = Objects.requireNonNull(decoded.getGovAction(), "gov action");
-            Set<Integer> keys = ProposalParamUpdateKeys.fromGovAction(actionBytes);
+            Set<Integer> keys = ProposalParamUpdateKeys.fromGovAction(actionBytes, era);
             return new ProposalState(id, action.getType(), action, prevActionId(action), proposedIn, expiresAfter,
-                    decoded.getDeposit(), decoded.getRewardAccount(), keys);
+                    decoded.getDeposit(), decoded.getRewardAccount(), keys, era,
+                    era == Era.Dijkstra ? HexUtil.encodeHexString(actionBytes) : null,
+                    era == Era.Dijkstra ? anchor(r) : null);
         }
     }
 
@@ -601,7 +779,7 @@ public final class NewEpochStateDecoder {
     // ------------------------------------------------------------------------------------ small items
 
     /** {@code credential = [0, hash28] / [1, hash28]}. */
-    static CredentialKey credential(CborReader r) {
+    public static CredentialKey credential(CborReader r) {
         r.readArray(2, "credential");
         CredentialType type = CredentialType.fromTag(r.readInt());
         byte[] hash = r.readBytes();
@@ -631,7 +809,7 @@ public final class NewEpochStateDecoder {
     }
 
     /** {@code gov_action_id = [transaction_id, index]}. */
-    static GovActionId govActionId(CborReader r) {
+    public static GovActionId govActionId(CborReader r) {
         r.readArray(2, "GovActionId");
         return new GovActionId(r.readBytesHex(), r.readInt());
     }

@@ -3,6 +3,7 @@ package org.yanoproject.runtime.genesis;
 import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import org.yanoproject.api.util.CostModelUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -11,7 +12,6 @@ import java.io.File;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.math.MathContext;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -21,7 +21,8 @@ import java.util.Map;
 @Slf4j
 public class AlonzoGenesisParser {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
     public static AlonzoGenesisData parse(File file) throws IOException {
         JsonNode root = MAPPER.readTree(file);
@@ -30,8 +31,9 @@ public class AlonzoGenesisParser {
 
     private static AlonzoGenesisData parseRoot(JsonNode root) {
         Map<String, Object> costModels = parseCostModels(root.path("costModels"));
-        NonNegativeInterval priceMemInterval = parseNonNegativeInterval(root.path("executionPrices").path("prMem"));
-        NonNegativeInterval priceStepInterval = parseNonNegativeInterval(root.path("executionPrices").path("prSteps"));
+        JsonNode prices = root.path("executionPrices");
+        NonNegativeInterval priceMemInterval = executionPrice(prices, "prMem", "priceMemory");
+        NonNegativeInterval priceStepInterval = executionPrice(prices, "prSteps", "priceSteps");
         BigDecimal priceMem = priceMemInterval != null ? priceMemInterval.safeRatio() : null;
         BigDecimal priceStep = priceStepInterval != null ? priceStepInterval.safeRatio() : null;
 
@@ -48,7 +50,8 @@ public class AlonzoGenesisParser {
                 costModels.size(), maxTxExMem, maxBlockExMem, coinsPerUtxoWord);
 
         return new AlonzoGenesisData(
-                costModels, priceMem, priceStep,
+                costModels, parseCostModels(root.path("extraConfig").path("costModels")),
+                priceMem, priceStep,
                 maxTxExMem, maxTxExSteps, maxBlockExMem, maxBlockExSteps,
                 maxValSize, collateralPercent, maxCollateralInputs, coinsPerUtxoWord,
                 priceMemInterval, priceStepInterval);
@@ -62,8 +65,10 @@ public class AlonzoGenesisParser {
         return CostModelUtil.canonicalRawCostModels(parsed);
     }
 
-    private static NonNegativeInterval parseNonNegativeInterval(JsonNode node) {
-        if (node == null || node.isMissingNode() || node.isNull()) return null;
+    private static NonNegativeInterval executionPrice(JsonNode prices, String legacyKey, String key) {
+        JsonNode node = prices.hasNonNull(legacyKey) ? prices.get(legacyKey) : prices.path(key);
+        if (node.isMissingNode() || node.isNull()) return null;
+        if (node.isNumber()) return ConwayGenesisParser.decimalToNonNegativeInterval(node.decimalValue());
         BigInteger numerator = new BigInteger(node.path("numerator").asText("0"));
         BigInteger denominator = new BigInteger(node.path("denominator").asText("1"));
         return new NonNegativeInterval(numerator, denominator);

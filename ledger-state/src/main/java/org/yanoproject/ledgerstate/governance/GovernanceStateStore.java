@@ -1,10 +1,13 @@
 package org.yanoproject.ledgerstate.governance;
 
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
+import com.bloxbean.cardano.yaci.core.model.governance.VoterType;
 import org.yanoproject.ledgerstate.governance.epoch.DRepExpiryCalculator;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.yanoproject.ledgerstate.DefaultAccountStateStore;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.BatchStateOverlay;
+import org.yanoproject.ledgerstate.DefaultAccountStateStore.RewardRestCredential;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.DeltaOp;
 import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
 import org.yanoproject.ledgerstate.governance.model.DRepStateRecord;
@@ -91,15 +94,16 @@ public class GovernanceStateStore {
 
     /** Key: PREFIX_VOTE(1) + txHash(32) + govIdx(2 BE) + voterType(1) + voterHash(28) */
     static byte[] voteKey(String proposalTxHash, int proposalIdx, int voterType, String voterHash) {
-        byte[] pHash = HexUtil.decodeHexString(proposalTxHash);
-        byte[] vHash = HexUtil.decodeHexString(voterHash);
-        byte[] key = new byte[1 + 32 + 2 + 1 + 28];
+        byte[] key = voteKeyPrefix(proposalTxHash, proposalIdx);
+        return voteKey(key, voterType, HexUtil.decodeHexString(voterHash));
+    }
+
+    private static byte[] voteKey(byte[] action, int voterType, byte[] voterHash) {
+        if (action.length != 35 || voterHash.length != 28) throw new IllegalArgumentException("Malformed vote key");
+        byte[] key = Arrays.copyOf(action, 64);
         key[0] = PREFIX_VOTE;
-        System.arraycopy(pHash, 0, key, 1, 32);
-        key[33] = (byte) (proposalIdx >> 8);
-        key[34] = (byte) proposalIdx;
         key[35] = (byte) voterType;
-        System.arraycopy(vHash, 0, key, 36, Math.min(vHash.length, 28));
+        System.arraycopy(voterHash, 0, key, 36, voterHash.length);
         return key;
     }
 
@@ -253,6 +257,16 @@ public class GovernanceStateStore {
         return val != null ? Optional.of(GovernanceCborCodec.decodeGovAction(val)) : Optional.empty();
     }
 
+    /** Voting stake includes deposits of proposals still active after enactment and expiry. */
+    public Map<RewardRestCredential, BigInteger> activeProposalDeposits() throws RocksDBException {
+        var result = new HashMap<RewardRestCredential, BigInteger>();
+        for (var proposal : getAllActiveProposals().values()) {
+            var key = DefaultAccountStateStore.rewardRestCredential(proposal.returnAddress(), proposal.deposit());
+            if (key != null) result.merge(key, proposal.deposit(), BigInteger::add);
+        }
+        return result;
+    }
+
     /** Iterate all active proposals. Returns map of GovActionId -> GovActionRecord. */
     public Map<GovActionId, GovActionRecord> getAllActiveProposals() throws RocksDBException {
         Map<GovActionId, GovActionRecord> result = new LinkedHashMap<>();
@@ -288,12 +302,51 @@ public class GovernanceStateStore {
     // ===== Vote operations =====
 
     public void storeVote(String proposalTxHash, int proposalIdx, int voterType, String voterHash,
-                          int vote, WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
-        byte[] key = voteKey(proposalTxHash, proposalIdx, voterType, voterHash);
-        byte[] prev = db.get(cfState, key);
-        byte[] val = GovernanceCborCodec.encodeVote(vote);
-        batch.put(cfState, key, val);
-        deltaOps.add(new DeltaOp(OP_PUT, key, prev));
+                          int vote, WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay)
+            throws RocksDBException {
+        putThrough(voteKey(proposalTxHash, proposalIdx, voterType, voterHash),
+                GovernanceCborCodec.encodeVote(vote), batch, deltaOps, overlay);
+    }
+
+    void removeDRepVotes(int type, String hash, WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay)
+            throws RocksDBException {
+        byte[] credential = HexUtil.decodeHexString(hash);
+        removeLiveVotes(type, credential, batch, deltaOps, overlay);
+        // New proposals and votes in the same block are still in the write batch.
+        for (int i = deltaOps.size() - 1; i >= 0; i--) {
+            var op = deltaOps.get(i);
+            var vote = op.key();
+            if (op.opType() == OP_PUT && vote.length == 64 && vote[0] == PREFIX_VOTE && vote[35] == type
+                    && Arrays.equals(credential, 0, credential.length, vote, 36, vote.length))
+                removeVote(vote, batch, deltaOps, overlay);
+        }
+    }
+
+    /** Dijkstra POOLREAP runs between blocks, so all live proposals are already durable. */
+    public void removePoolVotes(String pool, WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay)
+            throws RocksDBException {
+        removeLiveVotes(VoterType.STAKING_POOL_KEY_HASH.ordinal(), HexUtil.decodeHexString(pool),
+                batch, deltaOps, overlay);
+    }
+
+    private void removeLiveVotes(int type, byte[] credential, WriteBatch batch, List<DeltaOp> deltaOps,
+                                 BatchStateOverlay overlay) throws RocksDBException {
+        // Proposal keys have the same 34-byte action id as vote keys. Probe once per
+        // live proposal instead of scanning every voter's choices.
+        try (var it = db.newIterator(cfState)) {
+            for (it.seek(new byte[]{PREFIX_GOV_ACTION}); it.isValid(); it.next()) {
+                var action = it.key();
+                if (action[0] != PREFIX_GOV_ACTION) break;
+                removeVote(voteKey(action, type, credential), batch, deltaOps, overlay);
+            }
+            it.status();
+        }
+    }
+
+    private void removeVote(byte[] key, WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay)
+            throws RocksDBException {
+        var previous = BatchStateOverlay.readThrough(overlay, db, cfState, key);
+        BatchStateOverlay.deleteThrough(overlay, batch, cfState, deltaOps, key, previous);
     }
 
     /** Get all votes for a proposal, grouped by voter type. */
@@ -821,11 +874,17 @@ public class GovernanceStateStore {
     /**
      * Store a GovActionId as pending enactment (ratified at this boundary, to be enacted at next).
      * Key: PREFIX_RATIFIED_IN_EPOCH(1) + txHash(32) + govIdx(2 BE)
-     * Value: empty (presence = pending)
+     * Value: legacy presence marker or the zero-based Dijkstra ratification order.
      */
     public void storePendingEnactment(GovActionId id, WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
+        storePendingEnactment(id, null, batch, deltaOps);
+    }
+
+    public void storePendingEnactment(GovActionId id, Integer order, WriteBatch batch, List<DeltaOp> deltaOps)
+            throws RocksDBException {
         byte[] key = pendingKey(PREFIX_RATIFIED_IN_EPOCH, id);
-        batch.put(cfState, key, new byte[]{1});
+        byte[] value = order == null ? new byte[]{1} : ByteBuffer.allocate(Integer.BYTES).putInt(order).array();
+        batch.put(cfState, key, value);
         deltaOps.add(new DeltaOp(OP_PUT, key, null));
     }
 
@@ -880,20 +939,32 @@ public class GovernanceStateStore {
     }
 
     private List<GovActionId> getPendingIds(byte prefix) throws RocksDBException {
-        List<GovActionId> result = new ArrayList<>();
         try (var it = db.newIterator(cfState)) {
-            it.seek(new byte[]{prefix});
-            while (it.isValid()) {
-                byte[] key = it.key();
-                if (key.length < 35 || key[0] != prefix) break;
-                String txHash = com.bloxbean.cardano.yaci.core.util.HexUtil.encodeHexString(
-                        java.util.Arrays.copyOfRange(key, 1, 33));
-                int govIdx = ((key[33] & 0xFF) << 8) | (key[34] & 0xFF);
-                result.add(new GovActionId(txHash, govIdx));
-                it.next();
+            return readPendingIds(it, prefix);
+        }
+    }
+
+    static List<GovActionId> readPendingIds(RocksIterator it, byte prefix) {
+        var legacy = new ArrayList<GovActionId>();
+        var ordered = new TreeMap<Integer, GovActionId>();
+        for (it.seek(new byte[]{prefix}); it.isValid() && it.key()[0] == prefix; it.next()) {
+            byte[] key = it.key();
+            byte[] value = it.value();
+            if (key.length != 35) throw new IllegalStateException("Invalid pending governance action key");
+            String txHash = HexUtil.encodeHexString(Arrays.copyOfRange(key, 1, 33));
+            var id = new GovActionId(txHash, Short.toUnsignedInt(ByteBuffer.wrap(key, 33, 2).getShort()));
+            if (value.length == 1 && value[0] == 1) {
+                legacy.add(id);
+            } else if (prefix != PREFIX_RATIFIED_IN_EPOCH || value.length != Integer.BYTES
+                    || ordered.put(ByteBuffer.wrap(value).getInt(), id) != null) {
+                throw new IllegalStateException("Invalid pending governance action order");
             }
         }
-        return result;
+        if (ordered.isEmpty()) return legacy;
+        if (!legacy.isEmpty() || ordered.firstKey() != 0 || ordered.lastKey() != ordered.size() - 1) {
+            throw new IllegalStateException("Incomplete pending enactment order");
+        }
+        return new ArrayList<>(ordered.values());
     }
 
     private void clearPendingByPrefix(byte prefix, WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {

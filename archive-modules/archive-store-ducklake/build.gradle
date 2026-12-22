@@ -14,6 +14,7 @@ dependencies {
     implementation libs.duckdb.jdbc
     implementation libs.sqlite.jdbc
     testImplementation libs.jackson.databind
+    testImplementation testFixtures(project(':archive-modules:archive-core'))
 }
 
 def duckDbJdbcVersion = libs.duckdb.jdbc.get().version.toString()
@@ -123,6 +124,9 @@ tasks.named('processResources') {
 }
 
 tasks.named('test') {
+    doFirst {
+        systemProperty 'yano.test.runtime-classpath', classpath.asPath
+    }
     dependsOn tasks.named('bundleDuckDbNativeSidecar')
     systemProperty 'yano.duckdb.native-sidecar-dir',
             generatedNativeSidecar.get().asFile.absolutePath

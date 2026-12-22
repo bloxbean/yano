@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.blockproducer;
 
+import org.yanoproject.runtime.era.EraBoundary;
 import co.nstant.in.cbor.model.Array;
 import co.nstant.in.cbor.model.ByteString;
 import co.nstant.in.cbor.model.DataItem;
@@ -39,6 +40,14 @@ class DevnetBlockBuilderTest {
     @BeforeEach
     void setUp() {
         builder = new DevnetBlockBuilder();
+    }
+
+    @Test
+    void conwayWriterCannotForgeAtOrBeyondTheDijkstraBoundary() {
+        for (int major : List.of(12, 13)) {
+            assertThatThrownBy(() -> new DevnetBlockBuilder(major, 0).buildBlock(1, 2, null, List.of()))
+                    .isInstanceOf(EraBoundary.UnsupportedEra.class).hasMessageContaining("protocol " + major);
+        }
     }
 
     @Test

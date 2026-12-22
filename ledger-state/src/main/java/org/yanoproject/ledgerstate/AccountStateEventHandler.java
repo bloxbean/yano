@@ -54,7 +54,7 @@ public final class AccountStateEventHandler implements AutoCloseable {
 
     @DomainEventListener(order = 110)
     public void onBlockApplied(BlockAppliedEvent e) {
-        if (store != null && store.isEnabled()) store.applyBlock(e);
+        if (!e.ledgerCommitted() && store != null && store.isEnabled()) store.applyBlock(e);
     }
 
     @DomainEventListener(order = 110)

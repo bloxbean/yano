@@ -64,6 +64,7 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
 
     // Backpressure configuration
     private final long maxGapThreshold;  // Maximum gap allowed between header tip and body tip
+    private boolean stopped;
     private volatile boolean isPaused = false;  // Whether header sync is paused due to backpressure
     /**
      * Optional external hold on canonical ingestion (ADR-039 disk backpressure).
@@ -488,7 +489,10 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
                 .start(() -> {
                     log.info("🔄 Starting backpressure monitor thread for gap monitoring");
 
-                    int waitSeconds = 0;
+                    // A short nonce forecast can fill after a handful of headers. Give body
+                    // application a chance to release that hold within the first second.
+                    int waitMillis = 0;
+                    int firstInterval = 1000;
                     while (isPaused && peerClient != null && peerClient.isRunning()) {
                         try {
                             // Use current header tip for gap checking (it may have advanced)
@@ -504,11 +508,12 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
                                 break; // Gap is acceptable now
                             }
 
-                            Thread.sleep(1000); // Check every second
-                            waitSeconds++;
-                            // Throttle log: first time, then every 30 seconds
-                            if (waitSeconds == 1 || waitSeconds % 30 == 0) {
-                                log.info("⏸️ Headers paused - waiting for bodies to catch up ({}s elapsed)...", waitSeconds);
+                            if (waitMillis == 0 && epochBoundaryHold.getAsBoolean()) firstInterval = 100;
+                            int interval = waitMillis < 1000 ? firstInterval : 1000;
+                            Thread.sleep(interval);
+                            waitMillis += interval;
+                            if (waitMillis == 1000 || waitMillis % 30_000 == 0) {
+                                log.info("⏸️ Headers paused - waiting for bodies to catch up ({}s elapsed)...", waitMillis / 1000);
                             }
                         } catch (InterruptedException e) {
                             log.info("Backpressure monitor thread interrupted");
@@ -520,7 +525,6 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
                         }
                     }
 
-                    // Resume header sync when gap becomes acceptable or on error/shutdown
                     resumeHeaderSync();
                     log.info("🔄 Backpressure monitor thread completed");
                 });
@@ -579,7 +583,8 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
     /**
      * Pause header synchronization (used by backpressure mechanism)
      */
-    private void pauseHeaderSync() {
+    private synchronized void pauseHeaderSync() {
+        if (stopped) return;
         if (peerClient != null) {
             peerClient.pauseChainSync();
             isPaused = true;
@@ -592,14 +597,20 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
     /**
      * Resume header synchronization (used by backpressure mechanism)
      */
-    private void resumeHeaderSync() {
-        if (peerClient != null) {
-            peerClient.resumeChainSync();
+    private synchronized void resumeHeaderSync() {
+        if (stopped || peerClient == null || !peerClient.isRunning()) {
             isPaused = false;
-            log.info("✅ BACKPRESSURE: Header sync resumed via PeerClient");
-        } else {
-            log.warn("Cannot resume header sync - PeerClient is null");
+            return;
         }
+        peerClient.resumeChainSync();
+        isPaused = false;
+        log.info("✅ BACKPRESSURE: Header sync resumed via PeerClient");
+    }
+
+    /** Fence the old monitor before its PeerClient is stopped or replaced. */
+    public synchronized void stopBackpressure() {
+        stopped = true;
+        isPaused = false;
     }
 
     // =================================================================
