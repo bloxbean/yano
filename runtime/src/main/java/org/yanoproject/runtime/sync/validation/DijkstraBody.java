@@ -13,6 +13,13 @@ import java.util.Arrays;
 
 /** ADR-066. Commitments to the ranking block alone, before any endorser transactions are attached. */
 public record DijkstraBody(RawHeader header, int size, byte[] hash) {
+    /** Ledger 3fba3781, Dijkstra/BlockBody/Internal.hs. TxIx is a Word16. */
+    public static final int MAX_TRANSACTIONS = 65_535;
+
+    public static void checkTransactionCount(int count) {
+        if (count > MAX_TRANSACTIONS) throw new IllegalArgumentException("Dijkstra transaction count exceeds 65535");
+    }
+
     static RawHeader readHeader(CborSpan span) {
         // Reuse the existing strict binary field checks with the Dijkstra layout table.
         RawHeader.walk(span, Era.Dijkstra, HaskellPolicy.CONWAY);
@@ -47,6 +54,7 @@ public record DijkstraBody(RawHeader header, int size, byte[] hash) {
     }
 
     static void checkEnvelope(long highestSupported, boolean peras, boolean flagged, boolean certified, int count) {
+        checkTransactionCount(count);
         // W49 BBODY requires PV12 support. Its validatePerasCert rejects every certificate.
         if (highestSupported < 12) throw new IllegalArgumentException("HeaderProtVerTooLow");
         if (peras) throw new IllegalArgumentException("PerasCertValidationFailed");

@@ -3,6 +3,7 @@ package org.yanoproject.runtime.chain;
 import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.spec.NetworkId;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.client.transaction.raw.RawEbReferences;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.model.BlockHeader;
@@ -86,6 +87,8 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.OptionalLong;
@@ -109,6 +112,28 @@ class EndorserStoreTest {
     private final ArrayList<byte[]> txs = new ArrayList<>(LeiosVoteFixture.transactions31396());
 
     EndorserStoreTest() throws IOException {}
+
+    @Test
+    void endorserReferenceMapsMustBeNonemptyAndFitTheLedgerIndex() {
+        for (boolean indefinite : List.of(false, true)) {
+            for (int count : List.of(0, 65_535, 65_536)) {
+                var buffer = ByteBuffer.allocate(5 + 35 * count);
+                if (indefinite) buffer.put((byte) 0xbf);
+                else buffer.put((byte) 0xba).putInt(count);
+                byte[] hash = new byte[32];
+                for (int i = 0; i < count; i++) {
+                    ByteBuffer.wrap(hash).putInt(i);
+                    buffer.put((byte) 0x58).put((byte) 32).put(hash).put((byte) 1);
+                }
+                if (indefinite) buffer.put((byte) 0xff);
+                var refs = RawEbReferences.of(Arrays.copyOf(buffer.array(), buffer.position()));
+                if (count == 65_535) assertThat(EndorserData.checkedEntries(refs)).hasSize(count);
+                else assertThatThrownBy(() -> EndorserData.checkedEntries(refs))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining(count == 0 ? "Empty" : "65535");
+            }
+        }
+    }
 
     @Test
     void certifiedBlockPublishesNoPrefixWhenTheSecondLedgerStepExceedsTheBudget() throws Exception {

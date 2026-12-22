@@ -28,6 +28,24 @@ class DijkstraBlockTest {
     private static final String SPEND = "devnet-11.2.0/spend";
 
     @Test
+    void rankingBlockCountIsBoundedBeforeLedgerExecution() throws IOException {
+        var root = CborSpan.of(fixture(INLINE));
+        var transactions = root.get(1).get(1).get(0);
+        for (var prefix : List.of("99ffff", "9f")) {
+            boolean indefinite = prefix.equals("9f");
+            String item = "84a3008001800200a0f6f5";
+            String suffix = indefinite ? "ff" : "";
+            byte[] limit = HexUtil.decodeHexString(prefix + item.repeat(65_535) + suffix);
+            byte[] excess = HexUtil.decodeHexString((indefinite ? prefix : "9a00010000") + item.repeat(65_536) + suffix);
+            var atLimit = root.replacing(List.of(transactions), List.of(limit));
+            var overLimit = root.replacing(List.of(transactions), List.of(excess));
+            DijkstraBody.read(RawBlock.of(atLimit));
+            assertThatThrownBy(() -> DijkstraBody.read(RawBlock.of(overLimit))).hasMessageContaining("65535");
+        }
+        DijkstraBody.checkEnvelope(12, false, false, false, 0);
+    }
+
+    @Test
     void referenceHeadersAndBodiesVerifyAcrossTheForkAndBothLayouts() throws IOException {
         var signatures = HeaderValidationPipeline.forProfile("header-signature", 129600, 62);
         for (String name : List.of("devnet-11.2.0/before", "devnet-11.2.0/after", SPEND,

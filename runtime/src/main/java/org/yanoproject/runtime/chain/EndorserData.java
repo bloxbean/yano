@@ -123,7 +123,7 @@ final class EndorserData {
     static byte[] prepare(byte[] parent, byte[] child, byte[] references, List<byte[]> transactions) {
         if (parent == null) throw new IllegalArgumentException("Missing announcing parent");
         var header = RawBlock.of(parent, Era.Dijkstra).header().bytes();
-        var entries = RawEbReferences.of(references).entries();
+        var entries = checkedEntries(RawEbReferences.of(references));
         if (entries.size() != transactions.size()) throw new IllegalArgumentException("Wrong transaction count");
         int length = Math.addExact(9, Math.addExact(header.length, references.length));
         for (int i = 0; i < entries.size(); i++) {
@@ -169,6 +169,12 @@ final class EndorserData {
         return new EndorserData(parent, references, readTransactions(parent, references, in));
     }
 
+    static List<RawEbReferences.Entry> checkedEntries(RawEbReferences refs) {
+        var entries = refs.entries();
+        EndorserLimits.checkCount(entries.size());
+        return entries;
+    }
+
     static List<byte[]> readTransactions(RawHeader parent, byte[] references, ByteBuffer in) {
         var announcement = parent.ebReferencesAnnouncement().orElseThrow();
         if (references.length != announcement.size()) throw new IllegalArgumentException("Wrong reference size");
@@ -176,7 +182,7 @@ final class EndorserData {
         if (!Arrays.equals(refs.hash(), announcement.hash())) throw new IllegalArgumentException("Wrong reference hash");
         var transactions = new ArrayList<byte[]>();
         var seen = new HashSet<String>();
-        for (var entry : refs.entries()) {
+        for (var entry : checkedEntries(refs)) {
             var tx = read(in, Math.toIntExact(entry.size()));
             if (!seen.add(HexUtil.encodeHexString(entry.txHash()))
                     || !Arrays.equals(entry.txHash(), Blake2bUtil.blake2bHash256(tx)))

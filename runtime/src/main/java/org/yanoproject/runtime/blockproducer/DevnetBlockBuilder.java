@@ -2,6 +2,7 @@ package org.yanoproject.runtime.blockproducer;
 
 import org.yanoproject.ledger.rules.dijkstra.ExecutionUnitTotal;
 import org.yanoproject.runtime.era.EraBoundary;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import co.nstant.in.cbor.model.*;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
@@ -120,6 +121,9 @@ public class DevnetBlockBuilder {
             return List.of();
         }
 
+        if (era == Era.Dijkstra && transactions.size() > DijkstraBody.MAX_TRANSACTIONS) {
+            transactions = transactions.subList(0, DijkstraBody.MAX_TRANSACTIONS);
+        }
         BlockProductionLimits limits = resolveBlockProductionLimits(slot);
         if (limits.maxBodyBytes() == Long.MAX_VALUE
                 && limits.maxExecutionMemory() == null
@@ -222,6 +226,7 @@ public class DevnetBlockBuilder {
 
     private static RawBlockBody encodeBody(Era era, List<byte[]> transactions) {
         List<byte[]> txs = transactions != null ? transactions : List.of();
+        if (era == Era.Dijkstra) DijkstraBody.checkTransactionCount(txs.size());
         txs.forEach(DevnetBlockBuilder::requireReadable);
         RawBlockBody body = RawBlockBody.of(era, txs);
         // ADR-056 §6 guard: phase-2-invalid transactions are rejected at admission and never selected, so the body

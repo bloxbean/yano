@@ -14,6 +14,11 @@ import java.util.List;
 public final class EndorserLimits {
     private EndorserLimits() {}
 
+    public static void checkCount(int count) {
+        if (count == 0) throw new IllegalArgumentException("Empty endorser references");
+        DijkstraBody.checkTransactionCount(count);
+    }
+
     public static void checkReferences(int length, ProtocolParamUpdate params) {
         var limit = params.getMaxEndorserBlockReferencesSize();
         if (limit == null) throw new IllegalStateException("Missing endorser reference limit");
@@ -32,6 +37,7 @@ public final class EndorserLimits {
     }
 
     public static void checkTransactions(List<byte[]> transactions, ProtocolParamUpdate params) {
+        checkCount(transactions.size());
         var bytes = params.getMaxEndorserBlockTxsSize();
         var memory = params.getMaxEndorserBlockExMem();
         var steps = params.getMaxEndorserBlockExSteps();
