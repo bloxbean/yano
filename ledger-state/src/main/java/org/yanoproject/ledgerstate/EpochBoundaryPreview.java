@@ -333,8 +333,6 @@ public final class EpochBoundaryPreview {
             return result.build();
         }
 
-        previewPoolReap(ledger, inputs, result);
-
         // Parameters before governance: EpochBoundaryProcessor step 1 (finalizeEpoch).
         boolean tracked = inputs.tracker != null && inputs.tracker.isEnabled() && inputs.paramsBase != null;
         var scheduled = tracked
@@ -342,6 +340,7 @@ public final class EpochBoundaryPreview {
                         inputs.tracker.previewEpochParams(inputs.paramsBase, List.of()))
                 : inputs.staticParams;
         int protocolMajor = scheduled.getProtocolMajor(newEpoch);
+        previewPoolReap(ledger, inputs, result, protocolMajor >= 12);
 
         List<ProtocolParamUpdate> enactedUpdates = List.of();
         Optional<GovernanceSnapshotReader> governanceReader = ledger.governance();
@@ -400,9 +399,10 @@ public final class EpochBoundaryPreview {
 
     // ------------------------------------------------------------------ POOLREAP
 
-    private static void previewPoolReap(LedgerStateSnapshotReader ledger, Inputs inputs, Builder result) {
+    private static void previewPoolReap(LedgerStateSnapshotReader ledger, Inputs inputs, Builder result,
+                                        boolean dijkstra) {
         PoolReapProcessor.PoolReapPlan plan =
-                PoolReapProcessor.planFromSnapshot(ledger.db(), ledger.cfState(), ledger.reads(), inputs.newEpoch);
+                PoolReapProcessor.planFromSnapshot(ledger.db(), ledger.cfState(), ledger.reads(), inputs.newEpoch, dijkstra);
         if (!plan.entries().isEmpty() && !inputs.poolReapRefundsEnabled) {
             result.poolsUnavailableReason = "POOLREAP at the boundary into epoch " + inputs.newEpoch
                     + " needs the reward/refund processor, which is disabled";

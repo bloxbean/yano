@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.rocksdb.ReadOptions;
 import org.rocksdb.RocksIterator;
 import org.rocksdb.WriteBatch;
 import org.rocksdb.WriteOptions;
@@ -234,6 +235,64 @@ class DefaultAccountStateStorePoolLifecycleTest {
         store.processPoolReap(12, epochStartSlot(12), calculator);
         assertThat(store.getRewardBalance(0, CREDENTIAL_HASHES.getFirst()))
                 .contains(expectedRefund);
+    }
+
+    @Test
+    void dijkstraRefundsActiveAccountBeforePendingPoolUpdateAndRollsBack() {
+        configureDijkstra();
+        String active = CREDENTIAL_HASHES.getFirst();
+        String pending = CREDENTIAL_HASHES.get(1);
+        applyBlockWithCerts(1, epochStartSlot(10), poolRegistration(),
+                StakeRegistration.builder().stakeCredential(stakeCredential(active)).build(),
+                StakeRegistration.builder().stakeCredential(stakeCredential(pending)).build());
+        updateAndRetire(pending);
+
+        var snapshot = rocks.db().getSnapshot();
+        try (var reads = new ReadOptions().setSnapshot(snapshot)) {
+            var preview = PoolReapProcessor.planFromSnapshot(rocks.db(), rocks.cfState(), reads, 12, true);
+            assertThat(preview.entries()).singleElement().satisfies(entry -> {
+                assertThat(entry.rewardCredentialHash()).isEqualTo(active);
+                assertThat(entry.deposit()).isEqualTo(epochParams().getPoolDeposit(10));
+            });
+        } finally {
+            rocks.db().releaseSnapshot(snapshot);
+        }
+        var before = poolReapRelevantState();
+        var result = store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        assertThat(result.registeredRefunds()).isOne();
+        assertThat(store.getRewardBalance(0, active)).contains(epochParams().getPoolDeposit(10));
+        assertThat(store.getRewardBalance(0, pending)).contains(BigInteger.ZERO);
+        store.rollbackToSlot(epochStartSlot(12) - 1);
+        assertThat(poolReapRelevantState()).isEqualTo(before);
+    }
+
+    @Test
+    void dijkstraUnregisteredActiveAccountCannotRedirectDepositToPendingAccount() {
+        configureDijkstra();
+        String pending = CREDENTIAL_HASHES.get(1);
+        applyBlockWithCerts(1, epochStartSlot(10), poolRegistration(),
+                StakeRegistration.builder().stakeCredential(stakeCredential(pending)).build());
+        updateAndRetire(pending);
+
+        var result = store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        assertThat(result.unclaimedDepositAmount()).isEqualTo(epochParams().getPoolDeposit(10));
+        assertThat(store.getRewardBalance(0, pending)).contains(BigInteger.ZERO);
+    }
+
+    @Test
+    void conwayStillAppliesThePoolUpdateBeforeRetirement() {
+        String pending = CREDENTIAL_HASHES.get(1);
+        applyBlockWithCerts(1, epochStartSlot(10), poolRegistration(),
+                StakeRegistration.builder().stakeCredential(stakeCredential(pending)).build());
+        updateAndRetire(pending);
+        store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        assertThat(store.getRewardBalance(0, pending)).contains(epochParams().getPoolDeposit(10));
+    }
+
+    private void updateAndRetire(String pending) {
+        var update = poolRegistration(BigInteger.valueOf(1_000_000_000L), "e0" + pending);
+        applyBlockWithCerts(2, epochStartSlot(11), update,
+                PoolRetirement.builder().poolKeyHash(POOL_HASH).epoch(12).build());
     }
 
     @Test
@@ -686,13 +745,17 @@ class DefaultAccountStateStorePoolLifecycleTest {
     }
 
     private static PoolRegistration poolRegistration(BigInteger pledge) {
+        return poolRegistration(pledge, REWARD_ACCOUNT);
+    }
+
+    private static PoolRegistration poolRegistration(BigInteger pledge, String account) {
         return PoolRegistration.builder()
                 .poolParams(PoolParams.builder()
                         .operator(POOL_HASH)
                         .vrfKeyHash(VRF_HASH)
                         .pledge(pledge)
                         .cost(BigInteger.valueOf(340_000_000L))
-                        .rewardAccount(REWARD_ACCOUNT)
+                        .rewardAccount(account)
                         .poolOwners(Set.of(CREDENTIAL_HASHES.getFirst()))
                         .build())
                 .build();

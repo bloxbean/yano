@@ -1518,19 +1518,19 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
 
     private Optional<AccountStateCborCodec.PoolRegistrationData> historicalPoolRegistration(String poolHash, int epoch) {
         try (RocksIterator it = db.newIterator(cfState)) {
-            byte[] seekKey = poolParamsHistKey(poolHash, epoch);
-            it.seekForPrev(seekKey);
+            return historicalPoolRegistration(it, poolHash, epoch);
+        }
+    }
 
-            if (it.isValid()) {
-                byte[] foundKey = it.key();
-                // Verify the key matches: prefix + same poolHash
-                byte[] poolHashBytes = HexUtil.decodeHexString(poolHash);
-                if (foundKey.length == 1 + poolHashBytes.length + 4
-                        && foundKey[0] == PREFIX_POOL_PARAMS_HIST
-                        && Arrays.equals(poolHashBytes, 0, poolHashBytes.length,
-                                foundKey, 1, 1 + poolHashBytes.length)) {
-                    return Optional.of(AccountStateCborCodec.decodePoolRegistration(it.value()));
-                }
+    static Optional<AccountStateCborCodec.PoolRegistrationData> historicalPoolRegistration(
+            RocksIterator it, String poolHash, int epoch) {
+        it.seekForPrev(poolParamsHistKey(poolHash, epoch));
+        if (it.isValid()) {
+            byte[] key = it.key();
+            byte[] pool = HexUtil.decodeHexString(poolHash);
+            if (key.length == 1 + pool.length + 4 && key[0] == PREFIX_POOL_PARAMS_HIST
+                    && Arrays.equals(pool, 0, pool.length, key, 1, 1 + pool.length)) {
+                return Optional.of(AccountStateCborCodec.decodePoolRegistration(it.value()));
             }
         }
         return Optional.empty();
