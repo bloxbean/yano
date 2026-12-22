@@ -4052,7 +4052,6 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     /**
      * Notify the server about new block availability when blocks are stored in pipeline mode.
      * This is called by PipelineDataListener after blocks are successfully stored by BodyFetchManager.
-     * Only notifies during STEADY_STATE (at tip) to avoid excessive notifications during initial sync.
      */
     public void notifyServerNewBlockStored() {
         syncSubsystem.notifyServerNewBlockStored();

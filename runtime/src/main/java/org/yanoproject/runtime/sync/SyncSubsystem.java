@@ -880,9 +880,9 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
 
     @Override
     public void notifyServerNewBlockStored() {
-        if (syncPhase == SyncPhase.STEADY_STATE && serveSubsystem.notifyNewDataAvailable()) {
-            log.debug("Notified server agents about new block availability (at tip)");
-        }
+        // A downstream peer can reach our local tip and receive AwaitReply while we are
+        // still catching up. Yaci skips sessions without an outstanding RequestNext.
+        serveSubsystem.notifyNewDataAvailable();
     }
 
     @Override

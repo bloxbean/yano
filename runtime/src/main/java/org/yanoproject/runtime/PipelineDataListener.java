@@ -288,7 +288,6 @@ public class PipelineDataListener implements BlockChainDataListener {
                 // Update sync progress tracking in Yano
                 callbacks.updateSyncProgress(slot, blockNumber);
 
-                // Notify server about new block availability (only during STEADY_STATE)
                 callbacks.notifyServerNewBlockStored();
                 return LedgerApplyProcessor.Outcome.APPLIED;
             };
@@ -342,7 +341,6 @@ public class PipelineDataListener implements BlockChainDataListener {
                 // Update sync progress tracking in Yano
                 callbacks.updateSyncProgress(slot, blockNumber);
 
-                // Notify server about new block availability (only during STEADY_STATE)
                 callbacks.notifyServerNewBlockStored();
                 return LedgerApplyProcessor.Outcome.APPLIED;
             };
@@ -394,7 +392,6 @@ public class PipelineDataListener implements BlockChainDataListener {
                 // Update sync progress tracking in Yano
                 callbacks.updateSyncProgress(slot, blockNumber);
 
-                // Notify server about new block availability (only during STEADY_STATE)
                 callbacks.notifyServerNewBlockStored();
                 return LedgerApplyProcessor.Outcome.APPLIED;
             };
