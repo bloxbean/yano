@@ -21,24 +21,42 @@ writer, JuLC batch evaluation and the full offline W49 script replay.
 No evaluator qualification switches are required. Until publication, build
 [JuLC #413](https://github.com/bloxbean/julc/pull/413) at `16662156` with
 `-Pversion=0.1.0-pre23-SNAPSHOT -PcardanoClientLibVersion=0.8.0-pre9`
-and [Yaci #289](https://github.com/bloxbean/yaci/pull/289) at `5f81bc2`
+and [Yaci #292](https://github.com/bloxbean/yaci/pull/292) at `390a34e`
 with their Gradle `publishToMavenLocal` tasks. Run Yano with
 
 ```sh
 ./gradlew -PuseMavenLocal=true -PlocalJulcVersion=0.1.0-pre23-16662156-SNAPSHOT \
-  -PlocalYaciVersion=0.5.0-pre18-5f81bc2-SNAPSHOT :script-evaluators:test \
+  -PlocalYaciVersion=0.5.0-pre18-390a34e-SNAPSHOT :script-evaluators:test \
   :ledger-conformance:test --tests '*DijkstraImpTest' :runtime:test --tests '*MusashiDijkstraTest'
 ```
 
 ## Daemon qualification
 
-Use the local dependencies below with [Yaci #289](https://github.com/bloxbean/yaci/pull/289)
-(`0.5.0-pre18-5f81bc2-SNAPSHOT`) for the combined peer. Keep pipelining,
+Use the local dependencies below with [Yaci #292](https://github.com/bloxbean/yaci/pull/292)
+(`0.5.0-pre18-390a34e-SNAPSHOT`) for the combined peer. Keep pipelining,
 RocksDB, UTxO, accounts, rewards, stake snapshot amounts, governance,
 AdaPot and protocol tracking enabled. Select `java-julc` and supply the
 network's Dijkstra genesis and expected hash. Leave the file unset on
 the public Conway networks. The existing header validation policy remains
 independent of the checked PV12 transaction transition.
+
+### Empty relay and catch-up
+
+Use three fresh databases. Give a downstream 11.3.0 node only the Yano
+server as a local root in Praos mode, disable bootstrap and ledger peers,
+and keep Yano disconnected from its own upstream until the downstream
+ChainSync session has received `AwaitReply` at origin. Connect Yano to
+the 11.3.0 upstream. Require the same downstream session to fetch the
+first block, catch up, wait and resume while Yano is still in initial
+sync. Compare hashes at the same height. Also check certified blocks
+and a subsequent epoch boundary. A reconnect can hide missed wakeups.
+
+With [Yaci #292](https://github.com/bloxbean/yaci/pull/292) and
+[Yano #440](https://github.com/bloxbean/yano/pull/440) the downstream
+node connected at origin on 22 December 2026 and advanced beyond
+block 4,062 without another intersection. Before these changes the
+empty relay returned `IntersectNotFound`, and a client that connected
+later stalled at the first local tip.
 
 ### Public testnet header checks
 
@@ -154,7 +172,7 @@ below from 18 December 2026 used the W49a build.
 ```sh
 ./gradlew -PuseMavenLocal=true \
   -PlocalJulcVersion=0.1.0-pre23-16662156-SNAPSHOT \
-  -PlocalYaciVersion=0.5.0-pre18-5f81bc2-SNAPSHOT \
+  -PlocalYaciVersion=0.5.0-pre18-390a34e-SNAPSHOT \
   :ledger-rules:test --tests '*JavaEngineFactoriesTest' \
   :runtime:test --tests '*EndorserStoreTest' --tests '*ServeSubsystemTest' \
   --tests '*Leios*' --tests '*YaciTxSubmissionHandlerTest'

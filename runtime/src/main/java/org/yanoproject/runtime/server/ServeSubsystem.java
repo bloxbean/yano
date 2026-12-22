@@ -455,9 +455,7 @@ public final class ServeSubsystem implements Subsystem {
         } else if (blockProducerMode) {
             log.info("Server starting with empty chain state - block producer will create genesis block");
         } else {
-            log.error("CRITICAL: Server starting with empty chain state (no tip)");
-            log.error("Real Cardano nodes will not connect to an empty server");
-            log.error("Yano must sync some blockchain data first before serving");
+            log.info("ChainSync peers can intersect at origin and wait for the first block");
         }
     }
 }

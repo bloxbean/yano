@@ -4706,23 +4706,9 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             log.info("   └─ Tip slot: {}", tip.getSlot());
             log.info("   └─ Tip block: {}", tip.getBlockNumber());
             log.info("   └─ Storage: {}", config.isUseRocksDB() ? "RocksDB" : "InMemory");
-        } else {
-            log.warn("   └─ ⚠️  NO BLOCKCHAIN DATA - Server cannot serve requests");
         }
-
-        // Overall status
-        boolean canServeClients = tip != null && isServerRunning();
-        log.info("🎯 READY TO SERVE: {}", canServeClients ? "YES ✅" : "NO ❌");
-
-        if (!canServeClients) {
-            log.warn("⚠️  DIAGNOSTIC: Real Cardano nodes will not connect because:");
-            if (tip == null) {
-                log.warn("   • Server has no blockchain data to serve");
-                log.warn("   • Wait for client sync to download blocks first");
-            }
-            if (!isServerRunning()) {
-                log.warn("   • Server is not running properly");
-            }
+        if (config.isEnableServer()) {
+            log.info("ChainSync ready: {}", isServerRunning());
         }
 
         log.info("═══════════════════════════════════════════════════════════");
