@@ -19,13 +19,27 @@ for new testnet checks. Historical runs below retain their original pins.
 The standard build now includes the CCL pre9 native evaluator and unified
 writer, JuLC batch evaluation and the full offline W49 script replay.
 No evaluator qualification switches are required. Until publication, build
-[JuLC #413](https://github.com/bloxbean/julc/pull/413) at `16662156` with
+[JuLC #409](https://github.com/bloxbean/julc/pull/409) at `76b2f170` with
 `-Pversion=0.1.0-pre23-SNAPSHOT -PcardanoClientLibVersion=0.8.0-pre9`
 and [Yaci #292](https://github.com/bloxbean/yaci/pull/292) at `390a34e`
-with their Gradle `publishToMavenLocal` tasks. Run Yano with
+with their Gradle `publishToMavenLocal` tasks from normal Git clones.
+The integration PR builds these exact revisions locally on each CI runner.
+To reproduce those builds from Yano with JDK 25, run the following in Bash.
+
+```bash
+env_file=$(mktemp)
+GITHUB_ENV="$env_file" bash .github/scripts/prepare-dijkstra-snapshots.sh
+set -a
+source "$env_file"
+set +a
+rm "$env_file"
+```
+
+The environment also applies to the downstream consumer check. For a
+single Gradle invocation, use the equivalent explicit properties.
 
 ```sh
-./gradlew -PuseMavenLocal=true -PlocalJulcVersion=0.1.0-pre23-16662156-SNAPSHOT \
+./gradlew -PuseMavenLocal=true -PlocalJulcVersion=0.1.0-pre23-76b2f17-SNAPSHOT \
   -PlocalYaciVersion=0.5.0-pre18-390a34e-SNAPSHOT :script-evaluators:test \
   :ledger-conformance:test --tests '*DijkstraImpTest' :runtime:test --tests '*MusashiDijkstraTest'
 ```
@@ -101,7 +115,7 @@ ranking blocks. Use the Musashi run to check certified endorser data.
 
 ### Release checks on 22 December 2026
 
-These checks used the local build pins above. Keep public operation gated on
+These checks used JuLC `16662156` before the #409 integration and the Yaci pin above. Keep public operation gated on
 release artifacts. The two fork scenarios use test-only voting settings or a
 direct genesis as documented above. Neither exercises a public vote.
 
@@ -377,7 +391,7 @@ below from 18 December 2026 used the W49a build.
 
 ```sh
 ./gradlew -PuseMavenLocal=true \
-  -PlocalJulcVersion=0.1.0-pre23-16662156-SNAPSHOT \
+  -PlocalJulcVersion=0.1.0-pre23-76b2f17-SNAPSHOT \
   -PlocalYaciVersion=0.5.0-pre18-390a34e-SNAPSHOT \
   :ledger-rules:test --tests '*JavaEngineFactoriesTest' \
   :runtime:test --tests '*EndorserStoreTest' --tests '*ServeSubsystemTest' \
