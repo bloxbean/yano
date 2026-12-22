@@ -5,7 +5,6 @@ import com.bloxbean.cardano.client.common.model.SlotConfig;
 import com.bloxbean.cardano.client.plutus.spec.PlutusV4Script;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.ledgerstate.EpochParamTracker;
@@ -151,7 +150,6 @@ class TransactionValidationServiceTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
     void estimateV4GuardFromTheResolvedReferenceInput() throws Exception {
         var script = PlutusV4Script.builder().cborHex("46450102002499").build();
         var hex = HexFormat.of();
@@ -199,7 +197,6 @@ class TransactionValidationServiceTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
     void identicalGuardPointersKeepTheirSignedBodyAndChildIndex() throws Exception {
         var evaluator = new JulcTxEvaluator(TransactionValidationServiceTest::unitPrices,
                 new YaciScriptSupplier(utxoState), new SlotConfig(1000, 0, 0));
@@ -220,7 +217,6 @@ class TransactionValidationServiceTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
     void releasePricesReachEachGuardOnlyAfterTheEraTransition() throws Exception {
         var base = new EpochParamProvider() {
             @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }

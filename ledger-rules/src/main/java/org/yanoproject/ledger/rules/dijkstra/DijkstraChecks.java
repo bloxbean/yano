@@ -407,8 +407,7 @@ public final class DijkstraChecks {
             var result = script.evaluateDijkstra(verifiedKeys,
                     body.validityStart().isPresent() ? body.validityStart().getAsLong() : null,
                     body.ttl().isPresent() ? body.ttl().getAsLong() : null, guards);
-            if (result.isEmpty()) return LedgerFailure.eraNotSupported("Dijkstra native evaluator unavailable");
-            if (!result.get()) return new LedgerFailure(LedgerRuleName.UTXOW, "ScriptWitnessNotValidatingUTXOW",
+            if (!result) return new LedgerFailure(LedgerRuleName.UTXOW, "ScriptWitnessNotValidatingUTXOW",
                     LedgerFailure.Phase.PHASE_1, hash);
         }
         return null;

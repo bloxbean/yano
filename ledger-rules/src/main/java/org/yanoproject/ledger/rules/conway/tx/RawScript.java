@@ -19,7 +19,6 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -236,10 +235,9 @@ public final class RawScript {
         return NativeScriptEvaluator.evaluate(nativeScript, vkeyHashes, slot(txStart), slot(txExpire));
     }
 
-    /** A missing evaluator is distinct from a failing script. */
-    public Optional<Boolean> evaluateDijkstra(Set<String> keys, Long start, Long end, Set<Credential> guards) {
+    public boolean evaluateDijkstra(Set<String> keys, Long start, Long end, Set<Credential> guards) {
         if (!isNative()) throw new IllegalStateException("not a native script");
-        return DijkstraNativeEvaluator.evaluate(nativeScript, keys, start, end, guards);
+        return NativeScriptEvaluator.evaluateDijkstra(nativeScript, keys, start, end, guards);
     }
 
     /** A {@code Word64} slot as the evaluator's unsigned {@code long}. */

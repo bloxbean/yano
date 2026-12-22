@@ -8,7 +8,6 @@ import org.julclang.core.Program;
 import org.julclang.core.Term;
 import org.julclang.core.flat.UplcFlatEncoder;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
 
 import java.io.IOException;
@@ -27,7 +26,6 @@ class JulcDijkstraTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
     void releasePricesMatchGuardEstimationAndEnforceBothBudgetDimensions() throws IOException {
         var mapper = new ObjectMapper();
         List<Long> costs;
@@ -50,7 +48,6 @@ class JulcDijkstraTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
     void suppliedPv12ModelsAndUnitRuleSurviveSwitchingTargets() {
         var args = List.of(PlutusData.constr(0));
         var unit = HexUtil.decodeHexString("450102002499");

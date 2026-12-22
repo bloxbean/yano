@@ -145,7 +145,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         var version = resolveProtocolVersion(slot);
         if (version.major() != 12) throw new IllegalStateException("A certifier requires Dijkstra");
         var certificate = committee.certify(parent, slot, votes, params, slotMs, epochAt);
-        var body = CertifyingBody.encode(certificate);
+        var body = RawBlockBody.dijkstra(List.of(), certificate, null);
         enforceBlockBodySize(slot, body.size());
         var header = parent.rawHeader();
         return signBlock(Math.addExact(header.blockNumber(), 1), slot, header.hash(), body, 0,

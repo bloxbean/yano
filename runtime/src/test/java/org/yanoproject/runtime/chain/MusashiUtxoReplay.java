@@ -115,7 +115,7 @@ final class MusashiUtxoReplay {
     private static void apply(DefaultUtxoStore store, EndorserStore db, LeiosCommittee committee) throws Exception {
         var params = LeiosVoteFixture.enactedParameters();
         var fees = BigInteger.ZERO;
-        var ledger = Boolean.getBoolean("yano.qualifyJulcDijkstra") ? new MusashiLedgerReplay(store) : null;
+        var ledger = new MusashiLedgerReplay(store);
         var parent = RawBlock.of(db.getBlockByNumber(FIRST)).rawHeader();
         int certified = 0;
         int endorsed = 0;
@@ -127,11 +127,7 @@ final class MusashiUtxoReplay {
             var header = raw.rawHeader();
             assertThat(header.blockNumber()).isEqualTo(n);
             assertThat(HEX.formatHex(header.prevHash().orElseThrow())).isEqualTo(previous);
-            var block = ledger != null
-                    ? ledger.apply(parent, bytes, db.companion(header.hash()), params, committee)
-                    : raw.leiosCertificate().isPresent()
-                    ? db.readVerifiedEnvelope(header.hash(), committee, params, 1000, LeiosVoteFixture::musashiEpoch)
-                    : EndorserStore.decodeCompleteBlock(db, bytes);
+            var block = ledger.apply(parent, bytes, db.companion(header.hash()), params, committee);
             if (raw.leiosCertificate().isPresent()) {
                 certified++;
                 endorsed += block.getLeiosEndorserBlock().getTxCount();
@@ -152,7 +148,7 @@ final class MusashiUtxoReplay {
         assertThat(inline).isEqualTo(1_657);
         assertThat(fees).isEqualTo(BigInteger.valueOf(34_942_263_446L));
         compare(store, LAST, 22_632, OUTPUTS);
-        if (ledger != null) ledger.compare(store);
+        ledger.compare(store);
     }
 
     static List<BootstrapUtxo> inputs() throws Exception {

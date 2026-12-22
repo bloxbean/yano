@@ -6,6 +6,22 @@
 - **Tracks** — [Yano #239](https://github.com/bloxbean/yano/issues/239) and the node work following the [cross-repository codec rollout](https://github.com/bloxbean/yano/pull/243).
 - **Related** — [Ordered apply](network/005-yaci-yano-data-flow-and-ordered-ledger-apply.md), [chain selection](consensus/002-validation-aware-chain-selection-and-praos-readiness.md), [ledger rules](056-conway-java-ledger-rules-with-state-overlays.md), [conformance](060-node-diversity-conformance-reports.md), [dependency pins](065-consume-yaci-app-message-throughput.md).
 
+## Node 11.3.0 qualification
+
+New work targets [cardano-node 11.3.0](https://github.com/IntersectMBO/cardano-node/releases/tag/11.3.0),
+ledger `3fba378154ad704ad9988594c4bc4427b65a6d5b` and Plutus 1.73.0.0.
+See [current build pins](../qa/dijkstra.md#node-1130). Older qualification
+results below describe their respective builds. Use the same binary across
+eras. Resolve script eligibility from the ledger environment and transport
+capabilities from negotiation. Release with published upstream artifacts
+after the testnet and public-network regressions pass.
+
+- [x] Compile JuLC batch and CCL native evaluation and block writing into ordinary builds.
+- [ ] Compare Dijkstra pool refunds and retired voter removal with EpochSpec.
+- [ ] Enforce the ranking and endorser transaction count bounds.
+- [ ] Verify genesis decoding and forecast failures.
+- [ ] Qualify V16 relay, restart, rollback and a fresh 11.3.0 differential run.
+
 ## Decision
 
 Keep Yano's selected header chain and ordered apply pipeline. **One ranking block (RB) is one canonical point, one commit and one rollback unit.** If it certifies an endorser block (EB), require the verified EB bytes as part of that commit. Evaluate the EB against the parent state before advancing to the certifying slot. Keep the original RB separately for hashing and BlockFetch. Make live application and offline replay consume the same data.
@@ -259,7 +275,7 @@ For PV12 reward epochs, share one per-pool calculation between the materialized 
 
 ### D6. Separate completeness, validation and participation
 
-- **Validation settings.** Keep `yano.validation.shadow-sync` diagnostic. Its current scope is Conway. Reuse it for Dijkstra diagnostics when the shadow runner can capture the complete point. `yano.validation.engine` selects the admission engine. Neither option authorizes PV12 activation. The validating Dijkstra follower must pass the complete block transition before publishing effects. `yano.qualifyJulcDijkstra` selects test coverage only.
+- **Validation settings.** Keep `yano.validation.shadow-sync` diagnostic. Its current scope is Conway. Reuse it for Dijkstra diagnostics when the shadow runner can capture the complete point. `yano.validation.engine` selects the admission engine. Neither option authorizes PV12 activation. The validating Dijkstra follower must pass the complete block transition before publishing effects. The standard build includes the evaluator and its qualification tests.
 - **Following.** Require a complete point and correct state effects even where existing validation settings trust the upstream. `BodyValidatorFactory` currently supports only `none`. [`ShadowSyncValidator`](../runtime/src/main/java/org/yanoproject/runtime/validation/shadowsync/ShadowSyncValidator.java) counts every non-Conway era as pre-Conway and captures only RB CBOR. Make readiness and diagnostic coverage explicit. A trusted-source follower must say which checks it omits. It cannot claim independent validation, serve as a validating relay or forge.
 - **Enforcement.** Reuse the pre-application capture and compensation model in [proposed ADR-061](https://github.com/bloxbean/yano/pull/229). Validate ordinary blocks against the ticked view. For a certifier, first stage the EB on the state left by its parent, at the announcement slot, with its own `EBLEDGERS` limits. Then tick to the child, verify `BBODY` and `LEIOSCERT`, and replace or clear the announcement. Publish the combined effects only on success. Capture both slots in diagnostics. Never run the EB twice through a merged transaction list.
 - **Endorser limits.** For construction and verification use the active parameters at the announcement. Count the original ordered references and complete transaction bytes separately. Reject duplicate body IDs and sum declared memory and CPU across every parent and child. Recheck the retained parent and the certificate when verifying a stored companion. This leaves referenced script sizes and transaction validity to the pre-application UTxO view.
@@ -456,7 +472,7 @@ ledger pin update and before release qualification. Track gaps in #239.
 - [x] **A.6** Correct the observed child input, output, treasury and script collection discrepancies. The local CCL and JuLC run matches 183 applications and 90 rejections. Keep the ten expected formal divergences visible.
 - [x] **A.7** Gate the original three suites offline. Require 263 catalog matches and ten exact unsupported outcomes or all 273 matches with both local engines.
 - [x] **A.8a** Export every registered W49 suite and the additional implementation examples twice. Check the 50 group digests, preserve all 1,040 paths and report the 30 examples without a LEDGER or NEWEPOCH hook. Run the two maxPool properties separately.
-- [x] **A.8b** Compare the 10,435 LEDGER outcomes. Local [JuLC #399](https://github.com/bloxbean/julc/pull/399) and CCL match 9,859 applications and 560 ordered rejections. Keep 15 protocol exclusions and one wire rejection visible. Require the exact 424 additional engine exclusions on the catalog. Compare deposit, fee and donation deltas, active and pending pool keys, collection reasons, treasury and reference limit values and imbalance coin deltas.
+- [x] **A.8b** Compare the 10,435 LEDGER outcomes. Local [JuLC #399](https://github.com/bloxbean/julc/pull/399) and CCL match 9,859 applications and 560 ordered rejections. Keep 15 protocol exclusions and one wire rejection visible. Remove the 424 historical missing-engine exclusions in the 11.3 build. Compare deposit, fee and donation deltas, active and pending pool keys, collection reasons, treasury and reference limit values and imbalance coin deltas.
 - [x] **A.8c** Check all 946 NEWEPOCH projections independently. Verify pool promotions and retirements, epoch, block counts, UTxO, fee and reserve deltas and donation reset.
 - [x] **A.8d** [Audit the examples outside the hooks](../ledger-conformance/docs/dijkstra-imp.md#audit-of-the-30-examples-without-a-transition). Port MEMPOOL short-circuit and reapplication checks. Check announcement and certificate boundaries, the mainnet key lifetime and 200 Haskell and Agda maxPool results separately.
 - [x] **A.8e.1** Bootstrap mark, set, go and the first two voting epochs from Dijkstra genesis. Verify replay, restart and Conway isolation.

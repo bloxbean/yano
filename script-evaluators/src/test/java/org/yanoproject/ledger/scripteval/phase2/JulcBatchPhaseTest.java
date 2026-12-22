@@ -8,7 +8,6 @@ import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
@@ -31,7 +30,6 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@EnabledIfSystemProperty(named = "yano.qualifyJulcDijkstra", matches = "true")
 class JulcBatchPhaseTest {
     private static final byte[] REFERENCE = HexUtil.decodeHexString("820446450102002499");
     private static final RawScript V4 = RawScript.fromScriptRef(REFERENCE, Era.Dijkstra);
@@ -44,6 +42,29 @@ class JulcBatchPhaseTest {
         params.setRefScriptCostMultiplier(new BigDecimal("1.2"));
         params.getCostModelsRaw().put("PlutusV4", Collections.nCopies(369, 1L));
         return params;
+    }
+
+    @Test
+    void startingIntervalsAreACollectionFailureForLegacyScriptsOnly() {
+        var v3 = RawScript.fromScriptRef(HexUtil.decodeHexString("820346450102002499"), Era.Dijkstra);
+        for (var script : List.of(v3, V4)) {
+            var bytes = HexUtil.decodeHexString("84a500800180020009a1581c" + script.hashHex()
+                    + "a14001181ba1581de0" + "22".repeat(28) + "820309a105a182010082078218321832f5f6");
+            var tx = RawTx.of(bytes);
+            var mint = task(tx, OptionalInt.empty(), script);
+            var params = parameters();
+            params.getCostModelsRaw().put(script.languageName(), Collections.nCopies(369, 1L));
+            var result = evaluator.evaluateDijkstra(bytes, List.of(mint), List.of(), params,
+                    MutationWorld.env(12).slotConfig());
+            if (script == V4) {
+                assertThat(result).isInstanceOf(ScriptPhaseResult.Passed.class);
+            } else {
+                assertThat(result).isInstanceOf(ScriptPhaseResult.Rejected.class);
+                var failure = ((ScriptPhaseResult.Rejected) result).failures().getFirst();
+                assertThat(failure.qualifiedName()).isEqualTo("UTXOS.CollectErrors");
+                assertThat(failure.detail()).isEqualTo("BadTranslation StartingAccountBalanceIntervalsNotSupported");
+            }
+        }
     }
 
     @Test
@@ -73,18 +94,18 @@ class JulcBatchPhaseTest {
 
     @Test
     void signedReferenceSpendChecksDeclaredBudgetAndTheBatchFlag() {
-        assertThat(spend(5, 5, true)).isEqualTo("ENGINE.EraNotSupported");
+        assertThat(spend(5, 5, true)).isEqualTo("applied");
         assertThat(spend(5, 5, false)).isEqualTo("UTXOS.ValidationTagMismatch");
         assertThat(spend(4, 5, true)).isEqualTo("UTXOS.ValidationTagMismatch");
         assertThat(spend(5, 4, true)).isEqualTo("UTXOS.ValidationTagMismatch");
-        assertThat(spend(4, 5, false)).isEqualTo("ENGINE.EraNotSupported");
+        assertThat(spend(4, 5, false)).isEqualTo("applied");
     }
 
     @Test
     void forecastUsesTheLedgerBasisAndRejectsBeforeExecutionEvenForInvalidClaims() {
         var bounded = new JulcScriptPhaseEvaluator(basis -> basis + 10);
         // The validation slot is 100000. With basis 99995 the first untranslatable slot is 100005.
-        assertThat(spend(5, 5, true, bounded, 100_004)).isEqualTo("ENGINE.EraNotSupported");
+        assertThat(spend(5, 5, true, bounded, 100_004)).isEqualTo("applied");
         assertThat(spend(5, 5, true, bounded, 100_005)).isEqualTo("UTXOS.CollectErrors");
         assertThat(spend(4, 5, false, bounded, 100_006)).isEqualTo("UTXOS.CollectErrors");
     }
@@ -129,13 +150,12 @@ class JulcBatchPhaseTest {
         } else {
             assertThat(assessment).isInstanceOf(DijkstraChecks.Rejected.class);
         }
-        var result = new JavaLedgerValidationEngine(engine).validate(new TxValidationRequest(bytes, view,
-                env, TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
-        assertThat(result).isInstanceOf(TxValidationOutcome.Invalid.class);
-        var failure = ((TxValidationOutcome.Invalid) result).failures().getFirst();
-        if (failure.qualifiedName().equals("ENGINE.EraNotSupported"))
-            assertThat(failure.detail()).contains("state transition");
-        return failure.qualifiedName();
+        var result = new JavaLedgerValidationEngine(engine).validate(TxValidationRequest.dijkstraSync(bytes, view, env));
+        if (result instanceof TxValidationOutcome.Valid accepted) {
+            assertThat(accepted.dijkstra().effects().phase2Valid()).isEqualTo(valid);
+            return "applied";
+        }
+        return ((TxValidationOutcome.Invalid) result).failures().getFirst().qualifiedName();
     }
 
     private static String hash(String hex) {
@@ -205,7 +225,11 @@ class JulcBatchPhaseTest {
     }
 
     private static DijkstraScript task(RawTx tx, OptionalInt index) {
+        return task(tx, index, V4);
+    }
+
+    private static DijkstraScript task(RawTx tx, OptionalInt index, RawScript script) {
         var redeemer = tx.witnessSet(Era.Dijkstra).redeemers().orElseThrow().getFirst();
-        return new DijkstraScript(HexUtil.encodeHexString(tx.txId()), index, RawRedeemer.from(redeemer), V4);
+        return new DijkstraScript(HexUtil.encodeHexString(tx.txId()), index, RawRedeemer.from(redeemer), script);
     }
 }

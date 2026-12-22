@@ -139,19 +139,11 @@ ratification or reward assertion. Direct rule signals require separate fixtures.
 ## Offline replay
 
 The [test](../src/test/java/org/yanoproject/ledger/conformance/blueprint/DijkstraImpTest.java)
-uses Java 25 and cached dependencies. For the local profile use the
-[W49 replay builds](../../qa/dijkstra.md#w49-ledger-replay).
-The catalog profile requires the exact missing engine at each pinned step.
-New or resolved exclusions fail the gate.
+uses Java 25 and the [11.3 dependency pins](../../qa/dijkstra.md#node-1130).
+The same native and Plutus checks run in the standard build.
 
 ```sh
 ./gradlew --offline :ledger-conformance:test --tests '*DijkstraImpTest'
-
-./gradlew --offline -PuseMavenLocal=true \
-  -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
-  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4380d2ff-SNAPSHOT \
-  -PlocalYaciVersion=0.5.0-pre18-f0ddc7e-SNAPSHOT -Dyano.qualifyJulcDijkstra=true \
-  :ledger-conformance:test --tests '*DijkstraImpTest'
 ```
 
 The gate checks the patch, manifest and all suite digests. It compares ordered
@@ -241,14 +233,12 @@ ledger-state field. See the separate Plutus measurements above.
 | Build | Applied | Single failure | Multiple failures | Epoch projections | Boundaries | Unexpected differences |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Local CCL and JuLC | 9859 | 481 | 79 | 946 | 16 | 0 |
-| Catalog | 9486 | 430 | 79 | 946 | 440 | 0 |
 
 The ConwayDELEG hard-fork example includes 13 PV10 and two PV13 steps.
 They must return `PV12 required`. ShelleyUTXOW constructs oversized metadata
 in memory. The encoded transaction must fail Yano's 64-byte wire limit.
-These 16 checks are excluded from LEDGER matches. The catalog also lacks
-[56 native](../src/test/resources/dijkstra/w49-native-unavailable.txt) and
-[368 JuLC](../src/test/resources/dijkstra/w49-julc-unavailable.txt) evaluations.
+These 16 checks are excluded from LEDGER matches. The 424 former missing-evaluator exceptions
+are no longer permitted.
 
 Each NEWEPOCH check compares the signal, epoch and slot, block counts, unchanged
 UTxO, cleared donations, fee and reserve changes against the completed reward

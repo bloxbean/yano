@@ -18,7 +18,6 @@ import org.yanoproject.ledger.rules.view.model.CredentialType;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import org.yanoproject.ledger.rules.view.model.Voter;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
-import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
 import org.yanoproject.ledger.scripteval.phase2.W49Plutus;
 
 import java.io.BufferedInputStream;
@@ -26,7 +25,6 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -42,8 +40,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Differential replay of the W49 Haskell LEDGER steps. Each step gets its actual pre-state. */
 class DijkstraImpTest {
     private static final HexFormat HEX = HexFormat.of();
-    private static final String NATIVE = "ENGINE.EraNotSupported Dijkstra native evaluator unavailable";
-    private static final String JULC = "ENGINE.EraNotSupported JuLC lacks PV12 arguments";
 
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -70,23 +66,14 @@ class DijkstraImpTest {
         return in;
     }
 
-    private Map<String, String> boundaries() throws IOException {
+    private Map<String, String> boundaries() {
         var gaps = new LinkedHashMap<String, String>();
         // ConwayDELEG deliberately changes protocol version inside a Dijkstra scenario.
         for (int index : List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 40, 41))
             gaps.put("Imp-ConwayDELEG/15/" + index, OUT_OF_ERA);
         // Shelley submits oversized metadata in memory. Yano must reject the corresponding wire bytes.
         gaps.put("Imp-ShelleyUTXOW/9/1", BAD_METADATA);
-        if (!Boolean.getBoolean("yano.nativeGuardEvaluator")) addMissing(gaps, "native", NATIVE);
-        if (!Boolean.getBoolean("yano.qualifyJulcDijkstra")) addMissing(gaps, "julc", JULC);
         return gaps;
-    }
-
-    private void addMissing(Map<String, String> gaps, String engine, String reason) throws IOException {
-        try (var in = resource("w49-" + engine + "-unavailable.txt")) {
-            for (var id : new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().toList())
-                assertThat(gaps.put(id, reason)).as(id).isNull();
-        }
     }
 
     @Test
@@ -105,13 +92,10 @@ class DijkstraImpTest {
         }
         assertThat(corpus.seed()).isEqualTo(490012);
         assertThat(corpus.suites()).hasSize(50);
-        W49Plutus plutus = null;
-        if (Boolean.getBoolean("yano.qualifyJulcDijkstra")) {
-            try (var data = resource("w49-plutus.json.gz"); var patch = resource("w49-plutus.patch")) {
-                plutus = new W49Plutus(data, patch, corpus.revision(), corpus.seed());
-            }
+        W49Plutus plutus;
+        try (var data = resource("w49-plutus.json.gz"); var patch = resource("w49-plutus.patch")) {
+            plutus = new W49Plutus(data, patch, corpus.revision(), corpus.seed());
         }
-        ScriptPhaseEvaluator evaluator = plutus == null ? new JulcScriptPhaseEvaluator() : plutus;
         var gaps = boundaries();
         var report = new ImpReport();
         for (var suite : corpus.suites()) {
@@ -131,9 +115,9 @@ class DijkstraImpTest {
                         for (var part : step.cbor().entrySet()) fields.put(part.getKey(), read(in, part.getValue()));
                         String actual;
                         try {
-                            if (plutus != null) plutus.begin(id, fields.get("signal"));
-                            actual = replay(step, fields, evaluator);
-                            if (plutus != null) plutus.end();
+                            plutus.begin(id, fields.get("signal"));
+                            actual = replay(step, fields, plutus);
+                            plutus.end();
                         } catch (RuntimeException problem) {
                             throw new IllegalStateException(id + " " + name, problem);
                         }
@@ -146,7 +130,7 @@ class DijkstraImpTest {
             report.finish(suite);
         }
         report.write(corpus);
-        if (plutus != null) plutus.finish();
+        plutus.finish();
         assertThat(gaps).as("Unvisited exceptions").isEmpty();
     }
 

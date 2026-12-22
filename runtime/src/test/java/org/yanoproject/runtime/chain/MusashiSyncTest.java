@@ -157,8 +157,7 @@ final class MusashiSyncTest {
             follow(db, MusashiUtxoReplay.LAST);
             verifyRange(db, committee);
             MusashiUtxoReplay.bootstrapAndApply(db, committee);
-            if (Boolean.getBoolean("yano.qualifyJulcDijkstra"))
-                MusashiAtomicReplay.verify(checked, db);
+            MusashiAtomicReplay.verify(checked, db);
             hash = RawBlock.of(db.getBlockByNumber(31399L)).rawHeader().hash();
             companion = db.companion(hash);
             assertThat(verifyStored(db, hash, committee).getTransactionBodies()).hasSize(1518);

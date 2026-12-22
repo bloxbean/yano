@@ -11,6 +11,25 @@ adds three more boundaries. See the [reward comparisons](#musashi-reward-parity)
 for four real boundaries and the [W49 Imp coverage](../ledger-conformance/docs/dijkstra-imp.md)
 for independent rule execution. These are distinct checks.
 
+## Node 11.3.0
+
+Use [11.3.0](https://github.com/IntersectMBO/cardano-node/releases/tag/11.3.0)
+and [ledger 3fba3781](https://github.com/IntersectMBO/cardano-ledger/tree/3fba378154ad704ad9988594c4bc4427b65a6d5b)
+for new testnet checks. Historical runs below retain their original pins.
+The standard build now includes the CCL pre9 native evaluator and unified
+writer, JuLC batch evaluation and the full offline W49 script replay.
+No evaluator qualification switches are required. Until publication, build
+[JuLC #413](https://github.com/bloxbean/julc/pull/413) at `16662156` with
+`-Pversion=0.1.0-pre23-SNAPSHOT -PcardanoClientLibVersion=0.8.0-pre9`
+and [Yaci #289](https://github.com/bloxbean/yaci/pull/289) at `5f81bc2`
+with their Gradle `publishToMavenLocal` tasks. Run Yano with
+
+```sh
+./gradlew -PuseMavenLocal=true -PlocalJulcVersion=0.1.0-pre23-16662156-SNAPSHOT \
+  -PlocalYaciVersion=0.5.0-pre18-5f81bc2-SNAPSHOT :script-evaluators:test \
+  :ledger-conformance:test --tests '*DijkstraImpTest' :runtime:test --tests '*MusashiDijkstraTest'
+```
+
 ## Daemon qualification
 
 Use the local dependencies below with [Yaci #289](https://github.com/bloxbean/yaci/pull/289)
@@ -559,9 +578,7 @@ valid, top-level transactions within epoch 30. Keep the invalid, nested, V4,
 cost parity and cross-epoch checks separate.
 
 For an offline check, select `:runtime:test --tests '*MusashiDijkstraTest'`.
-It exercises the original 17-purpose transaction at slot 654650. Catalog
-builds must return `EraNotSupported`. The combined local dependencies and
-qualification flags must run all 17 scripts and spend all 11 regular inputs.
+It exercises the original 17-purpose transaction at slot 654650. The default build must run all 17 scripts and spend all 11 regular inputs.
 The same test checks a false validity claim and the [W49a cost vectors](../ledger-conformance/src/test/resources/dijkstra/README.md#reproduce-w49a-script-costs)
 for that transaction and four isolated V1–V4 minting programs.
 

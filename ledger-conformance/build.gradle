@@ -75,8 +75,6 @@ tasks.withType(Test).configureEach {
     }
     systemProperty 'blueprint.vectors.dir', blueprintVectorsDir
     systemProperty 'conformance.strict', strict
-    systemProperty 'yano.nativeGuardEvaluator', rootProject.ext.nativeGuards
-    systemProperty 'yano.qualifyJulcDijkstra', providers.systemProperty('yano.qualifyJulcDijkstra').getOrElse('false')
     systemProperty 'conformance.amaruTag', corpusPin('AMARU_TAG')
     // Test classes of other modules scanned for @Covers (ledger-rules' rule tests from Phase 3 on).
     systemProperty 'conformance.scan.dirs',

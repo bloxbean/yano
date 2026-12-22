@@ -21,7 +21,6 @@ import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.yanoproject.runtime.era.EraBoundary;
@@ -119,7 +118,6 @@ class SignedBlockBuilderTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
     void certifierIsEmptyAndVerifiesWithTheSameCommitteeAndHeaderReader(@TempDir Path dir) throws Exception {
         var parent = LeiosVoteFixture.read(31395);
         var key = LeiosVoteFixture.secret(1);
@@ -151,7 +149,6 @@ class SignedBlockBuilderTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
     void isolatedDijkstraSignatureCoversTheFullHeaderAndRejectedStoreRollsBackNonce() {
         var signed = isolatedDijkstraBuilder();
         var result = signed.buildBlock(0, 0, null, List.of());

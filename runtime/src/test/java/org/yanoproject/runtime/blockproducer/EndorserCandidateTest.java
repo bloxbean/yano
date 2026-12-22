@@ -11,7 +11,6 @@ import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.LeiosFetchStateBase;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgLeiosBlock;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
@@ -84,7 +83,6 @@ class EndorserCandidateTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
     void cclMustReproduceAcceptedHaskellSpendBeforeEnablingProduction() throws IOException {
         var raw = read("devnet-11.2.0/spend");
         var block = RawBlock.of(raw);
@@ -109,7 +107,6 @@ class EndorserCandidateTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
     void ordinaryWriterFitsUnifiedBytesAndWrapsTheExactHeader() throws IOException {
         var captured = RawBlock.of(read("devnet-11.2.0/spend"));
         var tx = captured.transaction(0).bytes();
@@ -135,7 +132,6 @@ class EndorserCandidateTest {
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "yano.qualifyDijkstraWriter", matches = "true")
     void executionBudgetSpansParentAndChildrenAtSelectionAndAssembly() {
         String witness = "a105a18206008207820305";
         var bytes = HexFormat.of().parseHex("83a4008001800200178183a200800180" + witness + "f6" + witness + "f6");

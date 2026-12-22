@@ -76,9 +76,7 @@ class JavaEngineFactoriesTest {
         return output;
     }
 
-    // The catalog cannot execute the input's native script and stops before comparing the phase-two flag.
-    private static final String INVALID_FLAG_AFTER_NATIVE = Boolean.getBoolean("yano.nativeGuardEvaluator")
-            ? "UTXOS.ValidationTagMismatch" : "ENGINE.EraNotSupported";
+    private static final String INVALID_FLAG_AFTER_NATIVE = "UTXOS.ValidationTagMismatch";
     private static final String ONE_INPUT_FEE = "021a00989680";
     private static final String TWO_INPUT_FEE = "021a01312d00";
 
@@ -509,8 +507,7 @@ class JavaEngineFactoriesTest {
         String scripts = "a10182" + always + requires;
         String missing = parent + child + "81" + requiring + "a0f6";
         String present = parent + child + "82" + requiring + target + "a0f6";
-        String failed = Boolean.getBoolean("yano.nativeGuardEvaluator")
-                ? "SUBUTXOW.SubScriptWitnessNotValidatingUTXOW" : "ENGINE.EraNotSupported";
+        String failed = "SUBUTXOW.SubScriptWitnessNotValidatingUTXOW";
         assertSigned(missing, scripts, failed);
         assertSigned(present, scripts, "ENGINE.EraNotSupported");
         assertSigned(parent + child + "81" + requiring + scripts + "f6", "a0", failed);
@@ -540,8 +537,7 @@ class JavaEngineFactoriesTest {
         String recipient = "a4" + parent + "021a0098968105a1" + account + "01";
         assertPv12(recipient, "UTXOW.MissingScriptWitnessesUTXOW");
         String requires = "a10181" + needsKey;
-        String failed = Boolean.getBoolean("yano.nativeGuardEvaluator")
-                ? "UTXOW.ScriptWitnessNotValidatingUTXOW" : "ENGINE.EraNotSupported";
+        String failed = "UTXOW.ScriptWitnessNotValidatingUTXOW";
         assertSigned(recipient, requires, failed);
         assertSigned(recipient, "a2" + witness(recipient).substring(2) + requires.substring(2), "ENGINE.EraNotSupported");
         String batch = "a5" + parent + "021a01312d0105a1" + account + "01" + child + requires + "f6";
