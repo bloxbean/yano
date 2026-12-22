@@ -59,11 +59,11 @@ echo "haskell caught up to yano tip in: ${CAUGHT:-NOT within 60}s"
 [ -n "$CAUGHT" ] || FAIL+=(haskell-catchup)
 echo "haskell first chain extended: $(grep -m1 -oE 'Chain extended, new tip: [0-9a-f]+ at slot [0-9]+' "$RUN/haskell.log")"
 sleep 10
-ht=$(hs_tip "$HS"); hblk=$(echo "$ht" | jq -r .block); hhash=$(echo "$ht" | jq -r .hash)
+ht=$(hs_tip "$HS"); hblk=$(echo "$ht" | jq -r .block); hhash=$(echo "$ht" | jq -r '.hash // empty')
 yhash=$(curl -s "http://localhost:$HTTP_A/api/v1/blocks/$hblk" | jq -r '.hash // empty')
 echo "final haskell tip: $(echo "$ht" | jq -c .) yano tip: $(yano_tip $HTTP_A)"
-echo "hash match at block $hblk: $([ "$hhash" = "$yhash" ] && echo yes || echo NO)"
-[ "$hhash" = "$yhash" ] || FAIL+=(hash)
+echo "hash match at block $hblk: $([ -n "$hhash" ] && [ "$hhash" = "$yhash" ] && echo yes || echo NO)"
+[ -n "$hhash" ] && [ "$hhash" = "$yhash" ] || FAIL+=(hash)
 HERR=$(grep -iE 'error|invalid|reject' "$RUN/haskell.log" | grep -vE 'Node configuration|EKGView|TraceNoLedgerView')
 echo "haskell error-like lines: $(printf '%s' "$HERR" | grep -c .)"; printf '%s\n' "$HERR" | cut -c1-260 | head -5
 [ -z "$HERR" ] || FAIL+=(haskell-errors)

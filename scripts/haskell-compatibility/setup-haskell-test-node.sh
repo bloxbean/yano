@@ -174,6 +174,16 @@ ${DIJKSTRA_LINE:+$DIJKSTRA_LINE
   "TargetNumberOfEstablishedPeers": 40,
   "TargetNumberOfKnownPeers": 100,
   "TargetNumberOfRootPeers": 100,
+EOF
+if version_ge "$(current_version)" "11.3.0"; then
+  cat >> "$HASKELL_NODE_DIR/configuration.json" <<'EOF'
+  "UseTraceDispatcher": true,
+  "TraceOptions": {
+    "": {"severity": "Info", "detail": "DNormal", "backends": ["Stdout MachineFormat"]}
+  },
+EOF
+else
+  cat >> "$HASKELL_NODE_DIR/configuration.json" <<'EOF'
   "TraceAcceptPolicy": true,
   "TraceBlockFetchClient": true,
   "TraceBlockFetchDecisions": true,
@@ -262,6 +272,9 @@ ${DIJKSTRA_LINE:+$DIJKSTRA_LINE
     }
   ],
   "TraceChainDB": true,
+EOF
+fi
+cat >> "$HASKELL_NODE_DIR/configuration.json" <<'EOF'
   "MinBigLedgerPeersForTrustedState": 0
 }
 EOF

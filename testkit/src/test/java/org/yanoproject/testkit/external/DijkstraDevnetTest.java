@@ -142,9 +142,6 @@ class DijkstraDevnetTest {
         Path vrf = Files.copy(source.resolve("vrf.skey"), work.resolve("vrf.skey"));
         Files.setPosixFilePermissions(vrf, PosixFilePermissions.fromString("rw-------"));
         var config = (ObjectNode) JSON.readTree(node.buildConfigurationJson());
-        config.put("UseTraceDispatcher", true);
-        config.putObject("TraceOptions").putObject("").put("severity", "Info").put("detail", "DNormal")
-                .putArray("backends").add("Stdout MachineFormat");
         if (fork) config.put("TestDijkstraHardForkAtEpoch", 1);
         JSON.writeValue(work.resolve("config.json").toFile(), config);
         Files.writeString(work.resolve("topology.json"), """

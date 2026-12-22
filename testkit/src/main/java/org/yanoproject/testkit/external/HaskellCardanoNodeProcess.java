@@ -375,6 +375,18 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
                   "TargetNumberOfEstablishedPeers": 40,
                   "TargetNumberOfKnownPeers": 100,
                   "TargetNumberOfRootPeers": 100,
+                  "MinBigLedgerPeersForTrustedState": 0,
+                %s}
+                """.formatted(alonzoPath, byronPath, conwayPath, dijkstraLine, shelleyPath, tracingConfiguration());
+    }
+
+    private String tracingConfiguration() {
+        return versionAtLeast(version, "11.3.0") ? """
+                  "UseTraceDispatcher": true,
+                  "TraceOptions": {
+                    "": {"severity": "Info", "detail": "DNormal", "backends": ["Stdout MachineFormat"]}
+                  }
+                """ : """
                   "TraceBlockFetchClient": true,
                   "TraceBlockFetchDecisions": true,
                   "TraceBlockFetchProtocol": true,
@@ -395,7 +407,6 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
                   "TurnOnLogMetrics": false,
                   "TurnOnLogging": true,
                   "UseTraceDispatcher": false,
-                  "MinBigLedgerPeersForTrustedState": 0,
                   "defaultBackends": ["KatipBK"],
                   "defaultScribes": [["StdoutSK", "stdout"]],
                   "minSeverity": "Info",
@@ -418,8 +429,7 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
                     "scRotation": null
                   }],
                   "TraceChainDB": true
-                }
-                """.formatted(alonzoPath, byronPath, conwayPath, dijkstraLine, shelleyPath);
+                """;
     }
 
     String buildTopologyJson(int yanoN2nPort) {

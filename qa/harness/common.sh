@@ -96,8 +96,8 @@ prepare_haskell() { # <hs_dir> <yano_n2n_port> <genesis_dir>
   cp "$src/tip.sh" "$hs/"
   cp "$src/files/dijkstra-genesis.json" "$hs/files/"
   for g in shelley byron alonzo conway; do cp "$gdir/$g-genesis.json" "$hs/files/"; done
-  jq --argjson ekg $HS_EKG --argjson prom $HS_PROM \
-    '.hasEKG = $ekg | .hasPrometheus = ["127.0.0.1", $prom]' "$src/configuration.json" > "$hs/configuration.json"
+  python3 "$REPO/scripts/haskell-compatibility/prepare-instance.py" \
+    "$src/configuration.json" "$hs/configuration.json" "$HS_EKG" "$HS_PROM" || return 1
   sed "s/13337/$yport/g" "$src/files/topology.json" > "$hs/files/topology.json"
 }
 
