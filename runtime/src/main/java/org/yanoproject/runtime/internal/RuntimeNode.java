@@ -1,6 +1,8 @@
 package org.yanoproject.runtime.internal;
 
+import org.yanoproject.runtime.chain.DijkstraFollower;
 import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.runtime.producer.ProducerMode;
 import org.yanoproject.runtime.genesis.DijkstraGenesis;
 import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
@@ -223,6 +225,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     private final int serverPort;
 
     // Block producer (devnet, slot-leader, or time-travel strategy)
+    private DijkstraFollower dijkstraDevnet;
     private final ProducerSubsystem producerSubsystem = new ProducerSubsystem();
     private final ProducerStartupCoordinator producerStartupCoordinator;
     private final ProducerStartupPlan producerStartupPlanOverride;
@@ -1084,7 +1087,11 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                 if (genesisConfig != null && (config.isEnableBlockProducer() || config.isEnableBootstrap())) {
                     EraBoundary.requireSupportedProtocol(genesisConfig.getProtocolVersionMajor());
                     var shelley = genesisConfig.getShelleyGenesisData();
-                    if (shelley != null) EraBoundary.requireSupportedProtocol(shelley.protocolMajor());
+                    if (shelley != null && dijkstraDevnet == null)
+                        EraBoundary.requireSupportedProtocol(shelley.protocolMajor());
+                    if (dijkstraDevnet != null && (shelley == null || shelley.protocolMajor() != 12
+                            || !dijkstraDevnet.accounts().getParamTracker().startsInDijkstra()))
+                        throw new IllegalStateException("Dijkstra devnet requires PV12 Shelley genesis");
                 }
                 utxoSubsystem.initializeOrValidateFullStateGenesis(
                         genesisConfig, config.getProtocolMagic());
@@ -1599,7 +1606,17 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             ledgerStateSubsystem.setDijkstraUpgrade(upgrade);
             if (configuredDijkstra() && config.isEnableClient() && !config.isEnablePipelinedSync())
                 throw new IllegalStateException("Dijkstra requires pipelined sync");
-            syncSubsystem.setDijkstraFollower(ledgerStateSubsystem.dijkstraFollower(validationEngines));
+            var dijkstra = ledgerStateSubsystem.dijkstraFollower(validationEngines);
+            if (dijkstra != null && config.isEnableBlockProducer()) {
+                if (!config.isDevMode() || config.isEnableClient() || config.isEnableBootstrap()
+                        || producerStartupPlan().mode() != ProducerMode.DEVNET || config.getStartEpoch() != 0
+                        || !DevnetBlockBuilderFactory.hasConfiguredProducerKeys(config))
+                    throw new IllegalStateException("Dijkstra production requires a standalone signed devnet at epoch zero");
+                if (chainState.getTip() != null && dijkstra.chain().getEraStartSlot(Era.Dijkstra.value).isEmpty())
+                    throw new IllegalStateException("Use a fresh Dijkstra devnet database");
+                dijkstraDevnet = dijkstra;
+            }
+            syncSubsystem.setDijkstraFollower(dijkstra);
             serveSubsystem.configureLeios(upgrade, this::slotToUnixTime);
             checkStoredEra();
         }
@@ -2130,6 +2147,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         if (nonceStore != null) {
             nonceStore.storeEpochNonce(nonceState.getCurrentEpoch(), nonceState.getEpochNonce());
         }
+        if (dijkstraDevnet != null) epochNonceState = nonceState;
     }
 
     /**
@@ -2286,14 +2304,15 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     }
 
     /**
-     * Fresh devnet shortcut: mark Conway era at slot 0 so EraProviderImpl treats the
+     * Fresh devnet shortcut: mark the initial era at slot 0 so EraProviderImpl treats the
      * devnet as Conway-or-later from genesis. This is intentional for devnets that
      * start post-bootstrap with PV10+ behavior — not generic Conway detection for synced chains.
      */
     private void setConwayEraStartIfFreshStart(boolean freshStart) {
         EraMetadataStore eraMetadataStore = eraMetadataStoreOrNull();
         if (freshStart && eraMetadataStore != null) {
-            eraMetadataStore.setEraStartSlot(Era.Conway.value, 0);
+            var era = dijkstraDevnet == null ? Era.Conway : Era.Dijkstra;
+            eraMetadataStore.setEraStartSlot(era.value, 0);
         }
     }
 
@@ -2313,7 +2332,9 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
      * Does NOT call start() — caller controls configuration and start timing.
      */
     private DevnetBlockProducer createLiveDevnetProducer(DevnetBlockBuilder blockBuilder) {
-        return devnetProducerFactory().createLive(blockBuilder, devnetProducerSettings());
+        var producer = devnetProducerFactory().createLive(blockBuilder, devnetProducerSettings());
+        if (dijkstraDevnet != null) producer.enableDijkstraDevnet(dijkstraDevnet);
+        return producer;
     }
 
     /**

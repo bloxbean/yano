@@ -35,6 +35,19 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     private final long slotsPerKESPeriod;
     private final long maxKESEvolutions;
     private PendingNonceCommit pendingNonceCommit;
+    private boolean dijkstraDevnet;
+
+    void enableDijkstraDevnet() {
+        dijkstraDevnet = true;
+    }
+
+    @Override
+    protected ProtocolVersion resolveProtocolVersion(long slot) {
+        if (!dijkstraDevnet) return super.resolveProtocolVersion(slot);
+        var version = protocolVersionSupplier.getProtocolVersion(slot);
+        if (version.major() != 12) throw new IllegalStateException("Expected PV12 on Dijkstra devnet");
+        return version;
+    }
 
     // Derived from keys
     private final byte[] issuerVkey;   // 32 bytes — cold verification key from opcert

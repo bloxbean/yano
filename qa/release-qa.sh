@@ -35,6 +35,8 @@ docker-dist|docker|jvm|Docker Compose bundle on devnet: launcher, mounts, API, s
 docker-public|docker-public|jvm|Docker Compose bundle on preprod, preview and mainnet|75|qa/harness/docker-public.sh
 haskell-dijkstra-sync-jvm|dijkstra|jvm|11.3.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh jvm
 haskell-dijkstra-sync-native|dijkstra|native|11.3.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh native
+haskell-dijkstra-devnet-jvm|dijkstra|jvm|Standalone PV12 devnet with 11.3.0 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh jvm
+haskell-dijkstra-devnet-native|dijkstra|native|Standalone PV12 devnet with 11.3.0 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh native
 dijkstra-reference-jvm|dijkstra|jvm|Dijkstra transition and Musashi offline replay|15|qa/harness/dijkstra-reference.sh
 ledger-rules-native|ledger-rules|native|Validation engines: JVM vs native parity (java-julc, java-scalus, scalus; PV 9-11)|90|qa/harness/ledger-rules-native-parity.sh'
 DEFAULT_CATEGORIES=l1,e2e,compat,docker
@@ -228,7 +230,7 @@ EOF
   case " $BUILD_FAILED " in *" jvm "*) [ "$mode" = jvm ] && blocked="JVM build failed" ;; esac
   [ -z "$blocked" ] && [ "$mode" = jvm ] && [ ! -f "$QA_BIN/yano.jar" ] && blocked="no JVM jar"
   case $id in docker-*) [ "$DOCKER_OK" = 1 ] || blocked="Docker is not running" ;; esac
-  case $id in haskell-sync-*|haskell-dijkstra-sync-*|past-time-travel-*|sparse-backfill)
+  case $id in haskell-sync-*|haskell-dijkstra-sync-*|haskell-dijkstra-devnet-*|past-time-travel-*|sparse-backfill)
     [ "$HASKELL_OK" = 1 ] || blocked="Haskell node setup incomplete: $HASKELL_MISSING missing" ;; esac
   if [ -n "$blocked" ]; then
     say "SKIP  $id ($blocked)"; write_result "$id" "$cat" "$mode" "$title" BLOCKED "$blocked" 0 0 "$started"; continue

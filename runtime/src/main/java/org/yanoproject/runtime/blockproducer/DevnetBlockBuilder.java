@@ -28,7 +28,7 @@ import java.util.Objects;
  * No real cryptography — uses dummy zero-filled byte arrays of correct lengths.
  * <p>
  * Produces two outputs per block:
- * - Full CCL block (type 7 for Conway or 8 for the isolated Dijkstra writer)
+ * - Full CCL block (type 7 for Conway or 8 for Dijkstra)
  * - ChainSync header [headerType, tag24(serialized_header_array)]
  */
 @Slf4j
@@ -47,7 +47,7 @@ public class DevnetBlockBuilder {
     private static final long DEFAULT_PROTOCOL_MAJOR = 10;
     private static final long DEFAULT_PROTOCOL_MINOR = 2;
 
-    private final ProtocolVersionSupplier protocolVersionSupplier;
+    protected final ProtocolVersionSupplier protocolVersionSupplier;
     private final BlockBodySizeLimitSupplier blockBodySizeLimitSupplier;
 
     public DevnetBlockBuilder() {

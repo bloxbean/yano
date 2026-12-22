@@ -280,17 +280,21 @@ class MusashiForkTest {
 
         private PipelineDataListener delivery;
 
+        DijkstraFollower dijkstraLedger() {
+            return new DijkstraFollower(chain, accounts, utxo, transition, (slot, view) -> {
+                var params = view.protocolParams().require("ledger parameters");
+                return new ValidationEnv(slot, epochs.slotToEpoch(slot), params.getProtocolMajorVer(),
+                        params.getProtocolMinorVer(), NetworkId.TESTNET, slots, new byte[32]);
+            });
+        }
+
         private PipelineDataListener pipeline() {
             var client = DefaultPeerClientFactory.supervisedLeios().create(new PeerEndpoint("localhost", 3001, 164), Point.ORIGIN);
             var manager = new BodyFetchManager(client, chain, bus);
             manager.setEpochParamProvider(accounts.getParamTracker());
             manager.setGenesisBootstrapDataSupplier(ledger::currentGenesisBootstrapData);
             manager.initializePreviousEpoch(epoch);
-            manager.setDijkstraFollower(new DijkstraFollower(chain, accounts, utxo, transition, (slot, view) -> {
-                var params = view.protocolParams().require("ledger parameters");
-                return new ValidationEnv(slot, epochs.slotToEpoch(slot), params.getProtocolMajorVer(),
-                        params.getProtocolMinorVer(), NetworkId.TESTNET, slots, new byte[32]);
-            }));
+            manager.setDijkstraFollower(dijkstraLedger());
             var listener = new PipelineDataListener(null, manager, new PeerSessionCallbacks() {
                 public void resumeBodyFetchOnHeaderFlow() {}
                 public void updateSyncProgress(long slot, long number) {

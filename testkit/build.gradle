@@ -8,6 +8,13 @@ dependencies {
     implementation libs.slf4j.api
 }
 
+tasks.named('processResources') {
+    from(rootProject.file('app/config/network/devnet-dijkstra/dijkstra-genesis.json')) {
+        into 'dijkstra'
+        rename { 'genesis-11.3.0.json' }
+    }
+}
+
 publishing {
     publications {
         mavenJava(MavenPublication) {

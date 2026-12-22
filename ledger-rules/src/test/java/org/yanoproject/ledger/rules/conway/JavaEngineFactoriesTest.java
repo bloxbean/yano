@@ -790,6 +790,13 @@ class JavaEngineFactoriesTest {
             var admission = new TxValidationRequest(wire, base, env, TxValidationRequest.Rule.MEMPOOL, origin, null);
             assertThat(engine.validate(admission)).isInstanceOf(TxValidationOutcome.Valid.class);
         }
+        var candidate = new TxValidationRequest(wire, base, env, TxValidationRequest.Rule.LEDGER,
+                TxValidationRequest.Origin.BLOCK_BUILD, null);
+        assertThat(EngineTestSupport.names(engine.validate(candidate))).containsExactly("ENGINE.EraNotSupported");
+        engine.enableDijkstraDevnet();
+        assertThat(engine.validate(candidate)).isInstanceOf(TxValidationOutcome.Valid.class);
+        assertThat(engine.validate(new TxValidationRequest(bytes, base, env, candidate.rule(),
+                candidate.origin(), null)).isValid()).isFalse();
         for (var historical : List.of(DijkstraProfile.W49, DijkstraProfile.DIJKSTRA_11_2)) {
             var request = TxValidationRequest.dijkstraSync(bytes, base, env.withDijkstraProfile(historical));
             var replay = engine.validate(request);

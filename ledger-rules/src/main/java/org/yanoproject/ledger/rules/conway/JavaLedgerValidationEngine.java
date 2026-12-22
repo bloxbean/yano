@@ -74,6 +74,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
 
     private final String name;
     private volatile DijkstraProfile admissionProfile;
+    private volatile boolean dijkstraDevnet;
 
     private final ScriptPhaseEvaluator evaluator;
     private final ConwayLedgerConstants constants;
@@ -112,6 +113,13 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
     /** Called during node startup only after the configured genesis and ledger prerequisites have been checked. */
     public void enableDijkstraAdmission(DijkstraProfile profile) {
         admissionProfile = Objects.requireNonNull(profile);
+    }
+
+    /** Permit LEDGER revalidation of admitted wire transactions for standalone PV12 production. */
+    public void enableDijkstraDevnet() {
+        if (admissionProfile != DijkstraProfile.CURRENT)
+            throw new IllegalStateException("Block selection requires current Dijkstra admission");
+        dijkstraDevnet = true;
     }
 
     /** @return this engine with other hardcoded constants (conformance fixtures that move them) */
@@ -154,7 +162,9 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         var profile = admissionProfile;
         boolean admission = major == 12 && profile != null && request.rule() == TxValidationRequest.Rule.MEMPOOL
                 && (request.origin() == TxValidationRequest.Origin.LOCAL || request.origin() == TxValidationRequest.Origin.PEER);
-        if (follower || admission) {
+        boolean selection = major == 12 && dijkstraDevnet && request.rule() == TxValidationRequest.Rule.LEDGER
+                && request.origin() == TxValidationRequest.Origin.BLOCK_BUILD;
+        if (follower || admission || selection) {
             if ((follower && request.origin() != TxValidationRequest.Origin.SYNC) || major != 12 || env.protocolMajor() != 12)
                 return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported("PV12 required"));
             if (params.getProtocolMajorVer() == null || !Objects.equals(params.getProtocolMinorVer(), env.protocolMinor()))
@@ -162,14 +172,14 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
                         "Dijkstra protocol version missing or inconsistent with the ticked view"));
         }
         if (major == 12) {
-            if (admission) {
+            if (admission || selection) {
                 if (RawTx.of(txCbor).span().size() != 3)
                     return engine(DECODING_FAILURE, "Dijkstra mempool transactions omit the block validity flag");
                 env = env.withDijkstraProfile(profile);
             }
             var result = DijkstraChecks.assess(txCbor, env, view, params, evaluator, request.rule());
             if (result instanceof DijkstraChecks.Rejected rejected) return new TxValidationOutcome.Invalid(rejected.failures());
-            if (!follower && !admission) return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported(
+            if (!follower && !admission && !selection) return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported(
                     "PV12 requires configured admission or an explicit Dijkstra follower request"));
             var applied = (DijkstraChecks.Applied) result;
             var effects = applied.effects();

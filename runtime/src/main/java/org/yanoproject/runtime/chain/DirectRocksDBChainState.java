@@ -626,8 +626,9 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
     }
 
     // Persist the era and its first body together so startup can replay genesis after a crash.
-    synchronized void storeDijkstraGenesis(byte[] hash, long slot, byte[] block) {
+    synchronized void storeDijkstraGenesis(byte[] hash, long slot, byte[] block, byte[] localHeader) {
         try (var batch = new WriteBatch(); var options = new WriteOptions()) {
+            if (localHeader != null) stageHeader(batch, hash, 0L, slot, localHeader);
             batch.put(metadataHandle, eraStartKey(Era.Dijkstra.getValue()), longToBytes(slot));
             stageBody(batch, hash, 0, slot, block, null);
             db.write(options, batch);
@@ -667,6 +668,24 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         }
     }
 
+    void stageHeader(WriteBatch batch, byte[] blockHash, Long blockNumber, Long slot, byte[] blockHeader)
+            throws RocksDBException {
+        // Store header
+        batch.put(headersHandle, blockHash, blockHeader);
+        ChainTip newHeaderTip = new ChainTip(slot, blockHash, blockNumber);
+        batch.put(metadataHandle, HEADER_TIP_KEY, serializeChainTip(newHeaderTip));
+
+        // If we successfully extracted slot and block number, update indices
+        if (slot != null && blockNumber != null) {
+            updateChainState(batch, blockHash, blockNumber, slot);
+            // MAIN header path (default): also update number -> slot mapping
+            batch.put(slotByNumberHandle, longToBytes(blockNumber), longToBytes(slot));
+            if (log.isDebugEnabled()) {
+                log.debug("Updated Metadata: slot={}, blockNumber={}", slot, blockNumber);
+            }
+        }
+    }
+
     @Override
     public void storeBlockHeader(byte[] blockHash, Long blockNumber, Long slot, byte[] blockHeader) {
         try {
@@ -691,20 +710,7 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
             // Use write batch for atomic updates
             try (WriteBatch batch = new WriteBatch();
                  WriteOptions writeOptions = new WriteOptions()) {
-                // Store header
-                batch.put(headersHandle, blockHash, blockHeader);
-                ChainTip newHeaderTip = new ChainTip(slot, blockHash, blockNumber);
-                batch.put(metadataHandle, HEADER_TIP_KEY, serializeChainTip(newHeaderTip));
-
-                // If we successfully extracted slot and block number, update indices
-                if (slot != null && blockNumber != null) {
-                    updateChainState(batch, blockHash, blockNumber, slot);
-                    // MAIN header path (default): also update number -> slot mapping
-                    batch.put(slotByNumberHandle, longToBytes(blockNumber), longToBytes(slot));
-                    if (log.isDebugEnabled()) {
-                        log.debug("Updated Metadata: slot={}, blockNumber={}", slot, blockNumber);
-                    }
-                }
+                stageHeader(batch, blockHash, blockNumber, slot, blockHeader);
 
                 // Write batch atomically; replacing a different canonical entry is a mutation.
                 writeHeaderBatch(writeOptions, batch, blockNumber, slot, blockHash);

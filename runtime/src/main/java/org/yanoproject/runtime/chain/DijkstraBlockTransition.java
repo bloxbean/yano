@@ -134,6 +134,11 @@ public final class DijkstraBlockTransition {
 
     Committed commit(DirectRocksDBChainState chain, DefaultAccountStateStore accounts, DefaultUtxoStore utxos,
                      RawHeader parent, byte[] body, byte[] data, ValidationEnvFactory environments) {
+        return commit(chain, accounts, utxos, parent, body, data, environments, null);
+    }
+
+    Committed commit(DirectRocksDBChainState chain, DefaultAccountStateStore accounts, DefaultUtxoStore utxos,
+                     RawHeader parent, byte[] body, byte[] data, ValidationEnvFactory environments, byte[] localHeader) {
         var gate = chain.canonicalStateGate();
         byte[] bytes = body.clone();
         byte[] companion = data == null ? null : data.clone();
@@ -166,11 +171,18 @@ public final class DijkstraBlockTransition {
                     var tip = chain.getTip();
                     var selected = chain.getBlockHeaderByNumber(header.blockNumber());
                     if (tip == null || tip.getBlockNumber() != parent.blockNumber() || tip.getSlot() != parent.slot()
-                            || !Arrays.equals(tip.getBlockHash(), parent.hash()) || selected == null
-                            || !Arrays.equals(selected, chain.getBlockHeader(header.hash())))
+                            || !Arrays.equals(tip.getBlockHash(), parent.hash()))
+                        throw new LedgerStateUnavailableException("Ranking block does not extend the ledger tip");
+                    if (localHeader != null) {
+                        var head = chain.getHeaderTip();
+                        if (selected != null || head == null || !Arrays.equals(head.getBlockHash(), parent.hash()))
+                            throw new LedgerStateUnavailableException("Devnet header tip differs from ledger tip");
+                    } else if (selected == null || !Arrays.equals(selected, chain.getBlockHeader(header.hash())))
                         throw new LedgerStateUnavailableException("Ranking block does not extend the selected point");
                     try (var batch = new WriteBatch()) {
                         var database = (RocksDB) chain.getDb();
+                        if (localHeader != null)
+                            chain.stageHeader(batch, header.hash(), header.blockNumber(), header.slot(), localHeader);
                         chain.stageBody(batch, header.hash(), header.blockNumber(), header.slot(), bytes, companion);
                         accounts.stageDijkstraBlock(database, batch, point, event, fees);
                         utxos.applyDijkstraBlock(database, batch, point, event);

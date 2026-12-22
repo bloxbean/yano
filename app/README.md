@@ -44,6 +44,11 @@ development snapshots. Repeat these checks when snapshots move.
 
 ## Quick Start — Devnet Mode
 
+`./yano.sh start:devnet` runs Conway. For an experimental single-node PV12
+chain, run `./yano.sh start:devnet-dijkstra`. See the [separate data
+directories and verification steps](../qa/dijkstra.md#standalone-dijkstra-devnet).
+
+
 Runs a local block producer (protocol magic 42) with pre-funded genesis addresses:
 
 ```bash

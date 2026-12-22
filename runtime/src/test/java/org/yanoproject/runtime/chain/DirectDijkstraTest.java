@@ -1,11 +1,13 @@
 package org.yanoproject.runtime.chain;
 
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.yanoproject.api.events.RollbackEvent;
 import org.yanoproject.api.util.DijkstraProfile;
+import org.yanoproject.runtime.sync.validation.BodyValidationException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,6 +42,34 @@ class DirectDijkstraTest {
         try (var node = open()) {
             assertThat(node.chain.getTip().getBlockNumber()).isZero();
             assertThat(node.applyDijkstra(Files.readAllBytes(root().resolve("w51-1.cbor")), null)).isZero();
+            assertThat(node.chain.getTip().getBlockNumber()).isOne();
+        }
+    }
+
+    @Test
+    void producerSelectsOnlyCheckedSuccessors() throws Exception {
+        try (var node = open()) {
+            byte[] first = Files.readAllBytes(root().resolve("w51-0.cbor"));
+            byte[] next = Files.readAllBytes(root().resolve("w51-1.cbor"));
+            byte[] hash = RawBlock.of(next).rawHeader().hash();
+            node.applyDijkstra(first, null);
+            var ledger = node.dijkstraLedger();
+            var gate = node.chain.canonicalStateGate();
+            assertThatThrownBy(() -> ledger.commitDevnetBlock(next, hash))
+                    .hasMessageContaining("canonical write");
+            gate.runWrite(() -> {
+                assertThatThrownBy(() -> ledger.commitDevnetBlock(next, new byte[32]))
+                        .isInstanceOf(BodyValidationException.class).hasMessageContaining("header hash mismatch");
+                assertThat(node.chain.getBlockHeaderByNumber(1L)).isNull();
+                assertThat(node.chain.getTip().getBlockNumber()).isZero();
+                assertThat(node.utxo.getLastAppliedBlock()).isZero();
+                assertThat(ledger.commitDevnetBlock(next, hash)).isNotNull();
+            });
+            assertThat(node.chain.getHeaderTip().getBlockHash()).isEqualTo(hash);
+            assertThat(node.chain.getTip().getBlockHash()).isEqualTo(hash);
+            assertThat(node.utxo.getLastAppliedBlock()).isOne();
+        }
+        try (var node = open()) {
             assertThat(node.chain.getTip().getBlockNumber()).isOne();
         }
     }

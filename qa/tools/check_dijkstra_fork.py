@@ -20,12 +20,13 @@ def compare(root, tag, era, epoch, major, proposal):
     check("height", tip["block"], block["height"])
     check("slot", tip["slot"], block["slot"])
     check("block era", 7 if era == "Conway" else 8, block["era"])
-    producer, upstream = read("producer"), read("upstream")
-    check("producer era", era, producer["era"])
-    check("producer epoch", epoch, producer["epoch"])
-    check("producer hash length", 64, len(producer["hash"]))
-    check("upstream block hash", producer["hash"], upstream["hash"])
-    check("upstream height", producer["block"], upstream["height"])
+    if proposal != "direct":
+        producer, upstream = read("producer"), read("upstream")
+        check("producer era", era, producer["era"])
+        check("producer epoch", epoch, producer["epoch"])
+        check("producer hash length", 64, len(producer["hash"]))
+        check("upstream block hash", producer["hash"], upstream["hash"])
+        check("upstream height", producer["block"], upstream["height"])
     ref, params = read("reference"), read("params")
     check("enacted protocol", major, ref["protocolVersion"]["major"])
     check("Yano protocol", major, params["protocol_major_ver"])
@@ -50,12 +51,13 @@ def compare(root, tag, era, epoch, major, proposal):
         accounts = ledger["delegationState"]["dstate"]["accounts"]
         check("rewards", {k: v["balance"] for k, v in accounts.items()},
               {"keyHash-" + a["credential"]: int(a["reward_balance"]) for a in read("accounts")})
-    ratify = ledger["utxoState"]["ppups"]["nextRatifyState"]
-    action = {"txId": proposal, "govActionIx": 0}
-    if epoch == 1:
-        check("ratification", action, ratify["enactedGovActions"][0]["actionId"])
-    if epoch >= 2:
-        check("enactment", action, ratify["nextEnactState"]["prevGovActionIds"]["HardFork"])
+    if proposal != "direct":
+        ratify = ledger["utxoState"]["ppups"]["nextRatifyState"]
+        action = {"txId": proposal, "govActionIx": 0}
+        if epoch == 1:
+            check("ratification", action, ratify["enactedGovActions"][0]["actionId"])
+        if epoch >= 2:
+            check("enactment", action, ratify["nextEnactState"]["prevGovActionIds"]["HardFork"])
     print(f"{era} epoch {epoch} PV{major} block {tip['block']} matched {tip['hash']}")
 
 

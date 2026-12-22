@@ -280,7 +280,7 @@ cat >> "$HASKELL_NODE_DIR/configuration.json" <<'EOF'
 EOF
 
 if version_ge "$(current_version)" "11.3.0"; then
-  cp "$PROJECT_ROOT/testkit/src/main/resources/dijkstra/genesis-11.3.0.json" "$HASKELL_NODE_DIR/files/dijkstra-genesis.json"
+  cp "$PROJECT_ROOT/app/config/network/devnet-dijkstra/dijkstra-genesis.json" "$HASKELL_NODE_DIR/files/dijkstra-genesis.json"
 else
 cat > "$HASKELL_NODE_DIR/files/dijkstra-genesis.json" <<'EOF'
 {

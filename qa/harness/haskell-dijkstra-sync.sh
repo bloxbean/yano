@@ -11,17 +11,7 @@ SOURCE=$REPO/app/config/network/devnet/pv10
 CLI=$HASKELL_NODE_DIR/bin/cardano-cli
 assert_ports_free "$HTTP_A" "$N2N_A" "$N2N_B" "$HS_PORT" || exit 2
 mkdir -p "$RUN"
-"$HASKELL_NODE_DIR/bin/cardano-node" --version > "$RUN/version.txt"
-grep -q 7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917 "$RUN/version.txt" &&
-  cmp -s "$HASKELL_NODE_DIR/files/dijkstra-genesis.json" "$REPO/testkit/src/main/resources/dijkstra/genesis-11.3.0.json" || {
-  echo "VERDICT: BLOCKED (requires cardano-node 11.3.0 and its genesis)"; exit 2;
-}
-umask 077
-KEYS=$(mktemp -d)
-trap 'set +e; kill_tracked; rm -rf "$KEYS"' EXIT
-"$CLI" address key-gen --verification-key-file "$KEYS/pay.vkey" --signing-key-file "$KEYS/pay.skey"
-PAYMENT=$("$CLI" address key-hash --payment-verification-key-file "$KEYS/pay.vkey")
-ADDR=$("$CLI" address build --payment-verification-key-file "$KEYS/pay.vkey" --testnet-magic 42)
+prepare_dijkstra_fixture
 mkdir "$G"
 cp "$SOURCE/alonzo-genesis.json" "$G/"
 # Private zero thresholds let a single producer enact a real hard fork without voting keys.
@@ -109,13 +99,7 @@ checkpoint() {
     echo "VERDICT: FAIL (Yano did not receive producer block $block at $tag)"
     exit 1
   fi
-  curl -fsS "$API/epochs/latest/parameters" > "$RUN/$tag-params.json"
-  curl -fsS "$API/node/epoch-nonce" > "$RUN/$tag-nonce.json"
-  query protocol-parameters > "$RUN/$tag-reference.json"
-  query protocol-state > "$RUN/$tag-protocol.json"
-  query ledger-state > "$RUN/$tag-ledger.json"
-  curl -fsS "$API/epochs/latest/adapot" > "$RUN/$tag-pots.json"
-  curl -fsS "$API/accounts/registrations" > "$RUN/$tag-accounts.json"
+  capture_dijkstra_ledger "$tag"
   python3 "$REPO/qa/tools/check_dijkstra_fork.py" "$RUN" "$tag" "$era" "$epoch" "$version" "$PROPOSAL"
 }
 

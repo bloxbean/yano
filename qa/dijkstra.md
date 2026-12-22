@@ -30,6 +30,42 @@ with their Gradle `publishToMavenLocal` tasks. Run Yano with
   :ledger-conformance:test --tests '*DijkstraImpTest' :runtime:test --tests '*MusashiDijkstraTest'
 ```
 
+### Standalone Dijkstra devnet
+
+Run `./yano.sh start:devnet-dijkstra` in an extracted JVM or native ZIP.
+This is a single local Yano producer. It starts at PV12 without an upstream,
+using magic 42 and the development signing keys. Haskell is optional and
+only used for independent validation. The default `start:devnet` stays
+on Conway. Use one at a time on the default ports 7070 and 13337.
+
+The profile has a writable Shelley genesis, a separate Byron genesis and
+its own `chainstate-devnet-dijkstra` and `history-devnet-dijkstra`. The
+Alonzo and Conway files come from the existing private Haskell fixtures.
+The [Dijkstra file](../app/config/network/devnet-dijkstra/dijkstra-genesis.json)
+is the unmodified [11.3.0 testnet template](https://github.com/IntersectMBO/cardano-node/blob/7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917/configuration/cardano/testnet-template-dijkstra.json).
+Its SHA-256 is `a1e766a099b5696a9a93d0a69ac5082fad53722480878de2d5b233f0ea52a882`.
+Keep the generated system start with the database on restart. Use a fresh
+extraction for a new chain. Never reuse the Conway database or development
+keys on a public network.
+
+```sh
+curl -fsS http://127.0.0.1:7070/api/v1/epochs/latest/parameters | jq '.protocol_major_ver, (.cost_models_raw.PlutusV4 | length)'
+curl -fsS http://127.0.0.1:7070/api/v1/node/tip
+```
+
+Expect 12, 369 and an advancing tip. This profile produces ordinary ranking
+blocks. Certified blocks, voting, public production, slot-leader mode and
+past-time-travel startup remain outside this profile.
+
+To check interoperability, run the [QA jobs](README.md#dijkstra-reference-checks).
+The receiver starts at Dijkstra epoch zero with the producer's finalized
+genesis files. A private genesis input funds a signed payment. Check its
+output on the receiver, duplicate rejection in Yano and matching block
+hashes, nonces, cost models and epoch balances through a producer restart.
+The fixture uses 400 slots per epoch and k=40 so the producer can restart
+within the 120-slot forecast window. A synthetic local faucet injection
+is invisible to independent peers.
+
 ### Governance fork on cardano-node 11.3.0
 
 Use [the separate sync jobs](README.md#dijkstra-reference-checks) to run the same

@@ -93,6 +93,8 @@ public final class LedgerStateSubsystem implements Subsystem {
             throw new IllegalStateException("Dijkstra sync requires RocksDB, UTxO, accounts, AdaPot, governance, rewards, stake snapshots, epoch parameters and java-julc");
         var epochs = effectiveEpochParamProvider().getEpochSlotCalc();
         engine.enableDijkstraAdmission(accounts.dijkstraProfile());
+        if (config.isDevMode() && config.isEnableBlockProducer() && !config.isEnableClient())
+            engine.enableDijkstraDevnet();
         return new DijkstraFollower(direct, accounts, utxos,
                 new DijkstraBlockTransition(engines.admissionEngine(), epochs::slotToEpoch), engines.envFactory());
     }

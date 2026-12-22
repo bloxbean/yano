@@ -23,8 +23,18 @@ after the testnet and public-network regressions pass.
 - [x] Pin the private reference producer and CLI outputs to 11.3.0.
 - [x] Compare a strict V16 follower at a common live Musashi tip with 11.3.0, including complete UTxO, and recover from a graceful and abrupt restart.
 - [x] Verify a governance-enacted PV11 to PV12 transition through a three-node chain. Run [the private fork suite](../qa/dijkstra.md#governance-fork-on-cardano-node-1130) through epoch 4 for reward split coverage.
-- [ ] Qualify continuous V16 relay after the announcement fix and compare an independently selected competing fork through rollback.
+- [x] Run a [standalone PV12 producer](../qa/dijkstra.md#standalone-dijkstra-devnet) with a passive 11.3.0 receiver, payment, replay rejection and restart.
+- [ ] Compare an independently selected competing fork through rollback on V16.
 - [ ] Repeat the public network and release checks with published artifacts.
+
+Keep `devnet` on Conway until mainnet activates Dijkstra. The opt-in
+`devnet-dijkstra` profile is for ordinary signed blocks on a private chain.
+It requires direct PV12 genesis and a complete local ledger. Select the
+header in the same write batch as its validated body and ledger changes.
+Only then advance the producer nonce and publish the committed event.
+Keep public production and certification disabled. Revisit the default
+after activation, repeat both runtime checks and require a fresh data
+directory for the new era.
 
 ## Decision
 
