@@ -73,9 +73,9 @@ class DijkstraNetworkTest {
         var source = DijkstraGenesis.read(file.toString(), null);
         var profile = source.dijkstraProfile(6);
         assertThat(profile).isEqualTo(DijkstraProfile.DIJKSTRA_11_2);
-        assertThat(source.dijkstraProfile(164)).isEqualTo(DijkstraProfile.CURRENT);
+        assertThatThrownBy(() -> source.dijkstraProfile(164)).hasMessageContaining("magic 6");
         var other = Files.writeString(dir.resolve("different.json"), Files.readString(file) + " ");
-        assertThat(DijkstraGenesis.read(other.toString(), null).dijkstraProfile(6)).isEqualTo(DijkstraProfile.CURRENT);
+        assertThatThrownBy(() -> DijkstraGenesis.read(other.toString(), null)).hasMessageContaining("369");
         for (String name : List.of("w49-release-genesis.json", "musashi-w49a-genesis.json")) {
             var genesis = Path.of(getClass().getResource("/dijkstra/" + name).toURI());
             var musashi = DijkstraGenesis.read(genesis.toString(), null);

@@ -30,7 +30,10 @@ public final class DijkstraGenesis {
     /** Select historical ledger rules only for the original network and genesis bytes. */
     public record Upgrade(ProtocolParamUpdate parameters, String hash) {
         public DijkstraProfile dijkstraProfile(long magic) {
-            if (magic == 6 && TESTNET_11_2.equals(hash)) return DijkstraProfile.DIJKSTRA_11_2;
+            if (TESTNET_11_2.equals(hash)) {
+                if (magic != 6) throw new IllegalArgumentException("The 11.2 Dijkstra genesis requires network magic 6");
+                return DijkstraProfile.DIJKSTRA_11_2;
+            }
             if (magic == 164 && (MUSASHI_W49.equals(hash) || MUSASHI_W49A.equals(hash))) return DijkstraProfile.W49;
             return DijkstraProfile.CURRENT;
         }
@@ -70,30 +73,31 @@ public final class DijkstraGenesis {
             if (!multiplier.isNumber() || multiplier.decimalValue().signum() <= 0) {
                 throw new IllegalArgumentException("Invalid Dijkstra genesis refScriptCostMultiplier");
             }
-            var model = root.get("plutusV4CostModel");
-            if (model != null) {
-                if (!model.isArray() || model.isEmpty()) throw new IllegalArgumentException("Invalid Plutus V4 model");
-                for (var cost : model) {
-                    if (!cost.isIntegralNumber() || !cost.canConvertToLong()) {
-                        throw new IllegalArgumentException("Invalid Plutus V4 cost");
-                    }
-                }
+            // cardano-node 11.3.0, ledger 3fba3781, Dijkstra/PParams.hs and Plutus/CostModels.hs.
+            // Preserve the 11.2 schema solely for the original testnet file, never by field inference.
+            boolean historical = TESTNET_11_2.equals(actual);
+            var model = root.path("plutusV4CostModel");
+            int expected = historical ? 251 : 369;
+            if (!model.isArray() || model.size() != expected)
+                throw new IllegalArgumentException("Expected " + expected + " Plutus V4 costs");
+            for (var cost : model) {
+                if (!cost.isIntegralNumber() || !cost.canConvertToLong())
+                    throw new IllegalArgumentException("Invalid Plutus V4 cost");
             }
-            // The 11.2 template and Yaci snapshot use Policy. The w49 ledger charges per byte.
-            String multiAsset = root.has("refInputsCostPerMultiAssetByte")
-                    ? "refInputsCostPerMultiAssetByte" : "refInputsCostPerMultiAssetPolicy";
-            if (root.has("refInputsCostPerMultiAssetByte") && root.has("refInputsCostPerMultiAssetPolicy")) {
+            String multiAsset = historical ? "refInputsCostPerMultiAssetPolicy" : "refInputsCostPerMultiAssetByte";
+            if (root.has("refInputsCostPerMultiAssetByte") && root.has("refInputsCostPerMultiAssetPolicy"))
                 throw new IllegalArgumentException("Ambiguous Dijkstra genesis key 55");
-            }
             var units = root.path("maxEndorserBlockExecutionUnits");
             var leverage = root.get("maxPledgeLeverage");
-            var round = root.get("perasBootstrapRound");
+            // The key is required, while a null bootstrap round disables Peras.
+            var round = root.required("perasBootstrapRound");
             var parameters = ProtocolParamUpdate.builder()
                     .maxRefScriptSizePerBlock(word(root, "maxRefScriptSizePerBlock", 32))
                     .maxRefScriptSizePerTx(word(root, "maxRefScriptSizePerTx", 32))
                     .refScriptCostStride(word(root, "refScriptCostStride", 32))
                     .refScriptCostMultiplier(ratio(root, "refScriptCostMultiplier"))
-                    .maxPledgeLeverage(leverage == null ? null : Optional.ofNullable(ratio(root, "maxPledgeLeverage")))
+                    .maxPledgeLeverage(leverage == null || leverage.isNull() ? Optional.empty()
+                            : Optional.of(ratio(root, "maxPledgeLeverage")))
                     .minPoolMargin(unit(root, "minPoolMargin"))
                     .leiosAnnouncementPeriodLength(word(root, "leiosAnnouncementPeriodLength", 32))
                     .leiosVotePeriodLength(word(root, "leiosVotePeriodLength", 32))
@@ -109,11 +113,12 @@ public final class DijkstraGenesis {
                     .perasHealingFactor(ratio(root, "perasHealingFactor"))
                     .perasCertBoost(small(root, "perasCertBoost"))
                     .perasTargetCommitteeSize(small(root, "perasTargetCommitteeSize"))
-                    .perasBootstrapRound(round == null ? null : Optional.ofNullable(word(root, "perasBootstrapRound", 32)))
+                    .perasBootstrapRound(Optional.ofNullable(round.isNull()
+                            ? null : word(root, "perasBootstrapRound", 32)))
                     .perasQuorumThresholdSafetyMargin(unit(root, "perasQuorumThresholdSafetyMargin"))
                     .refInputsCostPerMultiAssetPolicy(unsigned(root, multiAsset, 64))
                     .refInputsCostPerDatumByte(unsigned(root, "refInputsCostPerDatumByte", 64))
-                    .costModels(model == null ? null : Map.of(3, model.toString()))
+                    .costModels(Map.of(3, model.toString()))
                     .build();
             return new Upgrade(parameters, actual);
         } catch (IOException e) {
@@ -123,7 +128,7 @@ public final class DijkstraGenesis {
 
     private static BigInteger unsigned(JsonNode root, String key, int bits) {
         JsonNode value = root.get(key);
-        if (value == null || value.isNull()) return null;
+        if (value == null || value.isNull()) throw new IllegalArgumentException("Missing Dijkstra genesis " + key);
         BigInteger n = value.bigIntegerValue();
         if (!value.isIntegralNumber() || n.signum() < 0 || n.bitLength() > bits) {
             throw new IllegalArgumentException("Invalid Dijkstra genesis " + key);
@@ -133,17 +138,17 @@ public final class DijkstraGenesis {
 
     private static Long word(JsonNode root, String key, int bits) {
         BigInteger n = unsigned(root, key, bits);
-        return n == null ? null : n.longValue();
+        return n.longValue();
     }
 
     private static Integer small(JsonNode root, String key) {
         BigInteger n = unsigned(root, key, 16);
-        return n == null ? null : n.intValueExact();
+        return n.intValueExact();
     }
 
     private static NonNegativeInterval ratio(JsonNode root, String key) {
         JsonNode value = root.get(key);
-        if (value == null || value.isNull()) return null;
+        if (value == null || value.isNull()) throw new IllegalArgumentException("Missing Dijkstra genesis " + key);
         if (!value.isNumber() || value.decimalValue().signum() < 0) {
             throw new IllegalArgumentException("Invalid Dijkstra genesis " + key);
         }
@@ -164,7 +169,6 @@ public final class DijkstraGenesis {
 
     private static UnitInterval unit(JsonNode root, String key) {
         var ratio = ratio(root, key);
-        if (ratio == null) return null;
         if (ratio.getNumerator().compareTo(ratio.getDenominator()) > 0) {
             throw new IllegalArgumentException("Invalid Dijkstra genesis " + key);
         }

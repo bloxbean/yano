@@ -5,6 +5,8 @@ import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.LeiosCertificate;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.yanoproject.runtime.chain.InMemoryChainState;
@@ -64,19 +66,41 @@ class EraBoundaryTest {
         DijkstraGenesis.load(null);
         Path file = dir.resolve("dijkstra.json");
         assertThatThrownBy(() -> DijkstraGenesis.load(file.toString())).isInstanceOf(IllegalArgumentException.class);
-        Files.writeString(file, """
-                {"maxRefScriptSizePerBlock":1048576,"maxRefScriptSizePerTx":204800,
-                 "refScriptCostStride":25600,"refScriptCostMultiplier":1.2,"plutusV4CostModel":[1,-2],
-                 "refInputsCostPerMultiAssetByte":17,"perasBootstrapRound":null}
-                """);
+        var mapper = new ObjectMapper();
+        var root = (ObjectNode) mapper.readTree(getClass().getResource("/dijkstra/w49-release-genesis.json"));
+        root.put("refInputsCostPerMultiAssetByte", 17);
+        root.remove("maxPledgeLeverage");
+        mapper.writeValue(file.toFile(), root);
         var genesis = DijkstraGenesis.load(file.toString());
         assertThat(genesis.getRefScriptCostMultiplier().getNumerator()).isEqualTo(6);
         assertThat(genesis.getRefScriptCostMultiplier().getDenominator()).isEqualTo(5);
         assertThat(genesis.getRefInputsCostPerMultiAssetPolicy()).isEqualTo(17);
         assertThat(genesis.getPerasBootstrapRound()).isEmpty();
-        assertThat(genesis.getMaxPledgeLeverage()).isNull();
-        assertThat(genesis.getCostModels()).containsEntry(3, "[1,-2]");
-        Files.writeString(file, Files.readString(file).replace("1,-2", "1,false"));
+        assertThat(genesis.getMaxPledgeLeverage()).isEmpty();
+        assertThat(genesis.getCostModels()).containsEntry(3, root.get("plutusV4CostModel").toString());
+        for (String key : new String[]{"plutusV4CostModel", "refInputsCostPerMultiAssetByte",
+                "maxEndorserBlockExecutionUnits", "minPoolMargin", "perasBootstrapRound"}) {
+            var missing = root.deepCopy();
+            missing.remove(key);
+            mapper.writeValue(file.toFile(), missing);
+            assertThatThrownBy(() -> DijkstraGenesis.load(file.toString())).as(key)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        var old = root.deepCopy();
+        old.set("refInputsCostPerMultiAssetPolicy", old.remove("refInputsCostPerMultiAssetByte"));
+        mapper.writeValue(file.toFile(), old);
+        assertThatThrownBy(() -> DijkstraGenesis.load(file.toString())).hasMessageContaining("MultiAssetByte");
+        for (int size : new int[]{368, 370}) {
+            var wrong = root.deepCopy();
+            var costs = wrong.putArray("plutusV4CostModel");
+            for (int i = 0; i < size; i++) costs.add(1);
+            mapper.writeValue(file.toFile(), wrong);
+            assertThatThrownBy(() -> DijkstraGenesis.load(file.toString())).hasMessageContaining("369");
+        }
+        var costs = root.withArray("plutusV4CostModel");
+        costs.remove(0);
+        costs.add(false);
+        mapper.writeValue(file.toFile(), root);
         assertThatThrownBy(() -> DijkstraGenesis.load(file.toString())).hasMessageContaining("V4");
     }
 
