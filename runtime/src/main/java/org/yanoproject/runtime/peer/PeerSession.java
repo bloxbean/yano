@@ -166,7 +166,7 @@ public class PeerSession {
         peerHealth.markState(PeerSessionState.STARTING);
         try {
             ensurePeerClient(startPoint);
-            initializePipelineManagers(pipelineConfig, availability != null || dijkstra != null);
+            long forecastLead = initializePipelineManagers(pipelineConfig, availability != null || dijkstra != null);
 
             initializeLedgerApplyProcessor();
             pipelineDataListener = new PipelineDataListener(
@@ -190,8 +190,9 @@ public class PeerSession {
                 if (availability != null) availability.resumeAt(startPoint);
             }
             if (availability == null) peerClient.enableTxSubmission();
-            peerClient.startHeaderSync(startPoint, true);
-            log.info("🔗 ==> Header sync started with pipelining enabled");
+            boolean batchHeaders = canBatchHeaders(forecastLead);
+            peerClient.startHeaderSync(startPoint, batchHeaders);
+            log.info("Header sync started with batched requests={}", batchHeaders);
 
             bodyFetchManager.start();
             log.info("📦 ==> Body fetch manager started for range-based fetching");
@@ -369,7 +370,13 @@ public class PeerSession {
         }
     }
 
-    private void initializePipelineManagers(PipelineConfig pipelineConfig, boolean availability) {
+    static boolean canBatchHeaders(long forecastLead) {
+        // Yaci 390a34e ChainsyncAgent sends 100 RequestNext messages. Pausing cannot
+        // recall them. Keep the independent body pipeline on short-epoch networks.
+        return forecastLead >= 100;
+    }
+
+    private long initializePipelineManagers(PipelineConfig pipelineConfig, boolean availability) {
         stopExistingBodyFetchManager();
         closeHeaderAppliedEventPublisher();
 
@@ -405,8 +412,8 @@ public class PeerSession {
         headerSyncManager = new HeaderSyncManager(peerClient, chainState, headerWindow, syncTipContext,
                 bodyFetchManager, headerAppliedEventPublisher, headerValidator);
         // Leave room for ChainSync responses already in flight when pause takes effect.
-        long forecastLead = praos ? BackfillPolicy.forecastWindowSlots(epochParamProvider.getSecurityParam(),
-                epochParamProvider.getActiveSlotsCoeff()) / 2 : Long.MAX_VALUE;
+        long forecastLead = praos ? Math.max(1, BackfillPolicy.forecastWindowSlots(epochParamProvider.getSecurityParam(),
+                epochParamProvider.getActiveSlotsCoeff()) / 2) : Long.MAX_VALUE;
         var slots = praos ? epochParamProvider.getEpochSlotCalc() : null;
         headerSyncManager.setEpochBoundaryHold(() -> {
             if (bodyFetchManager.isEpochBoundaryFenceActive()) return true;
@@ -438,6 +445,7 @@ public class PeerSession {
         log.info("🔗 Pipeline managers initialized and ready");
         log.info("ℹ️  HeaderSyncManager will receive headers through ChainSync protocol");
         log.info("ℹ️  BodyFetchManager will monitor for gaps and fetch ranges automatically");
+        return forecastLead;
     }
 
     private void initializeLedgerApplyProcessor() {
