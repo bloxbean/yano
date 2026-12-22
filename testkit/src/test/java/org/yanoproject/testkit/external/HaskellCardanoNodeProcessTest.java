@@ -46,6 +46,21 @@ class HaskellCardanoNodeProcessTest {
     }
 
     @Test
+    void keepsLastAdoptedMachineTraceTipAcrossLogTruncation() {
+        var node = new HaskellCardanoNodeProcess(tempDir, "11.3.0", tempDir.resolve("cache"));
+        var trace = """
+                {"ns":"ChainDB.AddBlockEvent.AddedToCurrentChain","data":{"newtip":"%s@42"}}
+                """.formatted("ab".repeat(32));
+        node.appendLogLine(trace.replace("AddedToCurrentChain", "ValidCandidate"));
+        assertEquals(-1, node.latestSyncedSlot());
+        node.appendLogLine(trace);
+        node.appendLogLine("x".repeat(51_000));
+        assertEquals(42, node.latestSyncedSlot());
+        node.appendLogLine(trace.replace("@42", "@17"));
+        assertEquals(17, node.latestSyncedSlot());
+    }
+
+    @Test
     void latestSyncedSlotParsesLastChainExtendedSlot() {
         HaskellCardanoNodeProcess process = new HaskellCardanoNodeProcess(
                 tempDir, "11.0.1", tempDir.resolve("cache"));

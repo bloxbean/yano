@@ -1,5 +1,6 @@
 package org.yanoproject.testkit.external;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +29,8 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
 
     static final String DEFAULT_VERSION = "11.0.1";
     private static final int MAX_LOG_CHARS = 50_000;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern NEW_TIP = Pattern.compile("[0-9a-fA-F]{64}@(\\d+)");
     private static final Pattern CHAIN_EXTENDED_PATTERN =
             Pattern.compile("Chain extended.*slot (\\d+)");
 
@@ -36,6 +39,7 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
     private final String version;
     private final StringBuilder logOutput = new StringBuilder();
 
+    private volatile long latestSlot = -1;
     private Process process;
 
     /**
@@ -270,15 +274,6 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
      * @return latest observed slot, or -1 if none has been observed
      */
     public long latestSyncedSlot() {
-        String logs;
-        synchronized (logOutput) {
-            logs = logOutput.toString();
-        }
-        long latestSlot = -1;
-        Matcher matcher = CHAIN_EXTENDED_PATTERN.matcher(logs);
-        while (matcher.find()) {
-            latestSlot = Long.parseLong(matcher.group(1));
-        }
         return latestSlot;
     }
 
@@ -454,6 +449,19 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
 
     void appendLogLine(String line) {
         synchronized (logOutput) {
+            Matcher matcher = CHAIN_EXTENDED_PATTERN.matcher(line);
+            if (matcher.find()) {
+                latestSlot = Long.parseLong(matcher.group(1));
+            } else if (line.contains("AddedToCurrentChain")) {
+                try {
+                    var event = JSON.readTree(line);
+                    var tip = NEW_TIP.matcher(event.at("/data/newtip").asText());
+                    if ("ChainDB.AddBlockEvent.AddedToCurrentChain".equals(event.path("ns").asText())
+                            && tip.matches()) latestSlot = Long.parseLong(tip.group(1));
+                } catch (IOException | NumberFormatException malformed) {
+                    log.debug("Unparseable chain tip trace", malformed);
+                }
+            }
             logOutput.append(line).append('\n');
             if (logOutput.length() > MAX_LOG_CHARS) {
                 logOutput.delete(0, logOutput.length() - 40_000);
@@ -478,6 +486,7 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
 
     private void clearLogs() {
         synchronized (logOutput) {
+            latestSlot = -1;
             logOutput.setLength(0);
         }
     }

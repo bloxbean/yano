@@ -7,7 +7,7 @@ Two independent sources, both required:
     same block number (slot AND hash must match). syncProgress is recorded but never
     used as evidence on its own.
   * the node log's "Chain extended, new tip: <hash> at slot <n>" lines (or the
-    "<hash>@<n>" variant), proving genesis, every crossed epoch start and the backfilled
+    "<hash>@<n>" variant) or 11.3 AddedToCurrentChain events, proving genesis, every crossed epoch start and the backfilled
     target were adopted. Each sampled hash is looked up in Yano by hash, so a match
     proves both nodes hold the identical block.
 """
@@ -71,6 +71,16 @@ def query_tip(cli, node_dir, magic):
 def adopted_from_log(log_path):
     adopted = {}
     for line in Path(log_path).read_text(errors="replace").splitlines():
+        if "AddedToCurrentChain" in line:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("ns") == "ChainDB.AddBlockEvent.AddedToCurrentChain":
+                match = re.fullmatch(r"([0-9a-fA-F]{64})@(\d+)", event["data"].get("newtip", ""))
+                if match:
+                    adopted[int(match[2])] = match[1].lower()
+            continue
         for pattern in RE_CHAIN_EXTENDED:
             match = pattern.search(line)
             if match:
@@ -100,6 +110,8 @@ def main():
                         help="Haskell tip slot must be at or past this (the backfilled target)")
     parser.add_argument("--hash-samples", type=int, default=20,
                         help="how many adopted tips to hash-compare against Yano")
+    parser.add_argument("--restart-lines", nargs=2, type=int, metavar=("BEFORE", "AFTER"),
+                        help="Log line counts bracketing the deliberate Yano shutdown")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
@@ -177,7 +189,13 @@ def main():
                 "haskell slot=%s must exceed %s" % (tip["slot"], args.min_live_slot))
 
     suspicious = []
-    for line in Path(args.haskell_log).read_text(errors="replace").splitlines():
+    for number, line in enumerate(Path(args.haskell_log).read_text(errors="replace").splitlines(), 1):
+        if args.restart_lines and args.restart_lines[0] < number <= args.restart_lines[1] and "BearerClosed" in line:
+            event = json.loads(line)
+            if (event.get("ns") == "Net.ConnectionManager.Remote.ConnectionHandler.Error"
+                    and event.get("sev") == "Info"
+                    and event["data"]["connectionHandler"]["reason"].startswith("BearerClosed ")):
+                continue
         if any(p.search(line) for p in ERROR_PATTERNS) and not any(p.search(line) for p in ERROR_IGNORE):
             suspicious.append(line.strip()[:220])
     add("no validation/forecast/rejection errors in the Haskell log", not suspicious,

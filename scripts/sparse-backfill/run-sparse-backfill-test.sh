@@ -345,7 +345,10 @@ run_backfill_case() { # <name> <requested-interval> <slot-length-seconds> <resta
   # --- graceful restart ----------------------------------------------------
   if [ "$do_restart" = "1" ]; then
     curl -sS "http://127.0.0.1:$http/api/v1/node/tip" > "$case_dir/pre-restart-tip.json" 2>/dev/null
+    local before_stop=0 after_stop=0
+    if [ -f "$case_dir/haskell.log" ]; then before_stop=$(wc -l < "$case_dir/haskell.log"); fi
     if stop_tracked_pid "$pid" "yano:$name" 60; then
+      if [ -f "$case_dir/haskell.log" ]; then after_stop=$(wc -l < "$case_dir/haskell.log"); fi
       record_stage "$case_dir" graceful-shutdown PASS
       record_crash_check "$case_dir" shutdown-clean "$case_dir" "$yano_log"
       # past-time-travel is a first-boot mode: ProducerStartupPlan defers whenever the
@@ -381,6 +384,7 @@ PY
               --cli "$HASKELL_SHARED_DIR/bin/cardano-cli" --node-dir "$hdir" \
               --magic "$MAGIC" --yano-base-url "http://127.0.0.1:$http" \
               --expect-slots "$expect_slots" --phase live --min-live-slot "$restart_min" \
+              --restart-lines "$before_stop" "$after_stop" \
               --out "$case_dir/haskell-post-restart.json" \
               > "$case_dir/haskell-post-restart.log" 2>&1; then
             record_stage "$case_dir" haskell-follow-after-restart PASS

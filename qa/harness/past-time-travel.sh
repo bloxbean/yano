@@ -57,14 +57,14 @@ for i in $(seq 1 30); do
 done
 echo "haskell caught up to yano tip in: ${CAUGHT:-NOT within 60}s"
 [ -n "$CAUGHT" ] || FAIL+=(haskell-catchup)
-echo "haskell first chain extended: $(grep -m1 -oE 'Chain extended, new tip: [0-9a-f]+ at slot [0-9]+' "$RUN/haskell.log")"
+echo "haskell first chain extended: $(grep -m1 -oE 'Chain extended, new tip: [0-9a-f]+ at slot [0-9]+|newtip":[^@]+@[0-9]+' "$RUN/haskell.log")"
 sleep 10
 ht=$(hs_tip "$HS"); hblk=$(echo "$ht" | jq -r .block); hhash=$(echo "$ht" | jq -r '.hash // empty')
 yhash=$(curl -s "http://localhost:$HTTP_A/api/v1/blocks/$hblk" | jq -r '.hash // empty')
 echo "final haskell tip: $(echo "$ht" | jq -c .) yano tip: $(yano_tip $HTTP_A)"
 echo "hash match at block $hblk: $([ -n "$hhash" ] && [ "$hhash" = "$yhash" ] && echo yes || echo NO)"
 [ -n "$hhash" ] && [ "$hhash" = "$yhash" ] || FAIL+=(hash)
-HERR=$(grep -iE 'error|invalid|reject' "$RUN/haskell.log" | grep -vE 'Node configuration|EKGView|TraceNoLedgerView')
+HERR=$(python3 "$REPO/scripts/haskell-compatibility/trace_errors.py" "$RUN/haskell.log") || exit 1
 echo "haskell error-like lines: $(printf '%s' "$HERR" | grep -c .)"; printf '%s\n' "$HERR" | cut -c1-260 | head -5
 [ -z "$HERR" ] || FAIL+=(haskell-errors)
 echo "yano ERROR lines: $(grep -c ' ERROR ' "$LOGF")"; grep ' ERROR ' "$LOGF" | cut -c1-220 | head -5
