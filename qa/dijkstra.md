@@ -21,7 +21,7 @@ writer, JuLC batch evaluation and the full offline W49 script replay.
 No evaluator qualification switches are required. Until publication, build
 [JuLC #409](https://github.com/bloxbean/julc/pull/409) at `76b2f170` with
 `-Pversion=0.1.0-pre23-SNAPSHOT -PcardanoClientLibVersion=0.8.0-pre9`
-and [Yaci #292](https://github.com/bloxbean/yaci/pull/292) at `390a34e`
+and [Yaci #293](https://github.com/bloxbean/yaci/pull/293) at `a1148cc`
 with their Gradle `publishToMavenLocal` tasks from normal Git clones.
 The integration PR builds these exact revisions locally on each CI runner.
 To reproduce those builds from Yano with JDK 25, run the following in Bash.
@@ -40,7 +40,7 @@ single Gradle invocation, use the equivalent explicit properties.
 
 ```sh
 ./gradlew -PuseMavenLocal=true -PlocalJulcVersion=0.1.0-pre23-76b2f17-SNAPSHOT \
-  -PlocalYaciVersion=0.5.0-pre18-390a34e-SNAPSHOT :script-evaluators:test \
+  -PlocalYaciVersion=0.5.0-pre18-a1148cc-SNAPSHOT :script-evaluators:test \
   :ledger-conformance:test --tests '*DijkstraImpTest' :runtime:test --tests '*MusashiDijkstraTest'
 ```
 
@@ -252,8 +252,8 @@ branches and public block production are outside these checks.
 
 ## Daemon qualification
 
-Use the local dependencies below with [Yaci #292](https://github.com/bloxbean/yaci/pull/292)
-(`0.5.0-pre18-390a34e-SNAPSHOT`) for the combined peer. Keep pipelining,
+Use the local dependencies below with [Yaci #293](https://github.com/bloxbean/yaci/pull/293)
+(`0.5.0-pre18-a1148cc-SNAPSHOT`) for the combined peer. Keep pipelining,
 RocksDB, UTxO, accounts, rewards, stake snapshot amounts, governance,
 AdaPot and protocol tracking enabled. Select `java-julc` and supply the
 network's Dijkstra genesis and expected hash. Leave the file unset on

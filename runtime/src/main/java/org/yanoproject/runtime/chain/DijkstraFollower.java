@@ -47,19 +47,25 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
 
     /** A standalone producer selects its own header only after validation, in the body write batch. */
     public BlockAppliedEvent commitDevnetBlock(byte[] bytes, byte[] hash) {
+        return commitDevnetBlock(bytes, hash, null, List.of());
+    }
+
+    public BlockAppliedEvent commitDevnetBlock(byte[] bytes, byte[] hash, byte[] references, List<byte[]> endorsed) {
         if (!chain.canonicalStateGate().isWriteHeldByCurrentThread())
             throw new IllegalStateException("Missing canonical write section");
         var raw = DijkstraBody.verify(bytes, HexUtil.encodeHexString(hash));
-        if (raw.leiosCertificate().isPresent() || !accounts.getParamTracker().startsInDijkstra())
-            throw new IllegalArgumentException("Expected ordinary direct Dijkstra devnet block");
+        if (!accounts.getParamTracker().startsInDijkstra())
+            throw new IllegalArgumentException("Expected direct Dijkstra devnet block");
         var wrapped = ShelleyHeaderEnvelope.encode(raw.era(), raw.header().bytes());
         var tip = chain.getTip();
         if (tip == null) {
-            storeGenesis(raw, bytes, null, List.of(), wrapped);
+            storeGenesis(raw, bytes, references, endorsed, wrapped);
             return null;
         }
-        var parent = RawBlock.of(chain.getBlock(tip.getBlockHash())).rawHeader();
-        return transition.commit(chain, accounts, utxos, parent, bytes, null, environments, wrapped).event();
+        var previous = chain.getBlock(tip.getBlockHash());
+        var data = companion(raw, previous, bytes, references, endorsed);
+        return transition.commit(chain, accounts, utxos, RawBlock.of(previous).rawHeader(), bytes, data,
+                environments, wrapped).event();
     }
 
     public BlockAppliedEvent apply(RawBlock raw, byte[] bytes, byte[] references, List<byte[]> endorsed,
@@ -73,11 +79,9 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
                 || chain.getBlockHeader(header.hash()) == null
                 || !Arrays.equals(chain.getBlockHeader(header.hash()), chain.getBlockHeaderByNumber(header.blockNumber())))
             throw new IllegalArgumentException("Expected selected Dijkstra successor");
-        if (raw.leiosCertificate().isPresent() != (references != null) || references == null && !endorsed.isEmpty())
-            throw new IllegalArgumentException("Endorser data disagrees with certificate");
         var previous = chain.getBlock(tip.getBlockHash());
         var parent = RawBlock.of(previous).rawHeader();
-        byte[] companion = references == null ? null : EndorserData.prepare(previous, bytes, references, endorsed);
+        byte[] companion = companion(raw, previous, bytes, references, endorsed);
         var start = chain.getEraStartSlot(Era.Dijkstra.getValue());
         if (start.isEmpty()) DijkstraBlockTransition.prepareFork(chain, accounts, raw);
         else if (start.getAsLong() > tip.getSlot() && start.getAsLong() != header.slot())
@@ -88,5 +92,11 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
         if (epoch > 0 && RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != epoch)
             tick.accept(header.slot(), header.blockNumber());
         return transition.commit(chain, accounts, utxos, parent, bytes, companion, environments).event();
+    }
+
+    private static byte[] companion(RawBlock raw, byte[] previous, byte[] bytes, byte[] references, List<byte[]> endorsed) {
+        if (raw.leiosCertificate().isPresent() != (references != null) || references == null && !endorsed.isEmpty())
+            throw new IllegalArgumentException("Endorser data disagrees with certificate");
+        return references == null ? null : EndorserData.prepare(previous, bytes, references, endorsed);
     }
 }

@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.crypto.kes.OpCert;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawBlockBody;
+import com.bloxbean.cardano.client.transaction.raw.RawEbReferences;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
@@ -147,10 +148,21 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         }
 
         return signBlock(blockNumber, slot, prevHash, body, transactions == null ? 0 : transactions.size(),
-                false, vrfResult, protocolVersion);
+                false, null, vrfResult, protocolVersion);
     }
 
-    /** W49 certifiers carry the aggregate alone. The parent determines the point, height and vote message. */
+    /** Commit to ordered endorser references in the KES-signed header. The EB executes only on certification. */
+    BlockBuildResult buildAnnouncingBlock(long number, long slot, byte[] parent, RawEbReferences references) {
+        ensureNoPendingNonceCommit();
+        var version = resolveProtocolVersion(slot);
+        if (version.major() != 12 || parent == null || number <= 0 || references == null)
+            throw new IllegalArgumentException("Expected Dijkstra successor and endorser references");
+        var body = computeBlockBody(version, List.of());
+        enforceBlockLimits(slot, body, List.of());
+        return signBlock(number, slot, parent, body, 0, false, references, previewVrf(slot), version);
+    }
+
+    /** Dijkstra certifiers carry the aggregate alone. The parent determines the point, height and vote message. */
     public BlockBuildResult buildCertifyingBlock(RawBlock parent, long slot, LeiosCommittee committee,
                                                   List<LeiosCommittee.Vote> votes, ProtocolParamUpdate params,
                                                   long slotMs, LongToIntFunction epochAt) {
@@ -162,15 +174,16 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         enforceBlockBodySize(slot, body.size());
         var header = parent.rawHeader();
         return signBlock(Math.addExact(header.blockNumber(), 1), slot, header.hash(), body, 0,
-                true, previewVrf(slot), version);
+                true, null, previewVrf(slot), version);
     }
 
     private BlockBuildResult signBlock(long blockNumber, long slot, byte[] prevHash, RawBlockBody body,
-                                        int txCount, boolean certifies, BlockSigner.VrfSignResult vrfResult,
+                                        int txCount, boolean certifies, RawEbReferences announcement,
+                                        BlockSigner.VrfSignResult vrfResult,
                                         ProtocolVersion protocolVersion) {
         // 2. Build header body CBOR array
         Array headerBody = buildSignedHeaderBody(blockNumber, slot, prevHash,
-                body.size(), body.hash(), vrfResult, protocolVersion, certifies);
+                body.size(), body.hash(), vrfResult, protocolVersion, certifies, announcement);
 
         // 3. Serialize header body for KES signing
         byte[] headerBodyCborBytes = CborSerializationUtil.serialize(headerBody);
@@ -290,7 +303,8 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
      */
     private Array buildSignedHeaderBody(long blockNumber, long slot, byte[] prevHash,
                                          long bodySize, byte[] bodyHash,
-                                         BlockSigner.VrfSignResult vrfResult, ProtocolVersion protocolVersion, boolean certifies) {
+                                         BlockSigner.VrfSignResult vrfResult, ProtocolVersion protocolVersion,
+                                         boolean certifies, RawEbReferences announcement) {
         OpCert opCert = keys.getOpCert();
         Array headerBody = new Array();
 
@@ -324,7 +338,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         opCertArray.add(new UnsignedInteger(opCert.getKesPeriod()));
         opCertArray.add(new ByteString(opCert.getColdSignature()));
         headerBody.add(opCertArray);
-        appendHeaderTail(headerBody, protocolVersion, certifies);
+        appendHeaderTail(headerBody, protocolVersion, certifies, announcement);
         return headerBody;
     }
 }

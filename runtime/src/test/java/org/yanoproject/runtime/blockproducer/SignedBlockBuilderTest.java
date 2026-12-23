@@ -149,6 +149,27 @@ class SignedBlockBuilderTest {
     }
 
     @Test
+    void signedAnnouncementCommitsToOrderedReferencesWithoutExecutingTheTransactions() throws Exception {
+        var writer = isolatedDijkstraBuilder();
+        var refs = EndorserCandidate.references(LeiosVoteFixture.transactions31396(), LeiosVoteFixture.enactedParameters());
+        var result = writer.buildAnnouncingBlock(1, 1, new byte[32], refs);
+        var raw = DijkstraBody.verify(result.blockCbor(), HexUtil.encodeHexString(result.blockHash()));
+        var header = raw.rawHeader();
+        assertThat(raw.txCount()).isZero();
+        assertThat(header.leiosCertInBody()).contains(false);
+        var commitment = header.ebReferencesAnnouncement().orElseThrow();
+        assertThat(commitment.hash()).isEqualTo(refs.hash());
+        assertThat(commitment.size()).isEqualTo(refs.span().length());
+        var key = new Sum6KesSigner().deriveVerificationKey(keys.getKesSkey());
+        var message = header.bodySpan().bytes();
+        var verifier = CryptoExtConfiguration.INSTANCE.getKesVerifier();
+        assertTrue(verifier.verify(header.bodySignature(), message, key, 0));
+        message[message.length - 1] ^= 1;
+        assertFalse(verifier.verify(header.bodySignature(), message, key, 0));
+        writer.rollbackPendingNonceState();
+    }
+
+    @Test
     void isolatedDijkstraSignatureCoversTheFullHeaderAndRejectedStoreRollsBackNonce() {
         var signed = isolatedDijkstraBuilder();
         var result = signed.buildBlock(0, 0, null, List.of());
