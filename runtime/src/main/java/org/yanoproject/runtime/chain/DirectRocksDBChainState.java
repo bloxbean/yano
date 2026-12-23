@@ -35,6 +35,7 @@ import org.rocksdb.*;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.time.Instant;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
@@ -85,6 +86,7 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
     // One volatile election outside RocksDB. A restart resumes from the durable RB and never re-votes.
     private EndorserData pendingEndorser;
     private LeiosRawCbor pendingVote;
+    private Instant voteUntil;
 
     public synchronized void offerEndorser(byte[] hash, byte[] references, List<byte[]> transactions) {
         var tip = getTip();
@@ -95,9 +97,10 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         pendingVote = null;
     }
 
-    public synchronized void offerVote(byte[] hash, LeiosRawCbor vote) {
+    public synchronized void offerVote(byte[] hash, LeiosRawCbor vote, Instant deadline) {
         if (pendingEndorser().filter(data -> data.announcedBy(hash)).isEmpty())
             throw new IllegalStateException("Voting for a stale announcement");
+        voteUntil = deadline;
         pendingVote = vote;
     }
 
@@ -115,6 +118,7 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
     }
 
     @Override public synchronized Optional<LeiosRawCbor> pendingVote(LeiosPoint point) {
+        if (pendingVote == null || !Instant.now().isBefore(voteUntil)) return Optional.empty();
         return pendingEndorser().filter(data -> data.point().equals(point)).map(data -> pendingVote);
     }
 

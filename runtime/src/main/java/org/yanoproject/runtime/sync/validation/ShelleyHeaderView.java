@@ -206,6 +206,22 @@ public record ShelleyHeaderView(
         return nonceVrfOutput.length > 0 || nonceVrfProof.length > 0;
     }
 
+    /** Ouroboros 11b9ebb2, Praos.Common.comparePraos and Shelley.Ledger.Config, after Conway. */
+    public static boolean preferDijkstraSibling(byte[] local, byte[] incoming) {
+        var ours = read(local);
+        var candidate = read(incoming);
+        if (ours.leiosCertInBody().isEmpty() || candidate.leiosCertInBody().isEmpty()
+                || ours.blockNumber() != candidate.blockNumber()
+                || !Arrays.equals(ours.prevHash().orElseThrow(), candidate.prevHash().orElseThrow()))
+            throw new IllegalArgumentException("Expected Dijkstra siblings");
+        if (ours.slot() == candidate.slot() && Arrays.equals(ours.issuerVkey(), candidate.issuerVkey())
+                && ours.sequenceNumber() != candidate.sequenceNumber())
+            return Long.compareUnsigned(candidate.sequenceNumber(), ours.sequenceNumber()) > 0;
+        return Math.abs(ours.slot() - candidate.slot()) <= 5
+                && Arrays.compareUnsigned(candidate.vrfResult().orElseThrow().output(),
+                        ours.vrfResult().orElseThrow().output()) < 0;
+    }
+
     /**
      * The header in what chain sync delivers: a byte string, or {@code [era, bytes]}, around it, or the header itself.
      * {@link HaskellPolicy} decides whether it decodes.

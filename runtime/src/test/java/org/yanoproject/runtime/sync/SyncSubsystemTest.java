@@ -252,6 +252,33 @@ class SyncSubsystemTest {
     }
 
     @Test
+    void restartAtExactPeerTipCompletesSyncWithoutWaitingForAnotherBody() {
+        var config = clientConfig().toBuilder().enablePipelinedSync(true)
+                .enableBlockProducer(true).blsSkeyFile("pool.skey").build();
+        var scheduler = Executors.newSingleThreadScheduledExecutor();
+        List<RecordingPeerClient> clients = Collections.synchronizedList(new ArrayList<>());
+        var runtime = new TestRuntime(config, scheduler, () -> true, recordingClients(clients));
+        try {
+            var sync = runtime.sync(config.getRemoteHost());
+            storeChain(runtime, 1, 20);
+            sync.startClientSync();
+            waitForClients(clients, 1);
+            var point = clients.getFirst().startPoint;
+            sync.maybeFastTransitionToSteadyState(new Tip(new Point(point.getSlot(), "ff"), 20));
+            assertThat(sync.isInitialSyncComplete()).isFalse();
+            sync.maybeFastTransitionToSteadyState(new Tip(point, 21));
+            assertThat(sync.isInitialSyncComplete()).isFalse();
+            sync.maybeFastTransitionToSteadyState(new Tip(point, 20));
+            assertThat(sync.isInitialSyncComplete()).isTrue();
+            sync.onPeerDisconnected();
+            assertThat(sync.isInitialSyncComplete()).isFalse();
+        } finally {
+            runtime.close();
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
     void blockNearTipCompletesInitialSyncOutsideInitialSyncPhase() {
         YanoConfig config = serverOnlyConfig();
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();

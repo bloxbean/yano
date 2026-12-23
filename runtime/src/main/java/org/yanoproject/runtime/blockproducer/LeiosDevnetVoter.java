@@ -34,11 +34,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
-/** A voter on a private single-issuer devnet. Only a fully applied ranking block starts an election. */
+/** A voter on a private PV12 network. Only a fully applied ranking block starts an election. */
 @Slf4j
 public final class LeiosDevnetVoter implements AutoCloseable {
     private final DijkstraFollower ledger;
@@ -50,7 +50,8 @@ public final class LeiosDevnetVoter implements AutoCloseable {
     private final byte[] publicKey;
     private final LeiosVoteSigner signer;
     private final SubscriptionHandle subscription;
-    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private volatile LeiosProducer producer;
     private volatile long latest = -1;
 
     public LeiosDevnetVoter(DijkstraFollower ledger, PeerEndpoint upstream, Supplier<NodeServer> server,
@@ -72,9 +73,18 @@ public final class LeiosDevnetVoter implements AutoCloseable {
         }
     }
 
+    LeiosProducer attach(SignedBlockBuilder writer) {
+        if (producer != null) throw new IllegalStateException("Leios producer already attached");
+        writer.enableDijkstraDevnet();
+        producer = new LeiosProducer(ledger, writer, genesis.toEpochMilli(), slotMs, InstantSource.system(),
+                List.of(upstream), key, signer);
+        return producer;
+    }
+
     private void onBlock(BlockAppliedEvent event) {
         latest = event.slot();
         if (!event.ledgerCommitted() || event.block().getHeader().getHeaderBody().getEbAnnouncement() == null) return;
+        if (producer != null && producer.localIssuer(event.block().getHeader().getHeaderBody().getIssuerVkey())) return;
         var arrival = Instant.now();
         long slot = event.slot();
         var hash = event.blockHash();
@@ -132,6 +142,13 @@ public final class LeiosDevnetVoter implements AutoCloseable {
             var reply = await(fetch.fetchBlockTxs(point, List.of(batch)).getFirst(), window);
             var txs = new MsgLeiosBlockTxs(reply).getTransactions();
             if (latest != slot) return;
+            var pending = producer;
+            if (pending != null) {
+                long first = LeiosCommittee.firstCertificateSlot(slot, params, slotMs);
+                if (tracker.getEpochSlotCalc().slotToEpoch(first) == epoch)
+                    pending.receive(new LeiosProducer.Round(parent, refs, txs, params, committee, window, first));
+                return;
+            }
             ledger.chain().offerEndorser(header.hash(), refs.span().bytes(), txs);
             BlockProducerHelper.notifyServer(server.get());
             Thread.sleep(Duration.between(Instant.now(), window.opens()));

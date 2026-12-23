@@ -426,7 +426,9 @@ class EndorserStoreTest {
             assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockTxsOffer(point).serialize());
             assertThat(channel.outboundMessages()).isEmpty();
             var vote = LeiosRawCbor.of(new byte[] { 1 });
-            db.offerVote(parentHash, vote);
+            db.offerVote(parentHash, vote, Instant.EPOCH);
+            assertThat(db.pendingVote(point)).isEmpty();
+            db.offerVote(parentHash, vote, Instant.MAX);
             agent.onNewDataAvailable();
             while (!work.isEmpty()) work.remove().run();
             assertThat(notification(channel)).isEqualTo(new MsgLeiosVotes(List.of(vote)).serialize());

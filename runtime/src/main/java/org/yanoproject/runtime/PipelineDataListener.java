@@ -495,6 +495,8 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void onRollback(Point point) {
+        // The peer abandoned its losing sibling. Our selected chain never contained that block.
+        if (headerSyncManager != null && headerSyncManager.discardSibling(point)) return;
         enterRollbackCallback();
         try {
             lastAdmittedTransitionEpoch.set(-1);

@@ -36,7 +36,7 @@ final class LeiosPeerVotes implements AutoCloseable {
     LeiosPeerVotes(LeiosProducer.Round round, InstantSource clock) {
         this.round = round;
         this.clock = clock;
-        this.deadline = round.window().closes().plusMillis(round.params().getLeiosDiffusionPeriodLength());
+        this.deadline = round.window().diffuseUntil(round.params());
         announcement = LeiosRawCbor.of(ShelleyHeaderEnvelope.encode(Era.Dijkstra, round.parent().header().bytes()));
         hash = round.parent().rawHeader().hash();
     }

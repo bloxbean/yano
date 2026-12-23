@@ -5,6 +5,7 @@ import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
 import org.yanoproject.runtime.blockproducer.EpochNonceState;
 import org.yanoproject.runtime.blockproducer.ForgingReadiness;
+import org.yanoproject.runtime.blockproducer.LeiosDevnetVoter;
 import org.yanoproject.runtime.blockproducer.SignedBlockBuilder;
 import org.yanoproject.runtime.blockproducer.SlotClock;
 import org.yanoproject.runtime.blockproducer.SlotLeaderBlockProducer;
@@ -25,7 +26,10 @@ import java.util.function.Supplier;
 public final class SlotLeaderProducerFactory {
     private final Dependencies dependencies;
 
-    public SlotLeaderProducerFactory(Dependencies dependencies) {
+    private final LeiosDevnetVoter voter;
+
+    public SlotLeaderProducerFactory(Dependencies dependencies, LeiosDevnetVoter voter) {
+        this.voter = voter;
         this.dependencies = Objects.requireNonNull(dependencies, "dependencies");
     }
 
@@ -48,6 +52,7 @@ public final class SlotLeaderProducerFactory {
                 poolHash,
                 slotClock,
                 dependencies.readiness());
+        if (voter != null) producer.enableLeios(voter);
         dependencies.producerSubsystem().installSlotLeader(producer);
         dependencies.producerSubsystem().start();
         log.info("Block producer started (slot-leader mode, pool={}, slotLength={}ms)", poolHash,

@@ -27,6 +27,7 @@ import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
+import org.yanoproject.runtime.sync.validation.ShelleyHeaderView;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -115,6 +116,24 @@ class SignedBlockBuilderTest {
                 return new ProtocolVersion(12, 9);
             }
         };
+    }
+
+    @Test
+    void dijkstraSiblingsUseTheSmallerVrfWithinFiveSlots() {
+        var first = RawBlock.of(isolatedDijkstraBuilder().buildBlock(1, 10, new byte[32], List.of()).blockCbor());
+        var other = RawBlock.of(isolatedDijkstraBuilder().buildBlock(1, 15, new byte[32], List.of()).blockCbor());
+        var late = RawBlock.of(isolatedDijkstraBuilder().buildBlock(1, 16, new byte[32], List.of()).blockCbor());
+        var a = first.header().bytes();
+        var b = other.header().bytes();
+        var c = late.header().bytes();
+        int order = Arrays.compareUnsigned(first.rawHeader().vrfResult().orElseThrow().output(),
+                other.rawHeader().vrfResult().orElseThrow().output());
+        assertThat(order).isNotZero();
+        assertThat(ShelleyHeaderView.preferDijkstraSibling(a, b)).isEqualTo(order > 0);
+        assertThat(ShelleyHeaderView.preferDijkstraSibling(b, a)).isEqualTo(order < 0);
+        assertThat(ShelleyHeaderView.preferDijkstraSibling(a, a)).isFalse();
+        assertThat(ShelleyHeaderView.preferDijkstraSibling(a, c)).isFalse();
+        assertThat(ShelleyHeaderView.preferDijkstraSibling(c, a)).isFalse();
     }
 
     @Test

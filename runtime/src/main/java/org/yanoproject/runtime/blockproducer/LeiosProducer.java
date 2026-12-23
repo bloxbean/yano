@@ -21,7 +21,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.LongToIntFunction;
 
-/** One outstanding election on the single-writer Dijkstra devnet. Owned by the producer thread. */
+/** One election on the selected Dijkstra tip. Only the producer thread advances the round. */
 @Slf4j
 final class LeiosProducer implements AutoCloseable {
     private final DijkstraFollower ledger;
@@ -35,6 +35,7 @@ final class LeiosProducer implements AutoCloseable {
     private final InstantSource clock;
     private final List<PeerEndpoint> peers;
     private final LedgerStakeDataProvider stake;
+    private volatile Round received;
     private LeiosPeerVotes remote;
     private Round round;
     private LeiosCommittee.Vote vote;
@@ -44,6 +45,12 @@ final class LeiosProducer implements AutoCloseable {
 
     LeiosProducer(DijkstraFollower ledger, SignedBlockBuilder writer, Path keyFile, Path journal, byte[] genesisHash,
                   long genesisMs, long slotMs, InstantSource clock, List<PeerEndpoint> peers) {
+        this(ledger, writer, genesisMs, slotMs, clock, peers, LeiosVoteSigner.readKey(keyFile),
+                LeiosVoteSigner.open(ledger, journal, genesisHash, clock));
+    }
+
+    LeiosProducer(DijkstraFollower ledger, SignedBlockBuilder writer, long genesisMs, long slotMs, InstantSource clock,
+                  List<PeerEndpoint> peers, SecretKey key, LeiosVoteSigner signer) {
         this.peers = List.copyOf(peers);
         this.ledger = ledger;
         this.stake = new LedgerStakeDataProvider(ledger.accounts());
@@ -52,9 +59,9 @@ final class LeiosProducer implements AutoCloseable {
         this.slotMs = slotMs;
         this.clock = clock;
         this.epochAt = ledger.accounts().getParamTracker().getEpochSlotCalc()::slotToEpoch;
-        key = LeiosVoteSigner.readKey(keyFile);
+        this.key = key;
         publicKey = new P2(key).serialize();
-        signer = LeiosVoteSigner.open(ledger, journal, genesisHash, clock);
+        this.signer = signer;
     }
 
     /** Epoch zero precedes genesis materialization. Later slots use the same frozen set as the Praos validator. */
@@ -70,6 +77,30 @@ final class LeiosProducer implements AutoCloseable {
             sigma = SlotLeaderCheck.relativeStake(stake.getPoolStake(pool, epoch), stake.getTotalStake(epoch));
         }
         return writer.electedVrf(slot, BigDecimal.valueOf(coefficient), sigma);
+    }
+
+    DijkstraFollower ledger() {
+        return ledger;
+    }
+
+    boolean localIssuer(String issuer) {
+        return writer.getIssuerVkeyHex().equalsIgnoreCase(issuer);
+    }
+
+    void receive(Round candidate) {
+        received = candidate;
+    }
+
+    /** A fetched candidate can only replace a round once its announcing block is our selected tip. */
+    void select(byte[] tip) {
+        if (round != null && !Arrays.equals(tip, round.parent().rawHeader().hash())) clear();
+        var candidate = received;
+        if (round == null && candidate != null && Arrays.equals(tip, candidate.parent().rawHeader().hash())
+                && clock.instant().isBefore(candidate.window().closes())) {
+            received = null;
+            round = candidate;
+            publish();
+        }
     }
 
     boolean pending() {
@@ -102,7 +133,7 @@ final class LeiosProducer implements AutoCloseable {
         return result;
     }
 
-    /** Wait only on a private single-producer clock. A missed round releases the mempool for ordinary inclusion. */
+    /** A missed round releases the mempool for ordinary inclusion. */
     boolean waiting(long slot) {
         if (round == null) return false;
         var parent = round.parent().rawHeader();

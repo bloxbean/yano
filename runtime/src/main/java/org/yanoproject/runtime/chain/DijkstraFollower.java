@@ -45,7 +45,13 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
         chain.storeDijkstraGenesis(header.hash(), header.slot(), bytes, localHeader);
     }
 
-    /** A standalone producer selects its own header only after validation, in the body write batch. */
+    /** A following producer leaves the transition block to its upstream. Never forge on a Conway parent. */
+    public boolean canExtendDijkstra(long parentSlot) {
+        var start = chain.getEraStartSlot(Era.Dijkstra.getValue());
+        return start.isPresent() && start.getAsLong() <= parentSlot;
+    }
+
+    /** A private producer selects its own header only after validation, in the body write batch. */
     public BlockAppliedEvent commitDevnetBlock(byte[] bytes, byte[] hash) {
         return commitDevnetBlock(bytes, hash, null, List.of());
     }
@@ -54,14 +60,14 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
         if (!chain.canonicalStateGate().isWriteHeldByCurrentThread())
             throw new IllegalStateException("Missing canonical write section");
         var raw = DijkstraBody.verify(bytes, HexUtil.encodeHexString(hash));
-        if (!accounts.getParamTracker().startsInDijkstra())
-            throw new IllegalArgumentException("Expected direct Dijkstra devnet block");
         var wrapped = ShelleyHeaderEnvelope.encode(raw.era(), raw.header().bytes());
         var tip = chain.getTip();
         if (tip == null) {
             storeGenesis(raw, bytes, references, endorsed, wrapped);
             return null;
         }
+        if (!canExtendDijkstra(tip.getSlot()))
+            throw new IllegalArgumentException("Dijkstra production requires a selected Dijkstra parent");
         var previous = chain.getBlock(tip.getBlockHash());
         var data = companion(raw, previous, bytes, references, endorsed);
         return transition.commit(chain, accounts, utxos, RawBlock.of(previous).rawHeader(), bytes, data,

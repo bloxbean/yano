@@ -7,6 +7,7 @@ import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
+import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.yanoproject.runtime.tx.BlockTransactionSelector;
 import lombok.extern.slf4j.Slf4j;
@@ -14,7 +15,6 @@ import lombok.extern.slf4j.Slf4j;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -51,6 +51,13 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
     private final SlotClock slotClock;
     private final ForgingReadiness readiness;
     private final ForgedSlotStore forgedSlotStore;
+    private LeiosProducer leios;
+
+    public synchronized void enableLeios(LeiosDevnetVoter voter) {
+        if (running || leios != null || forgedSlotStore == null)
+            throw new IllegalStateException("Leios requires a stopped producer and persistent forging history");
+        leios = voter.attach(blockBuilder);
+    }
 
     // Runtime state
     private ScheduledFuture<?> scheduledTask;
@@ -110,6 +117,7 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
             scheduledTask.cancel(false);
             scheduledTask = null;
         }
+        if (leios != null) leios.clear();
         log.info("SlotLeaderBlockProducer stopped");
     }
 
@@ -180,6 +188,14 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
             return;
         }
 
+        if (leios != null) {
+            if (!leios.ledger().canExtendDijkstra(tip.getSlot())) return;
+            leios.select(tip.getBlockHash());
+            if (leios.waiting(currentSlot)) {
+                BlockProducerHelper.notifyServer(nodeServerSupplier.get());
+                return;
+            }
+        }
         int currentEpoch = epochNonceState.epochForSlot(currentSlot);
         refreshStakeData(currentEpoch, currentSlot);
         if (sigma.signum() == 0) {
@@ -244,20 +260,23 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
         BlockProducerHelper.prepareEpochTransitionInWriteSection(
                 chainState, eventBus, slot, blockNumber, "slot-leader-block-producer");
 
+        boolean finishing = leios != null && leios.pending();
         try {
-            List<byte[]> txList = blockBuilder.fitTransactions(slot, transactions.drainForBlock(slot));
-            var result = blockBuilder.buildBlock(blockNumber, slot, prevHash, txList, vrfResult);
-
+            var candidate = BlockProducerHelper.selectCandidate(blockBuilder, transactions,
+                    blockNumber, slot, prevHash, vrfResult, leios, false);
+            var result = candidate.result();
+            int count = candidate.count();
             try (var section = BlockProducerHelper.enterCanonicalWrite(chainState)) {
                 BlockProducerHelper.requireCurrentSelection(transactions, section, blockBuilder, slot);
-                storeOnUnchangedTip(section, slot, tip, result);
+                var applied = storeOnUnchangedTip(section, slot, tip, candidate);
 
-                log.info("Block #{} produced: slot={}, txs={}, hash={}",
-                        blockNumber, slot, txList.size(), HexUtil.encodeHexString(result.blockHash()));
+                log.info("Block #{} produced: slot={}, txs={}, hash={}{}",
+                        blockNumber, slot, count, HexUtil.encodeHexString(result.blockHash()),
+                        candidate.label());
 
-                BlockProducerHelper.publishEvent(eventBus, result, txList.size(), "slot-leader-block-producer");
+                BlockProducerHelper.publishEvent(eventBus, result, count, "slot-leader-block-producer", true, applied);
             }
-            transactions.blockCandidatePublished();
+            candidate.publish(transactions, leios);
             BlockProducerHelper.notifyServer(nodeServerSupplier.get());
         } catch (UnfitBlockTransactionException e) {
             int removed;
@@ -269,11 +288,15 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
             log.warn("Discarded {} mempool transaction(s) after block resource rejection: {}",
                     removed, e.getMessage());
         } catch (StaleBlockSelectionException e) {
+            if (leios != null) leios.clear();
             transactions.blockSelectionFailed();
             log.info(e.getMessage());
         } catch (RuntimeException | Error e) {
+            if (leios != null) leios.clear();
             transactions.blockSelectionFailed();
             throw e;
+        } finally {
+            if (finishing) leios.clear();
         }
     }
 
@@ -284,8 +307,8 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
      * stores; it is only tried here, so a header store waiting for a rollback (which enters this write section)
      * never waits on this producer ({@link CanonicalStateGate#chainExtensionLock()}).
      */
-    private void storeOnUnchangedTip(CanonicalStateGate.WriteSection section, long slot, ChainTip tip,
-                                     DevnetBlockBuilder.BlockBuildResult result) {
+    private BlockAppliedEvent storeOnUnchangedTip(CanonicalStateGate.WriteSection section, long slot, ChainTip tip,
+                                     BlockProducerHelper.Candidate candidate) {
         Lock extension = CanonicalStateGate.of(chainState).chainExtensionLock();
         if (!extension.tryLock()) {
             throw BlockProducerHelper.discardBuiltBlock(section, blockBuilder, slot);
@@ -297,7 +320,7 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
                 throw BlockProducerHelper.discardBuiltBlock(section, blockBuilder, slot);
             }
             recordForgedSlot(section, slot);
-            BlockProducerHelper.storeProducedBlock(chainState, blockBuilder, result);
+            return candidate.commit(chainState, blockBuilder, leios == null ? null : leios.ledger());
         } finally {
             extension.unlock();
         }

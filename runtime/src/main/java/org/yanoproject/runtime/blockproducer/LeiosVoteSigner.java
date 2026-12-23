@@ -17,6 +17,7 @@ import supranational.blst.SecretKey;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.InstantSource;
@@ -97,7 +98,7 @@ final class LeiosVoteSigner implements AutoCloseable {
 
     static LeiosVoteSigner open(DijkstraFollower ledger, Path journal, byte[] genesisHash, InstantSource clock) {
         try {
-            return ledger.chain().getTip() == null ? initialize(journal, genesisHash, clock)
+            return ledger.chain().getTip() == null && Files.notExists(journal) ? initialize(journal, genesisHash, clock)
                     : reopen(journal, genesisHash, clock);
         } catch (RocksDBException failure) {
             throw new IllegalStateException("Cannot open Leios voting journal", failure);
@@ -116,7 +117,7 @@ final class LeiosVoteSigner implements AutoCloseable {
             ledger.transition().validateForVote(ledger, header, transactions);
             var result = vote(pool, key, committee, ledger.accounts().getParamTracker().getEpochSlotCalc()::slotToEpoch,
                     window, parent, transactions, params);
-            ledger.chain().offerVote(header.hash(), committee.encodeVote(header.hash(), result));
+            ledger.chain().offerVote(header.hash(), committee.encodeVote(header.hash(), result), window.diffuseUntil(params));
             return result;
         }
     }
@@ -125,6 +126,10 @@ final class LeiosVoteSigner implements AutoCloseable {
         static Window at(Instant onset, ProtocolParamUpdate params) {
             var opens = onset.plusMillis(Math.multiplyExact(3L, params.getLeiosAnnouncementPeriodLength()));
             return new Window(opens, opens.plusMillis(params.getLeiosVotePeriodLength()));
+        }
+
+        Instant diffuseUntil(ProtocolParamUpdate params) {
+            return closes.plusMillis(params.getLeiosDiffusionPeriodLength());
         }
 
         void check(InstantSource clock) {

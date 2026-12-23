@@ -1092,7 +1092,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                 if (genesisConfig != null && (config.isEnableBlockProducer() || config.isEnableBootstrap())) {
                     EraBoundary.requireSupportedProtocol(genesisConfig.getProtocolVersionMajor());
                     var shelley = genesisConfig.getShelleyGenesisData();
-                    if (shelley != null && dijkstraDevnet == null)
+                    if (shelley != null && dijkstraDevnet == null && votingLedger == null)
                         EraBoundary.requireSupportedProtocol(shelley.protocolMajor());
                     if (dijkstraDevnet != null && (shelley == null || shelley.protocolMajor() != 12
                             || !dijkstraDevnet.accounts().getParamTracker().startsInDijkstra()))
@@ -1180,13 +1180,36 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             @Override
             public void startProducer() {
                 if (config.isEnableBlockProducer()) {
-                    producerStartupCoordinator.start();
+                    startVoter();
+                    try {
+                        producerStartupCoordinator.start();
+                    } catch (RuntimeException failure) {
+                        closeVoter();
+                        throw failure;
+                    }
+                }
+            }
+
+            private void startVoter() {
+                if (votingLedger != null) {
+                    var genesis = genesisConfig.getShelleyGenesisData();
+                    if (genesis == null || genesis.protocolMajor() != 11 && genesis.protocolMajor() != 12)
+                        throw new IllegalStateException("Leios devnet requires PV11 or PV12 genesis");
+                    var peer = new PeerEndpoint(config.getRemoteHost(), config.getRemotePort(), config.getProtocolMagic());
+                    devnetVoter = new LeiosDevnetVoter(votingLedger, peer, serveSubsystem::server,
+                            Instant.parse(genesis.systemStart()),
+                            genesisConfig.getSlotLengthMillis(), Path.of(config.getBlsSkeyFile()), votingJournal(),
+                            resolveGenesisHash(), eventBus);
                 }
             }
 
             @Override
             public void stopProducer() {
-                producerSubsystem.stop();
+                try {
+                    producerSubsystem.stop();
+                } finally {
+                    if (config.isEnableBlockProducer()) closeVoter();
+                }
             }
 
             @Override
@@ -1223,19 +1246,11 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             public void startSync() {
                 initRelayNonceTrackingIfRequired();
                 if (config.isEnableClient()) {
-                    if (votingLedger != null) {
-                        if (!votingLedger.accounts().getParamTracker().startsInDijkstra())
-                            throw new IllegalStateException("Leios devnet voting requires PV12 genesis");
-                        var peer = new PeerEndpoint(config.getRemoteHost(), config.getRemotePort(), config.getProtocolMagic());
-                        devnetVoter = new LeiosDevnetVoter(votingLedger, peer, serveSubsystem::server,
-                                Instant.parse(genesisConfig.getShelleyGenesisData().systemStart()),
-                                genesisConfig.getSlotLengthMillis(), Path.of(config.getBlsSkeyFile()), votingJournal(),
-                                resolveGenesisHash(), eventBus);
-                    }
+                    if (!config.isEnableBlockProducer()) startVoter();
                     try {
                         syncSubsystem.startClientSync();
                     } catch (RuntimeException failure) {
-                        closeVoter();
+                        if (!config.isEnableBlockProducer()) closeVoter();
                         throw failure;
                     }
                 }
@@ -1250,7 +1265,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
 
             @Override
             public void stopSyncForShutdown() {
-                closeVoter();
+                if (!config.isEnableBlockProducer()) closeVoter();
                 stopSyncForShutdownSafely(
                         syncSubsystem::stopForShutdown,
                         () -> unsafeLedgerApplyShutdown = true);
@@ -1634,7 +1649,10 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             if (configuredDijkstra() && config.isEnableClient() && !config.isEnablePipelinedSync())
                 throw new IllegalStateException("Dijkstra requires pipelined sync");
             var dijkstra = ledgerStateSubsystem.dijkstraFollower(validationEngines);
-            if (dijkstra != null && config.isEnableBlockProducer()) {
+            boolean liveLeios = config.isEnableBlockProducer() && config.isEnableClient() && !config.isDevMode()
+                    && !config.isEnableBootstrap() && config.getBlsSkeyFile() != null
+                    && producerStartupPlan().mode() == ProducerMode.SLOT_LEADER;
+            if (dijkstra != null && config.isEnableBlockProducer() && !liveLeios) {
                 if (!config.isDevMode() || config.isEnableClient() || config.isEnableBootstrap()
                         || producerStartupPlan().mode() != ProducerMode.DEVNET || config.getStartEpoch() != 0
                         || !DevnetBlockBuilderFactory.hasConfiguredProducerKeys(config))
@@ -1645,11 +1663,11 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             }
             if (config.getBlsSkeyFile() != null && dijkstraDevnet == null) {
                 var validation = config.effectiveUpstream().getValidation();
-                if (dijkstra == null || config.isEnableBlockProducer() || !config.isEnableClient()
+                if (dijkstra == null || (config.isEnableBlockProducer() && !liveLeios) || !config.isEnableClient()
                         || !config.isEnableServer() || config.getProtocolMagic() != 42
                         || !"custom-42".equals(config.getNetwork()) || !"praos-ledger".equals(validation.normalizedLevel())
                         || !validation.strictOpCertCounterMode() || !"immediate".equals(validation.getStart().normalizedMode()))
-                    throw new IllegalStateException("Leios voting requires a private direct PV12 devnet and strict Praos");
+                    throw new IllegalStateException("Leios voting requires a private devnet and strict Praos");
                 votingLedger = dijkstra;
             }
             syncSubsystem.setDijkstraFollower(dijkstra);
@@ -2438,7 +2456,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                         eventBus,
                         scheduler,
                         producerSubsystem,
-                        forgingReadiness()));
+                        forgingReadiness()), devnetVoter);
     }
 
     /** Live forging waits for the upstream sync when this node follows one. */
