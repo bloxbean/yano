@@ -18,6 +18,8 @@ import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.events.GenesisBlockEvent;
 import org.yanoproject.api.genesis.GenesisBootstrapData;
 import org.yanoproject.api.genesis.GenesisDelegation;
+import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
+import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.genesis.GenesisPool;
 import org.yanoproject.api.genesis.ShelleyGenesisBootstrap;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
@@ -127,6 +129,13 @@ class DefaultAccountStateStoreGenesisBootstrapTest {
         }
         try (var rocks = TestRocksDBHelper.create(tempDir)) {
             var store = store(rocks);
+            var stored = store.getPoolRegistrationData(POOL_HASH).orElseThrow();
+            var params = PoolRegistration.deserialize(stored.certificateCbor());
+            assertThat(params.getOperator()).isEqualTo(HexUtil.decodeHexString(POOL_HASH));
+            assertThat(params.getVrfKeyHash()).isEqualTo(HexUtil.decodeHexString(VRF_KEY_HASH));
+            assertThat(params.getRewardAccount()).isEqualTo("e0" + REWARD_HASH);
+            assertThat(params.getPoolOwners()).isEmpty();
+            assertThat(params.getBlsKey()).isNull();
             for (int epoch = 0; epoch < 2; epoch++) {
                 var frozen = store.leiosStakeForVotingEpoch(epoch);
                 assertThat(frozen.votingEpoch()).isEqualTo(epoch);
