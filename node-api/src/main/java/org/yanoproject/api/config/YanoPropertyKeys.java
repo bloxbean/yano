@@ -558,6 +558,7 @@ public final class YanoPropertyKeys {
                 "yano.block-producer.tx-evaluation";
         public static final String SCRIPT_EVALUATOR =
                 "yano.block-producer.script-evaluator";
+        public static final String BLS_SKEY_FILE = "yano.block-producer.bls-skey-file";
         public static final String VRF_SKEY_FILE =
                 "yano.block-producer.vrf-skey-file";
         public static final String KES_SKEY_FILE =

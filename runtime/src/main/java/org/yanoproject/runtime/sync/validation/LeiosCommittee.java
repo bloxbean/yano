@@ -1,5 +1,11 @@
 package org.yanoproject.runtime.sync.validation;
 
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import co.nstant.in.cbor.model.Array;
+import co.nstant.in.cbor.model.ByteString;
+import co.nstant.in.cbor.model.UnsignedInteger;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosRawCbor;
+import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawLeiosCertificate;
@@ -21,6 +27,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.LongToIntFunction;
 import java.util.stream.Stream;
 
@@ -75,11 +82,13 @@ public final class LeiosCommittee {
     /** Match a local voting key to its eligible seat, including registration age and proof checks. */
     public void requireVoter(int votingEpoch, String poolId, byte[] publicKey) {
         if (votingEpoch != epoch) throw new IllegalArgumentException("Wrong voting epoch");
-        for (var seat : seats) {
-            if (seat.poolId().equals(poolId) && seat.key() != null && Arrays.equals(seat.key().serialize(), publicKey))
-                return;
-        }
-        throw new IllegalArgumentException("Ineligible voting key");
+        if (!eligible(poolId, publicKey)) throw new IllegalArgumentException("Ineligible voting key");
+    }
+
+    public boolean eligible(String poolId, byte[] publicKey) {
+        return seats.stream().anyMatch(seat -> seat.poolId().equals(poolId) && seat.key() != null
+                && Arrays.equals(seat.key().serialize(), publicKey));
+
     }
 
     public void verify(RawBlock parent, RawBlock child, ProtocolParamUpdate params,
@@ -109,6 +118,36 @@ public final class LeiosCommittee {
         }
 
         @Override public byte[] signature() { return signature.clone(); }
+    }
+
+    /** Consensus 11b9ebb2 Leios.Types.encodeLeiosVote. A seat index is scoped to this committee. */
+    public LeiosRawCbor encodeVote(byte[] hash, Vote vote) {
+        for (int index = 0; index < seats.size(); index++) {
+            var seat = seats.get(index);
+            if (!seat.poolId().equals(vote.poolId()) || seat.key() == null) continue;
+            verifySignature(vote.signature(), hash, seat.key());
+            var fields = new Array();
+            fields.add(new ByteString(hash));
+            fields.add(new UnsignedInteger(index));
+            fields.add(new ByteString(vote.signature()));
+            return LeiosRawCbor.of(CborSerializationUtil.serialize(fields));
+        }
+        throw new IllegalArgumentException("Vote outside committee");
+    }
+
+    /** Peer votes are untrusted. Bind each signature to the selected RB and its frozen seat. */
+    public Vote decodeVote(byte[] hash, LeiosRawCbor encoded) {
+        var fields = CborSpan.of(encoded.getCbor());
+        if (hash.length != 32 || fields.majorType() != 4 || fields.size() != 3
+                || !Arrays.equals(hash, fields.get(0).byteString()) || fields.get(1).majorType() != 0)
+            throw new IllegalArgumentException("Wrong voting point");
+        long index = fields.get(1).asLong();
+        if (index < 0 || index >= seats.size()) throw new IllegalArgumentException("Invalid voting seat");
+        var seat = seats.get((int) index);
+        if (seat.key() == null) throw new IllegalArgumentException("Signer without key");
+        var vote = new Vote(seat.poolId(), fields.get(2).byteString());
+        verifySignature(vote.signature(), hash, seat.key());
+        return vote;
     }
 
     /** Assemble only after validating every vote separately, then apply the follower's quorum and aggregate check. */
@@ -148,13 +187,17 @@ public final class LeiosCommittee {
     }
 
     static void checkTiming(long announcement, long current, ProtocolParamUpdate params, long slotMs) {
+        if (current < firstCertificateSlot(announcement, params, slotMs))
+            throw new IllegalArgumentException("Leios certificate too early");
+    }
+
+    public static long firstCertificateSlot(long announcement, ProtocolParamUpdate params, long slotMs) {
         long a = params.getLeiosAnnouncementPeriodLength();
         long v = params.getLeiosVotePeriodLength();
         long d = params.getLeiosDiffusionPeriodLength();
         if (slotMs <= 0 || a < 0 || v < 0 || d < 0) throw new IllegalArgumentException("Invalid Leios periods");
         long delay = Math.addExact(Math.multiplyExact(3, a), Math.addExact(v, d));
-        if (current <= announcement || current < Math.addExact(announcement, Math.ceilDiv(delay, slotMs)))
-            throw new IllegalArgumentException("Leios certificate too early");
+        return Math.addExact(announcement, Math.max(1L, Math.ceilDiv(delay, slotMs)));
     }
 
     void verifySigners(byte[] bits, byte[] signature, byte[] message, ProtocolParamUpdate params) {
@@ -168,13 +211,22 @@ public final class LeiosCommittee {
             weight = weight.add(seat.stake());
             aggregate = aggregate == null ? new P2(seat.key()) : aggregate.add(seat.key());
         }
-        var q = params.getLeiosQuorumStakeThreshold();
-        if (q.getDenominator().signum() <= 0 || q.getNumerator().signum() < 0
-                || total.signum() <= 0 || weight.multiply(q.getDenominator()).compareTo(total.multiply(q.getNumerator())) < 0)
-            throw new IllegalArgumentException("Insufficient quorum weight");
+        if (!quorum(weight, params)) throw new IllegalArgumentException("Insufficient quorum weight");
         if (aggregate == null || aggregate.is_inf() || signature.length != 48 || message.length != 32)
             throw new IllegalArgumentException("Invalid aggregate or signature");
         verifySignature(signature, message, aggregate.to_affine());
+    }
+
+    public boolean hasQuorum(Set<String> voters, ProtocolParamUpdate params) {
+        var weight = seats.stream().filter(seat -> seat.key() != null && voters.contains(seat.poolId()))
+                .map(Seat::stake).reduce(BigInteger.ZERO, BigInteger::add);
+        return !voters.isEmpty() && quorum(weight, params);
+    }
+
+    private boolean quorum(BigInteger weight, ProtocolParamUpdate params) {
+        var q = params.getLeiosQuorumStakeThreshold();
+        return q.getDenominator().signum() > 0 && q.getNumerator().signum() >= 0 && total.signum() > 0
+                && weight.multiply(q.getDenominator()).compareTo(total.multiply(q.getNumerator())) >= 0;
     }
 
     private static P1_Affine verifySignature(byte[] signature, byte[] message, P2_Affine key) {

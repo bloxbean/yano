@@ -72,6 +72,7 @@ public class YanoConfig implements NodeConfig {
     private boolean txEvaluationEnabled;   // Enable ledger rule validation for submitted transactions
 
     // Block producer crypto key files (for signed blocks)
+    private String blsSkeyFile;            // Optional Leios signing key (direct Dijkstra devnet)
     private String vrfSkeyFile;            // Path to VRF secret key file (TextEnvelope JSON)
     private String kesSkeyFile;            // Path to KES secret key file (TextEnvelope JSON)
     private String opCertFile;             // Path to operational certificate file (TextEnvelope JSON)

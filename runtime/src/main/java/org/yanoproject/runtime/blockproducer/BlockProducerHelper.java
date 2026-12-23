@@ -113,11 +113,17 @@ public final class BlockProducerHelper {
 
     static BlockAppliedEvent storeAndApply(ChainState chainState, DevnetBlockBuilder blockBuilder,
                                            DevnetBlockBuilder.BlockBuildResult result, DijkstraFollower ledger) {
+        return storeAndApply(chainState, blockBuilder, result, ledger, null, List.of());
+    }
+
+    static BlockAppliedEvent storeAndApply(ChainState chainState, DevnetBlockBuilder blockBuilder,
+                                           DevnetBlockBuilder.BlockBuildResult result, DijkstraFollower ledger,
+                                           byte[] references, List<byte[]> endorsed) {
         BlockAppliedEvent committed = null;
         if (blockBuilder instanceof SignedBlockBuilder signedBlockBuilder) {
             try {
                 if (ledger != null) {
-                    committed = ledger.commitDevnetBlock(result.blockCbor(), result.blockHash());
+                    committed = ledger.commitDevnetBlock(result.blockCbor(), result.blockHash(), references, endorsed);
                 } else {
                     storeBlock(chainState, result);
                 }

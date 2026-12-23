@@ -9,6 +9,7 @@ import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import supranational.blst.SecretKey;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -34,6 +35,23 @@ class LeiosVoteSignerTest {
                                      List<byte[]> transactions) throws Exception {
         return signer.vote("11".repeat(28), secret, committee, LeiosVoteFixture::musashiEpoch, WINDOW,
                 read(31395), transactions, enactedParameters());
+    }
+
+    @Test
+    void acceptsOnlyCliBlsSigningEnvelopes(@TempDir Path dir) throws Exception {
+        var file = dir.resolve("bls.skey");
+        var template = """
+                {"type":"BlsSigningKey_bls12-381-BLS-Signature-Minimal-Signature-Size","cborHex":"5820%s"}
+                """;
+        String bytes = HexFormat.of().formatHex(key.to_bendian());
+        Files.writeString(file, template.formatted(bytes));
+        assertThat(LeiosProducer.readKey(file).to_bendian()).isEqualTo(key.to_bendian());
+        for (var invalid : List.of("00".repeat(32), "ff".repeat(32), "12")) {
+            Files.writeString(file, template.formatted(invalid));
+            assertThatThrownBy(() -> LeiosProducer.readKey(file)).isInstanceOf(IllegalArgumentException.class);
+        }
+        Files.writeString(file, template.formatted(bytes).replace("Signing", "Verification"));
+        assertThatThrownBy(() -> LeiosProducer.readKey(file)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

@@ -8,6 +8,8 @@ import java.math.BigInteger;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosRawCbor;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.CanonicalBlockReference;
 import org.yanoproject.api.ByronEpochBoundaryReference;
@@ -80,6 +82,42 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
             Long.getLong(YanoPropertyKeys.Chain.RECOVERY_HEADER_SCAN_BLOCKS, 100_000L);
 
     private RocksDB db;
+    // One volatile election outside RocksDB. A restart resumes from the durable RB and never re-votes.
+    private EndorserData pendingEndorser;
+    private LeiosRawCbor pendingVote;
+
+    public synchronized void offerEndorser(byte[] hash, byte[] references, List<byte[]> transactions) {
+        var tip = getTip();
+        if (tip == null || !Arrays.equals(tip.getBlockHash(), hash))
+            throw new IllegalArgumentException("Announcement is not the selected tip");
+        var parent = RawBlock.of(getBlock(hash)).rawHeader();
+        pendingEndorser = EndorserData.pending(parent, references, transactions);
+        pendingVote = null;
+    }
+
+    public synchronized void offerVote(byte[] hash, LeiosRawCbor vote) {
+        if (pendingEndorser().filter(data -> data.announcedBy(hash)).isEmpty())
+            throw new IllegalStateException("Voting for a stale announcement");
+        pendingVote = vote;
+    }
+
+    public synchronized void clearElection() {
+        pendingEndorser = null;
+        pendingVote = null;
+    }
+
+    @Override public synchronized Optional<EndorserData> pendingEndorser() {
+        if (pendingEndorser == null) return Optional.empty();
+        var tip = getTip();
+        var head = getHeaderTip();
+        return tip != null && head != null && pendingEndorser.announcedBy(tip.getBlockHash())
+                && pendingEndorser.announcedBy(head.getBlockHash()) ? Optional.of(pendingEndorser) : Optional.empty();
+    }
+
+    @Override public synchronized Optional<LeiosRawCbor> pendingVote(LeiosPoint point) {
+        return pendingEndorser().filter(data -> data.point().equals(point)).map(data -> pendingVote);
+    }
+
     private final CanonicalMutationSequence mutationSequence = new CanonicalMutationSequence();
     private Cache sharedBlockCache;
     private WriteBufferManager sharedWriteBufferManager;

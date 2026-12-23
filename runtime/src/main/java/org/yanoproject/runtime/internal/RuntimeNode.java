@@ -86,6 +86,7 @@ import org.yanoproject.runtime.maintenance.RuntimeMaintenanceGate;
 import org.yanoproject.runtime.util.LifecycleFailures;
 import org.yanoproject.p2p.peer.PeerRecoveryFailureTracker;
 import org.yanoproject.p2p.peer.PeerRecoveryReason;
+import org.yanoproject.p2p.peer.PeerEndpoint;
 import org.yanoproject.p2p.peer.PeerSessionStatus;
 import org.yanoproject.runtime.producer.DevnetBlockBuilderFactory;
 import org.yanoproject.runtime.producer.DevnetProducerFactory;
@@ -1616,6 +1617,8 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                     throw new IllegalStateException("Use a fresh Dijkstra devnet database");
                 dijkstraDevnet = dijkstra;
             }
+            if (config.getBlsSkeyFile() != null && dijkstraDevnet == null)
+                throw new IllegalStateException("Leios signing requires a direct Dijkstra devnet producer");
             syncSubsystem.setDijkstraFollower(dijkstra);
             serveSubsystem.configureLeios(upgrade, this::slotToUnixTime);
             checkStoredEra();
@@ -2334,6 +2337,16 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     private DevnetBlockProducer createLiveDevnetProducer(DevnetBlockBuilder blockBuilder) {
         var producer = devnetProducerFactory().createLive(blockBuilder, devnetProducerSettings());
         if (dijkstraDevnet != null) producer.enableDijkstraDevnet(dijkstraDevnet);
+        if (config.getBlsSkeyFile() != null) {
+            var db = Path.of(config.getRocksDBPath()).toAbsolutePath().normalize();
+            // Only explicitly configured peers. A standalone devnet must never dial a default public relay.
+            List<PeerEndpoint> peers = config.getUpstream() == null ? List.of()
+                    : config.getUpstream().getPeers().stream().filter(peer -> peer.trusted())
+                    .map(peer -> new PeerEndpoint(peer.getHost(), peer.getPort(), config.getProtocolMagic()))
+                    .distinct().toList();
+            producer.enableLeios(Path.of(config.getBlsSkeyFile()), db.resolveSibling(db.getFileName() + "-votes"),
+                    resolveGenesisHash(), peers);
+        }
         return producer;
     }
 

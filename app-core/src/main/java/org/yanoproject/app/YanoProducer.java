@@ -357,6 +357,9 @@ public class YanoProducer {
     @ConfigProperty(name = YanoPropertyKeys.BlockProducer.SCRIPT_EVALUATOR, defaultValue = "scalus")
     String scriptEvaluator;
 
+    @ConfigProperty(name = YanoPropertyKeys.BlockProducer.BLS_SKEY_FILE)
+    java.util.Optional<String> blsSkeyFile;
+
     @ConfigProperty(name = YanoPropertyKeys.BlockProducer.VRF_SKEY_FILE)
     java.util.Optional<String> vrfSkeyFile;
 
@@ -531,6 +534,7 @@ public class YanoProducer {
                 .lazyBlockProduction(blockProducerLazy)
                 .genesisTimestamp(genesisTimestamp)
                 .slotLengthMillis(slotLengthMillis)
+                .blsSkeyFile(blsSkeyFile.orElse(null))
                 .vrfSkeyFile(vrfSkeyFile.orElse(null))
                 .kesSkeyFile(kesSkeyFile.orElse(null))
                 .opCertFile(opCertFile.orElse(null))
