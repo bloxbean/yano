@@ -42,9 +42,18 @@ prepare_leios_pool() {
   jq '.protocolConsts.k=25' "$G/byron-genesis.json" > "$G/leios.json"
   mv "$G/leios.json" "$G/byron-genesis.json"
   # Keep the immutable tip within the 3k/f forecast horizon of an election on the next epoch's first slots.
+  local poll_ms=300
+  if [ "$SCENARIO" = dual ] || [ "$SCENARIO" = cross ]; then
+    # 27s of forecast covers the 14s vote and diffusion window plus the wait for a Praos leader.
+    poll_ms=80
+    jq '.activeSlotsCoeff=0.1 | .slotLength=0.1 | .securityParam=9 | .epochLength=900' "$G/shelley-genesis.json" > "$G/elections.json"
+    mv "$G/elections.json" "$G/shelley-genesis.json"
+    jq '.protocolConsts.k=9' "$G/byron-genesis.json" > "$G/elections.json"
+    mv "$G/elections.json" "$G/byron-genesis.json"
+  fi
   producer_args=(-Dyano.block-producer.vrf-skey-file="$KEYS/VRF.skey" -Dyano.block-producer.kes-skey-file="$KEYS/KES.skey"
     -Dyano.block-producer.opcert-file="$KEYS/op.cert" -Dyano.block-producer.bls-skey-file="$KEYS/BLS.skey"
-    -Dyano.block-producer.block-time-millis=300)
+    -Dyano.block-producer.block-time-millis=$poll_ms)
   if [ "$SCENARIO" != leios ]; then
     pool_keys "$KEYS/second"
     local owner
@@ -56,11 +65,8 @@ prepare_leios_pool() {
     local voter_port=$HS_PORT
     if [ "$SCENARIO" = cross ]; then
       # A second active issuer. Keep the default 14s election and space out Praos leaders.
-      jq --arg key "00$PAYMENT$owner" '.activeSlotsCoeff=0.12 | .securityParam=4 | .epochLength=360 |
-        .initialFunds[$key]=10000000000' "$G/shelley-genesis.json" > "$G/elections.json"
+      jq --arg key "00$PAYMENT$owner" '.initialFunds[$key]=10000000000' "$G/shelley-genesis.json" > "$G/elections.json"
       mv "$G/elections.json" "$G/shelley-genesis.json"
-      jq '.protocolConsts.k=4' "$G/byron-genesis.json" > "$G/elections.json"
-      mv "$G/elections.json" "$G/byron-genesis.json"
       receiver_args+=(--shelley-bls-key "$KEYS/second/BLS.skey" --shelley-vrf-key "$KEYS/second/VRF.skey"
         --shelley-kes-key "$KEYS/second/KES.skey" --shelley-operational-certificate "$KEYS/second/op.cert")
     elif [ "$SCENARIO" = live ] || [ "$SCENARIO" = mixed ]; then
@@ -76,10 +82,6 @@ prepare_leios_pool() {
     else
       voter_port=$N2N_B
       if [ "$SCENARIO" = dual ]; then
-        jq '.activeSlotsCoeff=0.1 | .securityParam=4 | .epochLength=450' "$G/shelley-genesis.json" > "$G/elections.json"
-        mv "$G/elections.json" "$G/shelley-genesis.json"
-        jq '.protocolConsts.k=4' "$G/byron-genesis.json" > "$G/elections.json"
-        mv "$G/elections.json" "$G/byron-genesis.json"
         relay_args+=(-Dyano.block-producer.enabled=true -Dyano.block-producer.slot-leader-mode=true
           -Dyano.block-producer.vrf-skey-file="$KEYS/second/VRF.skey" -Dyano.block-producer.kes-skey-file="$KEYS/second/KES.skey"
           -Dyano.block-producer.opcert-file="$KEYS/second/op.cert")

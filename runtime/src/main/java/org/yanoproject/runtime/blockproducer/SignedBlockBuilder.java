@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.blockproducer;
 
 import co.nstant.in.cbor.model.*;
+import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.crypto.BlockProducerKeys;
 import com.bloxbean.cardano.client.crypto.kes.OpCert;
 import com.bloxbean.cardano.client.spec.Era;
@@ -302,8 +303,13 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
      * Get the pool id/hash derived from the issuer cold verification key.
      */
     public String getIssuerPoolHashHex() {
-        return HexUtil.encodeHexString(
-                com.bloxbean.cardano.client.crypto.Blake2bUtil.blake2bHash224(issuerVkey));
+        return HexUtil.encodeHexString(Blake2bUtil.blake2bHash224(issuerVkey));
+    }
+
+    void requireRegisteredVrf(String expectedHash) {
+        if (!HexUtil.encodeHexString(Blake2bUtil.blake2bHash256(vrfVkey)).equalsIgnoreCase(expectedHash)) {
+            throw new IllegalStateException("VRF key does not match the registration for pool " + getIssuerPoolHashHex());
+        }
     }
 
     /**

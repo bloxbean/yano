@@ -79,6 +79,18 @@ final class LeiosProducer implements AutoCloseable {
         return writer.electedVrf(slot, BigDecimal.valueOf(coefficient), sigma);
     }
 
+    /** Check the active registration before draining the mempool or signing a candidate. */
+    void requireRegisteredVrf(long slot) {
+        int epoch = epochAt.applyAsInt(slot);
+        String pool = writer.getIssuerPoolHashHex();
+        var registered = epoch == 0
+                ? BlockProducerHelper.genesisData().shelley().pools().stream()
+                        .filter(p -> pool.equals(p.poolHash())).map(p -> p.vrfKeyHash()).findFirst()
+                : ledger.accounts().getPoolParams(pool, epoch).map(p -> p.vrfKeyHash());
+        writer.requireRegisteredVrf(registered.orElseThrow(
+                () -> new IllegalStateException("No VRF registration for pool " + pool + " in epoch " + epoch)));
+    }
+
     DijkstraFollower ledger() {
         return ledger;
     }

@@ -119,6 +119,16 @@ class SignedBlockBuilderTest {
     }
 
     @Test
+    void rejectsVrfCredentialsBelongingToAnotherPool() {
+        var writer = isolatedDijkstraBuilder();
+        byte[] publicKey = Arrays.copyOfRange(keys.getVrfSkey(), 32, 64);
+        writer.requireRegisteredVrf(HexUtil.encodeHexString(Blake2bUtil.blake2bHash256(publicKey)));
+        publicKey[0] ^= 1;
+        String otherPoolKey = HexUtil.encodeHexString(Blake2bUtil.blake2bHash256(publicKey));
+        assertThrows(IllegalStateException.class, () -> writer.requireRegisteredVrf(otherPoolKey));
+    }
+
+    @Test
     void dijkstraSiblingsUseTheSmallerVrfWithinFiveSlots() {
         var first = RawBlock.of(isolatedDijkstraBuilder().buildBlock(1, 10, new byte[32], List.of()).blockCbor());
         var other = RawBlock.of(isolatedDijkstraBuilder().buildBlock(1, 15, new byte[32], List.of()).blockCbor());

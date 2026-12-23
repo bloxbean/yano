@@ -138,6 +138,7 @@ public final class BlockProducerHelper {
     static Candidate selectCandidate(DevnetBlockBuilder builder, BlockTransactionSelector transactions,
                                      long number, long slot, byte[] previous, BlockSigner.VrfSignResult proof,
                                      LeiosProducer leios, boolean lazy) {
+        if (leios != null) leios.requireRegisteredVrf(slot);
         boolean finishing = leios != null && leios.pending();
         if (finishing) {
             var result = leios.certify(slot, proof);
