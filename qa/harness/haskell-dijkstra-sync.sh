@@ -3,7 +3,9 @@
 source "$(dirname "$0")/common.sh"
 MODE=${1:-jvm}
 set -eo pipefail
-RUN=$SP/runs/haskell-dijkstra-sync-$MODE
+SCENARIO=${2:-sync}
+case "$SCENARIO" in sync|fork-issuer) ;; *) exit 2 ;; esac
+RUN=$SP/runs/haskell-dijkstra-$SCENARIO-$MODE
 HS=$RUN/producer
 RECEIVER=$RUN/receiver
 G=$RUN/genesis
@@ -24,8 +26,23 @@ jq --argjson start "$START" --arg key "60$PAYMENT" '
   "$SOURCE/shelley-genesis.json" > "$G/shelley-genesis.json"
 jq --argjson start "$START" '.startTime=$start | .protocolConsts.k=4' \
   "$SOURCE/byron-genesis.json" > "$G/byron-genesis.json"
+issuer=()
+if [ "$SCENARIO" = fork-issuer ]; then
+  dijkstra_issuer_keys "$KEYS"
+  owner=$("$CLI" dijkstra stake-address key-hash --stake-verification-key-file "$KEYS/owner.vkey")
+  jq --arg pool "$POOL" --arg vrf "$VRF" --arg owner "$owner" --arg key "00$PAYMENT$owner" '
+    .staking.pools[$pool]=(.staking.pools[] | .publicKey=$pool | .vrf=$vrf | .rewardAccount.credential.keyHash=$owner) |
+    .staking.stake[$owner]=$pool | .initialFunds[$key]=20000000000 | .activeSlotsCoeff=0.2' \
+    "$G/shelley-genesis.json" > "$G/pools.json"
+  mv "$G/pools.json" "$G/shelley-genesis.json"
+  issuer=(-Dyano.block-producer.enabled=true -Dyano.block-producer.slot-leader-mode=true
+    -Dyano.block-producer.vrf-skey-file="$KEYS/VRF.skey" -Dyano.block-producer.kes-skey-file="$KEYS/KES.skey"
+    -Dyano.block-producer.opcert-file="$KEYS/op.cert" -Dyano.block-producer.bls-skey-file="$KEYS/BLS.skey")
+fi
 prepare_haskell "$HS" "$N2N_A" "$G"
-echo '{"localRoots":[],"publicRoots":[],"useLedgerAfterSlot":-1}' > "$HS/files/topology.json"
+if [ "$SCENARIO" = sync ]; then
+  echo '{"localRoots":[],"publicRoots":[],"useLedgerAfterSlot":-1}' > "$HS/files/topology.json"
+fi
 cp "$SOURCE/vrf.skey" "$KEYS/vrf.skey"
 chmod 600 "$KEYS/vrf.skey"
 HS_PORT=$N2N_B start_haskell "$HS" "$RUN/producer.log" \
@@ -58,7 +75,7 @@ INPUT=$(query utxo --address "$ADDR" --output-json | jq -er 'keys[0]')
 "$CLI" conway transaction submit --tx-file fork.tx --testnet-magic 42
 PROPOSAL=$("$CLI" conway transaction txid --tx-file fork.tx --output-text)
 # Start the relay after the proposal. It must fetch history before following live.
-start_dijkstra_relay "$RUN" "$HTTP_A" "$N2N_A" "$N2N_B"
+start_dijkstra_relay "$RUN" "$HTTP_A" "$N2N_A" "$N2N_B" "${issuer[@]}"
 API=http://127.0.0.1:$HTTP_A/api/v1
 wait_ready "$HTTP_A" 45
 start_haskell "$RECEIVER" "$RUN/receiver.log"
@@ -110,6 +127,18 @@ if submit >"$RUN/replay.txt" 2>&1; then echo "Unexpected accepted replay"; exit 
 grep -q AllInputsAreSpent "$RUN/replay.txt"
 checkpoint Dijkstra 3 12 stable
 checkpoint Dijkstra 4 12 floors
+if [ "$SCENARIO" = fork-issuer ]; then
+  # No local blocks in PV11. Require a PV12 block signed by Yano and accepted on the producer chain.
+  proved=0
+  while read -r slot hash; do
+    test "$slot" -ge 400
+    if grep -F '"ns":"ChainDB.AddBlockEvent.AddedToCurrentChain"' "$RUN/producer.log" | grep -F "$hash" >/dev/null; then
+      echo "Producer adopted Yano block $hash at slot $slot after the hard fork"
+      proved=1
+    fi
+  done < <(sed -nE 's/.*Block #[0-9]+ produced: slot=([0-9]+), txs=[0-9]+, hash=([0-9a-f]+).*/\1 \2/p' "$RUN/yano.log")
+  test "$proved" = 1
+fi
 (cd "$RECEIVER" && query utxo --address "$ADDR" --output-json) > "$RUN/utxo.json"
 jq -e --arg tx "$TX#0" 'length==1 and .[$tx].value.lovelace==3998000000' "$RUN/utxo.json"
 if grep -E " ERROR |$NATIVE_IMAGE_ERRORS" "$RUN/yano.log" || grep -E 'ExnLeios|InvalidBlock|ChainValidationFailure' "$RUN/receiver.log"; then

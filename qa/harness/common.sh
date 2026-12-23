@@ -143,6 +143,22 @@ capture_dijkstra_ledger() {
 }
 
 # Validate a private magic-42 chain from genesis with strict Praos and opcert checks.
+dijkstra_issuer_keys() {
+  local dir=$1
+  mkdir -p "$dir"
+  "$CLI" dijkstra node key-gen --cold-verification-key-file "$dir/cold.vkey" --cold-signing-key-file "$dir/cold.skey" \
+    --operational-certificate-issue-counter-file "$dir/op.count"
+  for algorithm in VRF BLS; do
+    "$CLI" dijkstra node key-gen-"$algorithm" --verification-key-file "$dir/$algorithm.vkey" --signing-key-file "$dir/$algorithm.skey"
+  done
+  "$CLI" dijkstra node key-gen-KES --verification-key-file "$dir/KES.vkey" --signing-key-file "$dir/KES.skey"
+  "$CLI" dijkstra node issue-op-cert --kes-verification-key-file "$dir/KES.vkey" --cold-signing-key-file "$dir/cold.skey" \
+    --operational-certificate-issue-counter-file "$dir/op.count" --kes-period 0 --out-file "$dir/op.cert"
+  "$CLI" dijkstra stake-address key-gen --verification-key-file "$dir/owner.vkey" --signing-key-file "$dir/owner.skey"
+  POOL=$("$CLI" dijkstra stake-pool id --cold-verification-key-file "$dir/cold.vkey" --output-hex)
+  VRF=$("$CLI" dijkstra node key-hash-VRF --verification-key-file "$dir/VRF.vkey")
+}
+
 start_dijkstra_relay() { # run directory, HTTP port, N2N port, upstream port
   local era genesis_options
   genesis_options=()

@@ -70,8 +70,9 @@ curl -fsS http://127.0.0.1:7070/api/v1/node/tip
 ```
 
 Expect 12, 369 and an advancing tip. This profile produces ordinary ranking
-blocks. Certified blocks, voting, public production, slot-leader mode and
-past-time-travel startup remain outside this profile.
+blocks by default. The [Leios tests](#leios-production-on-a-private-network)
+supply fresh pool keys and registered BLS credentials. Keep time travel
+and public forging disabled.
 
 To check interoperability, run the [QA jobs](README.md#dijkstra-reference-checks).
 The receiver starts at Dijkstra epoch zero with the producer's finalized
@@ -81,6 +82,80 @@ hashes, nonces, cost models and epoch balances through a producer restart.
 The fixture uses 400 slots per epoch and k=40 so the producer can restart
 within the 120-slot forecast window. A synthetic local faucet injection
 is invisible to independent peers.
+
+### Leios production on a private network
+
+Run these opt-in JVM checks with the pinned 11.3.0 fixture installed.
+
+```sh
+qa/release-qa.sh --only haskell-dijkstra-leios-jvm,haskell-dijkstra-multi-jvm,haskell-dijkstra-mixed-jvm
+qa/release-qa.sh --only haskell-dijkstra-live-jvm,haskell-dijkstra-dual-jvm,haskell-dijkstra-cross-jvm
+```
+
+Each job creates a new magic-42 network and ephemeral keys. The producer
+submits signed pool updates through the mempool. After the committee
+snapshot catches up, a payment must appear in a certified endorser block.
+Check the transaction's `dijkstra.source` on the issuer and the independent
+strict Yano follower, and the exact certifying hash in the Haskell
+`AddedToCurrentChain` trace. Checkpoints continue through epoch five,
+including a producer restart, a replay rejection and the Haskell UTxO.
+
+| Job suffix | Who votes | Who issues ranking blocks |
+| --- | --- | --- |
+| `leios-jvm` | One Yano pool | Yano |
+| `multi-jvm` | Two Yano pools | First Yano |
+| `mixed-jvm` | Yano and cardano-node 11.3.0 | Yano under Praos |
+| `live-jvm` | Yano and cardano-node 11.3.0 | Yano following the Haskell node after bootstrap |
+| `dual-jvm` | Two Yano pools | Two Yano slot leaders following each other |
+| `cross-jvm` | Yano and cardano-node 11.3.0 | Both nodes using staked Praos credentials |
+
+The balanced two-pool fixtures require both voters for the 75% threshold.
+The mixed and live fixtures give cardano-node an unstaked ranking credential
+and the second pool's registered BLS key. This isolates the Haskell vote.
+The cross fixture uses unequal stake to leave room for a 14-second election.
+It checks that an independently forged Haskell block appears in Yano's chain.
+An earlier Haskell block can include the payment as an ordinary transaction.
+The test retains that result and spends the new output, up to three attempts.
+Only a certified transaction satisfies the EB check.
+
+For a private setup, see [the harness](harness/haskell-dijkstra-devnet.sh)
+for the exact CLI commands and startup properties.
+
+* Set `yano.block-producer.bls-skey-file` to a cardano-cli BLS signing-key
+  envelope **before first startup**. Use distinct development keys per pool.
+  Provide matching VRF, KES and operational credentials to the issuer.
+  Submit the pool registration with BLS proof and the required witnesses.
+  Until the registration reaches the effective voting snapshot the standalone
+  producer uses ordinary inclusion.
+* Configure trusted V16 voters in `yano.upstream.peers` on the standalone
+  issuer. A voting Yano follower requires a private `custom-42` network,
+  a serving port, the issuer as its remote and immediate strict
+  `praos-ledger` validation. A vote requires the selected announcement,
+  matching transaction commitments, ledger validation and an open vote window.
+* To turn a voting node into a live issuer on this private network, enable
+  `yano.block-producer.enabled` and `yano.block-producer.slot-leader-mode`
+  with its own pool's credentials. Use the same genesis files, start time and
+  initial funds. Give each issuer a separate database. The peer must serve
+  the selected chain and V16 availability traffic. Only a caught-up issuer
+  with stake and an elected slot should forge.
+* Keep the sibling `<storage path>-votes` database with the chain. A synchronous
+  write reserves each voting slot by pool before signing. The journal survives
+  rollback and key changes. Never clone signing keys into another running
+  instance or restore stale voting history. An existing chain with missing or
+  mismatched history must fail startup. Restart can lose a pending round.
+  Check the ordinary fallback and wait for a new announcement.
+* Keep the preview producer disabled pending independent issuer, recovery,
+  key rotation and operator qualification under [ADR-066](../adr/066-dijkstra-and-linear-leios.md).
+
+### Issuer activation after a governance fork
+
+Run `qa/release-qa.sh --only haskell-dijkstra-fork-issuer-jvm` for a separate
+private PV11 network. A Haskell pool proposes the governance action and
+produces through activation. The Yano pool follows from genesis and waits
+for a selected Dijkstra parent. It must produce no Conway blocks. The test
+requires a post-fork Yano block hash in the Haskell producer's selected
+chain. This checks ordinary production across a fork. The private PV12
+scenarios above cover BLS registration and certification.
 
 ### Governance fork on cardano-node 11.3.0
 

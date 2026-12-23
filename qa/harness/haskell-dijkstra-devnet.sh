@@ -1,10 +1,10 @@
 #!/bin/bash
-# Standalone Yano producer, with a passive 11.3.0 node validating from origin.
+# Direct PV12 producers and voters, with cardano-node 11.3.0 validating from origin.
 source "$(dirname "$0")/common.sh"
 set -eo pipefail
 MODE=${1:-jvm}
 SCENARIO=${2:-devnet}
-case "$SCENARIO" in devnet|leios|mixed|multi) ;; *) echo "Unknown Dijkstra scenario" >&2; exit 2 ;; esac
+case "$SCENARIO" in devnet|leios|mixed|multi|live|dual|cross) ;; *) echo "Unknown Dijkstra scenario" >&2; exit 2 ;; esac
 RUN=$SP/runs/haskell-dijkstra-$SCENARIO-$MODE
 HS=$RUN/receiver
 G=$RUN/genesis
@@ -22,13 +22,7 @@ jq --arg key "60$PAYMENT" '.securityParam=40 | .epochLength=400 | .initialFunds[
 # Each pool starts in Shelley genesis without BLS. The signed update must go through the ordinary mempool.
 pool_keys() {
   local dir=$1
-  mkdir -p "$dir"
-  "$CLI" dijkstra node key-gen --cold-verification-key-file "$dir/cold.vkey" --cold-signing-key-file "$dir/cold.skey" \
-    --operational-certificate-issue-counter-file "$dir/op.count"
-  for algorithm in VRF BLS; do
-    "$CLI" dijkstra node key-gen-"$algorithm" --verification-key-file "$dir/$algorithm.vkey" --signing-key-file "$dir/$algorithm.skey"
-  done
-  "$CLI" dijkstra stake-address key-gen --verification-key-file "$dir/owner.vkey" --signing-key-file "$dir/owner.skey"
+  dijkstra_issuer_keys "$dir"
   "$CLI" dijkstra stake-pool registration-certificate --cold-verification-key-file "$dir/cold.vkey" \
     --vrf-verification-key-file "$dir/VRF.vkey" --bls-signing-key-file "$dir/BLS.skey" \
     --pool-pledge 0 --pool-cost 340000000 --pool-margin 0 --testnet-magic 42 \
@@ -36,15 +30,10 @@ pool_keys() {
     --pool-owner-stake-verification-key-file "$dir/owner.vkey" --out-file "$dir/pool.cert"
   certificates+=(--certificate-file "$dir/pool.cert")
   witnesses+=(--signing-key-file "$dir/cold.skey" --signing-key-file "$dir/owner.skey")
-  POOL=$("$CLI" dijkstra stake-pool id --cold-verification-key-file "$dir/cold.vkey" --output-hex)
-  VRF=$("$CLI" dijkstra node key-hash-VRF --verification-key-file "$dir/VRF.vkey")
 }
 prepare_leios_pool() {
   assert_ports_free "$HTTP_B" "$N2N_B" || exit 2
   pool_keys "$KEYS"
-  "$CLI" dijkstra node key-gen-KES --verification-key-file "$KEYS/KES.vkey" --signing-key-file "$KEYS/KES.skey"
-  "$CLI" dijkstra node issue-op-cert --kes-verification-key-file "$KEYS/KES.vkey" --cold-signing-key-file "$KEYS/cold.skey" \
-    --operational-certificate-issue-counter-file "$KEYS/op.count" --kes-period 0 --out-file "$KEYS/op.cert"
   jq --arg pool "$POOL" --arg vrf "$VRF" --arg key "60$PAYMENT" '
     .staking.pools=(.staking.pools | to_entries | map(.key=$pool | .value.publicKey=$pool | .value.vrf=$vrf) | from_entries) |
     .staking.stake |= map_values($pool) | .securityParam=25 | .epochLength=250 | .initialFunds[$key]=5001000000' \
@@ -56,7 +45,7 @@ prepare_leios_pool() {
   producer_args=(-Dyano.block-producer.vrf-skey-file="$KEYS/VRF.skey" -Dyano.block-producer.kes-skey-file="$KEYS/KES.skey"
     -Dyano.block-producer.opcert-file="$KEYS/op.cert" -Dyano.block-producer.bls-skey-file="$KEYS/BLS.skey"
     -Dyano.block-producer.block-time-millis=300)
-  if [ "$SCENARIO" = mixed ] || [ "$SCENARIO" = multi ]; then
+  if [ "$SCENARIO" != leios ]; then
     pool_keys "$KEYS/second"
     local owner
     owner=$("$CLI" dijkstra stake-address key-hash --stake-verification-key-file "$KEYS/second/owner.vkey")
@@ -65,7 +54,16 @@ prepare_leios_pool() {
       .staking.stake[$owner]=$pool | .initialFunds[$key]=300000000000' "$G/shelley-genesis.json" > "$G/mixed.json"
     mv "$G/mixed.json" "$G/shelley-genesis.json"
     local voter_port=$HS_PORT
-    if [ "$SCENARIO" = mixed ]; then
+    if [ "$SCENARIO" = cross ]; then
+      # A second active issuer. Keep the default 14s election and space out Praos leaders.
+      jq --arg key "00$PAYMENT$owner" '.activeSlotsCoeff=0.12 | .securityParam=4 | .epochLength=360 |
+        .initialFunds[$key]=10000000000' "$G/shelley-genesis.json" > "$G/elections.json"
+      mv "$G/elections.json" "$G/shelley-genesis.json"
+      jq '.protocolConsts.k=4' "$G/byron-genesis.json" > "$G/elections.json"
+      mv "$G/elections.json" "$G/byron-genesis.json"
+      receiver_args+=(--shelley-bls-key "$KEYS/second/BLS.skey" --shelley-vrf-key "$KEYS/second/VRF.skey"
+        --shelley-kes-key "$KEYS/second/KES.skey" --shelley-operational-certificate "$KEYS/second/op.cert")
+    elif [ "$SCENARIO" = live ] || [ "$SCENARIO" = mixed ]; then
       # At f=1 Praos elects even an unstaked issuer. Use nontrivial VRF elections and enough slots for 10k/f.
       jq '.activeSlotsCoeff=0.9 | .epochLength=300' "$G/shelley-genesis.json" > "$G/elections.json"
       mv "$G/elections.json" "$G/shelley-genesis.json"
@@ -77,6 +75,15 @@ prepare_leios_pool() {
         --shelley-kes-key "$BASE/devnet/kes.skey" --shelley-operational-certificate "$BASE/devnet/opcert.cert")
     else
       voter_port=$N2N_B
+      if [ "$SCENARIO" = dual ]; then
+        jq '.activeSlotsCoeff=0.1 | .securityParam=4 | .epochLength=450' "$G/shelley-genesis.json" > "$G/elections.json"
+        mv "$G/elections.json" "$G/shelley-genesis.json"
+        jq '.protocolConsts.k=4' "$G/byron-genesis.json" > "$G/elections.json"
+        mv "$G/elections.json" "$G/byron-genesis.json"
+        relay_args+=(-Dyano.block-producer.enabled=true -Dyano.block-producer.slot-leader-mode=true
+          -Dyano.block-producer.vrf-skey-file="$KEYS/second/VRF.skey" -Dyano.block-producer.kes-skey-file="$KEYS/second/KES.skey"
+          -Dyano.block-producer.opcert-file="$KEYS/second/op.cert")
+      fi
       relay_args+=("-Dyano.block-producer.bls-skey-file=$KEYS/second/BLS.skey")
     fi
     producer_args+=("-Dyano.upstream.peers[0].host=127.0.0.1" "-Dyano.upstream.peers[0].port=$voter_port")
@@ -94,6 +101,21 @@ start_producer() {
     -Dyano.genesis.byron-genesis-file="$G/byron-genesis.json" "${producer_args[@]}"
   wait_ready "$HTTP_A" 45
 }
+stop_producer() {
+  kill -TERM "$YANO_PID"
+  wait "$YANO_PID" || test $? = 143
+  awk -v stopped="$YANO_PID" '$1 != stopped' "$PIDFILE" > "$PIDFILE.tmp"
+  mv "$PIDFILE.tmp" "$PIDFILE"
+}
+live_issuer() { [ "$SCENARIO" = live ] || [ "$SCENARIO" = dual ] || [ "$SCENARIO" = cross ]; }
+start_live() {
+  local upstream=$HS_PORT
+  if [ "$SCENARIO" = dual ]; then upstream=$N2N_B; fi
+  if [ "$1" = restart ]; then mv "$RUN/yano.log" "$RUN/live.log"; fi
+  start_dijkstra_relay "$RUN" "$HTTP_A" "$N2N_A" "$upstream" -Dyano.block-producer.enabled=true \
+    -Dyano.block-producer.slot-leader-mode=true "${producer_args[@]}"
+  wait_ready "$HTTP_A" 45
+}
 start_producer yano
 start=$(jq -er '.systemStart | fromdateiso8601' "$G/shelley-genesis.json")
 slot_length=$(jq -er '.slotLength' "$G/shelley-genesis.json")
@@ -105,7 +127,7 @@ start_haskell "$HS" "$RUN/receiver.log" "${receiver_args[@]}"
 query() { (cd "$HS" && "$CLI" query "$@" --socket-path db/node.socket --testnet-magic 42); }
 checkpoint() {
   local epoch=$1 tag=epoch-$1
-  for i in {1..115}; do
+  for i in {1..135}; do
     kill -0 "$YANO_PID" "$HS_PID"
     if hs_tip "$HS" > "$RUN/$tag-tip.json" && jq -e --argjson e "$epoch" \
         '.epoch==$e and .block>0 and .era=="Dijkstra"' "$RUN/$tag-tip.json" >/dev/null; then break; fi
@@ -135,30 +157,60 @@ if [ "$SCENARIO" != devnet ]; then
   "$CLI" dijkstra transaction sign --tx-body-file "$RUN/pool.raw" --signing-key-file "$KEYS/pay.skey" \
     "${witnesses[@]}" --testnet-magic 42 --out-file "$RUN/pool.tx"
   test "$(submit register pool)" = 200
+  # Wait for inclusion. Stopping the bootstrap issuer with the registration still in its mempool loses it.
+  registered=$(jq -er . "$RUN/register.json")
+  for i in {1..50}; do
+    if query utxo --address "$ADDR" --output-json | jq -e --arg tx "$registered#0" 'has($tx)' >/dev/null; then break; fi
+    sleep 1
+  done
+  query utxo --address "$ADDR" --output-json | jq -e --arg tx "$registered#0" 'has($tx)'
   PRODUCER=$YANO_PID
   start_dijkstra_relay "$RUN/relay" "$HTTP_B" "$N2N_B" "$N2N_A" "${relay_args[@]}"
   wait_ready "$HTTP_B" 45
+  if [ "$SCENARIO" = dual ]; then
+    for i in {1..40}; do
+      if curl -fs "http://127.0.0.1:$HTTP_B/api/v1/txs/$registered" > "$RUN/relay/register.json"; then break; fi
+      sleep 0.25
+    done
+    jq -e --arg hash "$registered" '.hash==$hash' "$RUN/relay/register.json"
+  fi
   RELAY=$YANO_PID
   YANO_PID=$PRODUCER
+  if live_issuer; then
+    stop_producer
+    mv "$RUN/yano.log" "$RUN/bootstrap.log"
+    start_live
+  fi
   checkpoint 1
   checkpoint 2
   checkpoint 3
   INPUT=$(query utxo --address "$ADDR" --output-json | jq -er 'keys[0]')
 fi
-"$CLI" dijkstra transaction build-raw --tx-in "$INPUT" --tx-out "$ADDR+4999000000" \
-  --fee 1000000 --out-file "$RUN/spend.raw"
-"$CLI" dijkstra transaction sign --tx-body-file "$RUN/spend.raw" --signing-key-file "$KEYS/pay.skey" \
-  --testnet-magic 42 --out-file "$RUN/spend.tx"
-TX=$("$CLI" dijkstra transaction txid --tx-file "$RUN/spend.tx" --output-text)
-test "$(submit submit)" = 200
-jq -e --arg tx "$TX" '.==$tx' "$RUN/submit.json"
-for i in {1..30}; do
-  if curl -fs "$API/txs/$TX" > "$RUN/spend.json"; then break; fi
-  sleep 1
+# A competing Haskell leader may include this payment in an ordinary ranking block
+# before the certificate window. Require an actual EB and retain every preempted spend.
+amount=5000000000
+for attempt in 1 2 3; do
+  amount=$((amount - 1000000))
+  "$CLI" dijkstra transaction build-raw --tx-in "$INPUT" --tx-out "$ADDR+$amount" \
+    --fee 1000000 --out-file "$RUN/spend.raw"
+  "$CLI" dijkstra transaction sign --tx-body-file "$RUN/spend.raw" --signing-key-file "$KEYS/pay.skey" \
+    --testnet-magic 42 --out-file "$RUN/spend.tx"
+  TX=$("$CLI" dijkstra transaction txid --tx-file "$RUN/spend.tx" --output-text)
+  test "$(submit submit)" = 200
+  jq -e --arg tx "$TX" '.==$tx' "$RUN/submit.json"
+  for i in {1..50}; do
+    if curl -fs "$API/txs/$TX" > "$RUN/spend.json"; then break; fi
+    sleep 1
+  done
+  jq -e --arg tx "$TX" '.hash==$tx and .valid_contract' "$RUN/spend.json"
+  test "$(submit replay)" = 400
+  jq -e 'any(.validationErrors[]; .rule=="AllInputsAreSpent")' "$RUN/replay.json"
+  if [ "$SCENARIO" != cross ] || jq -e '.dijkstra.source=="EB"' "$RUN/spend.json" >/dev/null; then break; fi
+  block=$(jq -er 'select(.dijkstra.source=="RB") | .block' "$RUN/spend.json")
+  grep -F '"ns":"Forge.Loop.ForgedBlock"' "$RUN/receiver.log" | grep -F "$block"
+  mv "$RUN/spend.json" "$RUN/preempted-$attempt.json"
+  INPUT="$TX#0"
 done
-jq -e --arg tx "$TX" '.hash==$tx and .valid_contract' "$RUN/spend.json"
-test "$(submit replay)" = 400
-jq -e 'any(.validationErrors[]; .rule=="AllInputsAreSpent")' "$RUN/replay.json"
 if [ "$SCENARIO" != devnet ]; then
   jq -e '.dijkstra.source=="EB"' "$RUN/spend.json"
   BLOCK=$(jq -er .block "$RUN/spend.json")
@@ -168,22 +220,40 @@ if [ "$SCENARIO" != devnet ]; then
     sleep 1
   done
   jq -e --arg tx "$TX" --arg block "$BLOCK" '.hash==$tx and .block==$block and .dijkstra.source=="EB" and .valid_contract' "$RUN/relay/spend.json"
-  grep 'Leios certificate' "$RUN/yano.log"
+  grep 'Leios certificate' "$RUN/yano.log" "$RUN/relay/yano.log"
+  if [ "$SCENARIO" = dual ]; then
+    grep -m1 'Block #.* produced:' "$RUN/yano.log"
+    grep -m1 'Block #.* produced:' "$RUN/relay/yano.log"
+  fi
   checkpoint 4
+  if [ "$SCENARIO" = cross ]; then
+    # Prove a Haskell-issued block is on Yano's canonical chain, beyond the bootstrap handover.
+    found=0
+    while read -r number hash; do
+      if curl -fsS "$API/blocks/$number" | jq -e --arg hash "$hash" '.hash==$hash' >/dev/null; then
+        echo "Haskell block $number on Yano $hash"
+        found=1
+        break
+      fi
+    done < <(grep -F '"ns":"Forge.Loop.ForgedBlock"' "$RUN/receiver.log" | jq -r '[.data.blockNo,.data.block]|@tsv')
+    test "$found" = 1
+    grep -m1 'Block #.* produced:' "$RUN/yano.log"
+  fi
   grep -F "$BLOCK" "$RUN/receiver.log" | jq -e -s --arg hash "$BLOCK" \
     'any(.[] | select(.data.kind=="AddedToCurrentChain") | .data.leiosBlocks[]?; .certifies and .block.hash==$hash)'
   if grep -E " ERROR |$NATIVE_IMAGE_ERRORS" "$RUN/relay/yano.log"; then exit 1; fi
 else
   checkpoint 1
 fi
-kill -TERM "$YANO_PID"
-wait "$YANO_PID" || test $? = 143
-awk -v stopped="$YANO_PID" '$1 != stopped' "$PIDFILE" > "$PIDFILE.tmp"
-mv "$PIDFILE.tmp" "$PIDFILE"
-start_producer restart
+stop_producer
+if live_issuer; then start_live restart; else start_producer restart; fi
 if [ "$SCENARIO" != devnet ]; then checkpoint 5; else checkpoint 2; fi
+if live_issuer; then
+  mv "$RUN/yano.log" "$RUN/restart.log"
+  mv "$RUN/live.log" "$RUN/yano.log"
+fi
 query utxo --address "$ADDR" --output-json > "$RUN/utxo.json"
-jq -e --arg tx "$TX#0" 'length==1 and .[$tx].value.lovelace==4999000000' "$RUN/utxo.json"
+jq -e --arg tx "$TX#0" --argjson amount "$amount" 'length==1 and .[$tx].value.lovelace==$amount' "$RUN/utxo.json"
 if grep -E " ERROR |$NATIVE_IMAGE_ERRORS" "$RUN"/{yano,restart}.log ||
     grep -E 'ExnLeios|PastHorizon|InvalidBlock|ChainValidationFailure|CandidateTooSparse' "$RUN/receiver.log"; then
   echo "VERDICT: FAIL (node errors)"

@@ -32,6 +32,23 @@ Report epochs 0, 1 and 2 from `runs/haskell-dijkstra-devnet-*/`, including
 the payment, rejected replay and post-restart output. Both scenarios use
 the [11.3.0 template](https://github.com/IntersectMBO/cardano-node/blob/7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917/configuration/cardano/testnet-template-dijkstra.json).
 
+For JVM Leios production select the exact roles being tested.
+
+```bash
+qa/release-qa.sh --only haskell-dijkstra-leios-jvm,haskell-dijkstra-multi-jvm,haskell-dijkstra-mixed-jvm
+qa/release-qa.sh --only haskell-dijkstra-live-jvm,haskell-dijkstra-dual-jvm,haskell-dijkstra-cross-jvm
+qa/release-qa.sh --only haskell-dijkstra-fork-issuer-jvm
+```
+
+For fork-issuer, verify no Yano production in Conway and Haskell adoption
+of a locally produced PV12 block. For direct PV12 runs report the role
+matrix in `qa/dijkstra.md`. Require an EB transaction on both
+Yano nodes and the same certified hash on the 11.3.0 chain. Check the replay,
+epoch checkpoints through epoch five and post-restart UTxO. For dual and
+cross runs verify each independent issuer produced blocks. Keep any
+ordinary preemptions separate from the certificate proof. Retain failures
+and report incomplete qualification. These fixtures use private keys only.
+
 For one runtime select its ID. For the companion forced-fork control and
 offline ledger tests use `qa/release-qa.sh --categories dijkstra`. The forced
 control retains PV10. Only the governance run proves enactment of PV12.

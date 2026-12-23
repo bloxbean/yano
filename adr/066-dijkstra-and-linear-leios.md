@@ -606,6 +606,14 @@ and cost comparisons, and cross-epoch state before activation.
 
 ### M9 — Produce and vote on an isolated devnet
 
+[Stacked production PR](https://github.com/bloxbean/yano/pull/454) and
+[reproducible scenarios](../qa/dijkstra.md#leios-production-on-a-private-network)
+
+- [x] **9.1a** Sign ordinary, announcing and certifying PV12 blocks and submit the companion to the follower ledger transition.
+- [x] **9.2a** Register BLS keys, fetch and serve live candidates, validate before voting, persist the vote reservation and collect verified distinct votes over V16.
+- [x] **9.3a** Check a two-pool quorum with Yano and Haskell voters, Haskell acceptance of the exact certified hash, replay rejection and restart.
+- [ ] **9.3b** Qualify independent ranking issuers, network partitions, rollback during an election, key rotation and recovery before enabling public production.
+
 - [ ] **9.1** Update [`DevnetBlockBuilder`](../runtime/src/main/java/org/yanoproject/runtime/blockproducer/DevnetBlockBuilder.java), `SignedBlockBuilder` and `BlockProducerHelper` to use a tested unified CCL writer, era-correct wrappers, hash, version info, KES payload and events. Remove Conway-only size selection. Prove ordinary PV12 forging first.
 - [ ] **9.2** Add EB construction, transaction reservation, announcement and data availability, notification and vote diffusion. Validate candidate data before voting. Handle committee eligibility, key provisioning, rotation, expiry, durable vote history, duplicate prevention and missed deadlines.
 - [ ] **9.3** Assemble and verify certificates, choose the correct empty certifying or ordinary body, and route self-produced data through the same commit path. Exercise failed quorum, fork switches, restart, stale candidates, clock skew and mempool reconciliation.
