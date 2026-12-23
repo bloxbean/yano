@@ -264,13 +264,16 @@ public class DevnetBlockProducer implements BlockProducerService {
 
     private void produceGenesisBlock() {
         long slot = calculateCurrentSlot();
+        var proof = leios == null ? null : leios.leadership(slot, genesisConfig.getActiveSlotsCoeff());
+        if (leios != null && proof == null) return;
 
         if (genesisConfig != null && genesisConfig.hasInitialFunds()) {
             log.info("Genesis funds ({} addresses) will be stored directly in UTXO store (not embedded in block)",
                     genesisConfig.getInitialFunds().size());
         }
 
-        var result = blockBuilder.buildBlock(0, slot, null, List.of());
+        var result = proof == null ? blockBuilder.buildBlock(0, slot, null, List.of())
+                : ((SignedBlockBuilder) blockBuilder).buildBlock(0, slot, null, List.of(), proof);
         // ADR-056: genesis bootstrap, block store and apply form one canonical write section.
         try (var ignored = BlockProducerHelper.enterCanonicalWrite(chainState)) {
             try {
@@ -307,6 +310,15 @@ public class DevnetBlockProducer implements BlockProducerService {
             return;
         }
 
+        if (leios != null) {
+            long wallSlot = (System.currentTimeMillis() - genesisTimestamp) / slotLengthMillis;
+            if (wallSlot <= lastUsedSlot) return;
+            if (nextBlockNumber == 0) {
+                produceGenesisBlock();
+                return;
+            }
+        }
+
         // In lazy mode, skip boundary work and block production when no transactions exist.
         if (lazy && (leios == null || !leios.pending()) && !transactions.hasPendingTransactions()) {
             return;
@@ -318,12 +330,14 @@ public class DevnetBlockProducer implements BlockProducerService {
             notifyServer();
             return;
         }
+        var proof = leios == null ? null : leios.leadership(slot, genesisConfig.getActiveSlotsCoeff());
+        if (leios != null && proof == null) return;
         // ADR-056: boundary section, then block selection, then the store-and-apply section.
         BlockProducerHelper.prepareEpochTransitionInWriteSection(
                 chainState, eventBus, slot, nextBlockNumber, "devnet-block-producer");
 
         try {
-            var result = finishing ? leios.certify(slot) : null;
+            var result = finishing ? leios.certify(slot, proof) : null;
             var certified = result == null ? null : leios.candidate();
             int count;
             boolean announcing = false;
@@ -335,10 +349,13 @@ public class DevnetBlockProducer implements BlockProducerService {
                     transactions.blockSelectionFailed();
                     return;
                 }
-                if (leios != null && !finishing) result = leios.announce(nextBlockNumber, slot, prevBlockHash, txList);
+                if (leios != null && !finishing) result = leios.announce(nextBlockNumber, slot, prevBlockHash, txList, proof);
                 announcing = result != null;
                 count = announcing ? 0 : txList.size();
-                if (!announcing) result = blockBuilder.buildBlock(nextBlockNumber, slot, prevBlockHash, txList);
+                if (!announcing) {
+                    result = proof == null ? blockBuilder.buildBlock(nextBlockNumber, slot, prevBlockHash, txList)
+                            : ((SignedBlockBuilder) blockBuilder).buildBlock(nextBlockNumber, slot, prevBlockHash, txList, proof);
+                }
             }
             try (var section = BlockProducerHelper.enterCanonicalWrite(chainState)) {
                 BlockProducerHelper.requireCurrentSelection(transactions, section, blockBuilder, slot);

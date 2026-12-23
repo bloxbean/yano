@@ -58,20 +58,7 @@ INPUT=$(query utxo --address "$ADDR" --output-json | jq -er 'keys[0]')
 "$CLI" conway transaction submit --tx-file fork.tx --testnet-magic 42
 PROPOSAL=$("$CLI" conway transaction txid --tx-file fork.tx --output-text)
 # Start the relay after the proposal. It must fetch history before following live.
-genesis_options=()
-for era in byron shelley alonzo conway dijkstra; do
-  genesis_options+=("-Dyano.genesis.$era-genesis-file=$HS/files/$era-genesis.json")
-done
-start_yano "$MODE" "$RUN" "$HTTP_A" "$N2N_A" "$RUN/yano.log" \
-  -Dquarkus.http.host=127.0.0.1 -Dyano.genesis.protocol-parameters-file= \
-  -Dyano.upstream.validation.level=praos-ledger -Dyano.upstream.validation.opcert-counter-mode=strict \
-  -Dyano.upstream.validation.start.mode=immediate -Dyano.upstream.validation.start.slot=-1 \
-  -Dyano.upstream.validation.start.hash= -Dyano.relay.connection.source-port-reuse=false \
-  -Dyano.network=custom-42 -Dyano.remote.protocol-magic=42 \
-  -Dyano.remote.host=127.0.0.1 -Dyano.remote.port="$N2N_B" -Dyano.server.enabled=true \
-  -Dyano.validation.engine=java-julc "${genesis_options[@]}" \
-  -Dyano.genesis.shelley-genesis-hash="$(jq -r .ShelleyGenesisHash "$HS/configuration.json")" \
-  -Dyano.genesis.dijkstra-genesis-hash="$(jq -r .DijkstraGenesisHash "$HS/configuration.json")"
+start_dijkstra_relay "$RUN" "$HTTP_A" "$N2N_A" "$N2N_B"
 API=http://127.0.0.1:$HTTP_A/api/v1
 wait_ready "$HTTP_A" 45
 start_haskell "$RECEIVER" "$RUN/receiver.log"

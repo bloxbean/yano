@@ -3,17 +3,17 @@ package org.yanoproject.runtime.blockproducer;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawEbReferences;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
-import com.bloxbean.cardano.yaci.core.util.HexUtil;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.rocksdb.RocksDBException;
+import org.yanoproject.ledgerstate.DefaultAccountStateStore;
 import org.yanoproject.p2p.peer.PeerEndpoint;
 import org.yanoproject.runtime.chain.DijkstraFollower;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import supranational.blst.P2;
 import supranational.blst.SecretKey;
 
-import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.InstantSource;
@@ -24,9 +24,6 @@ import java.util.function.LongToIntFunction;
 /** One outstanding election on the single-writer Dijkstra devnet. Owned by the producer thread. */
 @Slf4j
 final class LeiosProducer implements AutoCloseable {
-    // blst's Java from_bendian imports the bytes without rejecting non-canonical secret scalars.
-    private static final byte[] BLS_SCALAR_ORDER = HexUtil.decodeHexString(
-            "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001");
     private final DijkstraFollower ledger;
     private final SignedBlockBuilder writer;
     private final SecretKey key;
@@ -37,6 +34,7 @@ final class LeiosProducer implements AutoCloseable {
     private final long slotMs;
     private final InstantSource clock;
     private final List<PeerEndpoint> peers;
+    private final LedgerStakeDataProvider stake;
     private LeiosPeerVotes remote;
     private Round round;
     private LeiosCommittee.Vote vote;
@@ -48,44 +46,30 @@ final class LeiosProducer implements AutoCloseable {
                   long genesisMs, long slotMs, InstantSource clock, List<PeerEndpoint> peers) {
         this.peers = List.copyOf(peers);
         this.ledger = ledger;
+        this.stake = new LedgerStakeDataProvider(ledger.accounts());
         this.writer = writer;
         this.genesisMs = genesisMs;
         this.slotMs = slotMs;
         this.clock = clock;
         this.epochAt = ledger.accounts().getParamTracker().getEpochSlotCalc()::slotToEpoch;
-        key = readKey(keyFile);
+        key = LeiosVoteSigner.readKey(keyFile);
         publicKey = new P2(key).serialize();
-        try {
-            signer = ledger.chain().getTip() == null
-                    ? LeiosVoteSigner.initialize(journal, genesisHash, clock)
-                    : LeiosVoteSigner.reopen(journal, genesisHash, clock);
-        } catch (RocksDBException failure) {
-            throw new IllegalStateException("Cannot open Leios voting journal", failure);
-        }
+        signer = LeiosVoteSigner.open(ledger, journal, genesisHash, clock);
     }
 
-    static SecretKey readKey(Path path) {
-        try {
-            var envelope = new ObjectMapper().readTree(path.toFile());
-            var hex = envelope.path("cborHex").asText();
-            if (!"BlsSigningKey_bls12-381-BLS-Signature-Minimal-Signature-Size".equals(envelope.path("type").asText())
-                    || !hex.matches("5820[0-9A-Fa-f]{64}"))
-                throw new IllegalArgumentException("Expected cardano-cli BLS signing key");
-            byte[] raw = HexUtil.decodeHexString(hex.substring(4));
-            var secret = new SecretKey();
-            try {
-                if (Arrays.equals(raw, new byte[32]) || Arrays.compareUnsigned(raw, BLS_SCALAR_ORDER) >= 0)
-                    throw new IllegalArgumentException("Invalid BLS signing key");
-                secret.from_bendian(raw);
-                if (!Arrays.equals(secret.to_bendian(), raw) || new P2(secret).is_inf())
-                    throw new IllegalArgumentException("Invalid BLS signing key");
-                return secret;
-            } finally {
-                Arrays.fill(raw, (byte) 0);
-            }
-        } catch (IOException failure) {
-            throw new IllegalArgumentException("Cannot read BLS signing key");
+    /** Epoch zero precedes genesis materialization. Later slots use the same frozen set as the Praos validator. */
+    BlockSigner.VrfSignResult leadership(long slot, double coefficient) {
+        int epoch = epochAt.applyAsInt(slot);
+        String pool = writer.getIssuerPoolHashHex();
+        BigDecimal sigma;
+        if (epoch == 0) {
+            var initial = DefaultAccountStateStore.genesisPoolStake(BlockProducerHelper.genesisData().shelley());
+            sigma = SlotLeaderCheck.relativeStake(initial.get(pool),
+                    initial.values().stream().reduce(BigInteger.ZERO, BigInteger::add));
+        } else {
+            sigma = SlotLeaderCheck.relativeStake(stake.getPoolStake(pool, epoch), stake.getTotalStake(epoch));
         }
+        return writer.electedVrf(slot, BigDecimal.valueOf(coefficient), sigma);
     }
 
     boolean pending() {
@@ -93,7 +77,8 @@ final class LeiosProducer implements AutoCloseable {
     }
 
     /** Preserve the ordinary block path before the pool registration reaches the voting snapshot. */
-    DevnetBlockBuilder.BlockBuildResult announce(long number, long slot, byte[] previous, List<byte[]> selected) {
+    DevnetBlockBuilder.BlockBuildResult announce(long number, long slot, byte[] previous, List<byte[]> selected,
+                                                    BlockSigner.VrfSignResult proof) {
         if (selected.isEmpty()) return null;
         int epoch = epochAt.applyAsInt(slot);
         var params = ledger.accounts().getParamTracker().getResolvedParams(epoch);
@@ -104,8 +89,7 @@ final class LeiosProducer implements AutoCloseable {
         var onset = Instant.ofEpochMilli(Math.addExact(genesisMs, Math.multiplyExact(slot, slotMs)));
         long period = params.getLeiosAnnouncementPeriodLength();
         if (clock.instant().isAfter(onset.plusMillis(period))) return null;
-        var opens = onset.plusMillis(Math.multiplyExact(3, period));
-        var window = new LeiosVoteSigner.Window(opens, opens.plusMillis(params.getLeiosVotePeriodLength()));
+        var window = LeiosVoteSigner.Window.at(onset, params);
         var txs = selected.stream().map(EndorserCandidate::blockTransaction).toList();
         RawEbReferences refs;
         try {
@@ -113,7 +97,7 @@ final class LeiosProducer implements AutoCloseable {
         } catch (IllegalArgumentException exceedsEndorserLimits) {
             return null;
         }
-        var result = writer.buildAnnouncingBlock(number, slot, previous, refs);
+        var result = writer.buildAnnouncingBlock(number, slot, previous, refs, proof);
         round = new Round(RawBlock.of(result.blockCbor()), refs, txs, params, committee, window, first);
         return result;
     }
@@ -131,12 +115,9 @@ final class LeiosProducer implements AutoCloseable {
         var now = clock.instant();
         if (vote == null && !now.isBefore(round.window().opens())) {
             if (!now.isBefore(round.window().closes())) return false;
-            try (var section = BlockProducerHelper.enterCanonicalWrite(ledger.chain())) {
-                section.markUnchanged();
-                ledger.transition().validateForVote(ledger, parent, round.transactions());
-                vote = signer.vote(writer.getIssuerPoolHashHex(), key, round.committee(), epochAt, round.window(),
-                        round.parent(), round.transactions(), round.params());
-                ledger.chain().offerVote(parent.hash(), round.committee().encodeVote(parent.hash(), vote));
+            try {
+                vote = signer.validateAndVote(ledger, writer.getIssuerPoolHashHex(), key, round.committee(),
+                        round.window(), round.parent(), round.transactions(), round.params());
                 log.info("Leios vote signed for slot {}", parent.slot());
             } catch (RocksDBException | RuntimeException failure) {
                 vote = null;
@@ -151,7 +132,7 @@ final class LeiosProducer implements AutoCloseable {
         return round;
     }
 
-    DevnetBlockBuilder.BlockBuildResult certify(long slot) {
+    DevnetBlockBuilder.BlockBuildResult certify(long slot, BlockSigner.VrfSignResult proof) {
         if (vote == null) return null;
         var votes = remote.withLocal(vote);
         if (!round.committee().hasQuorum(votes.keySet(), round.params())) {
@@ -159,7 +140,7 @@ final class LeiosProducer implements AutoCloseable {
             return null;
         }
         return writer.buildCertifyingBlock(round.parent(), slot, round.committee(), List.copyOf(votes.values()),
-                round.params(), slotMs, epochAt);
+                round.params(), slotMs, epochAt, proof);
     }
 
     void publish() {

@@ -36,6 +36,9 @@ docker-public|docker-public|jvm|Docker Compose bundle on preprod, preview and ma
 haskell-dijkstra-sync-jvm|dijkstra|jvm|11.3.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh jvm
 haskell-dijkstra-sync-native|dijkstra|native|11.3.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh native
 haskell-dijkstra-devnet-jvm|dijkstra|jvm|Standalone PV12 devnet with 11.3.0 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh jvm
+haskell-dijkstra-leios-jvm|dijkstra|jvm|Single pool Leios certificate and 11.3.0 validation|8|qa/harness/haskell-dijkstra-devnet.sh jvm leios
+haskell-dijkstra-multi-jvm|dijkstra|jvm|Two Yano voting pools and 11.3.0 validation|8|qa/harness/haskell-dijkstra-devnet.sh jvm multi
+haskell-dijkstra-mixed-jvm|dijkstra|jvm|Yano and 11.3.0 voting pools with Praos election|9|qa/harness/haskell-dijkstra-devnet.sh jvm mixed
 haskell-dijkstra-devnet-native|dijkstra|native|Standalone PV12 devnet with 11.3.0 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh native
 dijkstra-reference-jvm|dijkstra|jvm|Dijkstra transition and Musashi offline replay|15|qa/harness/dijkstra-reference.sh
 ledger-rules-native|ledger-rules|native|Validation engines: JVM vs native parity (java-julc, java-scalus, scalus; PV 9-11)|90|qa/harness/ledger-rules-native-parity.sh'
@@ -230,7 +233,7 @@ EOF
   case " $BUILD_FAILED " in *" jvm "*) [ "$mode" = jvm ] && blocked="JVM build failed" ;; esac
   [ -z "$blocked" ] && [ "$mode" = jvm ] && [ ! -f "$QA_BIN/yano.jar" ] && blocked="no JVM jar"
   case $id in docker-*) [ "$DOCKER_OK" = 1 ] || blocked="Docker is not running" ;; esac
-  case $id in haskell-sync-*|haskell-dijkstra-sync-*|haskell-dijkstra-devnet-*|past-time-travel-*|sparse-backfill)
+  case $id in haskell-sync-*|haskell-dijkstra-*|past-time-travel-*|sparse-backfill)
     [ "$HASKELL_OK" = 1 ] || blocked="Haskell node setup incomplete: $HASKELL_MISSING missing" ;; esac
   if [ -n "$blocked" ]; then
     say "SKIP  $id ($blocked)"; write_result "$id" "$cat" "$mode" "$title" BLOCKED "$blocked" 0 0 "$started"; continue

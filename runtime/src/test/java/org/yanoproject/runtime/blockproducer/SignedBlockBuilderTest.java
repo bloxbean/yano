@@ -152,7 +152,7 @@ class SignedBlockBuilderTest {
     void signedAnnouncementCommitsToOrderedReferencesWithoutExecutingTheTransactions() throws Exception {
         var writer = isolatedDijkstraBuilder();
         var refs = EndorserCandidate.references(LeiosVoteFixture.transactions31396(), LeiosVoteFixture.enactedParameters());
-        var result = writer.buildAnnouncingBlock(1, 1, new byte[32], refs);
+        var result = writer.buildAnnouncingBlock(1, 1, new byte[32], refs, null);
         var raw = DijkstraBody.verify(result.blockCbor(), HexUtil.encodeHexString(result.blockHash()));
         var header = raw.rawHeader();
         assertThat(raw.txCount()).isZero();

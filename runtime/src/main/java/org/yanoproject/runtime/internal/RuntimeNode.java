@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.internal;
 
 import org.yanoproject.runtime.chain.DijkstraFollower;
+import org.yanoproject.runtime.blockproducer.LeiosDevnetVoter;
 import org.yanoproject.runtime.chain.EndorserStore;
 import org.yanoproject.runtime.producer.ProducerMode;
 import org.yanoproject.runtime.genesis.DijkstraGenesis;
@@ -178,6 +179,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -227,6 +229,8 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
 
     // Block producer (devnet, slot-leader, or time-travel strategy)
     private DijkstraFollower dijkstraDevnet;
+    private DijkstraFollower votingLedger;
+    private LeiosDevnetVoter devnetVoter;
     private final ProducerSubsystem producerSubsystem = new ProducerSubsystem();
     private final ProducerStartupCoordinator producerStartupCoordinator;
     private final ProducerStartupPlan producerStartupPlanOverride;
@@ -1219,12 +1223,34 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             public void startSync() {
                 initRelayNonceTrackingIfRequired();
                 if (config.isEnableClient()) {
-                    syncSubsystem.startClientSync();
+                    if (votingLedger != null) {
+                        if (!votingLedger.accounts().getParamTracker().startsInDijkstra())
+                            throw new IllegalStateException("Leios devnet voting requires PV12 genesis");
+                        var peer = new PeerEndpoint(config.getRemoteHost(), config.getRemotePort(), config.getProtocolMagic());
+                        devnetVoter = new LeiosDevnetVoter(votingLedger, peer, serveSubsystem::server,
+                                Instant.parse(genesisConfig.getShelleyGenesisData().systemStart()),
+                                genesisConfig.getSlotLengthMillis(), Path.of(config.getBlsSkeyFile()), votingJournal(),
+                                resolveGenesisHash(), eventBus);
+                    }
+                    try {
+                        syncSubsystem.startClientSync();
+                    } catch (RuntimeException failure) {
+                        closeVoter();
+                        throw failure;
+                    }
+                }
+            }
+
+            private void closeVoter() {
+                if (devnetVoter != null) {
+                    devnetVoter.close();
+                    devnetVoter = null;
                 }
             }
 
             @Override
             public void stopSyncForShutdown() {
+                closeVoter();
                 stopSyncForShutdownSafely(
                         syncSubsystem::stopForShutdown,
                         () -> unsafeLedgerApplyShutdown = true);
@@ -1617,8 +1643,15 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                     throw new IllegalStateException("Use a fresh Dijkstra devnet database");
                 dijkstraDevnet = dijkstra;
             }
-            if (config.getBlsSkeyFile() != null && dijkstraDevnet == null)
-                throw new IllegalStateException("Leios signing requires a direct Dijkstra devnet producer");
+            if (config.getBlsSkeyFile() != null && dijkstraDevnet == null) {
+                var validation = config.effectiveUpstream().getValidation();
+                if (dijkstra == null || config.isEnableBlockProducer() || !config.isEnableClient()
+                        || !config.isEnableServer() || config.getProtocolMagic() != 42
+                        || !"custom-42".equals(config.getNetwork()) || !"praos-ledger".equals(validation.normalizedLevel())
+                        || !validation.strictOpCertCounterMode() || !"immediate".equals(validation.getStart().normalizedMode()))
+                    throw new IllegalStateException("Leios voting requires a private direct PV12 devnet and strict Praos");
+                votingLedger = dijkstra;
+            }
             syncSubsystem.setDijkstraFollower(dijkstra);
             serveSubsystem.configureLeios(upgrade, this::slotToUnixTime);
             checkStoredEra();
@@ -2330,6 +2363,11 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         return (long) (epochs * epochLengthSlots * slotLengthSec * 1000);
     }
 
+    private Path votingJournal() {
+        var db = Path.of(config.getRocksDBPath()).toAbsolutePath().normalize();
+        return db.resolveSibling(db.getFileName() + "-votes");
+    }
+
     /**
      * Create a live DevnetBlockProducer and install it as the active producer strategy.
      * Does NOT call start() — caller controls configuration and start timing.
@@ -2338,13 +2376,12 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         var producer = devnetProducerFactory().createLive(blockBuilder, devnetProducerSettings());
         if (dijkstraDevnet != null) producer.enableDijkstraDevnet(dijkstraDevnet);
         if (config.getBlsSkeyFile() != null) {
-            var db = Path.of(config.getRocksDBPath()).toAbsolutePath().normalize();
             // Only explicitly configured peers. A standalone devnet must never dial a default public relay.
             List<PeerEndpoint> peers = config.getUpstream() == null ? List.of()
                     : config.getUpstream().getPeers().stream().filter(peer -> peer.trusted())
                     .map(peer -> new PeerEndpoint(peer.getHost(), peer.getPort(), config.getProtocolMagic()))
                     .distinct().toList();
-            producer.enableLeios(Path.of(config.getBlsSkeyFile()), db.resolveSibling(db.getFileName() + "-votes"),
+            producer.enableLeios(Path.of(config.getBlsSkeyFile()), votingJournal(),
                     resolveGenesisHash(), peers);
         }
         return producer;

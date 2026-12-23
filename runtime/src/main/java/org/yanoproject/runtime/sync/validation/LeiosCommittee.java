@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.Optional;
 import java.util.function.LongToIntFunction;
 import java.util.stream.Stream;
 
@@ -86,9 +87,12 @@ public final class LeiosCommittee {
     }
 
     public boolean eligible(String poolId, byte[] publicKey) {
-        return seats.stream().anyMatch(seat -> seat.poolId().equals(poolId) && seat.key() != null
-                && Arrays.equals(seat.key().serialize(), publicKey));
+        return votingPool(publicKey).filter(poolId::equals).isPresent();
+    }
 
+    public Optional<String> votingPool(byte[] publicKey) {
+        return seats.stream().filter(seat -> seat.key() != null && Arrays.equals(seat.key().serialize(), publicKey))
+                .map(Seat::poolId).findFirst();
     }
 
     public void verify(RawBlock parent, RawBlock child, ProtocolParamUpdate params,

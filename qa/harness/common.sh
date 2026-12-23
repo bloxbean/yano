@@ -141,3 +141,22 @@ capture_dijkstra_ledger() {
   curl -fsS "$API/epochs/latest/adapot" > "$RUN/$tag-pots.json"
   curl -fsS "$API/accounts/registrations" > "$RUN/$tag-accounts.json"
 }
+
+# Validate a private magic-42 chain from genesis with strict Praos and opcert checks.
+start_dijkstra_relay() { # run directory, HTTP port, N2N port, upstream port
+  local era genesis_options
+  genesis_options=()
+  for era in byron shelley alonzo conway dijkstra; do
+    genesis_options+=("-Dyano.genesis.$era-genesis-file=$HS/files/$era-genesis.json")
+  done
+  start_yano "$MODE" "$1" "$2" "$3" "$1/yano.log" \
+    -Dquarkus.http.host=127.0.0.1 -Dyano.genesis.protocol-parameters-file= \
+    -Dyano.upstream.validation.level=praos-ledger -Dyano.upstream.validation.opcert-counter-mode=strict \
+    -Dyano.upstream.validation.start.mode=immediate -Dyano.upstream.validation.start.slot=-1 \
+    -Dyano.upstream.validation.start.hash= -Dyano.relay.connection.source-port-reuse=false \
+    -Dyano.network=custom-42 -Dyano.remote.protocol-magic=42 \
+    -Dyano.remote.host=127.0.0.1 -Dyano.remote.port="$4" -Dyano.server.enabled=true \
+    -Dyano.validation.engine=java-julc "${genesis_options[@]}" "${@:5}" \
+    -Dyano.genesis.shelley-genesis-hash="$(jq -r .ShelleyGenesisHash "$HS/configuration.json")" \
+    -Dyano.genesis.dijkstra-genesis-hash="$(jq -r .DijkstraGenesisHash "$HS/configuration.json")"
+}

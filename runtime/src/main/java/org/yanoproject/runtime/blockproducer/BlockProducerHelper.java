@@ -59,6 +59,10 @@ public final class BlockProducerHelper {
         epochProvider = provider;
     }
 
+    static GenesisBootstrapData genesisData() {
+        return genesisBootstrapDataSupplier.get();
+    }
+
     public static void setGenesisBootstrapDataSupplier(Supplier<GenesisBootstrapData> supplier) {
         genesisBootstrapDataSupplier = supplier != null ? supplier : GenesisBootstrapData::empty;
     }
@@ -201,7 +205,7 @@ public final class BlockProducerHelper {
     private static void publishGenesisBlockEventIfNeeded(EventBus eventBus, DevnetBlockBuilder.BlockBuildResult result,
                                                          String hashHex, EventMetadata meta, PublishOptions opts) {
         if (result.blockNumber() != 0) return;
-        GenesisBootstrapData bootstrapData = genesisBootstrapDataSupplier.get();
+        GenesisBootstrapData bootstrapData = genesisData();
         if (epochProvider == null) {
             if (bootstrapData != null
                     && (bootstrapData.hasShelleyStaking() || bootstrapData.shelleyGenesisHashHex() != null)) {

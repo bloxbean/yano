@@ -45,13 +45,13 @@ class LeiosVoteSignerTest {
                 """;
         String bytes = HexFormat.of().formatHex(key.to_bendian());
         Files.writeString(file, template.formatted(bytes));
-        assertThat(LeiosProducer.readKey(file).to_bendian()).isEqualTo(key.to_bendian());
+        assertThat(LeiosVoteSigner.readKey(file).to_bendian()).isEqualTo(key.to_bendian());
         for (var invalid : List.of("00".repeat(32), "ff".repeat(32), "12")) {
             Files.writeString(file, template.formatted(invalid));
-            assertThatThrownBy(() -> LeiosProducer.readKey(file)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> LeiosVoteSigner.readKey(file)).isInstanceOf(IllegalArgumentException.class);
         }
         Files.writeString(file, template.formatted(bytes).replace("Signing", "Verification"));
-        assertThatThrownBy(() -> LeiosProducer.readKey(file)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> LeiosVoteSigner.readKey(file)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

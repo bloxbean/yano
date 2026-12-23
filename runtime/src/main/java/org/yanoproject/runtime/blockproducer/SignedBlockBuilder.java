@@ -13,6 +13,7 @@ import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import lombok.extern.slf4j.Slf4j;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.LongToIntFunction;
@@ -110,6 +111,13 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         return buildBlockInternal(blockNumber, slot, prevHash, transactions, previewVrf(slot), version);
     }
 
+    BlockSigner.VrfSignResult electedVrf(long slot, BigDecimal coefficient, BigDecimal stake) {
+        if (stake.signum() <= 0) return null;
+        var nonce = epochNonceState.previewEpochNonceForSlot(slot);
+        if (nonce == null) throw new IllegalStateException("Epoch nonce not available for slot " + slot);
+        return new SlotLeaderCheck(keys.getVrfSkey(), coefficient, blockSigner).checkAndProve(slot, nonce, stake);
+    }
+
     private BlockSigner.VrfSignResult previewVrf(long slot) {
         byte[] epochNonce = epochNonceState.previewEpochNonceForSlot(slot);
         if (epochNonce == null) {
@@ -152,20 +160,27 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     }
 
     /** Commit to ordered endorser references in the KES-signed header. The EB executes only on certification. */
-    BlockBuildResult buildAnnouncingBlock(long number, long slot, byte[] parent, RawEbReferences references) {
+    BlockBuildResult buildAnnouncingBlock(long number, long slot, byte[] parent, RawEbReferences references,
+                                          BlockSigner.VrfSignResult proof) {
         ensureNoPendingNonceCommit();
         var version = resolveProtocolVersion(slot);
         if (version.major() != 12 || parent == null || number <= 0 || references == null)
             throw new IllegalArgumentException("Expected Dijkstra successor and endorser references");
         var body = computeBlockBody(version, List.of());
         enforceBlockLimits(slot, body, List.of());
-        return signBlock(number, slot, parent, body, 0, false, references, previewVrf(slot), version);
+        return signBlock(number, slot, parent, body, 0, false, references, proof != null ? proof : previewVrf(slot), version);
     }
 
     /** Dijkstra certifiers carry the aggregate alone. The parent determines the point, height and vote message. */
     public BlockBuildResult buildCertifyingBlock(RawBlock parent, long slot, LeiosCommittee committee,
                                                   List<LeiosCommittee.Vote> votes, ProtocolParamUpdate params,
                                                   long slotMs, LongToIntFunction epochAt) {
+        return buildCertifyingBlock(parent, slot, committee, votes, params, slotMs, epochAt, null);
+    }
+
+    BlockBuildResult buildCertifyingBlock(RawBlock parent, long slot, LeiosCommittee committee,
+                                           List<LeiosCommittee.Vote> votes, ProtocolParamUpdate params,
+                                           long slotMs, LongToIntFunction epochAt, BlockSigner.VrfSignResult proof) {
         ensureNoPendingNonceCommit();
         var version = resolveProtocolVersion(slot);
         if (version.major() != 12) throw new IllegalStateException("A certifier requires Dijkstra");
@@ -174,7 +189,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         enforceBlockBodySize(slot, body.size());
         var header = parent.rawHeader();
         return signBlock(Math.addExact(header.blockNumber(), 1), slot, header.hash(), body, 0,
-                true, null, previewVrf(slot), version);
+                true, null, proof != null ? proof : previewVrf(slot), version);
     }
 
     private BlockBuildResult signBlock(long blockNumber, long slot, byte[] prevHash, RawBlockBody body,
