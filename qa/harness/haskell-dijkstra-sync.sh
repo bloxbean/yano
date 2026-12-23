@@ -30,9 +30,10 @@ issuer=()
 if [ "$SCENARIO" = fork-issuer ]; then
   dijkstra_issuer_keys "$KEYS"
   owner=$("$CLI" dijkstra stake-address key-hash --stake-verification-key-file "$KEYS/owner.vkey")
+  # Give Yano one sixth of initial stake so a short run normally includes multiple elected slots.
   jq --arg pool "$POOL" --arg vrf "$VRF" --arg owner "$owner" --arg key "00$PAYMENT$owner" '
     .staking.pools[$pool]=(.staking.pools[] | .publicKey=$pool | .vrf=$vrf | .rewardAccount.credential.keyHash=$owner) |
-    .staking.stake[$owner]=$pool | .initialFunds[$key]=20000000000 | .activeSlotsCoeff=0.2' \
+    .staking.stake[$owner]=$pool | .initialFunds[$key]=60000000000 | .activeSlotsCoeff=0.2' \
     "$G/shelley-genesis.json" > "$G/pools.json"
   mv "$G/pools.json" "$G/shelley-genesis.json"
   issuer=(-Dyano.block-producer.enabled=true -Dyano.block-producer.slot-leader-mode=true

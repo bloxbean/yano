@@ -110,13 +110,25 @@ including a producer restart, a replay rejection and the Haskell UTxO.
 | `cross-jvm` | Yano and cardano-node 11.3.0 | Both nodes using staked Praos credentials |
 
 The balanced two-pool fixtures require both voters for the 75% threshold.
+In the multi run, verify an EB before rotation. Stop the second voter
+and submit its signed BLS key change. Require ordinary inclusion after
+quorum loss. Restart that voter with the same pool, chain and voting
+journal. Require another EB in epoch seven after the new registration
+reaches the committee, then check the issuer restart through epoch nine.
+Keep both transaction records, the fallback transaction and both voter logs.
+
 The mixed and live fixtures give cardano-node an unstaked ranking credential
 and the second pool's registered BLS key. This isolates the Haskell vote.
 The cross fixture uses unequal stake to leave room for a 14-second election.
 It checks that an independently forged Haskell block appears in Yano's chain.
 An earlier Haskell block can include the payment as an ordinary transaction.
 The test retains that result and spends the new output, up to three attempts.
-Only a certified transaction satisfies the EB check.
+Only a certified transaction satisfies the EB check. Yano alone has enough
+stake for quorum in this case. Check mixed or live for evidence of the
+Haskell vote. Both active-issuer fixtures use 100 ms slots, 900 slots per
+epoch, `k=9` and `f=0.1`. Their 27-second forecast allows for the vote
+window and the wait for another elected leader. A `CandidateTooSparse`
+error fails the run.
 
 For a private setup, see [the harness](harness/haskell-dijkstra-devnet.sh)
 for the exact CLI commands and startup properties.
@@ -144,8 +156,8 @@ for the exact CLI commands and startup properties.
   instance or restore stale voting history. An existing chain with missing or
   mismatched history must fail startup. Restart can lose a pending round.
   Check the ordinary fallback and wait for a new announcement.
-* Keep the preview producer disabled pending independent issuer, recovery,
-  key rotation and operator qualification under [ADR-066](../adr/066-dijkstra-and-linear-leios.md).
+* Keep the Preview producer disabled pending partition, recovery,
+  key management and operator qualification under [ADR-066](../adr/066-dijkstra-and-linear-leios.md).
 
 ### Issuer activation after a governance fork
 

@@ -31,7 +31,11 @@ after the testnet and public-network regressions pass.
 
 Keep `devnet` on Conway until mainnet activates Dijkstra. The opt-in
 `devnet-dijkstra` profile is for ordinary signed blocks on a private chain.
-It requires direct PV12 genesis and a complete local ledger. Select the
+It requires direct PV12 genesis and a complete local ledger. A separately
+configured BLS key enables private Leios production once its registration
+reaches the voting snapshot. Live issuers on the strict private network
+can also follow a governance transition. They must wait for a selected
+Dijkstra parent before producing. Select the
 header in the same write batch as its validated body and ledger changes.
 Only then advance the producer nonce and publish the committed event.
 Keep public production and certification disabled. Revisit the default
@@ -412,7 +416,7 @@ The [qualification record](../qa/dijkstra.md#combined-w49-qualification) identif
 | M5–M6 | Bounded fetch, storage, rewind, index reads and [historical BLST verification](../ledger-conformance/src/test/resources/dijkstra/README.md#historical-musashi-committee-evidence) at 14,499 and 31,396, including a pruned parent, plus 17,841 archive certificates and [249 more from the live relay](../qa/dijkstra.md#epoch-57-relay-extension) with chain-derived pool keys and voting stake. [Checked replay from genesis](../qa/dijkstra.md#checked-history-from-genesis) matched W49a at 59,003 and 59,752 with Praos and transaction validation in one pass. | The [running daemon](../qa/dijkstra.md#daemon-qualification) recovered across two endpoints for one chain. Exercise sustained recovery across independent relays. The [live pool relay test](../qa/dijkstra.md#pool-relay-handover) compares a bounded historical range across three registered endpoints. |
 | M7 | Body-aware evaluation, child conflicts and original submission bytes | Repeat eviction across competing forks and long-running multi-peer diffusion |
 | M8 | W49 V16 negotiation, retained protocol 18/19 replies and [bidirectional transaction submission](../qa/dijkstra.md#v16-transaction-interoperability) | Complete unconfirmed offers, retention under pruning, sustained relay testing and query compatibility |
-| M9 | Isolated ordinary and certifying block construction, KES and durable isolated votes | Confirm ledger eligibility and timing, secure provisioning and rotation, and exercise self-commit and failover on an isolated multi-epoch network |
+| M9 | Private JVM production, live votes, certification and competing issuers | Qualify partitions, election rollback, operator recovery and native parity |
 | M10 | JVM transition and regression jobs plus reproducible local integration | Qualify the selected role on release dependencies, native and container builds, consumer paths and sustained performance and recovery workloads |
 
 ### M0 — Freeze a reproducible target
@@ -609,14 +613,12 @@ and cost comparisons, and cross-epoch state before activation.
 [Stacked production PR](https://github.com/bloxbean/yano/pull/454) and
 [reproducible scenarios](../qa/dijkstra.md#leios-production-on-a-private-network)
 
-- [x] **9.1a** Sign ordinary, announcing and certifying PV12 blocks and submit the companion to the follower ledger transition.
+- [x] **9.1** Sign ordinary, announcing and certifying PV12 ranking blocks. Check active VRF credentials, size the unified body, sign the KES payload and commit certified data through the same ledger path as received blocks.
 - [x] **9.2a** Register BLS keys, fetch and serve live candidates, validate before voting, persist the vote reservation and collect verified distinct votes over V16.
 - [x] **9.3a** Check a two-pool quorum with Yano and Haskell voters, Haskell acceptance of the exact certified hash, replay rejection and restart.
-- [ ] **9.3b** Qualify independent ranking issuers, network partitions, rollback during an election, key rotation and recovery before enabling public production.
-
-- [ ] **9.1** Update [`DevnetBlockBuilder`](../runtime/src/main/java/org/yanoproject/runtime/blockproducer/DevnetBlockBuilder.java), `SignedBlockBuilder` and `BlockProducerHelper` to use a tested unified CCL writer, era-correct wrappers, hash, version info, KES payload and events. Remove Conway-only size selection. Prove ordinary PV12 forging first.
-- [ ] **9.2** Add EB construction, transaction reservation, announcement and data availability, notification and vote diffusion. Validate candidate data before voting. Handle committee eligibility, key provisioning, rotation, expiry, durable vote history, duplicate prevention and missed deadlines.
-- [ ] **9.3** Assemble and verify certificates, choose the correct empty certifying or ordinary body, and route self-produced data through the same commit path. Exercise failed quorum, fork switches, restart, stale candidates, clock skew and mempool reconciliation.
+- [x] **9.3b** Exercise independent ranking issuers in two-Yano and mixed private networks. Verify Haskell adoption of an ordinary Yano block after the governance fork.
+- [ ] **9.2b** Qualify operator key provisioning, rotation, expiry and recovery from a lost voting journal. Restore trusted history before resuming votes.
+- [ ] **9.3c** Exercise quorum loss, stale candidates, clock skew, network partitions, rollback during an election and mempool reconciliation under sustained load.
 
 **Exit** — Haskell peers accept Yano-produced ordinary and certified blocks and votes across multiple epochs. Require separate operator and key-management review before enabling production outside devnet.
 

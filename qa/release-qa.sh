@@ -38,7 +38,7 @@ haskell-dijkstra-fork-issuer-jvm|dijkstra|jvm|Live Yano issuer activates after t
 haskell-dijkstra-sync-native|dijkstra|native|11.3.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh native
 haskell-dijkstra-devnet-jvm|dijkstra|jvm|Standalone PV12 devnet with 11.3.0 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh jvm
 haskell-dijkstra-leios-jvm|dijkstra|jvm|Single pool Leios certificate and 11.3.0 validation|8|qa/harness/haskell-dijkstra-devnet.sh jvm leios
-haskell-dijkstra-multi-jvm|dijkstra|jvm|Two Yano voting pools and 11.3.0 validation|8|qa/harness/haskell-dijkstra-devnet.sh jvm multi
+haskell-dijkstra-multi-jvm|dijkstra|jvm|Two Yano voters, quorum loss, key rotation and 11.3.0 validation|11|qa/harness/haskell-dijkstra-devnet.sh jvm multi
 haskell-dijkstra-mixed-jvm|dijkstra|jvm|Yano and 11.3.0 voting pools with Praos election|9|qa/harness/haskell-dijkstra-devnet.sh jvm mixed
 haskell-dijkstra-live-jvm|dijkstra|jvm|Handover to a live Yano slot leader with Haskell voter|9|qa/harness/haskell-dijkstra-devnet.sh jvm live
 haskell-dijkstra-dual-jvm|dijkstra|jvm|Two Yano slot leaders with 11.3.0 receiver|12|qa/harness/haskell-dijkstra-devnet.sh jvm dual

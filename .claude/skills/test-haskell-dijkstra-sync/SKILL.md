@@ -44,7 +44,10 @@ For fork-issuer, verify no Yano production in Conway and Haskell adoption
 of a locally produced PV12 block. For direct PV12 runs report the role
 matrix in `qa/dijkstra.md`. Require an EB transaction on both
 Yano nodes and the same certified hash on the 11.3.0 chain. Check the replay,
-epoch checkpoints through epoch five and post-restart UTxO. For dual and
+epoch checkpoints through epoch five and post-restart UTxO. For multi,
+check through epoch nine. Require certification before and after BLS
+rotation, ordinary inclusion during the outage, and the same pool and
+voting history after the second voter comes back. For dual and
 cross runs verify each independent issuer produced blocks. Keep any
 ordinary preemptions separate from the certificate proof. Retain failures
 and report incomplete qualification. These fixtures use private keys only.

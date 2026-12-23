@@ -23,6 +23,10 @@ jq --arg key "60$PAYMENT" '.securityParam=40 | .epochLength=400 | .initialFunds[
 pool_keys() {
   local dir=$1
   dijkstra_issuer_keys "$dir"
+  pool_certificate "$dir"
+}
+pool_certificate() {
+  local dir=$1
   "$CLI" dijkstra stake-pool registration-certificate --cold-verification-key-file "$dir/cold.vkey" \
     --vrf-verification-key-file "$dir/VRF.vkey" --bls-signing-key-file "$dir/BLS.skey" \
     --pool-pledge 0 --pool-cost 340000000 --pool-margin 0 --testnet-magic 42 \
@@ -103,11 +107,26 @@ start_producer() {
     -Dyano.genesis.byron-genesis-file="$G/byron-genesis.json" "${producer_args[@]}"
   wait_ready "$HTTP_A" 45
 }
-stop_producer() {
+stop_yano() {
   kill -TERM "$YANO_PID"
   wait "$YANO_PID" || test $? = 143
   awk -v stopped="$YANO_PID" '$1 != stopped' "$PIDFILE" > "$PIDFILE.tmp"
   mv "$PIDFILE.tmp" "$PIDFILE"
+}
+start_relay() {
+  start_dijkstra_relay "$RUN/relay" "$HTTP_B" "$N2N_B" "$N2N_A" "${relay_args[@]}"
+  wait_ready "$HTTP_B" 45
+  RELAY=$YANO_PID
+  YANO_PID=$PRODUCER
+}
+await_relay_tx() {
+  local file="$RUN/relay/$2.json"
+  for i in {1..80}; do
+    kill -0 "$RELAY"
+    if curl -fs "http://127.0.0.1:$HTTP_B/api/v1/txs/$1" > "$file"; then break; fi
+    sleep 0.25
+  done
+  jq -e --arg hash "$1" '.hash==$hash' "$file"
 }
 live_issuer() { [ "$SCENARIO" = live ] || [ "$SCENARIO" = dual ] || [ "$SCENARIO" = cross ]; }
 start_live() {
@@ -141,6 +160,10 @@ checkpoint() {
   capture_dijkstra_ledger "$tag"
   python3 "$REPO/qa/tools/check_dijkstra_fork.py" "$RUN" "$tag" Dijkstra "$epoch" 12 direct
 }
+require_certificate() {
+  grep -F "$1" "$RUN/receiver.log" | jq -e -s --arg hash "$1" \
+    'any(.[] | select(.data.kind=="AddedToCurrentChain") | .data.leiosBlocks[]?; .certifies and .block.hash==$hash)'
+}
 submit() {
   local code
   for i in {1..8}; do
@@ -167,19 +190,10 @@ if [ "$SCENARIO" != devnet ]; then
   done
   query utxo --address "$ADDR" --output-json | jq -e --arg tx "$registered#0" 'has($tx)'
   PRODUCER=$YANO_PID
-  start_dijkstra_relay "$RUN/relay" "$HTTP_B" "$N2N_B" "$N2N_A" "${relay_args[@]}"
-  wait_ready "$HTTP_B" 45
-  if [ "$SCENARIO" = dual ]; then
-    for i in {1..40}; do
-      if curl -fs "http://127.0.0.1:$HTTP_B/api/v1/txs/$registered" > "$RUN/relay/register.json"; then break; fi
-      sleep 0.25
-    done
-    jq -e --arg hash "$registered" '.hash==$hash' "$RUN/relay/register.json"
-  fi
-  RELAY=$YANO_PID
-  YANO_PID=$PRODUCER
+  start_relay
+  if [ "$SCENARIO" = dual ]; then await_relay_tx "$registered" register; fi
   if live_issuer; then
-    stop_producer
+    stop_yano
     mv "$RUN/yano.log" "$RUN/bootstrap.log"
     start_live
   fi
@@ -191,12 +205,27 @@ fi
 # A competing Haskell leader may include this payment in an ordinary ranking block
 # before the certificate window. Require an actual EB and retain every preempted spend.
 amount=5000000000
+certificates=()
+witnesses=()
+next_epoch=4
 for attempt in 1 2 3; do
+  if [ "$SCENARIO" = multi ] && [ "$attempt" = 2 ]; then
+    # Rotate the second BLS key after it voted. The pool identity and the journal must survive.
+    checkpoint 4
+    require_certificate "$(jq -er .block "$RUN/before-rotation.json")"
+    YANO_PID=$RELAY
+    stop_yano
+    YANO_PID=$PRODUCER
+    mv "$RUN/relay/yano.log" "$RUN/relay/before-stop.log"
+    dir=$KEYS/second
+    "$CLI" dijkstra node key-gen-BLS --verification-key-file "$dir/BLS.vkey" --signing-key-file "$dir/BLS.skey"
+    pool_certificate "$dir"
+  fi
   amount=$((amount - 1000000))
   "$CLI" dijkstra transaction build-raw --tx-in "$INPUT" --tx-out "$ADDR+$amount" \
-    --fee 1000000 --out-file "$RUN/spend.raw"
+    --fee 1000000 "${certificates[@]}" --out-file "$RUN/spend.raw"
   "$CLI" dijkstra transaction sign --tx-body-file "$RUN/spend.raw" --signing-key-file "$KEYS/pay.skey" \
-    --testnet-magic 42 --out-file "$RUN/spend.tx"
+    "${witnesses[@]}" --testnet-magic 42 --out-file "$RUN/spend.tx"
   TX=$("$CLI" dijkstra transaction txid --tx-file "$RUN/spend.tx" --output-text)
   test "$(submit submit)" = 200
   jq -e --arg tx "$TX" '.==$tx' "$RUN/submit.json"
@@ -207,6 +236,32 @@ for attempt in 1 2 3; do
   jq -e --arg tx "$TX" '.hash==$tx and .valid_contract' "$RUN/spend.json"
   test "$(submit replay)" = 400
   jq -e 'any(.validationErrors[]; .rule=="AllInputsAreSpent")' "$RUN/replay.json"
+  if [ "$SCENARIO" = multi ] && [ "$attempt" = 1 ]; then
+    jq -e '.dijkstra.source=="EB"' "$RUN/spend.json"
+    mv "$RUN/spend.json" "$RUN/before-rotation.json"
+    await_relay_tx "$TX" before-rotation
+    jq -e --arg hash "$(jq -er .block "$RUN/before-rotation.json")" \
+      '.block==$hash and .dijkstra.source=="EB"' "$RUN/relay/before-rotation.json"
+    INPUT="$TX#0"
+    continue
+  fi
+  if [ "$SCENARIO" = multi ] && [ "$attempt" = 2 ]; then
+    jq -e '.dijkstra.source=="RB"' "$RUN/spend.json"
+    grep -F 'No Leios quorum' "$RUN/yano.log"
+    mv "$RUN/spend.json" "$RUN/fallback.json"
+    INPUT="$TX#0"
+    certificates=()
+    witnesses=()
+    start_relay
+    await_relay_tx "$TX" fallback
+    # Re-registration takes effect next epoch and feeds the voting snapshot two epochs later.
+    checkpoint 5
+    checkpoint 6
+    checkpoint 7
+    next_epoch=8
+    jq -e '.dijkstra.source=="RB"' "$RUN/relay/fallback.json"
+    continue
+  fi
   if [ "$SCENARIO" != cross ] || jq -e '.dijkstra.source=="EB"' "$RUN/spend.json" >/dev/null; then break; fi
   block=$(jq -er 'select(.dijkstra.source=="RB") | .block' "$RUN/spend.json")
   grep -F '"ns":"Forge.Loop.ForgedBlock"' "$RUN/receiver.log" | grep -F "$block"
@@ -216,18 +271,14 @@ done
 if [ "$SCENARIO" != devnet ]; then
   jq -e '.dijkstra.source=="EB"' "$RUN/spend.json"
   BLOCK=$(jq -er .block "$RUN/spend.json")
-  for i in {1..20}; do
-    kill -0 "$RELAY"
-    if curl -fs "http://127.0.0.1:$HTTP_B/api/v1/txs/$TX" > "$RUN/relay/spend.json"; then break; fi
-    sleep 1
-  done
+  await_relay_tx "$TX" spend
   jq -e --arg tx "$TX" --arg block "$BLOCK" '.hash==$tx and .block==$block and .dijkstra.source=="EB" and .valid_contract' "$RUN/relay/spend.json"
   grep 'Leios certificate' "$RUN/yano.log" "$RUN/relay/yano.log"
   if [ "$SCENARIO" = dual ]; then
     grep -m1 'Block #.* produced:' "$RUN/yano.log"
     grep -m1 'Block #.* produced:' "$RUN/relay/yano.log"
   fi
-  checkpoint 4
+  checkpoint "$next_epoch"
   if [ "$SCENARIO" = cross ]; then
     # Prove a Haskell-issued block is on Yano's canonical chain, beyond the bootstrap handover.
     found=0
@@ -241,15 +292,14 @@ if [ "$SCENARIO" != devnet ]; then
     test "$found" = 1
     grep -m1 'Block #.* produced:' "$RUN/yano.log"
   fi
-  grep -F "$BLOCK" "$RUN/receiver.log" | jq -e -s --arg hash "$BLOCK" \
-    'any(.[] | select(.data.kind=="AddedToCurrentChain") | .data.leiosBlocks[]?; .certifies and .block.hash==$hash)'
-  if grep -E " ERROR |$NATIVE_IMAGE_ERRORS" "$RUN/relay/yano.log"; then exit 1; fi
+  require_certificate "$BLOCK"
+  if grep -E " ERROR |$NATIVE_IMAGE_ERRORS" "$RUN/relay/"*.log; then exit 1; fi
 else
   checkpoint 1
 fi
-stop_producer
+stop_yano
 if live_issuer; then start_live restart; else start_producer restart; fi
-if [ "$SCENARIO" != devnet ]; then checkpoint 5; else checkpoint 2; fi
+if [ "$SCENARIO" != devnet ]; then checkpoint "$((next_epoch + 1))"; else checkpoint 2; fi
 if live_issuer; then
   mv "$RUN/yano.log" "$RUN/restart.log"
   mv "$RUN/live.log" "$RUN/yano.log"
