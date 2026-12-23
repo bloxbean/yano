@@ -13,9 +13,12 @@ checkout() {
 
 yaci=a1148cc7e3b778eb45bfb5051d8a9822124bf488
 julc=76b2f170c140d3a3f6640572a4918cc44053c658
-echo "ORG_GRADLE_PROJECT_useMavenLocal=true" >> "$GITHUB_ENV"
 yaci_version="0.5.0-pre18-${yaci:0:7}-SNAPSHOT"
 julc_version="0.1.0-pre23-${julc:0:7}-SNAPSHOT"
+
+# The catalog also controls snapshot setup for pushes and stacked pull requests.
+if ! grep -Fq -e "\"$yaci_version\"" -e "\"$julc_version\"" "$catalog"; then exit 0; fi
+echo "ORG_GRADLE_PROJECT_useMavenLocal=true" >> "$GITHUB_ENV"
 
 if grep -Fq "\"$yaci_version\"" "$catalog"; then
     checkout yaci "$yaci"
