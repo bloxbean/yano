@@ -70,7 +70,7 @@ jobs:
           cache: 'gradle'
 
       - name: Prepare the pinned Dijkstra dependencies
-        if: github.head_ref == 'integration/leios-dijkstra' || github.ref == 'refs/heads/integration/leios-dijkstra'
+        if: github.base_ref == 'integration/leios-dijkstra' || github.head_ref == 'integration/leios-dijkstra' || github.ref == 'refs/heads/integration/leios-dijkstra'
         run: bash .github/scripts/prepare-dijkstra-snapshots.sh
       - name: Fetch Amaru's scenarios at the pinned revision
         shell: bash

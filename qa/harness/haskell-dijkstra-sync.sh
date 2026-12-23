@@ -43,10 +43,10 @@ prepare_haskell "$HS" "$N2N_A" "$G"
 if [ "$SCENARIO" = sync ]; then
   echo '{"localRoots":[],"publicRoots":[],"useLedgerAfterSlot":-1}' > "$HS/files/topology.json"
 fi
-cp "$SOURCE/vrf.skey" "$KEYS/vrf.skey"
-chmod 600 "$KEYS/vrf.skey"
+cp "$SOURCE/vrf.skey" "$KEYS/haskell-vrf.skey"
+chmod 600 "$KEYS/haskell-vrf.skey"
 HS_PORT=$N2N_B start_haskell "$HS" "$RUN/producer.log" \
-  --shelley-kes-key "$SOURCE/kes.skey" --shelley-vrf-key "$KEYS/vrf.skey" \
+  --shelley-kes-key "$SOURCE/kes.skey" --shelley-vrf-key "$KEYS/haskell-vrf.skey" \
   --shelley-operational-certificate "$SOURCE/opcert.cert"
 PRODUCER=$HS_PID
 prepare_haskell "$RECEIVER" "$N2N_A" "$G"
