@@ -116,6 +116,9 @@ quorum loss. Restart that voter with the same pool, chain and voting
 journal. Require another EB in epoch seven after the new registration
 reaches the committee, then check the issuer restart through epoch nine.
 Keep both transaction records, the fallback transaction and both voter logs.
+Compare the Haskell committee keys and weights at epochs three and seven.
+The 11.3.0 committee query can report all-zero pool IDs. Join by voting key
+to `query pool-state` and check that only the second pool changed its key.
 
 The mixed and live fixtures give cardano-node an unstaked ranking credential
 and the second pool's registered BLS key. This isolates the Haskell vote.

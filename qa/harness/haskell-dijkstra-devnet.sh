@@ -60,6 +60,7 @@ prepare_leios_pool() {
     -Dyano.block-producer.block-time-millis=$poll_ms)
   if [ "$SCENARIO" != leios ]; then
     pool_keys "$KEYS/second"
+    SECOND_POOL=$POOL
     local owner
     owner=$("$CLI" dijkstra stake-address key-hash --stake-verification-key-file "$KEYS/second/owner.vkey")
     jq --arg pool "$POOL" --arg vrf "$VRF" --arg owner "$owner" --arg key "00$PAYMENT$owner" '
@@ -160,6 +161,16 @@ checkpoint() {
   capture_dijkstra_ledger "$tag"
   python3 "$REPO/qa/tools/check_dijkstra_fork.py" "$RUN" "$tag" Dijkstra "$epoch" 12 direct
 }
+capture_committee() {
+  # 11.3.0 reports zero pool IDs in leios-committee. Match the keys against pool-state.
+  local flags=(--socket-path db/node.socket --testnet-magic 42 --output-json)
+  (cd "$HS" && "$CLI" dijkstra query pool-state --all-stake-pools "${flags[@]}") > "$RUN/pools-$1.json"
+  (cd "$HS" && "$CLI" dijkstra query leios-committee "${flags[@]}") > "$RUN/committee-$1.json"
+  jq -e --slurpfile pools "$RUN/pools-$1.json" '
+    .currentLeiosCommittee | length==2 and
+    all(.[]; .vKey!=null and .weight.numerator*4 < .weight.denominator*3) and
+    (map(.vKey)|sort)==($pools[0]|map(.blsKey.key)|sort)' "$RUN/committee-$1.json"
+}
 require_certificate() {
   grep -F "$1" "$RUN/receiver.log" | jq -e -s --arg hash "$1" \
     'any(.[] | select(.data.kind=="AddedToCurrentChain") | .data.leiosBlocks[]?; .certifies and .block.hash==$hash)'
@@ -200,6 +211,7 @@ if [ "$SCENARIO" != devnet ]; then
   checkpoint 1
   checkpoint 2
   checkpoint 3
+  if [ "$SCENARIO" = multi ]; then capture_committee 3; fi
   INPUT=$(query utxo --address "$ADDR" --output-json | jq -er 'keys[0]')
 fi
 # A competing Haskell leader may include this payment in an ordinary ranking block
@@ -258,6 +270,12 @@ for attempt in 1 2 3; do
     checkpoint 5
     checkpoint 6
     checkpoint 7
+    capture_committee 7
+    jq -se --arg pool "$SECOND_POOL" '
+      .[0] as $old | .[1] as $new |
+      ($old|keys)==($new|keys) and
+      [$old|keys[]|select($old[.].blsKey.key!=$new[.].blsKey.key)]==[$pool]' \
+      "$RUN/pools-3.json" "$RUN/pools-7.json"
     next_epoch=8
     jq -e '.dijkstra.source=="RB"' "$RUN/relay/fallback.json"
     continue
