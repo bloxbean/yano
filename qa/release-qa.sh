@@ -34,7 +34,9 @@ load-jvm|load|jvm|SDK load and chained transactions|60|qa/harness/compat.sh jvm 
 docker-dist|docker|jvm|Docker Compose bundle on devnet: launcher, mounts, API, snapshots, upgrade|30|qa/harness/docker-dist.sh
 docker-public|docker-public|jvm|Docker Compose bundle on preprod, preview and mainnet|75|qa/harness/docker-public.sh
 haskell-dijkstra-sync-jvm|dijkstra|jvm|11.3.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh jvm
-haskell-dijkstra-fork-issuer-jvm|dijkstra|jvm|Live Yano issuer activates after the 11.3.0 governance fork|7|qa/harness/haskell-dijkstra-sync.sh jvm fork-issuer
+haskell-dijkstra-fork-issuer-jvm|dijkstra|jvm|Live Yano issuer behind an 11.3.0 relay across the governance fork|7|qa/harness/haskell-dijkstra-sync.sh jvm fork-issuer
+haskell-dijkstra-fork-batch-jvm|dijkstra|jvm|Chained signed sub-transactions and pot reconciliation after the fork|7|qa/harness/haskell-dijkstra-sync.sh jvm fork-batch
+haskell-dijkstra-fork-batch-native|dijkstra|native|Chained signed sub-transactions and pot reconciliation after the fork|7|qa/harness/haskell-dijkstra-sync.sh native fork-batch
 haskell-dijkstra-sync-native|dijkstra|native|11.3.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh native
 haskell-dijkstra-devnet-jvm|dijkstra|jvm|Standalone PV12 devnet with 11.3.0 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh jvm
 haskell-dijkstra-leios-jvm|dijkstra|jvm|Single pool Leios certificate and 11.3.0 validation|8|qa/harness/haskell-dijkstra-devnet.sh jvm leios

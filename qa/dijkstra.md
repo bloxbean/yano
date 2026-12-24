@@ -1,8 +1,8 @@
 # Dijkstra and Linear Leios qualification
 
 Track [issue 239](https://github.com/bloxbean/yano/issues/239) and
-[ADR-066](../adr/066-dijkstra-and-linear-leios.md). No network is approved for
-Dijkstra operation. Retain the existing Byron through Conway release checks.
+[ADR-066](../adr/066-dijkstra-and-linear-leios.md). Operators choose whether to produce.
+Public production qualification is still open. Retain the existing Byron through Conway release checks.
 
 The [frozen Musashi tip](#frozen-musashi-tip-on-17-december-2026) covers the
 chain from genesis through epoch 57. The [relay extension](#epoch-57-relay-extension)
@@ -143,15 +143,14 @@ For a private setup, see [the harness](harness/haskell-dijkstra-devnet.sh)
 for the exact CLI commands and startup properties.
 
 * Set `yano.block-producer.bls-skey-file` to a cardano-cli BLS signing-key
-  envelope **before first startup**. Use distinct development keys per pool.
+  envelope before the first vote. Use distinct development keys per pool.
   Provide matching VRF, KES and operational credentials to the issuer.
   Submit the pool registration with BLS proof and the required witnesses.
   Until the registration reaches the effective voting snapshot the standalone
   producer uses ordinary inclusion.
 * Configure trusted V16 voters in `yano.upstream.peers` on the standalone
-  issuer. A voting Yano follower requires a private `custom-42` network,
-  a serving port, the issuer as its remote and immediate strict
-  `praos-ledger` validation. A vote requires the selected announcement,
+  issuer. A voting Yano follower requires a serving port, a reachable
+  V16 peer and strict `praos-ledger` validation from origin or Conway. A vote requires the selected announcement,
   matching transaction commitments, ledger validation and an open vote window.
 * To turn a voting node into a live issuer on this private network, enable
   `yano.block-producer.enabled` and `yano.block-producer.slot-leader-mode`
@@ -162,29 +161,89 @@ for the exact CLI commands and startup properties.
 * Keep the sibling `<storage path>-votes` database with the chain. A synchronous
   write reserves each voting slot by pool before signing. The journal survives
   rollback and key changes. Never clone signing keys into another running
-  instance or restore stale voting history. An existing chain with missing or
-  mismatched history must fail startup. Restart can lose a pending round.
+  instance or restore stale voting history. Once enrolled, a chain with missing
+  or mismatched history must fail startup. Restart can lose a pending round.
   Check the ordinary fallback and wait for a new announcement.
-* Keep the Preview producer disabled pending longer partitions, recovery,
-  key management and operator qualification under [ADR-066](../adr/066-dijkstra-and-linear-leios.md).
+
+### Upgrading an existing producer behind a Haskell relay
+
+Production is opt-in on any network. Keep the existing `preview,bp` credentials,
+storage path and relay topology. Upgrade the relay to a compatible node and
+configure it to dial Yano's serving port. Yano must also dial the relay.
+Keep one active producer per pool. The default profiles do not enable signing.
+
+Before enactment, install the network's official Dijkstra genesis and pin its
+Blake2b-256 hash in the operator configuration. Set `yano.genesis.dijkstra-genesis-file`
+to the installed file and `yano.genesis.dijkstra-genesis-hash` to the published
+`DijkstraGenesisHash`. Apply this configuration at startup. Retain the existing
+Shelley hash and Conway validation anchor. Use the full RocksDB ledger with
+epoch snapshots, rewards, governance, protocol tracking, pipelined sync and
+the Java JuLC engine. Check the reference config against the relay's version.
+
+As of 2026-12-24 the published [Preview](https://book.play.dev.cardano.org/environments/preview/config.json),
+[Preprod](https://book.play.dev.cardano.org/environments/preprod/config.json) and
+[Mainnet](https://book.play.dev.cardano.org/environments/mainnet/config.json) configs
+omit the Dijkstra file and hash. [SanchoNet's prerelease config](https://book.play.dev.cardano.org/environments-pre/sanchonet/config.json)
+pins an 11.2-era file with 251 V4 costs and per-policy fees. The current
+11.3.0 schema requires 369 costs and per-byte fees. Recheck at release time.
+Do not substitute another network's file. The governance action supplies
+the protocol upgrade, while the file supplies the new parameters. Without
+the file Yano cannot follow PV12.
+
+Ordinary ranking blocks need the existing VRF, KES and operational certificate.
+For voting and certification also set `yano.block-producer.bls-skey-file`,
+`yano.upstream.validation.level=praos-ledger` and
+`yano.upstream.validation.opcert-counter-mode=strict`. Verify that the database
+has the validation history needed for strict checking. The first BLS setup
+can create the sibling voting journal on an empty chain or a selected Conway tip.
+A durable marker prevents reinitialization even after rollback to origin.
+Retain this journal across upgrades and key rotation. Register the BLS key
+on chain and verify its inclusion in the voting snapshot.
+
+Yano continues producing Conway blocks until governance enacts PV12. At the
+boundary it waits for the first validated Dijkstra parent from the relay.
+A network must have another producer able to forge that first block. Yano
+then issues PV12 blocks in the same process. A rollback rechecks the selected
+era. A peer advertising V16 cannot trigger the fork. The standalone
+`devnet-dijkstra` profile is a separate direct-start path.
 
 ### Issuer activation after a governance fork
 
-Run `qa/release-qa.sh --only haskell-dijkstra-fork-issuer-jvm` for a separate
-private PV11 network. A Haskell pool proposes the governance action and
-produces through activation. Each checkpoint compares the block time to
-genesis plus slot duration times slot number. Empty slots before the
-first elected block use Shelley timing. The Yano pool follows from genesis and waits
-for a selected Dijkstra parent. It must produce no Conway blocks. The test
-requires a post-fork Yano block hash in the Haskell producer's selected
-chain. This checks ordinary production across a fork.
+Run `qa/release-qa.sh --only haskell-dijkstra-fork-issuer-jvm` on a private
+PV11 network. Yano uses ordinary pool credentials. A separate 11.3.0 relay
+is its only peer and connects to a Haskell pool that proposes the hard fork.
+Require the relay to adopt Yano hashes on both sides of the fork, and the
+upstream pool to adopt a Yano hash after activation. Compare block times,
+epoch nonces, rewards, Ada pots, governance and transaction results. The same
+Yano process must remain up throughout.
+
+Run `qa/release-qa.sh --only haskell-dijkstra-fork-batch-jvm,haskell-dijkstra-fork-batch-native`
+to split the proposal change into three outputs. Submit the first batch via
+cardano-cli and the second via Yano. Each spends a parent input and two
+independently signed child inputs. Both nodes must agree on the three new
+outpoints, including the child transaction IDs. Check both replays, two
+1 ADA parent fees, zero child fees and the final 3,997,000,000 lovelace.
+
+At epoch zero compare reserves, treasury and the active proposal. Genesis
+deposits and fees reconcile at the first boundary. Check pending ratification
+at epoch one and removal on enactment at epoch two. Compare every stake
+reward balance and each deposit category against 11.3.0. From epoch two,
+deduct the returned proposal deposit from balance growth before comparing
+distributed rewards and reconciling treasury, reserves and prior fees.
+The [embedded Testkit example](../testkit/README.md#dijkstra-client-tests)
+builds and signs a separate batch with low-level CCL. The SDK compatibility
+suite runs on Conway.
 
 The first Dijkstra boundary freezes a mark for the next voting epoch.
 During the activation epoch, use ordinary inclusion for pool updates.
 Keep missing snapshot errors fatal to later elections.
 
 Use `qa/release-qa.sh --only haskell-dijkstra-fork-leios-jvm,haskell-dijkstra-fork-leios-native`
-to extend this through certification. Register both pools after enactment.
+to exercise certification through the same relay topology with a voting
+Haskell pool. Use private magic 4242, validation
+from Conway and a BLS key loaded before the fork. Require both eras of
+Yano production and reject premature Leios activity. Register both pools
+after enactment.
 Once Yano has issued a block, restart the Haskell producer with an unstaked
 ranking credential and its registered voting key. Require a certified
 payment with both votes, a rejected replay, the exact certifying hash on

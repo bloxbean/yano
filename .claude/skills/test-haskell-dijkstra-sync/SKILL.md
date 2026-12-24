@@ -38,10 +38,18 @@ For JVM Leios production select the exact roles being tested.
 qa/release-qa.sh --only haskell-dijkstra-leios-jvm,haskell-dijkstra-multi-jvm,haskell-dijkstra-mixed-jvm
 qa/release-qa.sh --only haskell-dijkstra-live-jvm,haskell-dijkstra-dual-jvm,haskell-dijkstra-cross-jvm
 qa/release-qa.sh --only haskell-dijkstra-fork-issuer-jvm
+qa/release-qa.sh --only haskell-dijkstra-fork-batch-jvm,haskell-dijkstra-fork-batch-native
 ```
 
-For fork-issuer, verify no Yano production in Conway and Haskell adoption
-of a locally produced PV12 block. For direct PV12 runs report the role
+For fork-issuer, fork-batch and fork-leios, check the same Yano producer behind the Haskell relay.
+Require exact Yano block hashes in the relay's selected chain in both
+Conway and Dijkstra, and propagation upstream after the fork. For fork-batch require two independently signed children per
+batch, rejection of both replays and matching outputs by child ID on 11.3.0.
+Check the proposal and ratification, the deposit refund, all reward balances
+and the two parent fees at epoch three. Keep SDK compatibility on Conway.
+Use `./gradlew :testkit:test :testkit-ccl:test` for embedded PV12 client checks.
+
+For direct PV12 runs report the role
 matrix in `qa/dijkstra.md`. Require an EB transaction on both
 Yano nodes and the same certified hash on the 11.3.0 chain. Check the replay,
 epoch checkpoints through epoch five and post-restart UTxO. For multi,
@@ -62,8 +70,10 @@ available. For certification after enactment use
 qa/release-qa.sh --only haskell-dijkstra-fork-leios-jvm,haskell-dijkstra-fork-leios-native
 ```
 
-Check that the independent receiver adopted the certifying hash and the
-epoch-six UTxO agrees. Use `test-leios-partition` to switch branches during
+For fork-leios, check magic 4242, validation starting in Conway, Yano
+production on both sides, no premature voting, and no Yano restart.
+Verify that the independent receiver adopted the certifying hash and
+the epoch-six UTxO agrees. Use `test-leios-partition` to switch branches during
 voting and `test-leios-rollback` for deterministic replay and restart tests.
 
 For one runtime select its ID. For the companion forced-fork control and

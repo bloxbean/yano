@@ -32,19 +32,21 @@ after the testnet and public-network regressions pass.
 Keep `devnet` on Conway until mainnet activates Dijkstra. The opt-in
 `devnet-dijkstra` profile is for ordinary signed blocks on a private chain.
 It requires direct PV12 genesis and a complete local ledger. A separately
-configured BLS key enables private Leios production once its registration
-reaches the voting snapshot. Live issuers on the strict private network
-can also follow a governance transition. They must wait for a selected
-Dijkstra parent before producing. The activation epoch has no prior
+configured BLS key enables Leios production once its registration
+reaches the voting snapshot. Live slot leaders can produce in Conway
+and follow a governance transition on the same database. When the ledger
+enacts PV12, wait for a validated Dijkstra parent from the relay before
+issuing the first local PV12 block. The activation epoch has no prior
 Dijkstra voting mark. Use ordinary inclusion in that epoch and require
 the frozen committee thereafter. Direct PV12 networks use their genesis
 committee. Derive slot times from the network boundary, including empty
 slots before the first elected block. Select the
 header in the same write batch as its validated body and ledger changes.
 Only then advance the producer nonce and publish the committed event.
-Keep public production and certification disabled. Revisit the default
-after activation, repeat both runtime checks and require a fresh data
-directory for the new era.
+Leave production off by default and let operators opt in regardless of
+network magic. Keep signing history across upgrades and rollbacks. Check
+the [network genesis and operator prerequisites](../qa/dijkstra.md#upgrading-an-existing-producer-behind-a-haskell-relay)
+before the fork. A public rollout still needs network-specific qualification.
 
 ## Decision
 
@@ -612,7 +614,7 @@ and cost comparisons, and cross-epoch state before activation.
 
 **Exit** — A reference peer can sync through Yano, recover certified data and submit transactions. No advertised version promises missing responders. Old clients retain their documented Conway behaviour.
 
-### M9 — Produce and vote on an isolated devnet
+### M9 — Produce and vote across the governance fork
 
 [Stacked production PR](https://github.com/bloxbean/yano/pull/454) and
 [reproducible scenarios](../qa/dijkstra.md#leios-production-on-a-private-network)
@@ -620,14 +622,14 @@ and cost comparisons, and cross-epoch state before activation.
 - [x] **9.1** Sign ordinary, announcing and certifying PV12 ranking blocks. Check active VRF credentials, size the unified body, sign the KES payload and commit certified data through the same ledger path as received blocks.
 - [x] **9.2a** Register BLS keys, fetch and serve live candidates, validate before voting, persist the vote reservation and collect verified distinct votes over V16.
 - [x] **9.3a** Check a two-pool quorum with Yano and Haskell voters, Haskell acceptance of the exact certified hash, replay rejection and restart.
-- [x] **9.3b** Exercise independent ranking issuers in two-Yano and mixed private networks. Verify Haskell adoption of an ordinary Yano block after the governance fork.
+- [x] **9.3b** Exercise independent ranking issuers in two-Yano and mixed private networks. Verify Haskell adoption of ordinary Yano blocks both before and after the governance fork through a separate relay.
 - [ ] **9.2b** Qualify operator key provisioning, rotation, expiry and recovery from a lost voting journal. Restore trusted history before resuming votes.
 - [x] **9.2c** Exercise loss of quorum, ordinary fallback and a rotated BLS key. Refuse votes without the original journal. Verify competing announcements across restart and a simulated backward clock correction.
 - [x] **9.3c** On JVM and native, partition four nodes, roll back a certified spend during a second election and compare the winning ledger. Withdraw the orphaned offer and preserve the durable slot reservation across rewind and replay.
 - [x] **9.3d** Add [JVM and native governance-fork checks](../qa/dijkstra.md#issuer-activation-after-a-governance-fork) requiring a certified transaction with Yano and Haskell votes after PV12 enactment.
 - [ ] **9.3e** Exercise longer partitions, concurrent announcements on distinct peers, live clock drift and mempool reconciliation under sustained load. Rehearse the intended Preview topology before public production.
 
-**Exit** — Haskell peers accept Yano-produced ordinary and certified blocks and votes across multiple epochs. Require separate operator and key-management review before enabling production outside devnet.
+**Exit** — Haskell peers accept Yano-produced ordinary and certified blocks and votes across multiple epochs. Track operator and key-management qualification separately from network selection.
 
 ### M10 — Qualify each supported role and publish limits
 

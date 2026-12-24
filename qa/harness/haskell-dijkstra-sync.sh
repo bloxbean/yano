@@ -5,7 +5,7 @@ source "$(dirname "$0")/leios-common.sh"
 MODE=${1:-jvm}
 set -eo pipefail
 SCENARIO=${2:-sync}
-case "$SCENARIO" in sync|fork-issuer|fork-leios) ;; *) exit 2 ;; esac
+case "$SCENARIO" in sync|fork-issuer|fork-leios|fork-batch) ;; *) exit 2 ;; esac
 RUN=$SP/runs/haskell-dijkstra-$SCENARIO-$MODE
 HS=$RUN/producer
 RECEIVER=$RUN/receiver
@@ -14,6 +14,8 @@ SOURCE=$REPO/app/config/network/devnet/pv10
 CLI=$HASKELL_NODE_DIR/bin/cardano-cli
 assert_ports_free "$HTTP_A" "$N2N_A" "$N2N_B" "$HS_PORT" || exit 2
 mkdir -p "$RUN"
+# Exercise the same era-based validation start as public producers on a distinct private network.
+if [ "$SCENARIO" = fork-leios ]; then QA_MAGIC=4242; fi
 prepare_dijkstra_fixture
 mkdir "$G"
 cp "$SOURCE/alonzo-genesis.json" "$G/"
@@ -21,11 +23,11 @@ cp "$SOURCE/alonzo-genesis.json" "$G/"
 jq '.dRepVotingThresholds.hardForkInitiation=0 | .poolVotingThresholds.hardForkInitiation=0' \
   "$SOURCE/conway-genesis.json" > "$G/conway-genesis.json"
 START=$(($(date +%s)+5))
-jq --argjson start "$START" --arg key "60$PAYMENT" '
-  .systemStart=($start|todateiso8601) | .securityParam=4 | .epochLength=200 |
+jq --argjson magic "$QA_MAGIC" --argjson start "$START" --arg key "60$PAYMENT" '
+  .networkMagic=$magic | .systemStart=($start|todateiso8601) | .securityParam=4 | .epochLength=200 |
   .protocolParams.protocolVersion.major=11 | .initialFunds[$key]=5000000000' \
   "$SOURCE/shelley-genesis.json" > "$G/shelley-genesis.json"
-jq --argjson start "$START" '.startTime=$start | .protocolConsts.k=4' \
+jq --argjson magic "$QA_MAGIC" --argjson start "$START" '.protocolConsts.protocolMagic=$magic | .startTime=$start | .protocolConsts.k=4' \
   "$SOURCE/byron-genesis.json" > "$G/byron-genesis.json"
 issuer=()
 certificates=()
@@ -35,35 +37,46 @@ if [ "$SCENARIO" = fork-leios ]; then
   pool_keys "$KEYS/first"
   jq --arg pool "$POOL" --arg vrf "$VRF" '
     .staking.pools=(.staking.pools|to_entries|map(.key=$pool|.value.publicKey=$pool|.value.vrf=$vrf)|from_entries) |
-    .staking.stake |= map_values($pool) | .securityParam=18 | .epochLength=300' \
+    .staking.stake |= map_values($pool)' \
     "$G/shelley-genesis.json" > "$G/first.json"
   mv "$G/first.json" "$G/shelley-genesis.json"
-  jq '.protocolConsts.k=18' "$G/byron-genesis.json" > "$G/first.json"
-  mv "$G/first.json" "$G/byron-genesis.json"
 fi
 if [ "$SCENARIO" != sync ]; then
   dijkstra_issuer_keys "$KEYS"
   owner=$("$CLI" dijkstra stake-address key-hash --stake-verification-key-file "$KEYS/owner.vkey")
-  coefficient=0.2
+  # Keep the initial relay catch-up within k blocks. At k=4, the pool can
+  # discard origin before the relay has announced its first intersection.
+  # A 90-slot forecast (3k/f) also covers sparse elections after handover.
+  jq '.protocolConsts.k=18' "$G/byron-genesis.json" > "$G/pools.json"
+  mv "$G/pools.json" "$G/byron-genesis.json"
   funds=60000000000
   if [ "$SCENARIO" = fork-leios ]; then
-    # With only half the stake issuing after handover, sparse slots can
-    # put an announcement beyond the immutable tip's 3k/f forecast.
-    # Scale k and f together to keep the same 90-slot horizon and 300-slot epoch.
-    coefficient=0.6
     funds=300000000000
     pool_certificate "$KEYS"
   fi
-  jq --argjson coefficient "$coefficient" --argjson funds "$funds" --arg pool "$POOL" --arg vrf "$VRF" --arg owner "$owner" --arg key "00$PAYMENT$owner" '
+  jq --argjson funds "$funds" --arg pool "$POOL" --arg vrf "$VRF" --arg owner "$owner" --arg key "00$PAYMENT$owner" '
     .staking.pools[$pool]=(.staking.pools[] | .publicKey=$pool | .vrf=$vrf | .rewardAccount.credential.keyHash=$owner) |
-    .staking.stake[$owner]=$pool | .initialFunds[$key]=$funds | .activeSlotsCoeff=$coefficient' \
+    .staking.stake[$owner]=$pool | .initialFunds[$key]=$funds | .activeSlotsCoeff=0.6 | .securityParam=18 | .epochLength=300' \
     "$G/shelley-genesis.json" > "$G/pools.json"
   mv "$G/pools.json" "$G/shelley-genesis.json"
   issuer=(-Dyano.block-producer.enabled=true -Dyano.block-producer.slot-leader-mode=true
     -Dyano.block-producer.vrf-skey-file="$KEYS/VRF.skey" -Dyano.block-producer.kes-skey-file="$KEYS/KES.skey"
-    -Dyano.block-producer.opcert-file="$KEYS/op.cert" -Dyano.block-producer.bls-skey-file="$KEYS/BLS.skey")
+    -Dyano.block-producer.opcert-file="$KEYS/op.cert")
+  if [ "$SCENARIO" = fork-leios ]; then
+    issuer+=(-Dyano.upstream.validation.start.mode=era -Dyano.upstream.validation.start.era=conway
+      -Dyano.block-producer.bls-skey-file="$KEYS/BLS.skey")
+  fi
 fi
-prepare_haskell "$HS" "$N2N_A" "$G"
+# For all issuers exercise an actual front relay in both directions.
+peer=$N2N_A
+receiver_peer=$N2N_A
+upstream=$N2N_B
+if [ "$SCENARIO" != sync ]; then
+  peer=$HS_PORT
+  receiver_peer=$N2N_B
+  upstream=$HS_PORT
+fi
+prepare_haskell "$HS" "$peer" "$G"
 if [ "$SCENARIO" = sync ]; then
   echo '{"localRoots":[],"publicRoots":[],"useLedgerAfterSlot":-1}' > "$HS/files/topology.json"
 fi
@@ -79,10 +92,25 @@ else
   HS_PORT=$N2N_B start_haskell "$HS" "$RUN/producer.log" "${original[@]}"
 fi
 PRODUCER=$HS_PID
-prepare_haskell "$RECEIVER" "$N2N_A" "$G"
+prepare_haskell "$RECEIVER" "$receiver_peer" "$G"
+if [ "$SCENARIO" != sync ]; then
+  # The pool can be more than k blocks ahead on a cold JVM start. Let Yano
+  # catch up before the relay asks Yano to serve headers in the other direction.
+  topology=$RECEIVER/files/topology.json
+  start_haskell "$RECEIVER" "$RUN/receiver.log"
+  RECEIVER_PID=$HS_PID
+  # Connect as soon as the relay is live, before submitting the proposal.
+  # cardano-node binds its sockets only after the network start time.
+  for i in {1..60}; do
+    kill -0 "$RECEIVER_PID"
+    if hs_tip "$RECEIVER" >/dev/null; then break; fi
+    sleep 0.25
+  done
+  start_dijkstra_relay "$RUN" "$HTTP_A" "$N2N_A" "$upstream" "${issuer[@]}"
+fi
 cd "$HS"
 export CARDANO_NODE_SOCKET_PATH=db/node.socket
-query() { "$CLI" query "$@" --testnet-magic 42; }
+query() { "$CLI" query "$@" --testnet-magic "$QA_MAGIC"; }
 for i in {1..60}; do
   kill -0 "$PRODUCER" || exit 1
   if hs_tip "$HS" | jq -e '.block >= 1' >/dev/null; then break; fi
@@ -98,18 +126,26 @@ STAKE=$(jq -r '.staking.stake | keys[0]' "$G/shelley-genesis.json")
   --anchor-data-hash "$(printf '%064d' 0)" --protocol-major-version 12 --protocol-minor-version 0 \
   --out-file fork.action
 INPUT=$(query utxo --address "$ADDR" --output-json | jq -er 'keys[0]')
-"$CLI" conway transaction build-raw --tx-in "$INPUT" --tx-out "$ADDR+3999000000" \
+outputs=(--tx-out "$ADDR+3999000000")
+if [ "$SCENARIO" = fork-batch ]; then
+  outputs=(--tx-out "$ADDR+1999000000" --tx-out "$ADDR+1000000000" --tx-out "$ADDR+1000000000")
+fi
+"$CLI" conway transaction build-raw --tx-in "$INPUT" "${outputs[@]}" \
   --fee 1000000 --proposal-file fork.action --out-file fork.raw
 "$CLI" conway transaction sign --tx-body-file fork.raw --signing-key-file "$KEYS/pay.skey" \
-  --testnet-magic 42 --out-file fork.tx
-"$CLI" conway transaction submit --tx-file fork.tx --testnet-magic 42
+  --testnet-magic "$QA_MAGIC" --out-file fork.tx
+"$CLI" conway transaction submit --tx-file fork.tx --testnet-magic "$QA_MAGIC"
 PROPOSAL=$("$CLI" conway transaction txid --tx-file fork.tx --output-text)
-# Start the relay after the proposal. It must fetch history before following live.
-start_dijkstra_relay "$RUN" "$HTTP_A" "$N2N_A" "$N2N_B" "${issuer[@]}"
+# The follower must fetch the proposal from history before following live.
+if [ "$SCENARIO" = sync ]; then
+  start_dijkstra_relay "$RUN" "$HTTP_A" "$N2N_A" "$upstream"
+fi
 API=http://127.0.0.1:$HTTP_A/api/v1
 wait_ready "$HTTP_A" 45
-start_haskell "$RECEIVER" "$RUN/receiver.log"
-RECEIVER_PID=$HS_PID
+if [ "$SCENARIO" = sync ]; then
+  start_haskell "$RECEIVER" "$RUN/receiver.log"
+  RECEIVER_PID=$HS_PID
+fi
 
 # Capture the receiver's own header and compare it at that exact height, even while tips move.
 checkpoint() {
@@ -121,55 +157,96 @@ checkpoint() {
       '.era==$era and .epoch==$epoch and .block>=1 and (.hash|length)==64' >/dev/null; then break; fi
     sleep 1
   done
-  echo "$tip" > "$RUN/$tag-tip.json"
-  query tip > "$RUN/$tag-producer.json"
-  block=$(echo "$tip"|jq -er '.block')
-  curl -fsS "$API/blocks/$block" > "$RUN/$tag-block.json"
+  # During a slot battle one node can still be serving the losing sibling.
+  # Require exact matches with both reference nodes in the requested epoch.
+  local matched=0
+  for i in {1..12}; do
+    echo "$tip" > "$RUN/$tag-tip.json"
+    query tip > "$RUN/$tag-producer.json"
+    block=$(echo "$tip"|jq -er '.block')
+    if curl -fs "$API/blocks/$block" > "$RUN/$tag-block.json" &&
+        jq -e --arg hash "$(echo "$tip"|jq -er .hash)" '.hash==$hash' "$RUN/$tag-block.json" >/dev/null &&
+        curl -fs "$API/blocks/$(jq -er .block "$RUN/$tag-producer.json")" > "$RUN/$tag-upstream.json" &&
+        jq -e --arg hash "$(jq -er .hash "$RUN/$tag-producer.json")" '.hash==$hash' "$RUN/$tag-upstream.json" >/dev/null; then
+      matched=1
+      break
+    fi
+    sleep 1
+    tip=$(hs_tip "$RECEIVER")
+  done
+  if [ "$matched" != 1 ]; then
+    echo "VERDICT: FAIL (selected chains did not converge at $tag)"
+    exit 1
+  fi
   # Slot time comes from genesis, even if the first elected slot is far from zero.
   jq -e --argjson start "$START" --argjson length "$(jq -er .slotLength "$G/shelley-genesis.json")" \
     '.time == ($start + (.slot * $length | round))' "$RUN/$tag-block.json"
-  block=$(jq -er '.block' "$RUN/$tag-producer.json")
-  for i in {1..10}; do
-    if curl -fs "$API/blocks/$block" > "$RUN/$tag-upstream.json"; then break; fi
-    sleep 1
-  done
-  if [ ! -s "$RUN/$tag-upstream.json" ]; then
-    echo "VERDICT: FAIL (Yano did not receive producer block $block at $tag)"
-    exit 1
-  fi
+  curl -fsS "$API/governance/proposals?status=all" > "$RUN/$tag-proposals.json"
   capture_dijkstra_ledger "$tag"
   python3 "$REPO/qa/tools/check_dijkstra_fork.py" "$RUN" "$tag" "$era" "$epoch" "$version" "$PROPOSAL"
 }
 
+# A pre-started issuer may already be at the tip when submission returns.
+for i in {1..25}; do
+  if curl -fs "$API/txs/$PROPOSAL" | jq -e --arg tx "$PROPOSAL" '.hash==$tx' >/dev/null; then break; fi
+  sleep 1
+done
 checkpoint Conway 0 11 before
+if [ "$SCENARIO" != sync ]; then
+  jq --argjson port "$N2N_A" '
+    .localRoots += [{"accessPoints":[{"address":"127.0.0.1","port":$port}],"valency":1}] |
+    .bootstrapPeers += [{"address":"127.0.0.1","port":$port}]' "$topology" > "$RUN/relay.json"
+  mv "$RUN/relay.json" "$topology"
+  kill -HUP "$RECEIVER_PID"
+fi
 checkpoint Conway 1 11 ratification
 checkpoint Dijkstra 2 12 after
 
-payment "$PROPOSAL#0" 3998000000 1000000 spend
-TX=$("$CLI" dijkstra transaction txid --tx-file "$RUN/spend.tx" --output-text)
-submit_local() { "$CLI" dijkstra transaction submit --tx-file "$RUN/spend.tx" --testnet-magic 42; }
-submit_local
-for i in {1..15};do
-  if curl -fs "$API/txs/$TX" > "$RUN/spend.json";then break;fi
-  sleep 1
-done
-jq -e --arg tx "$TX" '.hash==$tx and .block_height>0 and .valid_contract and .output_amount==[{"unit":"lovelace","quantity":"3998000000"}]' "$RUN/spend.json"
-if submit_local >"$RUN/replay.txt" 2>&1; then echo "Unexpected accepted replay"; exit 1; fi
-grep -q AllInputsAreSpent "$RUN/replay.txt"
+if [ "$SCENARIO" = fork-batch ]; then
+  source "$REPO/qa/harness/dijkstra-batch.sh"
+else
+  payment "$PROPOSAL#0" 3998000000 1000000 spend
+  TX=$("$CLI" dijkstra transaction txid --tx-file "$RUN/spend.tx" --output-text)
+  submit_local() { "$CLI" dijkstra transaction submit --tx-file "$RUN/spend.tx" --testnet-magic "$QA_MAGIC"; }
+  submit_local
+  for i in {1..15};do
+    if curl -fs "$API/txs/$TX" > "$RUN/spend.json";then break;fi
+    sleep 1
+  done
+  jq -e --arg tx "$TX" '.hash==$tx and .block_height>0 and .valid_contract and .output_amount==[{"unit":"lovelace","quantity":"3998000000"}]' "$RUN/spend.json"
+  if submit_local >"$RUN/replay.txt" 2>&1; then echo "Unexpected accepted replay"; exit 1; fi
+  grep -q AllInputsAreSpent "$RUN/replay.txt"
+fi
 checkpoint Dijkstra 3 12 stable
 checkpoint Dijkstra 4 12 floors
+if [ "$SCENARIO" = fork-batch ]; then
+  jq -e '.fees=="2000000"' "$RUN/stable-pots.json"
+  jq -e '.fees=="0"' "$RUN/floors-pots.json"
+fi
 if [ "$SCENARIO" != sync ]; then
   first_slot=$((2 * $(jq -er .epochLength "$G/shelley-genesis.json")))
-  # No local blocks in PV11. Require a PV12 block signed by Yano and accepted on the producer chain.
-  proved=0
-  while read -r slot hash; do
-    test "$slot" -ge "$first_slot"
-    if grep -F '"ns":"ChainDB.AddBlockEvent.AddedToCurrentChain"' "$RUN/producer.log" | grep -F "$hash" >/dev/null; then
-      echo "Producer adopted Yano block $hash at slot $slot after the hard fork"
-      proved=1
-    fi
-  done < <(sed -nE 's/.*Block #[0-9]+ produced: slot=([0-9]+), txs=[0-9]+, hash=([0-9a-f]+).*/\1 \2/p' "$RUN/yano.log")
-  test "$proved" = 1
+  # The same producer must issue on both sides of the on-chain transition.
+  for node in receiver producer; do
+    grep -F '"ns":"ChainDB.AddBlockEvent.AddedToCurrentChain"' "$RUN/$node.log" |
+      jq -r '.data.newtip' > "$RUN/$node-adopted.txt"
+  done
+  awk -v hf="$first_slot" '
+    FNR==NR {adopted[$1]=1; next}
+    /Block #[0-9]+ produced: slot=/ {
+      split($0, a, "slot="); split(a[2], b, ","); slot=b[1]
+      split($0, a, "hash="); split(a[2], b, " "); point=b[1] "@" slot
+      if (slot+0<hf && /Leios announcement/) exit 1
+      if (adopted[point]) {
+        print "Haskell receiver adopted Yano block " point
+        if (slot+0<hf) conway=1; else dijkstra=1
+      }
+    }
+    /Leios vote signed for slot/ {split($0, vote, "slot "); if (vote[2]+0<hf) exit 1}
+    END {if (!conway || !dijkstra) exit 1}
+  ' "$RUN/receiver-adopted.txt" "$RUN/yano.log"
+  # Also prove propagation upstream after activation.
+  awk -v hf="$first_slot" -F@ '$2>=hf' "$RUN/producer-adopted.txt" |
+    grep -Fxf <(sed -nE 's/.*Block #[0-9]+ produced: slot=([0-9]+), txs=[0-9]+, hash=([0-9a-f]+).*/\2@\1/p' "$RUN/yano.log")
 fi
 amount=3998000000
 if [ "$SCENARIO" = fork-leios ]; then
@@ -204,14 +281,18 @@ if [ "$SCENARIO" = fork-leios ]; then
   if grep -E 'ExnLeios|InvalidBlock|ChainValidationFailure|CandidateTooSparse' "$RUN/voter.log"; then exit 1; fi
 fi
 (cd "$RECEIVER" && query utxo --address "$ADDR" --output-json) > "$RUN/utxo.json"
-jq -e --arg tx "$TX#0" --argjson amount "$amount" 'length==1 and .[$tx].value.lovelace==$amount' "$RUN/utxo.json"
+if [ "$SCENARIO" = fork-batch ]; then
+  jq -e --slurpfile expected "$RUN/batch-2-expected.json" 'map_values(.value.lovelace)==$expected[0]' "$RUN/utxo.json"
+else
+  jq -e --arg tx "$TX#0" --argjson amount "$amount" 'length==1 and .[$tx].value.lovelace==$amount' "$RUN/utxo.json"
+fi
 # A second competing header while both branches advance forces a fresh intersection.
 # Require successful recovery and an independently matched checkpoint beyond that height.
 # A reset during the explicit issuer stop is the only expected transport error.
 if ! awk -v low="${before_stop:-0}" -v high="${after_stop:-0}" -v native_errors="$NATIVE_IMAGE_ERRORS" \
     -v issuer="$SCENARIO" -v height="$(jq -er .height "$RUN/floors-block.json")" '
     NR>low && NR<=high && /MiniProtoServerInboundHandler.*java.net.SocketException: Connection reset$/ { next }
-    issuer!="sync" && / ERROR .*HeaderSyncManager.*blockNumber=[0-9]+: java.lang.IllegalStateException: Re-intersect competing Dijkstra branches$/ {
+    issuer!="sync" && / ERROR .*HeaderSyncManager.*blockNumber=[0-9]+: java.lang.IllegalStateException: Re-intersect competing Praos branches$/ {
         split($0, parts, "blockNumber=")
         if (pending || parts[2]+0 >= height) bad=1
         pending=1

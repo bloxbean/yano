@@ -10,7 +10,7 @@ pool_certificate() {
   local dir=$1
   "$CLI" dijkstra stake-pool registration-certificate --cold-verification-key-file "$dir/cold.vkey" \
     --vrf-verification-key-file "$dir/VRF.vkey" --bls-signing-key-file "$dir/BLS.skey" \
-    --pool-pledge 0 --pool-cost 340000000 --pool-margin 0 --testnet-magic 42 \
+    --pool-pledge 0 --pool-cost 340000000 --pool-margin 0 --testnet-magic "$QA_MAGIC" \
     --pool-reward-account-verification-key-file "$dir/owner.vkey" \
     --pool-owner-stake-verification-key-file "$dir/owner.vkey" --out-file "$dir/pool.cert"
   certificates+=(--certificate-file "$dir/pool.cert")
@@ -48,5 +48,5 @@ payment() {
   "$CLI" dijkstra transaction build-raw --tx-in "$1" --tx-out "$ADDR+$2" \
     --fee "$3" "${certificates[@]}" --out-file "$RUN/$4.raw"
   "$CLI" dijkstra transaction sign --tx-body-file "$RUN/$4.raw" --signing-key-file "$KEYS/pay.skey" \
-    "${witnesses[@]}" --testnet-magic 42 --out-file "$RUN/$4.tx"
+    "${witnesses[@]}" --testnet-magic "$QA_MAGIC" --out-file "$RUN/$4.tx"
 }
