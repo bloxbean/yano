@@ -310,6 +310,34 @@ class DefaultAccountStateStorePoolLifecycleTest {
     }
 
     @Test
+    void dijkstraRegisteredActiveAccountKeepsRefundOutOfTreasury() {
+        configureDijkstra();
+        String active = CREDENTIAL_HASHES.getFirst();
+        applyBlockWithCerts(1, epochStartSlot(10), poolRegistration(),
+                StakeRegistration.builder().stakeCredential(stakeCredential(active)).build());
+        updateAndRetire(CREDENTIAL_HASHES.get(1));
+
+        assertRetirementTreasury(BigInteger.ZERO);
+        store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        assertThat(store.getRewardBalance(0, active)).contains(epochParams().getPoolDeposit(10));
+    }
+
+    private void assertRetirementTreasury(BigInteger expected) {
+        // Epoch 12 pays from the end-of-8 mark. An empty mark isolates the refund from payouts.
+        store.createAndCommitDelegationSnapshot(8, Map.of());
+        assertThat(store.isPoolMajorSnapshotComplete(8)).isTrue();
+        for (String mode : List.of("legacy", "streaming")) {
+            var calculator = rewardCalculator();
+            calculator.setRewardMode(mode);
+            calculator.setCfNetworkConfig(EpochRewardCalculator.resolveNetworkConfig(1L));
+            var result = calculator.calculateAndDistribute(
+                    12, BigInteger.ZERO, BigInteger.ZERO, epochParams(), 1L).orElseThrow();
+            assertThat(result.getTreasuryCalculationResult().getUnclaimedRefunds()).as(mode).isEqualTo(expected);
+            assertThat(result.getTreasury()).as(mode).isEqualTo(expected);
+        }
+    }
+
+    @Test
     void dijkstraUnregisteredActiveAccountCannotRedirectDepositToPendingAccount() {
         configureDijkstra();
         String pending = CREDENTIAL_HASHES.get(1);
@@ -317,6 +345,7 @@ class DefaultAccountStateStorePoolLifecycleTest {
                 StakeRegistration.builder().stakeCredential(stakeCredential(pending)).build());
         updateAndRetire(pending);
 
+        assertRetirementTreasury(epochParams().getPoolDeposit(10));
         var result = store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
         assertThat(result.unclaimedDepositAmount()).isEqualTo(epochParams().getPoolDeposit(10));
         assertThat(store.getRewardBalance(0, pending)).contains(BigInteger.ZERO);
@@ -328,6 +357,7 @@ class DefaultAccountStateStorePoolLifecycleTest {
         applyBlockWithCerts(1, epochStartSlot(10), poolRegistration(),
                 StakeRegistration.builder().stakeCredential(stakeCredential(pending)).build());
         updateAndRetire(pending);
+        assertRetirementTreasury(BigInteger.ZERO);
         store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
         assertThat(store.getRewardBalance(0, pending)).contains(epochParams().getPoolDeposit(10));
     }
