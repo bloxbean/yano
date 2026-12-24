@@ -124,7 +124,11 @@ final class LeiosProducer implements AutoCloseable {
                                                     BlockSigner.VrfSignResult proof) {
         if (selected.isEmpty()) return null;
         int epoch = epochAt.applyAsInt(slot);
-        var params = ledger.accounts().getParamTracker().getResolvedParams(epoch);
+        var tracker = ledger.accounts().getParamTracker();
+        // The first Dijkstra boundary freezes the mark for the following epoch.
+        // A direct PV12 start already has its genesis committee.
+        if (epoch > 0 && tracker.getProtocolMajor(epoch - 1) == 11) return null;
+        var params = tracker.getResolvedParams(epoch);
         long first = LeiosCommittee.firstCertificateSlot(slot, params, slotMs);
         if (epochAt.applyAsInt(first) != epoch) return null;
         var committee = new LeiosCommittee(ledger.accounts().leiosStakeForVotingEpoch(epoch));

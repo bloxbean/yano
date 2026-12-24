@@ -35,6 +35,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
@@ -175,6 +176,35 @@ class SignedBlockBuilderTest {
         assertTrue(CryptoExtConfiguration.INSTANCE.getKesVerifier()
                 .verify(header.bodySignature(), header.bodySpan().bytes(), vk, period));
         writer.rollbackPendingNonceState();
+    }
+
+    @Test
+    void restartAndClockCorrectionCannotSignACompetingAnnouncement(@TempDir Path dir) throws Exception {
+        var key = LeiosVoteFixture.secret(1);
+        var pool = LeiosVoteFixture.candidate("11", key, key);
+        var committee = new LeiosCommittee(new LeiosStakeSnapshot(6, 2, 1, List.of(pool)));
+        var params = LeiosVoteFixture.enactedParameters();
+        var txs = LeiosVoteFixture.transactions31396();
+        var original = RawBlock.of(isolatedDijkstraBuilder().buildAnnouncingBlock(1, 1, new byte[32],
+                EndorserCandidate.references(txs, params), null).blockCbor());
+        var competing = RawBlock.of(isolatedDijkstraBuilder().buildAnnouncingBlock(1, 1, new byte[32],
+                EndorserCandidate.references(txs.reversed(), params), null).blockCbor());
+        assertThat(original.rawHeader().hash()).isNotEqualTo(competing.rawHeader().hash());
+        var window = LeiosVoteSigner.Window.at(Instant.EPOCH, params);
+        var clock = new AtomicReference<>(window.opens().minusNanos(1));
+        var path = dir.resolve("votes");
+        try (var signer = LeiosVoteSigner.initialize(path, new byte[32], clock::get)) {
+            assertThrows(IllegalStateException.class, () -> signer.vote(pool.poolId(), key, committee,
+                    slot -> 6, window, original, txs, params));
+            clock.set(window.closes().minusNanos(1));
+            signer.vote(pool.poolId(), key, committee, slot -> 6, window, original, txs, params);
+        }
+        clock.set(window.opens());
+        try (var signer = LeiosVoteSigner.reopen(path, new byte[32], clock::get)) {
+            var error = assertThrows(IllegalStateException.class, () -> signer.vote(pool.poolId(), key, committee,
+                    slot -> 6, window, competing, txs.reversed(), params));
+            assertThat(error).hasMessageContaining("already reserved");
+        }
     }
 
     @Test

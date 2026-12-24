@@ -446,6 +446,29 @@ class EndorserStoreTest {
     }
 
     @Test
+    void replayingAnAbandonedParentCannotReviveItsVote(@TempDir Path dir) throws Exception {
+        for (boolean origin : List.of(false, true)) {
+            checkWithdrawnVote(dir.resolve(origin ? "origin" : "ancestor"), origin);
+        }
+    }
+
+    private void checkWithdrawnVote(Path dir, boolean origin) throws Exception {
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            db.forceStoreBlockHeader(new byte[32], 31394L, 655204L, new byte[]{1});
+            db.forceStoreBlock(new byte[32], 31394L, 655204L, new byte[]{1});
+            seedParent(db);
+            db.offerEndorser(parentHash, references, txs);
+            db.offerVote(parentHash, LeiosRawCbor.of(new byte[]{1}), Instant.MAX);
+            assertThat(db.pendingVote(point)).isPresent();
+            if (origin) db.rollbackToOrigin();
+            else db.rollbackTo(655204L);
+            seedParent(db);
+            assertThat(db.pendingVote(point)).isEmpty();
+            assertThat(db.pendingEndorser()).isEmpty();
+        }
+    }
+
+    @Test
     void offersOnlyRetainedPairsAndRechecksRollback(@TempDir Path dir) throws Exception {
         var channel = new EmbeddedChannel();
         try (var db = new DirectRocksDBChainState(dir.toString())) {

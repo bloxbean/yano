@@ -52,7 +52,7 @@ public final class LeiosDevnetVoter implements AutoCloseable {
     private final SubscriptionHandle subscription;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile LeiosProducer producer;
-    private volatile long latest = -1;
+    private volatile String latestHash;
 
     public LeiosDevnetVoter(DijkstraFollower ledger, PeerEndpoint upstream, Supplier<NodeServer> server,
                              Instant genesis, long slotMs, Path keyFile, Path journal, byte[] genesisHash, EventBus events) {
@@ -82,7 +82,7 @@ public final class LeiosDevnetVoter implements AutoCloseable {
     }
 
     private void onBlock(BlockAppliedEvent event) {
-        latest = event.slot();
+        latestHash = event.blockHash();
         if (!event.ledgerCommitted() || event.block().getHeader().getHeaderBody().getEbAnnouncement() == null) return;
         if (producer != null && producer.localIssuer(event.block().getHeader().getHeaderBody().getIssuerVkey())) return;
         var arrival = Instant.now();
@@ -90,7 +90,7 @@ public final class LeiosDevnetVoter implements AutoCloseable {
         var hash = event.blockHash();
         worker.execute(() -> {
             try {
-                if (latest == slot) consider(hash, slot, arrival);
+                if (hash.equals(latestHash)) consider(hash, slot, arrival);
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
             } catch (Exception failure) {
@@ -141,7 +141,7 @@ public final class LeiosDevnetVoter implements AutoCloseable {
             var batch = new TxsBatch(LeiosTxBitmap.firstN(entries.size()), size);
             var reply = await(fetch.fetchBlockTxs(point, List.of(batch)).getFirst(), window);
             var txs = new MsgLeiosBlockTxs(reply).getTransactions();
-            if (latest != slot) return;
+            if (!hash.equals(latestHash)) return;
             var pending = producer;
             if (pending != null) {
                 long first = LeiosCommittee.firstCertificateSlot(slot, params, slotMs);
@@ -152,7 +152,7 @@ public final class LeiosDevnetVoter implements AutoCloseable {
             ledger.chain().offerEndorser(header.hash(), refs.span().bytes(), txs);
             BlockProducerHelper.notifyServer(server.get());
             Thread.sleep(Duration.between(Instant.now(), window.opens()));
-            if (latest != slot) return;
+            if (!hash.equals(latestHash)) return;
             signer.validateAndVote(ledger, pool.get(), key, committee, window, parent, txs, params);
             log.info("Leios vote signed for slot {} by devnet voter", slot);
             BlockProducerHelper.notifyServer(server.get());

@@ -1015,6 +1015,11 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         mutationSequence.begin();
         try {
             rollbackToUnsequenced(target);
+            // Never resurrect a withdrawn offer if the same announcing block is selected again.
+            // The durable voting reservation lives outside the rollback domain.
+            if (pendingEndorser != null && pendingEndorser.point().getSlot() > target.getSlot()) {
+                clearElection();
+            }
             canonicalStateGate.eraBoundary().rollback(target.getHash() == null ? -1 : target.getSlot());
         } finally {
             mutationSequence.end();
@@ -1065,10 +1070,11 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         rollbackTo(target);
     }
 
-    public void rollbackToOrigin() {
+    public synchronized void rollbackToOrigin() {
         mutationSequence.begin();
         try {
             rollbackToOriginUnsequenced();
+            clearElection();
             canonicalStateGate.eraBoundary().rollback(-1);
         } finally {
             mutationSequence.end();

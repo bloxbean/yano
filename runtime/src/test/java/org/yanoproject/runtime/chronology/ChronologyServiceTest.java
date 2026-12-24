@@ -25,10 +25,20 @@ class ChronologyServiceTest {
         ChronologyService service = new ChronologyService(new InMemoryChainState());
         GenesisConfig genesis = GenesisConfig.fromInMemory(shelleyGenesis(), null, null);
 
-        assertThat(service.initialize(genesis, 1_700_000_000_000L)).isTrue();
+        assertThat(service.initialize(genesis, 1_700_000_000_000L, false)).isTrue();
 
         assertThat(service.isSlotTimeAvailable()).isTrue();
         assertThat(service.slotToUnixTime(5)).hasValue(1_700_000_100L);
+    }
+
+    @Test
+    void emptySlotsBeforeFirstBlockUseShelleyTimeEvenAfterCacheInvalidation() {
+        var service = new ChronologyService(new InMemoryChainState());
+        var genesis = GenesisConfig.fromInMemory(shelleyGenesis(), null, null);
+        assertThat(service.initialize(genesis, 1_700_000_000_000L, true)).isTrue();
+        assertThat(service.slotToUnixTime(14)).hasValue(1_700_000_014L);
+        service.invalidateSlotTimeCache();
+        assertThat(service.slotToUnixTime(15)).hasValue(1_700_000_015L);
     }
 
     private static ShelleyGenesisData shelleyGenesis() {
