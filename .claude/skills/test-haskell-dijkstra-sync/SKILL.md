@@ -52,6 +52,20 @@ cross runs verify each independent issuer produced blocks. Keep any
 ordinary preemptions separate from the certificate proof. Retain failures
 and report incomplete qualification. These fixtures use private keys only.
 
+For native coverage select any of the six direct PV12 jobs with the
+`-native` suffix. Multi must refuse startup with a missing vote journal and
+recover with the original journal. Require HTTP 503 and Yano status DOWN
+in `missing-journal-health.json` during the outage. Diagnostics stay
+available. For certification after enactment use
+
+```bash
+qa/release-qa.sh --only haskell-dijkstra-fork-leios-jvm,haskell-dijkstra-fork-leios-native
+```
+
+Check that the independent receiver adopted the certifying hash and the
+epoch-six UTxO agrees. Use `test-leios-partition` to switch branches during
+voting and `test-leios-rollback` for deterministic replay and restart tests.
+
 For one runtime select its ID. For the companion forced-fork control and
 offline ledger tests use `qa/release-qa.sh --categories dijkstra`. The forced
 control retains PV10. Only the governance run proves enactment of PV12.
@@ -65,5 +79,5 @@ directory. Report the pinned revision, both Conway checkpoints, the Dijkstra
 transition and subsequent boundary, transaction and replay verdicts, and
 paths to the HTML and Markdown reports. For failures inspect the producer,
 Yano and receiver logs in order. Record the first divergent epoch, block
-and field. This scenario uses ordinary blocks. Certified Leios traffic
-requires separate Musashi evidence.
+and field. The sync job uses ordinary blocks. Record private
+certification and public Musashi evidence separately.

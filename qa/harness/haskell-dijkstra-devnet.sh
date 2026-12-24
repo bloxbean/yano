@@ -1,12 +1,14 @@
 #!/bin/bash
 # Direct PV12 producers and voters, with cardano-node 11.3.0 validating from origin.
 source "$(dirname "$0")/common.sh"
+source "$(dirname "$0")/leios-common.sh"
 set -eo pipefail
 MODE=${1:-jvm}
 SCENARIO=${2:-devnet}
-case "$SCENARIO" in devnet|leios|mixed|multi|live|dual|cross) ;; *) echo "Unknown Dijkstra scenario" >&2; exit 2 ;; esac
+case "$SCENARIO" in devnet|leios|mixed|multi|live|dual|cross|partition) ;; *) echo "Unknown Dijkstra scenario" >&2; exit 2 ;; esac
 RUN=$SP/runs/haskell-dijkstra-$SCENARIO-$MODE
 HS=$RUN/receiver
+relay_source=$N2N_A
 G=$RUN/genesis
 BASE=$REPO/app/config/network
 CLI=$HASKELL_NODE_DIR/bin/cardano-cli
@@ -20,21 +22,6 @@ jq '.protocolConsts.k=40' "$BASE/devnet-dijkstra/byron-genesis.json" > "$G/byron
 jq --arg key "60$PAYMENT" '.securityParam=40 | .epochLength=400 | .initialFunds[$key]=5000000000' \
   "$BASE/devnet-dijkstra/shelley-genesis.json" > "$G/shelley-genesis.json"
 # Each pool starts in Shelley genesis without BLS. The signed update must go through the ordinary mempool.
-pool_keys() {
-  local dir=$1
-  dijkstra_issuer_keys "$dir"
-  pool_certificate "$dir"
-}
-pool_certificate() {
-  local dir=$1
-  "$CLI" dijkstra stake-pool registration-certificate --cold-verification-key-file "$dir/cold.vkey" \
-    --vrf-verification-key-file "$dir/VRF.vkey" --bls-signing-key-file "$dir/BLS.skey" \
-    --pool-pledge 0 --pool-cost 340000000 --pool-margin 0 --testnet-magic 42 \
-    --pool-reward-account-verification-key-file "$dir/owner.vkey" \
-    --pool-owner-stake-verification-key-file "$dir/owner.vkey" --out-file "$dir/pool.cert"
-  certificates+=(--certificate-file "$dir/pool.cert")
-  witnesses+=(--signing-key-file "$dir/cold.skey" --signing-key-file "$dir/owner.skey")
-}
 prepare_leios_pool() {
   assert_ports_free "$HTTP_B" "$N2N_B" || exit 2
   pool_keys "$KEYS"
@@ -47,6 +34,14 @@ prepare_leios_pool() {
   mv "$G/leios.json" "$G/byron-genesis.json"
   # Keep the immutable tip within the 3k/f forecast horizon of an election on the next epoch's first slots.
   local poll_ms=300
+  if [ "$SCENARIO" = partition ]; then
+    # Two successive elections must fit within the forecast from the immutable tip.
+    poll_ms=150
+    jq '.securityParam=48 | .epochLength=480' "$G/shelley-genesis.json" > "$G/elections.json"
+    mv "$G/elections.json" "$G/shelley-genesis.json"
+    jq '.protocolConsts.k=48' "$G/byron-genesis.json" > "$G/elections.json"
+    mv "$G/elections.json" "$G/byron-genesis.json"
+  fi
   if [ "$SCENARIO" = dual ] || [ "$SCENARIO" = cross ]; then
     # 27s of forecast covers the 14s vote and diffusion window plus the wait for a Praos leader.
     poll_ms=80
@@ -108,14 +103,37 @@ start_producer() {
     -Dyano.genesis.byron-genesis-file="$G/byron-genesis.json" "${producer_args[@]}"
   wait_ready "$HTTP_A" 45
 }
-stop_yano() {
-  kill -TERM "$YANO_PID"
-  wait "$YANO_PID" || test $? = 143
-  awk -v stopped="$YANO_PID" '$1 != stopped' "$PIDFILE" > "$PIDFILE.tmp"
-  mv "$PIDFILE.tmp" "$PIDFILE"
+launch_relay() {
+  start_dijkstra_relay "$RUN/relay" "$HTTP_B" "$N2N_B" "$relay_source" "${relay_args[@]}"
+}
+verify_missing_journal() {
+  # Only move this stopped, freshly generated fixture's current journal. Never use a stale copy.
+  local journal="$RUN/relay/chainstate-votes"
+  test -f "$journal/CURRENT"
+  mv "$journal" "$RUN/saved-votes"
+  launch_relay
+  # Quarkus keeps the diagnostics endpoint alive after runtime startup fails.
+  local code
+  for i in {1..180}; do
+    kill -0 "$YANO_PID"
+    code=$(curl -s --max-time 2 -o "$RUN/missing-journal-health.json" -w '%{http_code}' \
+      "http://127.0.0.1:$HTTP_B/q/health/ready" || true)
+    if [ "$code" != 000 ]; then break; fi
+    sleep 0.25
+  done
+  test "$code" = 503
+  jq -e '.status=="DOWN" and any(.checks[]; .name=="yano" and .status=="DOWN")' "$RUN/missing-journal-health.json"
+  grep -q 'YANO_STARTUP_FAILURE code=RUNTIME_INITIALIZATION_FAILED' "$RUN/relay/yano.log"
+  if grep -q 'Leios vote signed' "$RUN/relay/yano.log"; then exit 1; fi
+  stop_tracked "$YANO_PID"
+  mv "$RUN/relay/yano.log" "$RUN/missing-journal.log"
+  grep -m1 'Cannot open Leios voting journal' "$RUN/missing-journal.log"
+  test ! -e "$journal/CURRENT"
+  if [ -d "$journal" ]; then mv "$journal" "$RUN/refused-journal"; fi
+  mv "$RUN/saved-votes" "$journal"
 }
 start_relay() {
-  start_dijkstra_relay "$RUN/relay" "$HTTP_B" "$N2N_B" "$N2N_A" "${relay_args[@]}"
+  launch_relay
   wait_ready "$HTTP_B" 45
   RELAY=$YANO_PID
   YANO_PID=$PRODUCER
@@ -142,9 +160,16 @@ start_producer yano
 start=$(jq -er '.systemStart | fromdateiso8601' "$G/shelley-genesis.json")
 slot_length=$(jq -er '.slotLength' "$G/shelley-genesis.json")
 jq -e --argjson start "$start" '.startTime == $start' "$G/byron-genesis.json"
-prepare_haskell "$HS" "$N2N_A" "$G"
-jq '.TestDijkstraHardForkAtEpoch=0' "$HS/configuration.json" > "$HS/direct.json"
-mv "$HS/direct.json" "$HS/configuration.json"
+prepare_direct() {
+  prepare_haskell "$1" "$2" "$G"
+  jq '.TestDijkstraHardForkAtEpoch=0' "$1/configuration.json" > "$1/direct.json"
+  mv "$1/direct.json" "$1/configuration.json"
+}
+if [ "$SCENARIO" = partition ]; then
+  source "$REPO/qa/harness/leios-partition.sh"
+  prepare_partition
+fi
+prepare_direct "$HS" "$relay_source"
 start_haskell "$HS" "$RUN/receiver.log" "${receiver_args[@]}"
 query() { (cd "$HS" && "$CLI" query "$@" --socket-path db/node.socket --testnet-magic 42); }
 checkpoint() {
@@ -156,7 +181,14 @@ checkpoint() {
     sleep 1
   done
   jq -e --argjson e "$epoch" '.epoch==$e and .era=="Dijkstra" and .block>0' "$RUN/$tag-tip.json" >/dev/null
-  curl -fsS "$API/blocks/$(jq -er .block "$RUN/$tag-tip.json")" > "$RUN/$tag-block.json"
+  # During healing the reference receiver can be a few blocks ahead of the restarted issuer.
+  local height
+  height=$(jq -er .block "$RUN/$tag-tip.json")
+  for i in {1..40}; do
+    if curl -fs "$API/blocks/$height" > "$RUN/$tag-block.json"; then break; fi
+    sleep 0.25
+  done
+  test -s "$RUN/$tag-block.json"
   jq -e --argjson start "$start" --argjson length "$slot_length" '.time == ($start + (.slot * $length | round))' "$RUN/$tag-block.json"
   capture_dijkstra_ledger "$tag"
   python3 "$REPO/qa/tools/check_dijkstra_fork.py" "$RUN" "$tag" Dijkstra "$epoch" 12 direct
@@ -171,27 +203,10 @@ capture_committee() {
     all(.[]; .vKey!=null and .weight.numerator*4 < .weight.denominator*3) and
     (map(.vKey)|sort)==($pools[0]|map(.blsKey.key)|sort)' "$RUN/committee-$1.json"
 }
-require_certificate() {
-  grep -F "$1" "$RUN/receiver.log" | jq -e -s --arg hash "$1" \
-    'any(.[] | select(.data.kind=="AddedToCurrentChain") | .data.leiosBlocks[]?; .certifies and .block.hash==$hash)'
-}
-submit() {
-  local code
-  for i in {1..8}; do
-    code=$(jq -er .cborHex "$RUN/${2:-spend}.tx" | curl -sS -H 'Content-Type: text/plain' --data-binary @- \
-      "$API/tx/submit" -o "$RUN/$1.json" -w '%{http_code}')
-    if [ "$code" != 503 ] || ! jq -e '.status=="CATCHING_UP"' "$RUN/$1.json" >/dev/null; then break; fi
-    sleep 0.3
-  done
-  echo "$code"
-}
 checkpoint 0
 INPUT=$(query utxo --address "$ADDR" --output-json | jq -er 'keys[0]')
 if [ "$SCENARIO" != devnet ]; then
-  "$CLI" dijkstra transaction build-raw --tx-in "$INPUT" --tx-out "$ADDR+5000000000" --fee 1000000 \
-    "${certificates[@]}" --out-file "$RUN/pool.raw"
-  "$CLI" dijkstra transaction sign --tx-body-file "$RUN/pool.raw" --signing-key-file "$KEYS/pay.skey" \
-    "${witnesses[@]}" --testnet-magic 42 --out-file "$RUN/pool.tx"
+  payment "$INPUT" 5000000000 1000000 pool
   test "$(submit register pool)" = 200
   # Wait for inclusion. Stopping the bootstrap issuer with the registration still in its mempool loses it.
   registered=$(jq -er . "$RUN/register.json")
@@ -204,7 +219,7 @@ if [ "$SCENARIO" != devnet ]; then
   start_relay
   if [ "$SCENARIO" = dual ]; then await_relay_tx "$registered" register; fi
   if live_issuer; then
-    stop_yano
+    stop_tracked "$YANO_PID"
     mv "$RUN/yano.log" "$RUN/bootstrap.log"
     start_live
   fi
@@ -220,24 +235,20 @@ amount=5000000000
 certificates=()
 witnesses=()
 next_epoch=4
+if [ "$SCENARIO" = partition ]; then isolate_issuer; fi
 for attempt in 1 2 3; do
   if [ "$SCENARIO" = multi ] && [ "$attempt" = 2 ]; then
     # Rotate the second BLS key after it voted. The pool identity and the journal must survive.
     checkpoint 4
     require_certificate "$(jq -er .block "$RUN/before-rotation.json")"
-    YANO_PID=$RELAY
-    stop_yano
-    YANO_PID=$PRODUCER
+    stop_tracked "$RELAY"
     mv "$RUN/relay/yano.log" "$RUN/relay/before-stop.log"
     dir=$KEYS/second
     "$CLI" dijkstra node key-gen-BLS --verification-key-file "$dir/BLS.vkey" --signing-key-file "$dir/BLS.skey"
     pool_certificate "$dir"
   fi
   amount=$((amount - 1000000))
-  "$CLI" dijkstra transaction build-raw --tx-in "$INPUT" --tx-out "$ADDR+$amount" \
-    --fee 1000000 "${certificates[@]}" --out-file "$RUN/spend.raw"
-  "$CLI" dijkstra transaction sign --tx-body-file "$RUN/spend.raw" --signing-key-file "$KEYS/pay.skey" \
-    "${witnesses[@]}" --testnet-magic 42 --out-file "$RUN/spend.tx"
+  payment "$INPUT" "$amount" 1000000 spend
   TX=$("$CLI" dijkstra transaction txid --tx-file "$RUN/spend.tx" --output-text)
   test "$(submit submit)" = 200
   jq -e --arg tx "$TX" '.==$tx' "$RUN/submit.json"
@@ -264,6 +275,7 @@ for attempt in 1 2 3; do
     INPUT="$TX#0"
     certificates=()
     witnesses=()
+    verify_missing_journal
     start_relay
     await_relay_tx "$TX" fallback
     # Re-registration takes effect next epoch and feeds the voting snapshot two epochs later.
@@ -296,6 +308,10 @@ if [ "$SCENARIO" != devnet ]; then
     grep -m1 'Block #.* produced:' "$RUN/yano.log"
     grep -m1 'Block #.* produced:' "$RUN/relay/yano.log"
   fi
+  if [ "$SCENARIO" = partition ]; then
+    heal_partition
+    exit 0
+  fi
   checkpoint "$next_epoch"
   if [ "$SCENARIO" = cross ]; then
     # Prove a Haskell-issued block is on Yano's canonical chain, beyond the bootstrap handover.
@@ -315,7 +331,7 @@ if [ "$SCENARIO" != devnet ]; then
 else
   checkpoint 1
 fi
-stop_yano
+stop_tracked "$YANO_PID"
 if live_issuer; then start_live restart; else start_producer restart; fi
 if [ "$SCENARIO" != devnet ]; then checkpoint "$((next_epoch + 1))"; else checkpoint 2; fi
 if live_issuer; then

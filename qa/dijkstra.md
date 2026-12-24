@@ -92,6 +92,9 @@ qa/release-qa.sh --only haskell-dijkstra-leios-jvm,haskell-dijkstra-multi-jvm,ha
 qa/release-qa.sh --only haskell-dijkstra-live-jvm,haskell-dijkstra-dual-jvm,haskell-dijkstra-cross-jvm
 ```
 
+Use the `-native` suffix for the same six fixtures
+on the native binary. Set `QA_GRAALVM_HOME` as described in [release QA](README.md).
+
 Each job creates a new magic-42 network and ephemeral keys. The producer
 submits signed pool updates through the mempool. After the committee
 snapshot catches up, a payment must appear in a certified endorser block.
@@ -112,8 +115,11 @@ including a producer restart, a replay rejection and the Haskell UTxO.
 The balanced two-pool fixtures require both voters for the 75% threshold.
 In the multi run, verify an EB before rotation. Stop the second voter
 and submit its signed BLS key change. Require ordinary inclusion after
-quorum loss. Restart that voter with the same pool, chain and voting
-journal. Require another EB in epoch seven after the new registration
+quorum loss. The fixture moves the stopped voter's current journal aside
+and requires HTTP 503 with the Yano readiness check down, a journal
+startup error, no signed vote and no new journal. Diagnostics stay
+available while the node is stopped. The fixture restores the exact
+journal and restarts that voter with the same pool and chain. Require another EB in epoch seven after the new registration
 reaches the committee, then check the issuer restart through epoch nine.
 Keep both transaction records, the fallback transaction and both voter logs.
 Compare the Haskell committee keys and weights at epochs three and seven.
@@ -159,18 +165,64 @@ for the exact CLI commands and startup properties.
   instance or restore stale voting history. An existing chain with missing or
   mismatched history must fail startup. Restart can lose a pending round.
   Check the ordinary fallback and wait for a new announcement.
-* Keep the Preview producer disabled pending partition, recovery,
+* Keep the Preview producer disabled pending longer partitions, recovery,
   key management and operator qualification under [ADR-066](../adr/066-dijkstra-and-linear-leios.md).
 
 ### Issuer activation after a governance fork
 
 Run `qa/release-qa.sh --only haskell-dijkstra-fork-issuer-jvm` for a separate
 private PV11 network. A Haskell pool proposes the governance action and
-produces through activation. The Yano pool follows from genesis and waits
+produces through activation. Each checkpoint compares the block time to
+genesis plus slot duration times slot number. Empty slots before the
+first elected block use Shelley timing. The Yano pool follows from genesis and waits
 for a selected Dijkstra parent. It must produce no Conway blocks. The test
 requires a post-fork Yano block hash in the Haskell producer's selected
-chain. This checks ordinary production across a fork. The private PV12
-scenarios above cover BLS registration and certification.
+chain. This checks ordinary production across a fork.
+
+The first Dijkstra boundary freezes a mark for the next voting epoch.
+During the activation epoch, use ordinary inclusion for pool updates.
+Keep missing snapshot errors fatal to later elections.
+
+Use `qa/release-qa.sh --only haskell-dijkstra-fork-leios-jvm,haskell-dijkstra-fork-leios-native`
+to extend this through certification. Register both pools after enactment.
+Once Yano has issued a block, restart the Haskell producer with an unstaked
+ranking credential and its registered voting key. Require a certified
+payment with both votes, a rejected replay, the exact certifying hash on
+the independent Haskell receiver and the matching output in epoch six.
+
+### Partition and rollback
+
+Use the `test-leios-rollback` skill for deterministic storage, signer and
+era tests. A rollback must withdraw the orphan's live offer and vote even
+if that parent returns. Keep the durable reservation. A clock correction
+and restart must never allow a second vote in the same pool and slot.
+
+Use `test-leios-partition` for the live four-node experiment. Both skills
+are available under `.agents/skills` and `.claude/skills`. Run from the
+repository root with the same private 11.3.0 fixture. The default ports
+also require 13443 and 13444 for the loopback proxy and 3104 for the
+second Haskell node.
+
+```sh
+qa/release-qa.sh --only haskell-dijkstra-partition-jvm,haskell-dijkstra-partition-native
+```
+
+1. Follow a shared prefix to epoch three, isolate a Haskell issuer and
+   spend the same input on both branches. Record `partition-tip.json`.
+2. Require the independent Haskell receiver to adopt Yano's certificate.
+   Submit a child spend and wait for the second Yano node to vote.
+3. Switch the receiver and voter to the longer Haskell branch during the
+   second election. Stop the losing issuer before it can certify the child.
+   Require `REAL_REORG` and `SwitchedToAFork` on the continuously running peers.
+4. Restart the original issuer as a strict voting follower on its own
+   database. Compare both Yano hashes at the old height, require both
+   abandoned transactions to return 404, and check the winning payment,
+   Haskell UTxOs and epoch-four ledger. Retain `spend.json`, `changed-*.json`,
+   `winner.json` and the logs under the job's run directory.
+
+This exercises a controlled switch within the rollback window. Longer
+partitions, autonomous peer selection, simultaneous live clock drift and
+sustained mempool load need separate qualification.
 
 ### Governance fork on cardano-node 11.3.0
 
@@ -571,18 +623,20 @@ investigating a discrepancy.
 | Follower | Negotiated V15 and V16 ranges, checked historical replay through epoch 60, restart, rewind and BLST proofs | Sustain checked sync across independent peers and compare fork choice with a reference |
 | Submission | Child conflict detection, body-aware JuLC estimates, original signed bytes, fee and collateral predicates | Admission overlays, complete purpose and context coverage, remote acceptance and rollback revalidation |
 | Relay | V15 for public Conway and 11.2, W49 V16 retained replies and [two-way submission](#v16-transaction-interoperability) | Unconfirmed offers, pruning and retention, query compatibility and sustained cross-node tests |
-| Producer | Isolated ordinary and empty certifying blocks, KES, generated voters, single-writer journal and aggregate verification | Operational vote safety, ledger availability and network timing, self-commit and multi-epoch acceptance by a reference peer |
+| Producer | [Private production](#leios-production-on-a-private-network), independent 11.3.0 certificate acceptance, quorum loss, BLS rotation, partition and rollback | Live topology, sustained load and skew, operator and key recovery review and a controlled Preview rehearsal |
 
-The production check is separate because the catalog CCL snapshot writes the wrong
-body. It emitted 93 bytes for the reference spend whose header commits to 97.
-Run the following before enabling a producer. Require the size, hash and complete
-block bytes to match.
+An earlier CCL snapshot emitted 93 bytes for a reference spend whose
+header commits to 97. The regular runtime suite checks that the current
+writer reproduces the size, hash and complete block. Run it directly with
 
 ```sh
-./gradlew -Dyano.qualifyDijkstraWriter=true :runtime:test --tests '*EndorserCandidateTest.cclMust*'
+./gradlew :runtime:test --tests '*EndorserCandidateTest.cclMust*'
 ```
 
 ## Live Musashi and local dependencies
+
+These instructions record the historical W49 fixture and dependencies.
+For current builds use [the 11.3.0 pins](#node-1130).
 
 The opt-in test uses the public relay on magic 164 and a temporary database.
 It starts with the standalone 31,394, verifies 1,223 transactions at 31,395

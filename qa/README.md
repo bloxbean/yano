@@ -30,8 +30,10 @@ qa/release-qa.sh --render qa/results/<run-id> # re-render after adding triage no
 | `dijkstra` (opt-in) | `haskell-dijkstra-sync-{jvm,native}` | A private Haskell 11.3.0 producer enacts PV12 and a second Haskell node follows Yano across the fork and two further epochs |
 | | `haskell-dijkstra-fork-issuer-jvm` | A private slot leader waits for an applied Dijkstra parent and 11.3.0 adopts its block |
 | | `haskell-dijkstra-devnet-{jvm,native}` | Yano produces PV12 from genesis, processes a payment, rejects a replay and restarts with a Haskell follower |
-| | `haskell-dijkstra-{leios,multi,mixed}-jvm` | [Private Leios production](dijkstra.md#leios-production-on-a-private-network) with one pool, two Yano voters or a Haskell voter |
-| | `haskell-dijkstra-{live,dual,cross}-jvm` | Slot leader handover, two Yano issuers, or Yano and Haskell issuers on the same chain |
+| | `haskell-dijkstra-{leios,multi,mixed}-{jvm,native}` | [Private Leios production](dijkstra.md#leios-production-on-a-private-network) with one pool, two Yano voters or a Haskell voter |
+| | `haskell-dijkstra-{live,dual,cross}-{jvm,native}` | Slot leader handover, two Yano issuers, or Yano and Haskell issuers on the same chain |
+| | `haskell-dijkstra-fork-leios-{jvm,native}` | Two-pool certification after governance activation of PV12 |
+| | `haskell-dijkstra-partition-{jvm,native}` | [Live rollback](dijkstra.md#partition-and-rollback) during voting, conflicting payments and issuer restart |
 | | `dijkstra-reference-jvm` | Forced epoch transition, Conway control and offline Musashi replay |
 | `ledger-rules` (opt-in) | `ledger-rules-native` | ADR-056 Phase 7c: the same transaction workload (`NativeParityWorkloadTest`) against a JVM and a native devnet producer with `engine: java-julc` (the default, julc phase 2; admission shadow `scalus`, shadow sync `java-julc,java-scalus` on the producer and a follower), with `engine: java-scalus` (Scalus phase 2), and with the legacy `scalus` path, at protocol versions 9, 10 and 11; every verdict, shadow counter and dump must be identical, and native dumps must replay on the JVM. |
 

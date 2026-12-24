@@ -26,7 +26,7 @@ after the testnet and public-network regressions pass.
 - [x] Run a [standalone PV12 producer](../qa/dijkstra.md#standalone-dijkstra-devnet) with a passive 11.3.0 receiver, payment, replay rejection and restart.
 - [x] Confirm fresh V16 announcements and matched retrieval, followed by native replay to block 17,850, including upstream recovery and downstream ledger agreement. See [the 22 December checks](../qa/dijkstra.md#release-checks-on-22-december-2026).
 - [x] Compare an independently selected [private V16 fork](../qa/dijkstra.md#private-v16-rollback) through rollback with conflicting payments.
-- [ ] Repeat competing fork selection with certified Leios data.
+- [x] Switch to a longer private branch while voting on a child of a certified payment. Verify [rollback and restart](../qa/dijkstra.md#partition-and-rollback) with independent 11.3.0 fork selection.
 - [ ] Repeat the public network and release checks with published artifacts.
 
 Keep `devnet` on Conway until mainnet activates Dijkstra. The opt-in
@@ -35,7 +35,11 @@ It requires direct PV12 genesis and a complete local ledger. A separately
 configured BLS key enables private Leios production once its registration
 reaches the voting snapshot. Live issuers on the strict private network
 can also follow a governance transition. They must wait for a selected
-Dijkstra parent before producing. Select the
+Dijkstra parent before producing. The activation epoch has no prior
+Dijkstra voting mark. Use ordinary inclusion in that epoch and require
+the frozen committee thereafter. Direct PV12 networks use their genesis
+committee. Derive slot times from the network boundary, including empty
+slots before the first elected block. Select the
 header in the same write batch as its validated body and ledger changes.
 Only then advance the producer nonce and publish the committed event.
 Keep public production and certification disabled. Revisit the default
@@ -618,7 +622,10 @@ and cost comparisons, and cross-epoch state before activation.
 - [x] **9.3a** Check a two-pool quorum with Yano and Haskell voters, Haskell acceptance of the exact certified hash, replay rejection and restart.
 - [x] **9.3b** Exercise independent ranking issuers in two-Yano and mixed private networks. Verify Haskell adoption of an ordinary Yano block after the governance fork.
 - [ ] **9.2b** Qualify operator key provisioning, rotation, expiry and recovery from a lost voting journal. Restore trusted history before resuming votes.
-- [ ] **9.3c** Exercise quorum loss, stale candidates, clock skew, network partitions, rollback during an election and mempool reconciliation under sustained load.
+- [x] **9.2c** Exercise loss of quorum, ordinary fallback and a rotated BLS key. Refuse votes without the original journal. Verify competing announcements across restart and a simulated backward clock correction.
+- [x] **9.3c** On JVM and native, partition four nodes, roll back a certified spend during a second election and compare the winning ledger. Withdraw the orphaned offer and preserve the durable slot reservation across rewind and replay.
+- [x] **9.3d** Add [JVM and native governance-fork checks](../qa/dijkstra.md#issuer-activation-after-a-governance-fork) requiring a certified transaction with Yano and Haskell votes after PV12 enactment.
+- [ ] **9.3e** Exercise longer partitions, concurrent announcements on distinct peers, live clock drift and mempool reconciliation under sustained load. Rehearse the intended Preview topology before public production.
 
 **Exit** — Haskell peers accept Yano-produced ordinary and certified blocks and votes across multiple epochs. Require separate operator and key-management review before enabling production outside devnet.
 
