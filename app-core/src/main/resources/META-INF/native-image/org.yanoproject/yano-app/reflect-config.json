@@ -241,6 +241,12 @@
     "allDeclaredConstructors": true
   },
   {
+    "name": "org.yanoproject.api.model.DijkstraProtocolParams",
+    "allDeclaredFields": true,
+    "allDeclaredMethods": true,
+    "allDeclaredConstructors": true
+  },
+  {
     "name": "org.yanoproject.app.api.epochs.dto.AdaPotDto",
     "allDeclaredFields": true,
     "allDeclaredMethods": true,

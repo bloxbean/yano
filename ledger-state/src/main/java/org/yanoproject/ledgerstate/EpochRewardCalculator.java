@@ -1841,23 +1841,24 @@ public class EpochRewardCalculator {
         if (ledgerStateProvider == null) return Set.of();
 
         var retiring = ledgerStateProvider.getPoolsRetiringAtEpoch(epoch);
+        if (retiring.isEmpty()) return Set.of();
+
         var result = new HashSet<RetiredPool>();
-        for (var pool : retiring) {
-            String rewardAddress = pool.poolHash();
-            var poolParamsOpt = ledgerStateProvider.getPoolParams(pool.poolHash());
-            if (poolParamsOpt.isPresent()) {
-                rewardAddress = extractCredKeyFromRewardAddress(
-                        poolParamsOpt.get().rewardAccount(), pool.poolHash());
+        boolean dijkstra = accountStateStore != null && accountStateStore.isDijkstraOrLater(epoch);
+        try (RocksIterator history = dijkstra ? db.newIterator(cfState) : null) {
+            for (var pool : retiring) {
+                String id = pool.poolHash();
+                String account = dijkstra
+                        ? PoolReapProcessor.activeRewardAccount(history, id, epoch)
+                        : ledgerStateProvider.getPoolParams(id).map(LedgerStateProvider.PoolParams::rewardAccount).orElse(null);
+                result.add(RetiredPool.builder()
+                        .poolId(id)
+                        .rewardAddress(extractCredKeyFromRewardAddress(account, id))
+                        .depositAmount(pool.deposit())
+                        .build());
             }
-            result.add(RetiredPool.builder()
-                    .poolId(pool.poolHash())
-                    .rewardAddress(rewardAddress)
-                    .depositAmount(pool.deposit())
-                    .build());
         }
-        if (!result.isEmpty()) {
-            log.info("Found {} pools retiring at epoch {}", result.size(), epoch);
-        }
+        log.info("Found {} pools retiring at epoch {}", result.size(), epoch);
         return result;
     }
 
