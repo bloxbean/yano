@@ -132,6 +132,21 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void rollforward(Tip tip, BlockHeader blockHeader, byte[] originalHeaderBytes) {
+        if (headerSyncManager != null && headerSyncManager.isPaused()
+                && blockHeader != null && blockHeader.getHeaderBody() != null) {
+            try {
+                boolean nextEpoch = bodyFetchManager.pendingEpochTransitionForSlot(blockHeader.getHeaderBody().getSlot()) >= 0;
+                if (headerSyncManager.deferForForecast(blockHeader, nextEpoch,
+                        () -> applyHeader(tip, blockHeader, originalHeaderBytes))) return;
+            } catch (RuntimeException failure) {
+                handleHeaderApplyFailure("Shelley header admission", failure);
+                return;
+            }
+        }
+        applyHeader(tip, blockHeader, originalHeaderBytes);
+    }
+
+    private void applyHeader(Tip tip, BlockHeader blockHeader, byte[] originalHeaderBytes) {
         if (!acceptsCurrentGeneration("Shelley header rollforward")) {
             return;
         }
@@ -150,9 +165,6 @@ public class PipelineDataListener implements BlockChainDataListener {
                     System.currentTimeMillis());
         }
         callbacks.maybeFastTransitionToSteadyState(tip);
-
-        //TODO remove this log
-//        log.info("Rollforward to header: {} at slot: {}", blockHeader.getHeaderBody().getBlockNumber(), blockHeader.getHeaderBody().getSlot());
 
         // Resume BodyFetchManager if paused and headers are flowing after intersection
         if (availability != null && bodyFetchManager.isPaused()) bodyFetchManager.resume();
@@ -497,7 +509,8 @@ public class PipelineDataListener implements BlockChainDataListener {
     @Override
     public void onRollback(Point point) {
         // The peer abandoned its losing sibling. Our selected chain never contained that block.
-        if (headerSyncManager != null && headerSyncManager.discardSibling(point)) return;
+        if (headerSyncManager != null && (headerSyncManager.rollbackPendingHeaders(point)
+                || headerSyncManager.discardSibling(point))) return;
         enterRollbackCallback();
         try {
             lastAdmittedTransitionEpoch.set(-1);
@@ -608,6 +621,7 @@ public class PipelineDataListener implements BlockChainDataListener {
     }
 
     private void handleHeaderApplyFailure(String description, RuntimeException failure) {
+        if (headerSyncManager != null) headerSyncManager.stopBackpressure();
         log.warn("Header apply failed; closing ledger generation and requesting peer recovery: "
                         + "generation={}, description={}, error={}",
                 ledgerGeneration, description, failure.toString(), failure);

@@ -21,6 +21,7 @@ import org.yanoproject.runtime.sync.validation.HeaderValidationResult;
 import org.yanoproject.runtime.sync.validation.HeaderValidator;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
@@ -82,6 +83,31 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
     private volatile Consumer<Point> forkRollback;
     private volatile boolean followDijkstra;
     private volatile Sibling sibling;
+
+    // Pausing ChainSync cannot recall Yaci's outstanding batch of up to 100 RequestNext replies.
+    private static final int MAX_IN_FLIGHT_HEADERS = 100;
+    private record PendingHeader(long slot, String hash, Runnable apply) {}
+    private final ArrayDeque<PendingHeader> pendingHeaders = new ArrayDeque<>();
+
+    synchronized boolean deferForForecast(BlockHeader header, boolean nextEpoch, Runnable apply) {
+        if (!isPaused || !headerValidator.requiresNonceForecast()
+                || (!nextEpoch && pendingHeaders.isEmpty())) return false;
+        if (pendingHeaders.size() >= MAX_IN_FLIGHT_HEADERS)
+            throw new IllegalStateException("ChainSync exceeded the in-flight header window");
+        var body = header.getHeaderBody();
+        pendingHeaders.addLast(new PendingHeader(body.getSlot(), body.getBlockHash(), apply));
+        return true;
+    }
+
+    // A rollback inside the unvalidated suffix must not move the canonical ledger.
+    synchronized boolean rollbackPendingHeaders(Point point) {
+        while (!pendingHeaders.isEmpty()) {
+            var last = pendingHeaders.getLast();
+            if (last.slot() == point.getSlot() && last.hash().equalsIgnoreCase(point.getHash())) return true;
+            pendingHeaders.removeLast();
+        }
+        return false;
+    }
 
     /** Keep one competing validated header off the canonical chain until the peer extends or abandons it. */
     private record Sibling(Point parent, long slot, long number, String hash, byte[] bytes) {}
@@ -346,7 +372,8 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
     }
 
     @Override
-    public void onDisconnect() {
+    public synchronized void onDisconnect() {
+        pendingHeaders.clear();
         sibling = null;
         log.info("📄 Header sync disconnected - will auto-reconnect from last confirmed point");
         // leave last known tip; do not invalidate to keep best-effort proximity
@@ -548,8 +575,8 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
 
                             // Check if gap is still too large
                             if (!checkBackpressure(currentHeaderTip.getBlockNumber())) {
-                                log.info("📈 Bodies have caught up - gap is now acceptable, resuming header sync");
-                                break; // Gap is acceptable now
+                                if (resumeHeaderSync()) return;
+                                continue; // Replaying a deferred header established another hold.
                             }
 
                             if (waitMillis == 0 && epochBoundaryHold.getAsBoolean()) firstInterval = 100;
@@ -638,22 +665,29 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
         }
     }
 
-    /**
-     * Resume header synchronization (used by backpressure mechanism)
-     */
-    private synchronized void resumeHeaderSync() {
+    /** Replay in wire order before requesting more. Return false when the next boundary needs more bodies. */
+    private synchronized boolean resumeHeaderSync() {
         if (stopped || peerClient == null || !peerClient.isRunning()) {
+            pendingHeaders.clear();
             isPaused = false;
-            return;
+            return true;
         }
-        peerClient.resumeChainSync();
+        while (!pendingHeaders.isEmpty()) {
+            pendingHeaders.removeFirst().apply().run();
+            if (stopped) return true;
+            var head = chainState.getHeaderTip();
+            if (head != null && checkBackpressure(head.getBlockNumber())) return false;
+        }
         isPaused = false;
+        peerClient.resumeChainSync();
         log.info("✅ BACKPRESSURE: Header sync resumed via PeerClient");
+        return true;
     }
 
     /** Fence the old monitor before its PeerClient is stopped or replaced. */
     public synchronized void stopBackpressure() {
         stopped = true;
+        pendingHeaders.clear();
         isPaused = false;
     }
 
