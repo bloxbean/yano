@@ -59,6 +59,10 @@ public final class BlockProducerHelper {
         epochProvider = provider;
     }
 
+    static GenesisBootstrapData genesisData() {
+        return genesisBootstrapDataSupplier.get();
+    }
+
     public static void setGenesisBootstrapDataSupplier(Supplier<GenesisBootstrapData> supplier) {
         genesisBootstrapDataSupplier = supplier != null ? supplier : GenesisBootstrapData::empty;
     }
@@ -111,13 +115,62 @@ public final class BlockProducerHelper {
         storeAndApply(chainState, blockBuilder, result, null);
     }
 
+    /** Both clocks use the same selection, inclusion and mempool rules. */
+    record Candidate(DevnetBlockBuilder.BlockBuildResult result, int count, boolean announcing,
+                     LeiosProducer.Round certified) {
+        String label() {
+            return announcing ? " Leios announcement" : certified != null ? " Leios certificate" : "";
+        }
+
+        BlockAppliedEvent commit(ChainState chain, DevnetBlockBuilder builder, DijkstraFollower ledger) {
+            return storeAndApply(chain, builder, result, ledger, certified == null ? null : certified.refs().span().bytes(),
+                    certified == null ? List.of() : certified.transactions());
+        }
+
+        void publish(BlockTransactionSelector transactions, LeiosProducer leios) {
+            if (announcing) {
+                transactions.blockSelectionCompleted();
+                leios.publish();
+            } else transactions.blockCandidatePublished();
+        }
+    }
+
+    static Candidate selectCandidate(DevnetBlockBuilder builder, BlockTransactionSelector transactions,
+                                     long number, long slot, byte[] previous, BlockSigner.VrfSignResult proof,
+                                     LeiosProducer leios, boolean lazy) {
+        if (leios != null) leios.requireRegisteredVrf(slot);
+        boolean finishing = leios != null && leios.pending();
+        if (finishing) {
+            var result = leios.certify(slot, proof);
+            if (result != null) {
+                var certified = leios.candidate();
+                return new Candidate(result, certified.transactions().size(), false, certified);
+            }
+        }
+        var txs = builder.fitTransactions(slot, transactions.drainForBlock(slot));
+        if (lazy && txs.isEmpty()) return null;
+        if (leios != null && !finishing) {
+            var result = leios.announce(number, slot, previous, txs, proof);
+            if (result != null) return new Candidate(result, 0, true, null);
+        }
+        var result = proof == null ? builder.buildBlock(number, slot, previous, txs)
+                : ((SignedBlockBuilder) builder).buildBlock(number, slot, previous, txs, proof);
+        return new Candidate(result, txs.size(), false, null);
+    }
+
     static BlockAppliedEvent storeAndApply(ChainState chainState, DevnetBlockBuilder blockBuilder,
                                            DevnetBlockBuilder.BlockBuildResult result, DijkstraFollower ledger) {
+        return storeAndApply(chainState, blockBuilder, result, ledger, null, List.of());
+    }
+
+    static BlockAppliedEvent storeAndApply(ChainState chainState, DevnetBlockBuilder blockBuilder,
+                                           DevnetBlockBuilder.BlockBuildResult result, DijkstraFollower ledger,
+                                           byte[] references, List<byte[]> endorsed) {
         BlockAppliedEvent committed = null;
         if (blockBuilder instanceof SignedBlockBuilder signedBlockBuilder) {
             try {
                 if (ledger != null) {
-                    committed = ledger.commitDevnetBlock(result.blockCbor(), result.blockHash());
+                    committed = ledger.commitDevnetBlock(result.blockCbor(), result.blockHash(), references, endorsed);
                 } else {
                     storeBlock(chainState, result);
                 }
@@ -195,7 +248,7 @@ public final class BlockProducerHelper {
     private static void publishGenesisBlockEventIfNeeded(EventBus eventBus, DevnetBlockBuilder.BlockBuildResult result,
                                                          String hashHex, EventMetadata meta, PublishOptions opts) {
         if (result.blockNumber() != 0) return;
-        GenesisBootstrapData bootstrapData = genesisBootstrapDataSupplier.get();
+        GenesisBootstrapData bootstrapData = genesisData();
         if (epochProvider == null) {
             if (bootstrapData != null
                     && (bootstrapData.hasShelleyStaking() || bootstrapData.shelleyGenesisHashHex() != null)) {

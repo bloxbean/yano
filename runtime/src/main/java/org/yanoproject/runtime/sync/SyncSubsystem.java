@@ -682,6 +682,8 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
     }
 
     public void submitTxBytes(String txHash, byte[] bytes, TxBodyType txBodyType) {
+        // An embedded producer can accept transactions without any remote endpoint.
+        if (!config.isEnableClient()) return;
         String forwarding = normalizedTxForwarding();
         if ("disabled".equals(forwarding)) {
             log.debug("Transaction {} upstream forwarding disabled by policy", txHash);
@@ -811,7 +813,17 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
     }
 
     public boolean isInitialSyncComplete() {
-        return initialSyncComplete;
+        if (!liveDijkstraIssuer()) return initialSyncComplete;
+        var current = peerSession;
+        if (!initialSyncComplete || current == null || !current.isRunning()) return false;
+        var apply = current.getLedgerApplyProcessor();
+        var headers = current.getHeaderSyncManager();
+        return apply != null && apply.isGenerationOpen(apply.activeGeneration())
+                && headers != null && !headers.hasPendingSibling();
+    }
+
+    private boolean liveDijkstraIssuer() {
+        return config.isEnableBlockProducer() && (dijkstra != null || config.getBlsSkeyFile() != null);
     }
 
     public SyncPhase syncPhase() {
@@ -972,6 +984,12 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
             }
 
             long remoteSlot = remoteTip.getPoint().getSlot();
+            // An exact intersection on restart may be the final message until this node forges.
+            // A nearby point or a same-height fork still needs a body or rollback before forging.
+            if (remoteSlot == localTip.getSlot() && remoteTip.getBlock() == localTip.getBlockNumber()
+                    && HexUtil.encodeHexString(localTip.getBlockHash()).equalsIgnoreCase(remoteTip.getPoint().getHash())) {
+                initialSyncComplete = true;
+            }
             long distance = Math.max(0, remoteSlot - localTip.getSlot());
             long nearTipThreshold = 1000;
             if (distance <= nearTipThreshold) {
@@ -1078,6 +1096,8 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
 
     @Override
     public void onPeerDisconnected() {
+        // A live issuer must re-establish a common point before it can extend the chain.
+        if (liveDijkstraIssuer()) initialSyncComplete = false;
         PeerSessionSupervisorHolder holder = supervisorHolder;
         if (!runtimeRunning.getAsBoolean() || !config.isEnableClient() || holder == null) {
             return;
@@ -2331,7 +2351,8 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
                     .build();
         } else {
             log.info("REAL-TIME PIPELINED SYNC: Near tip, using optimized real-time pipeline");
-            initialSyncComplete = true;
+            // A previous connection's nearby tip cannot authorize a new forging session.
+            initialSyncComplete = !liveDijkstraIssuer();
             pipelineConfig = createPipelineConfig();
         }
 

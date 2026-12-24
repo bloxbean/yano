@@ -18,6 +18,14 @@ import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.events.GenesisBlockEvent;
 import org.yanoproject.api.genesis.GenesisBootstrapData;
 import org.yanoproject.api.genesis.GenesisDelegation;
+import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
+import com.bloxbean.cardano.client.transaction.spec.cert.MultiHostName;
+import com.bloxbean.cardano.client.transaction.spec.cert.SingleHostAddr;
+import com.bloxbean.cardano.client.transaction.spec.cert.SingleHostName;
+import org.yanoproject.api.genesis.GenesisRelay;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.genesis.GenesisPool;
 import org.yanoproject.api.genesis.ShelleyGenesisBootstrap;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
@@ -127,6 +135,16 @@ class DefaultAccountStateStoreGenesisBootstrapTest {
         }
         try (var rocks = TestRocksDBHelper.create(tempDir)) {
             var store = store(rocks);
+            var stored = store.getPoolRegistrationData(POOL_HASH).orElseThrow();
+            var params = PoolRegistration.deserialize(stored.certificateCbor());
+            assertThat(params.getOperator()).isEqualTo(HexUtil.decodeHexString(POOL_HASH));
+            assertThat(params.getVrfKeyHash()).isEqualTo(HexUtil.decodeHexString(VRF_KEY_HASH));
+            assertThat(params.getRewardAccount()).isEqualTo("e0" + REWARD_HASH);
+            assertThat(params.getPoolOwners()).isEmpty();
+            assertThat(params.getBlsKey()).isNull();
+            assertThat(params.getRelays()).containsExactly(
+                    new SingleHostAddr(3001, Inet4Address.ofLiteral("192.0.2.1"), (Inet6Address) Inet6Address.ofLiteral("2001:db8::1")),
+                    new SingleHostName(3002, "node.example"), new MultiHostName("pool.example"));
             for (int epoch = 0; epoch < 2; epoch++) {
                 var frozen = store.leiosStakeForVotingEpoch(epoch);
                 assertThat(frozen.votingEpoch()).isEqualTo(epoch);
@@ -361,7 +379,9 @@ class DefaultAccountStateStoreGenesisBootstrapTest {
                 BigInteger.ONE,
                 "e0" + REWARD_HASH,
                 Set.of(),
-                List.of(),
+                List.of(new GenesisRelay("single host address", "192.0.2.1", 3001, "2001:db8::1"),
+                        new GenesisRelay("single host name", "node.example", 3002),
+                        new GenesisRelay("multi host name", "pool.example", null)),
                 null,
                 null);
         var delegation = new GenesisDelegation(STAKE_HASH, delegationPoolHash);

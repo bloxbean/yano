@@ -3138,7 +3138,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
 
     private static AccountStateCborCodec.PoolRegistrationData genesisRegistration(GenesisPool pool, BigInteger deposit) {
         return new AccountStateCborCodec.PoolRegistrationData(deposit, pool.marginNumerator(), pool.marginDenominator(),
-                pool.cost(), pool.pledge(), pool.rewardAccount(), pool.owners(), pool.vrfKeyHash());
+                pool.cost(), pool.pledge(), pool.rewardAccount(), pool.owners(), pool.vrfKeyHash(),
+                null, null, null, GenesisRegistration.certificate(pool));
     }
 
     private void putGenesisStakeSnapshot(ShelleyGenesisBootstrap shelley, List<GenesisPool> pools,

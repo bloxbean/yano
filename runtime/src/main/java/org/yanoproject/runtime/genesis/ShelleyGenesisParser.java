@@ -307,7 +307,7 @@ public class ShelleyGenesisParser {
             JsonNode body = entry.getValue();
             String host = firstText(body, "dnsName", "IPv4", "IPv6");
             Integer port = body.hasNonNull("port") ? body.path("port").asInt() : null;
-            relays.add(new GenesisRelay(type, host, port));
+            relays.add(new GenesisRelay(type, host, port, body.path("IPv6").asText(null)));
         }
         return List.copyOf(relays);
     }

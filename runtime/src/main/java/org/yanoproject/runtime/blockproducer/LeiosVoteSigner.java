@@ -3,6 +3,9 @@ package org.yanoproject.runtime.blockproducer;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.yanoproject.runtime.chain.DijkstraFollower;
+import org.yanoproject.runtime.chain.DirectRocksDBChainState;
 import org.rocksdb.Options;
 import org.rocksdb.RocksDB;
 import org.rocksdb.RocksDBException;
@@ -13,7 +16,9 @@ import supranational.blst.P1;
 import supranational.blst.P2;
 import supranational.blst.SecretKey;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.InstantSource;
@@ -22,10 +27,13 @@ import java.util.List;
 import java.util.function.LongToIntFunction;
 
 /**
- * Isolated W49 signer. A producer must separately establish ledger validity, chain selection and
+ * Leios signing key and voting journal. A producer must separately establish ledger validity, chain selection and
  * the voting window. Keep the journal outside all chain checkpoints and rollback operations.
  */
 final class LeiosVoteSigner implements AutoCloseable {
+    // blst's Java from_bendian imports the bytes without rejecting non-canonical secret scalars.
+    private static final byte[] BLS_SCALAR_ORDER = HexUtil.decodeHexString(
+            "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001");
     private static final int RECORD_BYTES = Long.BYTES + 32;
     private final RocksDB journal;
     private final InstantSource clock;
@@ -65,7 +73,67 @@ final class LeiosVoteSigner implements AutoCloseable {
         }
     }
 
+    static SecretKey readKey(Path path) {
+        try {
+            var envelope = new ObjectMapper().readTree(path.toFile());
+            var hex = envelope.path("cborHex").asText();
+            if (!"BlsSigningKey_bls12-381-BLS-Signature-Minimal-Signature-Size".equals(envelope.path("type").asText())
+                    || !hex.matches("5820[0-9A-Fa-f]{64}"))
+                throw new IllegalArgumentException("Expected cardano-cli BLS signing key");
+            byte[] raw = HexUtil.decodeHexString(hex.substring(4));
+            var secret = new SecretKey();
+            try {
+                if (Arrays.equals(raw, new byte[32]) || Arrays.compareUnsigned(raw, BLS_SCALAR_ORDER) >= 0)
+                    throw new IllegalArgumentException("Invalid BLS signing key");
+                secret.from_bendian(raw);
+                if (!Arrays.equals(secret.to_bendian(), raw) || new P2(secret).is_inf())
+                    throw new IllegalArgumentException("Invalid BLS signing key");
+                return secret;
+            } finally {
+                Arrays.fill(raw, (byte) 0);
+            }
+        } catch (IOException failure) {
+            throw new IllegalArgumentException("Cannot read BLS signing key");
+        }
+    }
+
+    static LeiosVoteSigner open(DirectRocksDBChainState chain, Path journal, byte[] genesisHash, InstantSource clock) {
+        try {
+            return chain.claimVotingJournal(Files.notExists(journal))
+                    ? initialize(journal, genesisHash, clock)
+                    : reopen(journal, genesisHash, clock);
+        } catch (RocksDBException failure) {
+            throw new IllegalStateException("Cannot open Leios voting journal", failure);
+        }
+    }
+
+    LeiosCommittee.Vote validateAndVote(DijkstraFollower ledger, String pool, SecretKey key, LeiosCommittee committee,
+                                        Window window, RawBlock parent, List<byte[]> transactions, ProtocolParamUpdate params)
+            throws RocksDBException {
+        try (var section = BlockProducerHelper.enterCanonicalWrite(ledger.chain())) {
+            section.markUnchanged();
+            var header = parent.rawHeader();
+            var head = ledger.chain().getHeaderTip();
+            if (head == null || !Arrays.equals(head.getBlockHash(), header.hash()))
+                throw new IllegalStateException("Announcer is no longer the selected header");
+            ledger.transition().validateForVote(ledger, header, transactions);
+            var result = vote(pool, key, committee, ledger.accounts().getParamTracker().getEpochSlotCalc()::slotToEpoch,
+                    window, parent, transactions, params);
+            ledger.chain().offerVote(header.hash(), committee.encodeVote(header.hash(), result), window.diffuseUntil(params));
+            return result;
+        }
+    }
+
     record Window(Instant opens, Instant closes) {
+        static Window at(Instant onset, ProtocolParamUpdate params) {
+            var opens = onset.plusMillis(Math.multiplyExact(3L, params.getLeiosAnnouncementPeriodLength()));
+            return new Window(opens, opens.plusMillis(params.getLeiosVotePeriodLength()));
+        }
+
+        Instant diffuseUntil(ProtocolParamUpdate params) {
+            return closes.plusMillis(params.getLeiosDiffusionPeriodLength());
+        }
+
         void check(InstantSource clock) {
             var now = clock.instant();
             if (now.isBefore(opens) || !now.isBefore(closes))

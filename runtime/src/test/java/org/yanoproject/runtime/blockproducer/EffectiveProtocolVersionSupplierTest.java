@@ -1,9 +1,11 @@
 package org.yanoproject.runtime.blockproducer;
 
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.api.account.LedgerStateProvider;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
 import org.yanoproject.api.util.EpochSlotCalc;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.ledgerstate.EpochParamTracker;
 
 import java.math.BigInteger;
 import java.util.Optional;
@@ -15,6 +17,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EffectiveProtocolVersionSupplierTest {
+
+    @Test
+    void rechecksEnactmentAfterRollbackIntoTheSameEpoch() {
+        var major = new AtomicInteger(12);
+        var provider = new TestLedgerStateProvider() {
+            @Override
+            public Optional<ProtocolParamsSnapshot> getProtocolParameters(int epoch) {
+                return Optional.of(snapshot(epoch, major.get(), 0));
+            }
+        };
+        var tracker = new EpochParamTracker(null, true);
+        tracker.setDijkstraUpgrade(ProtocolParamUpdate.builder().build());
+        var supplier = new EffectiveProtocolVersionSupplier(provider, new EpochSlotCalc(100, 10, 0), tracker);
+        assertThat(supplier.getProtocolVersion(201).major()).isEqualTo(12);
+        major.set(11);
+        assertThat(supplier.getProtocolVersion(203).major()).isEqualTo(11);
+    }
 
     @Test
     void cachesLastResolvedEpochAndRefreshesOnEpochChange() {

@@ -5,7 +5,10 @@ import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
+import org.yanoproject.runtime.ledger.canonical.CanonicalLedgerView;
 import org.yanoproject.runtime.ledger.canonical.RocksCanonicalSnapshotSource;
+import org.yanoproject.runtime.ledger.canonical.SnapshotPurpose;
+import org.yanoproject.runtime.ledger.canonical.TickedLedgerView;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.validation.ValidationEnvFactory;
@@ -45,21 +48,52 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
         chain.storeDijkstraGenesis(header.hash(), header.slot(), bytes, localHeader);
     }
 
-    /** A standalone producer selects its own header only after validation, in the body write batch. */
+    /** Do not tick a Conway boundary locally when the selected governance state enacts a hard fork.
+     * The first Dijkstra block goes through the same checked peer transition as on a follower. */
+    public boolean canForgeConway(long parentSlot, long slot) {
+        if (chain.getEraStartSlot(Era.Conway.value).orElse(Long.MAX_VALUE) > parentSlot) return false;
+        var epochs = accounts.getParamTracker().getEpochSlotCalc();
+        if (epochs.slotToEpoch(slot) == epochs.slotToEpoch(parentSlot)) return true;
+        try (var snapshot = chain.canonicalStateGate().acquireSnapshot(SnapshotPurpose.BLOCK_BUILD).require("Conway parent");
+             var base = CanonicalLedgerView.over(snapshot);
+             var ticked = TickedLedgerView.of(base, slot)) {
+            return snapshot.tip().slot() == parentSlot && ticked.mode() == TickedLedgerView.Mode.TICKED
+                    && !ticked.boundaryPreview().require("Conway boundary").hardForkEnacted();
+        }
+    }
+
+    /** A following producer leaves the transition block to its upstream. Never forge on a Conway parent. */
+    public boolean canExtendDijkstra(long parentSlot) {
+        var start = chain.getEraStartSlot(Era.Dijkstra.getValue());
+        return start.isPresent() && start.getAsLong() <= parentSlot;
+    }
+
+    /** A private producer selects its own header only after validation, in the body write batch. */
     public BlockAppliedEvent commitDevnetBlock(byte[] bytes, byte[] hash) {
+        return commitDevnetBlock(bytes, hash, null, List.of());
+    }
+
+    public BlockAppliedEvent commitDevnetBlock(byte[] bytes, byte[] hash, byte[] references, List<byte[]> endorsed) {
         if (!chain.canonicalStateGate().isWriteHeldByCurrentThread())
             throw new IllegalStateException("Missing canonical write section");
         var raw = DijkstraBody.verify(bytes, HexUtil.encodeHexString(hash));
-        if (raw.leiosCertificate().isPresent() || !accounts.getParamTracker().startsInDijkstra())
-            throw new IllegalArgumentException("Expected ordinary direct Dijkstra devnet block");
         var wrapped = ShelleyHeaderEnvelope.encode(raw.era(), raw.header().bytes());
         var tip = chain.getTip();
         if (tip == null) {
-            storeGenesis(raw, bytes, null, List.of(), wrapped);
+            storeGenesis(raw, bytes, references, endorsed, wrapped);
             return null;
         }
-        var parent = RawBlock.of(chain.getBlock(tip.getBlockHash())).rawHeader();
-        return transition.commit(chain, accounts, utxos, parent, bytes, null, environments, wrapped).event();
+        if (!canExtendDijkstra(tip.getSlot()))
+            throw new IllegalArgumentException("Dijkstra production requires a selected Dijkstra parent");
+        var previous = chain.getBlock(tip.getBlockHash());
+        var data = companion(raw, previous, bytes, references, endorsed);
+        return transition.commit(chain, accounts, utxos, RawBlock.of(previous).rawHeader(), bytes, data,
+                environments, wrapped).event();
+    }
+
+    /** A completed epoch tick can precede its first body across preemption or restart. */
+    public boolean boundaryComplete(int epoch) {
+        return RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) == epoch;
     }
 
     public BlockAppliedEvent apply(RawBlock raw, byte[] bytes, byte[] references, List<byte[]> endorsed,
@@ -73,11 +107,9 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
                 || chain.getBlockHeader(header.hash()) == null
                 || !Arrays.equals(chain.getBlockHeader(header.hash()), chain.getBlockHeaderByNumber(header.blockNumber())))
             throw new IllegalArgumentException("Expected selected Dijkstra successor");
-        if (raw.leiosCertificate().isPresent() != (references != null) || references == null && !endorsed.isEmpty())
-            throw new IllegalArgumentException("Endorser data disagrees with certificate");
         var previous = chain.getBlock(tip.getBlockHash());
         var parent = RawBlock.of(previous).rawHeader();
-        byte[] companion = references == null ? null : EndorserData.prepare(previous, bytes, references, endorsed);
+        byte[] companion = companion(raw, previous, bytes, references, endorsed);
         var start = chain.getEraStartSlot(Era.Dijkstra.getValue());
         if (start.isEmpty()) DijkstraBlockTransition.prepareFork(chain, accounts, raw);
         else if (start.getAsLong() > tip.getSlot() && start.getAsLong() != header.slot())
@@ -85,8 +117,14 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
 
         // A crash can leave a completed tick with the old body cursor. Do not re-run an epoch.
         int epoch = accounts.getParamTracker().getEpochSlotCalc().slotToEpoch(header.slot());
-        if (epoch > 0 && RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != epoch)
+        if (epoch > 0 && !boundaryComplete(epoch))
             tick.accept(header.slot(), header.blockNumber());
         return transition.commit(chain, accounts, utxos, parent, bytes, companion, environments).event();
+    }
+
+    private static byte[] companion(RawBlock raw, byte[] previous, byte[] bytes, byte[] references, List<byte[]> endorsed) {
+        if (raw.leiosCertificate().isPresent() != (references != null) || references == null && !endorsed.isEmpty())
+            throw new IllegalArgumentException("Endorser data disagrees with certificate");
+        return references == null ? null : EndorserData.prepare(previous, bytes, references, endorsed);
     }
 }

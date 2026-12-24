@@ -7,6 +7,8 @@ import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
+import org.yanoproject.api.events.BlockAppliedEvent;
+import org.yanoproject.runtime.chain.DijkstraFollower;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.yanoproject.runtime.tx.BlockTransactionSelector;
 import lombok.extern.slf4j.Slf4j;
@@ -14,7 +16,6 @@ import lombok.extern.slf4j.Slf4j;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -51,6 +52,16 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
     private final SlotClock slotClock;
     private final ForgingReadiness readiness;
     private final ForgedSlotStore forgedSlotStore;
+    private DijkstraFollower dijkstra;
+    private LeiosProducer leios;
+
+    public synchronized void enableDijkstra(DijkstraFollower ledger, LeiosVoter voter) {
+        if (running || dijkstra != null || forgedSlotStore == null || ledger.chain() != chainState)
+            throw new IllegalStateException("Dijkstra requires a stopped producer with persistent forging history");
+        dijkstra = ledger;
+        blockBuilder.enableDijkstra();
+        if (voter != null) leios = voter.attach(blockBuilder);
+    }
 
     // Runtime state
     private ScheduledFuture<?> scheduledTask;
@@ -110,6 +121,7 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
             scheduledTask.cancel(false);
             scheduledTask = null;
         }
+        if (leios != null) leios.clear();
         log.info("SlotLeaderBlockProducer stopped");
     }
 
@@ -180,6 +192,16 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
             return;
         }
 
+        // Re-evaluate the selected parent after every rollback. Genesis only supplies the upgrade parameters.
+        boolean pv12 = dijkstra != null && dijkstra.canExtendDijkstra(tip.getSlot());
+        if (leios != null && !pv12 && leios.pending()) leios.clear();
+        if (leios != null && pv12) {
+            leios.select(tip.getBlockHash());
+            if (leios.waiting(currentSlot)) {
+                BlockProducerHelper.notifyServer(nodeServerSupplier.get());
+                return;
+            }
+        }
         int currentEpoch = epochNonceState.epochForSlot(currentSlot);
         refreshStakeData(currentEpoch, currentSlot);
         if (sigma.signum() == 0) {
@@ -204,7 +226,22 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
 
         log.info("SLOT LEADER! Elected for slot {} (epoch {})", currentSlot, currentEpoch);
         try {
-            produceBlock(currentSlot, vrfResult, tip);
+            if (dijkstra != null && !pv12 && !dijkstra.canForgeConway(tip.getSlot(), currentSlot)) return;
+            if (epochNonceState.epochForSlot(tip.getSlot()) == currentEpoch) {
+                produceBlock(currentSlot, vrfResult, tip, pv12);
+                return;
+            }
+            // A boundary mutates the ledger before transaction selection. Do not tick a parent
+            // being replaced by an upstream header, or let a sibling arrive between tick and store.
+            Lock extension = CanonicalStateGate.of(chainState).chainExtensionLock();
+            if (!extension.tryLock()) return;
+            try {
+                if (prepareBoundary(tip, currentSlot, currentEpoch)) {
+                    produceBlock(currentSlot, vrfResult, tip, pv12);
+                }
+            } finally {
+                extension.unlock();
+            }
         } catch (Exception e) {
             log.error("Failed to produce block for slot {}", currentSlot, e);
         }
@@ -236,28 +273,51 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
                 epoch, poolStake, totalStake, sigma);
     }
 
-    private void produceBlock(long slot, BlockSigner.VrfSignResult vrfResult, ChainTip tip) {
+    private boolean prepareBoundary(ChainTip tip, long slot, int epoch) {
+        // ADR-056 requires selection outside the canonical write section.
+        try (var section = BlockProducerHelper.enterCanonicalWrite(chainState)) {
+            if (!stillCaughtUpOn(tip)) {
+                section.markUnchanged();
+                return false;
+            }
+            if (dijkstra != null && dijkstra.boundaryComplete(epoch)) {
+                section.markUnchanged();
+                return true;
+            }
+            BlockProducerHelper.resetEpochTrackingToSlot(tip.getSlot());
+            if (!BlockProducerHelper.prepareEpochTransitionBeforeBlock(eventBus, slot,
+                    tip.getBlockNumber() + 1, "slot-leader-block-producer")) {
+                section.markUnchanged();
+            }
+            return true;
+        }
+    }
+
+    private void produceBlock(long slot, BlockSigner.VrfSignResult vrfResult, ChainTip tip, boolean pv12) {
         long blockNumber = tip.getBlockNumber() + 1;
         byte[] prevHash = tip.getBlockHash();
 
-        // ADR-056: boundary section, then block selection, then the store-and-apply section.
-        BlockProducerHelper.prepareEpochTransitionInWriteSection(
-                chainState, eventBus, slot, blockNumber, "slot-leader-block-producer");
-
+        var election = pv12 ? leios : null;
+        boolean finishing = election != null && election.pending();
         try {
-            List<byte[]> txList = blockBuilder.fitTransactions(slot, transactions.drainForBlock(slot));
-            var result = blockBuilder.buildBlock(blockNumber, slot, prevHash, txList, vrfResult);
-
+            if (dijkstra != null && (blockBuilder.resolveProtocolVersion(slot).major() == 12) != pv12)
+                throw new IllegalStateException("Selected parent and enacted protocol disagree");
+            if (pv12 && election == null) LeiosProducer.requireRegisteredVrf(dijkstra, blockBuilder, slot);
+            var candidate = BlockProducerHelper.selectCandidate(blockBuilder, transactions,
+                    blockNumber, slot, prevHash, vrfResult, election, false);
+            var result = candidate.result();
+            int count = candidate.count();
             try (var section = BlockProducerHelper.enterCanonicalWrite(chainState)) {
                 BlockProducerHelper.requireCurrentSelection(transactions, section, blockBuilder, slot);
-                storeOnUnchangedTip(section, slot, tip, result);
+                var applied = storeOnUnchangedTip(section, slot, tip, candidate, pv12 ? dijkstra : null);
 
-                log.info("Block #{} produced: slot={}, txs={}, hash={}",
-                        blockNumber, slot, txList.size(), HexUtil.encodeHexString(result.blockHash()));
+                log.info("Block #{} produced: slot={}, txs={}, hash={}{}",
+                        blockNumber, slot, count, HexUtil.encodeHexString(result.blockHash()),
+                        candidate.label());
 
-                BlockProducerHelper.publishEvent(eventBus, result, txList.size(), "slot-leader-block-producer");
+                BlockProducerHelper.publishEvent(eventBus, result, count, "slot-leader-block-producer", true, applied);
             }
-            transactions.blockCandidatePublished();
+            candidate.publish(transactions, election);
             BlockProducerHelper.notifyServer(nodeServerSupplier.get());
         } catch (UnfitBlockTransactionException e) {
             int removed;
@@ -269,11 +329,15 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
             log.warn("Discarded {} mempool transaction(s) after block resource rejection: {}",
                     removed, e.getMessage());
         } catch (StaleBlockSelectionException e) {
+            if (leios != null) leios.clear();
             transactions.blockSelectionFailed();
             log.info(e.getMessage());
         } catch (RuntimeException | Error e) {
+            if (leios != null) leios.clear();
             transactions.blockSelectionFailed();
             throw e;
+        } finally {
+            if (finishing) leios.clear();
         }
     }
 
@@ -284,23 +348,27 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
      * stores; it is only tried here, so a header store waiting for a rollback (which enters this write section)
      * never waits on this producer ({@link CanonicalStateGate#chainExtensionLock()}).
      */
-    private void storeOnUnchangedTip(CanonicalStateGate.WriteSection section, long slot, ChainTip tip,
-                                     DevnetBlockBuilder.BlockBuildResult result) {
+    private BlockAppliedEvent storeOnUnchangedTip(CanonicalStateGate.WriteSection section, long slot, ChainTip tip,
+                                     BlockProducerHelper.Candidate candidate, DijkstraFollower ledger) {
         Lock extension = CanonicalStateGate.of(chainState).chainExtensionLock();
         if (!extension.tryLock()) {
             throw BlockProducerHelper.discardBuiltBlock(section, blockBuilder, slot);
         }
         try {
-            ChainTip current = chainState.getTip();
-            if (current == null || !Arrays.equals(current.getBlockHash(), tip.getBlockHash())
-                    || !readiness.isCaughtUp(current)) {
+            if (!stillCaughtUpOn(tip)) {
                 throw BlockProducerHelper.discardBuiltBlock(section, blockBuilder, slot);
             }
             recordForgedSlot(section, slot);
-            BlockProducerHelper.storeProducedBlock(chainState, blockBuilder, result);
+            return candidate.commit(chainState, blockBuilder, ledger);
         } finally {
             extension.unlock();
         }
+    }
+
+    private boolean stillCaughtUpOn(ChainTip tip) {
+        ChainTip current = chainState.getTip();
+        return current != null && Arrays.equals(current.getBlockHash(), tip.getBlockHash())
+                && readiness.isCaughtUp(current);
     }
 
     /** Persists {@code slot} as forged before its block is stored, so it is durable before it can be served. */

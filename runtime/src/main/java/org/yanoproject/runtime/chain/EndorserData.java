@@ -50,6 +50,17 @@ final class EndorserData {
         this.transactions = transactions;
     }
 
+    static EndorserData pending(RawHeader parent, byte[] references, List<byte[]> transactions) {
+        var bytes = ByteBuffer.allocate(transactions.stream().mapToInt(tx -> tx.length).reduce(0, Math::addExact));
+        transactions.forEach(bytes::put);
+        var refs = references.clone();
+        return new EndorserData(parent, refs, readTransactions(parent, refs, bytes.flip()));
+    }
+
+    boolean announcedBy(byte[] hash) {
+        return Arrays.equals(parent.hash(), hash);
+    }
+
     LeiosPoint point() {
         return point;
     }

@@ -13,11 +13,13 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBloc
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBlockTxsOffer;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosNotificationRequestNext;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgQuit;
+import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosVotes;
 import io.netty.channel.Channel;
 import org.yanoproject.runtime.chain.EndorserStore;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.function.LongUnaryOperator;
 
@@ -34,7 +36,7 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
     private final Executor worker;
     private final int referenceBytes;
     private LeiosPoint latest;
-    private enum Stage { ANNOUNCEMENT, BODY, TRANSACTIONS }
+    private enum Stage { ANNOUNCEMENT, BODY, TRANSACTIONS, VOTE }
     private Stage stage = Stage.ANNOUNCEMENT;
     private LeiosPoint current;
     private boolean reading;
@@ -44,6 +46,7 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
     private boolean checkingTip;
     private boolean tipChanged;
     private LeiosPoint lastOffered;
+    private LeiosPoint lastVoted;
 
     public LeiosNotifyResponder(EndorserStore store, Executor worker, int referenceBytes,
                                 LongUnaryOperator slotToUnixTime) {
@@ -78,9 +81,15 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
 
     private void checkTip() {
         try {
-            var point = store.certifiedTip().orElse(null);
+            var point = store.availableTip().orElse(null);
+            boolean voting = point != null && store.pendingVote(point).isPresent();
             synchronized (this) {
-                if (point != null && latest == null && !reading) offer(point);
+                if (point == null || latest != null || reading || current != null || quitting || isDone()) return;
+                if (voting && point.equals(lastOffered) && !point.equals(lastVoted)) {
+                    current = point;
+                    stage = Stage.VOTE;
+                    dispatch();
+                } else offer(point);
             }
         } catch (RuntimeException unavailable) {
             synchronized (this) {
@@ -178,7 +187,16 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
                 return;
             }
             // Recheck the selected companion for each credit, including after rollback or pruning.
-            if (next == Stage.ANNOUNCEMENT) {
+            if (next == Stage.VOTE) {
+                var vote = store.pendingVote(point);
+                if (vote.isPresent()) ready(point, new MsgLeiosVotes(List.of(vote.get())));
+                else synchronized (this) {
+                    reading = false;
+                    current = null;
+                    stage = Stage.ANNOUNCEMENT;
+                    onNewDataAvailable();
+                }
+            } else if (next == Stage.ANNOUNCEMENT) {
                 ready(point, new MsgLeiosBlockAnnouncement(store.announcement(point)));
             } else {
                 var refs = store.references(new MsgLeiosBlockRequest(point), referenceBytes);
@@ -203,7 +221,8 @@ public final class LeiosNotifyResponder extends LeiosResponder<LeiosNotifyAgentL
                 stage = Stage.BODY;
             }
             case BODY -> stage = Stage.TRANSACTIONS;
-            case TRANSACTIONS -> {
+            case TRANSACTIONS, VOTE -> {
+                if (stage == Stage.VOTE) lastVoted = point;
                 current = null;
                 stage = Stage.ANNOUNCEMENT;
             }

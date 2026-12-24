@@ -32,6 +32,50 @@ Report epochs 0, 1 and 2 from `runs/haskell-dijkstra-devnet-*/`, including
 the payment, rejected replay and post-restart output. Both scenarios use
 the [11.3.0 template](https://github.com/IntersectMBO/cardano-node/blob/7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917/configuration/cardano/testnet-template-dijkstra.json).
 
+For JVM Leios production select the exact roles being tested.
+
+```bash
+qa/release-qa.sh --only haskell-dijkstra-leios-jvm,haskell-dijkstra-multi-jvm,haskell-dijkstra-mixed-jvm
+qa/release-qa.sh --only haskell-dijkstra-live-jvm,haskell-dijkstra-dual-jvm,haskell-dijkstra-cross-jvm
+qa/release-qa.sh --only haskell-dijkstra-fork-issuer-jvm
+qa/release-qa.sh --only haskell-dijkstra-fork-batch-jvm,haskell-dijkstra-fork-batch-native
+```
+
+For fork-issuer, fork-batch and fork-leios, check the same Yano producer behind the Haskell relay.
+Require exact Yano block hashes in the relay's selected chain in both
+Conway and Dijkstra, and propagation upstream after the fork. For fork-batch require two independently signed children per
+batch, rejection of both replays and matching outputs by child ID on 11.3.0.
+Check the proposal and ratification, the deposit refund, all reward balances
+and the two parent fees at epoch three. Keep SDK compatibility on Conway.
+Use `./gradlew :testkit:test :testkit-ccl:test` for embedded PV12 client checks.
+
+For direct PV12 runs report the role
+matrix in `qa/dijkstra.md`. Require an EB transaction on both
+Yano nodes and the same certified hash on the 11.3.0 chain. Check the replay,
+epoch checkpoints through epoch five and post-restart UTxO. For multi,
+check through epoch nine. Require certification before and after BLS
+rotation, ordinary inclusion during the outage, and the same pool and
+voting history after the second voter comes back. For dual and
+cross runs verify each independent issuer produced blocks. Keep any
+ordinary preemptions separate from the certificate proof. Retain failures
+and report incomplete qualification. These fixtures use private keys only.
+
+For native coverage select any of the six direct PV12 jobs with the
+`-native` suffix. Multi must refuse startup with a missing vote journal and
+recover with the original journal. Require HTTP 503 and Yano status DOWN
+in `missing-journal-health.json` during the outage. Diagnostics stay
+available. For certification after enactment use
+
+```bash
+qa/release-qa.sh --only haskell-dijkstra-fork-leios-jvm,haskell-dijkstra-fork-leios-native
+```
+
+For fork-leios, check magic 4242, validation starting in Conway, Yano
+production on both sides, no premature voting, and no Yano restart.
+Verify that the independent receiver adopted the certifying hash and
+the epoch-six UTxO agrees. Use `test-leios-partition` to switch branches during
+voting and `test-leios-rollback` for deterministic replay and restart tests.
+
 For one runtime select its ID. For the companion forced-fork control and
 offline ledger tests use `qa/release-qa.sh --categories dijkstra`. The forced
 control retains PV10. Only the governance run proves enactment of PV12.
@@ -45,5 +89,5 @@ directory. Report the pinned revision, both Conway checkpoints, the Dijkstra
 transition and subsequent boundary, transaction and replay verdicts, and
 paths to the HTML and Markdown reports. For failures inspect the producer,
 Yano and receiver logs in order. Record the first divergent epoch, block
-and field. This scenario uses ordinary blocks. Certified Leios traffic
-requires separate Musashi evidence.
+and field. The sync job uses ordinary blocks. Record private
+certification and public Musashi evidence separately.

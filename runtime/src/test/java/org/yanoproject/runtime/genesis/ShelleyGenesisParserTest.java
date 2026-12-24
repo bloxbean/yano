@@ -177,7 +177,7 @@ class ShelleyGenesisParserTest {
                         "owners": [],
                         "pledge": 0,
                         "publicKey": "%s",
-                        "relays": [],
+                        "relays": [{"single host address": {"IPv4": "192.0.2.1", "IPv6": "2001:db8::1", "port": 3001}}],
                         "rewardAccount": {
                           "credential": {
                             "keyHash": "%s"
@@ -203,6 +203,10 @@ class ShelleyGenesisParserTest {
             assertThat(data.bootstrap().delegations()).hasSize(1);
 
             var pool = data.bootstrap().pools().get(0);
+            assertThat(pool.relays()).singleElement().satisfies(relay -> {
+                assertThat(relay.host()).isEqualTo("192.0.2.1");
+                assertThat(relay.ipv6()).isEqualTo("2001:db8::1");
+            });
             assertThat(pool.poolHash()).isEqualTo(poolHash);
             assertThat(pool.cost()).isEqualTo(BigInteger.valueOf(340_000_000));
             assertThat(pool.marginNumerator()).isEqualTo(BigInteger.valueOf(2));

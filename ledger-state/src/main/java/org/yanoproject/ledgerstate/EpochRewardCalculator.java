@@ -824,8 +824,13 @@ public class EpochRewardCalculator {
                 firstBabbageEpoch = 0;
             }
         }
-        if (firstBabbageEpoch == null
-                || firstBabbageEpoch == networkConfig.getVasilHardforkEpoch()) {
+        // cf-rewards suppresses member rewards paid to a pool's reward account before Allegra.
+        // A chain starting in Babbage or later already uses cumulative rewards from epoch zero.
+        int allegra = networkConfig.getAllegraHardforkEpoch();
+        if (Integer.valueOf(0).equals(firstBabbageEpoch) && isCustomNetwork(networkConfig.getNetworkMagic()))
+            allegra = 0;
+        if (firstBabbageEpoch == null || (firstBabbageEpoch == networkConfig.getVasilHardforkEpoch()
+                && allegra == networkConfig.getAllegraHardforkEpoch())) {
             return networkConfig;
         }
 
@@ -835,10 +840,10 @@ public class EpochRewardCalculator {
                     firstBabbageEpoch, networkConfig.getVasilHardforkEpoch());
             loggedEffectiveVasilHardforkEpoch = firstBabbageEpoch;
         }
-        return copyWithVasilHardforkEpoch(networkConfig, firstBabbageEpoch);
+        return copyWithRewardEpochs(networkConfig, allegra, firstBabbageEpoch);
     }
 
-    private NetworkConfig copyWithVasilHardforkEpoch(NetworkConfig original, int vasilHardforkEpoch) {
+    private NetworkConfig copyWithRewardEpochs(NetworkConfig original, int allegraHardforkEpoch, int vasilHardforkEpoch) {
         return NetworkConfig.builder()
                 .networkMagic(original.getNetworkMagic())
                 .totalLovelace(original.getTotalLovelace())
@@ -849,7 +854,7 @@ public class EpochRewardCalculator {
                 .shelleyInitialUtxo(original.getShelleyInitialUtxo())
                 .genesisConfigSecurityParameter(original.getGenesisConfigSecurityParameter())
                 .shelleyStartEpoch(original.getShelleyStartEpoch())
-                .allegraHardforkEpoch(original.getAllegraHardforkEpoch())
+                .allegraHardforkEpoch(allegraHardforkEpoch)
                 .vasilHardforkEpoch(vasilHardforkEpoch)
                 .bootstrapAddressAmount(original.getBootstrapAddressAmount())
                 .activeSlotCoefficient(original.getActiveSlotCoefficient())

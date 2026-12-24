@@ -8,6 +8,8 @@ import java.math.BigInteger;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosRawCbor;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.CanonicalBlockReference;
 import org.yanoproject.api.ByronEpochBoundaryReference;
@@ -24,6 +26,7 @@ import org.yanoproject.runtime.db.RocksDbContext;
 import org.yanoproject.api.archive.ProjectionCfNames;
 import org.yanoproject.runtime.db.RocksDbSupplier;
 import org.yanoproject.runtime.db.UtxoCfNames;
+import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGateOwner;
 import org.yanoproject.runtime.wallet.WalletIndexCf;
@@ -33,6 +36,7 @@ import org.rocksdb.*;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.time.Instant;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
@@ -68,6 +72,7 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
     private static final byte[] HEADER_TIP_KEY = "header_tip".getBytes(StandardCharsets.UTF_8);
     private static final byte[] EPOCH_NONCE_STATE_KEY = "epoch_nonce_state".getBytes(StandardCharsets.UTF_8);
     // Not chain data: a rollback leaves it alone, a rollback to origin clears it (see ForgedSlotStore).
+    private static final byte[] VOTING_JOURNAL_KEY = "voting_journal".getBytes(StandardCharsets.UTF_8);
     private static final byte[] LAST_FORGED_SLOT_KEY = "last_forged_slot".getBytes(StandardCharsets.UTF_8);
     private static final String LEGACY_PROJ_BYRON_UTXO = "proj_byron_utxo";
     private final Object lastForgedSlotLock = new Object();
@@ -80,6 +85,45 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
             Long.getLong(YanoPropertyKeys.Chain.RECOVERY_HEADER_SCAN_BLOCKS, 100_000L);
 
     private RocksDB db;
+    // One volatile election outside RocksDB. A restart resumes from the durable RB and never re-votes.
+    private EndorserData pendingEndorser;
+    private LeiosRawCbor pendingVote;
+    private Instant voteUntil;
+
+    public synchronized void offerEndorser(byte[] hash, byte[] references, List<byte[]> transactions) {
+        var tip = getTip();
+        if (tip == null || !Arrays.equals(tip.getBlockHash(), hash))
+            throw new IllegalArgumentException("Announcement is not the selected tip");
+        var parent = RawBlock.of(getBlock(hash)).rawHeader();
+        pendingEndorser = EndorserData.pending(parent, references, transactions);
+        pendingVote = null;
+    }
+
+    public synchronized void offerVote(byte[] hash, LeiosRawCbor vote, Instant deadline) {
+        if (pendingEndorser().filter(data -> data.announcedBy(hash)).isEmpty())
+            throw new IllegalStateException("Voting for a stale announcement");
+        voteUntil = deadline;
+        pendingVote = vote;
+    }
+
+    public synchronized void clearElection() {
+        pendingEndorser = null;
+        pendingVote = null;
+    }
+
+    @Override public synchronized Optional<EndorserData> pendingEndorser() {
+        if (pendingEndorser == null) return Optional.empty();
+        var tip = getTip();
+        var head = getHeaderTip();
+        return tip != null && head != null && pendingEndorser.announcedBy(tip.getBlockHash())
+                && pendingEndorser.announcedBy(head.getBlockHash()) ? Optional.of(pendingEndorser) : Optional.empty();
+    }
+
+    @Override public synchronized Optional<LeiosRawCbor> pendingVote(LeiosPoint point) {
+        if (pendingVote == null || !Instant.now().isBefore(voteUntil)) return Optional.empty();
+        return pendingEndorser().filter(data -> data.point().equals(point)).map(data -> pendingVote);
+    }
+
     private final CanonicalMutationSequence mutationSequence = new CanonicalMutationSequence();
     private Cache sharedBlockCache;
     private WriteBufferManager sharedWriteBufferManager;
@@ -973,6 +1017,11 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         mutationSequence.begin();
         try {
             rollbackToUnsequenced(target);
+            // Never resurrect a withdrawn offer if the same announcing block is selected again.
+            // The durable voting reservation lives outside the rollback domain.
+            if (pendingEndorser != null && pendingEndorser.point().getSlot() > target.getSlot()) {
+                clearElection();
+            }
             canonicalStateGate.eraBoundary().rollback(target.getHash() == null ? -1 : target.getSlot());
         } finally {
             mutationSequence.end();
@@ -1023,10 +1072,11 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         rollbackTo(target);
     }
 
-    public void rollbackToOrigin() {
+    public synchronized void rollbackToOrigin() {
         mutationSequence.begin();
         try {
             rollbackToOriginUnsequenced();
+            clearElection();
             canonicalStateGate.eraBoundary().rollback(-1);
         } finally {
             mutationSequence.end();
@@ -2009,7 +2059,20 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         });
     }
 
-    // --- Era start slot tracking ---
+    /** Claim voting history once, before opening the signer. Chain rollback must never clear this marker. */
+    public synchronized boolean claimVotingJournal(boolean missing) throws RocksDBException {
+        if (db.get(metadataHandle, VOTING_JOURNAL_KEY) != null) return false;
+        if (missing) {
+            var tip = getTip();
+            if (getEraStartSlot(Era.Dijkstra.value).isPresent() || (tip != null
+                    && !Long.valueOf(Era.Conway.value).equals(EraBoundary.envelopeIndex(getBlock(tip.getBlockHash())))))
+                throw new IllegalStateException("A new voting journal requires an empty chain or a Conway tip");
+        }
+        try (var sync = new WriteOptions().setSync(true)) {
+            db.put(metadataHandle, sync, VOTING_JOURNAL_KEY, new byte[]{1});
+        }
+        return missing;
+    }
 
     // --- ForgedSlotStore implementation ---
 

@@ -793,7 +793,7 @@ class JavaEngineFactoriesTest {
         var candidate = new TxValidationRequest(wire, base, env, TxValidationRequest.Rule.LEDGER,
                 TxValidationRequest.Origin.BLOCK_BUILD, null);
         assertThat(EngineTestSupport.names(engine.validate(candidate))).containsExactly("ENGINE.EraNotSupported");
-        engine.enableDijkstraDevnet();
+        engine.enableDijkstraBlockSelection();
         assertThat(engine.validate(candidate)).isInstanceOf(TxValidationOutcome.Valid.class);
         assertThat(engine.validate(new TxValidationRequest(bytes, base, env, candidate.rule(),
                 candidate.origin(), null)).isValid()).isFalse();

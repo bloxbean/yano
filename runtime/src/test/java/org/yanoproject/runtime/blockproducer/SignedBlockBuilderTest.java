@@ -27,6 +27,7 @@ import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
+import org.yanoproject.runtime.sync.validation.ShelleyHeaderView;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -34,6 +35,8 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
@@ -118,6 +121,40 @@ class SignedBlockBuilderTest {
     }
 
     @Test
+    void rejectsVrfCredentialsBelongingToAnotherPool() {
+        var writer = isolatedDijkstraBuilder();
+        byte[] publicKey = Arrays.copyOfRange(keys.getVrfSkey(), 32, 64);
+        writer.requireRegisteredVrf(HexUtil.encodeHexString(Blake2bUtil.blake2bHash256(publicKey)));
+        publicKey[0] ^= 1;
+        String otherPoolKey = HexUtil.encodeHexString(Blake2bUtil.blake2bHash256(publicKey));
+        assertThrows(IllegalStateException.class, () -> writer.requireRegisteredVrf(otherPoolKey));
+    }
+
+    @Test
+    void praosTiebreakerAppliesOnBothSidesOfTheFork() {
+        checkPraosSiblings(createFreshBuilder(), SignedBlockBuilderTest::createFreshBuilder);
+        checkPraosSiblings(isolatedDijkstraBuilder(), SignedBlockBuilderTest::isolatedDijkstraBuilder);
+        checkPraosSiblings(createFreshBuilder(), SignedBlockBuilderTest::isolatedDijkstraBuilder);
+    }
+
+    private void checkPraosSiblings(SignedBlockBuilder local, Supplier<SignedBlockBuilder> writer) {
+        var first = RawBlock.of(local.buildBlock(1, 10, new byte[32], List.of()).blockCbor());
+        var other = RawBlock.of(writer.get().buildBlock(1, 15, new byte[32], List.of()).blockCbor());
+        var late = RawBlock.of(writer.get().buildBlock(1, 16, new byte[32], List.of()).blockCbor());
+        var a = first.header().bytes();
+        var b = other.header().bytes();
+        var c = late.header().bytes();
+        int order = Arrays.compareUnsigned(first.rawHeader().vrfResult().orElseThrow().output(),
+                other.rawHeader().vrfResult().orElseThrow().output());
+        assertThat(order).isNotZero();
+        assertThat(ShelleyHeaderView.preferPraosSibling(a, b)).isEqualTo(order > 0);
+        assertThat(ShelleyHeaderView.preferPraosSibling(b, a)).isEqualTo(order < 0);
+        assertThat(ShelleyHeaderView.preferPraosSibling(a, a)).isFalse();
+        assertThat(ShelleyHeaderView.preferPraosSibling(a, c)).isFalse();
+        assertThat(ShelleyHeaderView.preferPraosSibling(c, a)).isFalse();
+    }
+
+    @Test
     void certifierIsEmptyAndVerifiesWithTheSameCommitteeAndHeaderReader(@TempDir Path dir) throws Exception {
         var parent = LeiosVoteFixture.read(31395);
         var key = LeiosVoteFixture.secret(1);
@@ -145,6 +182,56 @@ class SignedBlockBuilderTest {
         int period = (int) (header.slot() / SLOTS_PER_KES_PERIOD - keys.getOpCert().getKesPeriod());
         assertTrue(CryptoExtConfiguration.INSTANCE.getKesVerifier()
                 .verify(header.bodySignature(), header.bodySpan().bytes(), vk, period));
+        writer.rollbackPendingNonceState();
+    }
+
+    @Test
+    void restartAndClockCorrectionCannotSignACompetingAnnouncement(@TempDir Path dir) throws Exception {
+        var key = LeiosVoteFixture.secret(1);
+        var pool = LeiosVoteFixture.candidate("11", key, key);
+        var committee = new LeiosCommittee(new LeiosStakeSnapshot(6, 2, 1, List.of(pool)));
+        var params = LeiosVoteFixture.enactedParameters();
+        var txs = LeiosVoteFixture.transactions31396();
+        var original = RawBlock.of(isolatedDijkstraBuilder().buildAnnouncingBlock(1, 1, new byte[32],
+                EndorserCandidate.references(txs, params), null).blockCbor());
+        var competing = RawBlock.of(isolatedDijkstraBuilder().buildAnnouncingBlock(1, 1, new byte[32],
+                EndorserCandidate.references(txs.reversed(), params), null).blockCbor());
+        assertThat(original.rawHeader().hash()).isNotEqualTo(competing.rawHeader().hash());
+        var window = LeiosVoteSigner.Window.at(Instant.EPOCH, params);
+        var clock = new AtomicReference<>(window.opens().minusNanos(1));
+        var path = dir.resolve("votes");
+        try (var signer = LeiosVoteSigner.initialize(path, new byte[32], clock::get)) {
+            assertThrows(IllegalStateException.class, () -> signer.vote(pool.poolId(), key, committee,
+                    slot -> 6, window, original, txs, params));
+            clock.set(window.closes().minusNanos(1));
+            signer.vote(pool.poolId(), key, committee, slot -> 6, window, original, txs, params);
+        }
+        clock.set(window.opens());
+        try (var signer = LeiosVoteSigner.reopen(path, new byte[32], clock::get)) {
+            var error = assertThrows(IllegalStateException.class, () -> signer.vote(pool.poolId(), key, committee,
+                    slot -> 6, window, competing, txs.reversed(), params));
+            assertThat(error).hasMessageContaining("already reserved");
+        }
+    }
+
+    @Test
+    void signedAnnouncementCommitsToOrderedReferencesWithoutExecutingTheTransactions() throws Exception {
+        var writer = isolatedDijkstraBuilder();
+        var refs = EndorserCandidate.references(LeiosVoteFixture.transactions31396(), LeiosVoteFixture.enactedParameters());
+        var result = writer.buildAnnouncingBlock(1, 1, new byte[32], refs, null);
+        var raw = DijkstraBody.verify(result.blockCbor(), HexUtil.encodeHexString(result.blockHash()));
+        var header = raw.rawHeader();
+        assertThat(raw.txCount()).isZero();
+        assertThat(header.leiosCertInBody()).contains(false);
+        var commitment = header.ebReferencesAnnouncement().orElseThrow();
+        assertThat(commitment.hash()).isEqualTo(refs.hash());
+        assertThat(commitment.size()).isEqualTo(refs.span().length());
+        var key = new Sum6KesSigner().deriveVerificationKey(keys.getKesSkey());
+        var message = header.bodySpan().bytes();
+        var verifier = CryptoExtConfiguration.INSTANCE.getKesVerifier();
+        assertTrue(verifier.verify(header.bodySignature(), message, key, 0));
+        message[message.length - 1] ^= 1;
+        assertFalse(verifier.verify(header.bodySignature(), message, key, 0));
         writer.rollbackPendingNonceState();
     }
 

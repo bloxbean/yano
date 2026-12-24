@@ -119,7 +119,8 @@ public class PipelineDataListener implements BlockChainDataListener {
         this.ledgerGeneration = ledgerGeneration;
         // An upstream header that competes with a local block rolls back through the RollBackward path.
         if (headerSyncManager != null) {
-            headerSyncManager.setForkRollback(this::onRollback);
+            headerSyncManager.setForkRollback(this::onRollback,
+                    bodyFetchManager != null && bodyFetchManager.dijkstraFollower() != null);
         }
 
         log.info("PipelineDataListener initialized for parallel header/body processing");
@@ -495,6 +496,8 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void onRollback(Point point) {
+        // The peer abandoned its losing sibling. Our selected chain never contained that block.
+        if (headerSyncManager != null && headerSyncManager.discardSibling(point)) return;
         enterRollbackCallback();
         try {
             lastAdmittedTransitionEpoch.set(-1);

@@ -10,6 +10,16 @@ yano:
     vrf-skey-file: config/keys/vrf.skey
     kes-skey-file: config/keys/kes.skey
     opcert-file: config/keys/opcert.cert
+#  # Optional Leios signing. See qa/dijkstra.md for journal and registration requirements.
+#    bls-skey-file: config/keys/bls.skey
+#  upstream:
+#    validation:
+#      level: praos-ledger
+#      opcert-counter-mode: strict
+#  # Install the official file and pin for this network before the governance fork.
+#  genesis:
+#    dijkstra-genesis-file: ${YANO_GENESIS_DIJKSTRA_GENESIS_FILE}
+#    dijkstra-genesis-hash: ${YANO_GENESIS_DIJKSTRA_GENESIS_HASH}
 #  # Follow your own relay instead of the network profile's default upstream.
 #  remote:
 #    host: 127.0.0.1
