@@ -1,8 +1,10 @@
 package org.yanoproject.runtime.blockproducer;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.yanoproject.api.EpochParamProvider;
+import org.yanoproject.api.model.DijkstraProtocolParams;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
 import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.util.CostModelUtil;
@@ -215,7 +217,7 @@ public class ProtocolParamsMapper {
         JsonNode protocolVersion = node(root, "protocolVersion", "protocol_version");
         Integer major = protocolVersion != null ? intValue(protocolVersion, "major")
                 : intValue(root, "protocolMajorVer", "protocol_major_ver");
-        if (Integer.valueOf(12).equals(major)) {
+        if (major != null && major >= 12) {
             root = MAPPER.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(json);
         }
         JsonNode executionUnitPrices = node(root, "executionUnitPrices", "execution_unit_prices");
@@ -329,16 +331,73 @@ public class ProtocolParamsMapper {
                 bigIntegerValue(root, "dRepDeposit", "drepDeposit", "drep_deposit"),
                 intValue(root, "dRepActivity", "drepActivity", "drep_activity"),
                 bigDecimalValue(root, "minFeeRefScriptCostPerByte", "min_fee_ref_script_cost_per_byte"),
-                Integer.valueOf(12).equals(major) ? referenceScripts(root) : null
+                Integer.valueOf(12).equals(major) ? referenceScripts(root) : null,
+                major != null && major >= 12 ? dijkstraParams(root) : null
         );
+    }
+
+    private static DijkstraProtocolParams dijkstraParams(JsonNode root) {
+        var units = node(root, "maxEndorserBlockExecutionUnits", "max_endorser_block_execution_units");
+        return new DijkstraProtocolParams(
+                longValue(root, "maxRefScriptSizePerBlock", "max_ref_script_size_per_block"),
+                longValue(root, "maxRefScriptSizePerTx", "max_ref_script_size_per_tx"),
+                longValue(root, "refScriptCostStride", "ref_script_cost_stride"),
+                dijkstraRatio(root, "refScriptCostMultiplier", "ref_script_cost_multiplier"),
+                dijkstraRatio(root, "maxPledgeLeverage", "max_pledge_leverage"),
+                dijkstraRatio(root, "minPoolMargin", "min_pool_margin"),
+                longValue(root, "leiosAnnouncementPeriodLength", "leios_announcement_period_length"),
+                longValue(root, "leiosVotePeriodLength", "leios_vote_period_length"),
+                longValue(root, "leiosDiffusionPeriodLength", "leios_diffusion_period_length"),
+                intValue(root, "leiosCommitteeSize", "leios_committee_size"),
+                dijkstraRatio(root, "leiosQuorumStakeThreshold", "leios_quorum_stake_threshold"),
+                longValue(root, "maxEndorserBlockReferencesSize", "max_endorser_block_references_size"),
+                longValue(root, "maxEndorserBlockTxsSize", "max_endorser_block_txs_size"),
+                units != null ? bigIntegerValue(units, "memory", "mem")
+                        : bigIntegerValue(root, "maxEndorserBlockExMem", "max_endorser_block_ex_mem"),
+                units != null ? bigIntegerValue(units, "steps", "step")
+                        : bigIntegerValue(root, "maxEndorserBlockExSteps", "max_endorser_block_ex_steps"),
+                longValue(root, "maxRefScriptSizePerEndorserBlock", "max_ref_script_size_per_endorser_block"),
+                bigIntegerValue(root, "perasMinCandidateBlockAge", "peras_min_candidate_block_age"),
+                dijkstraRatio(root, "perasHealingFactor", "peras_healing_factor"),
+                intValue(root, "perasCertBoost", "peras_cert_boost"),
+                intValue(root, "perasTargetCommitteeSize", "peras_target_committee_size"),
+                longValue(root, "perasBootstrapRound", "peras_bootstrap_round"),
+                dijkstraRatio(root, "perasQuorumThresholdSafetyMargin", "peras_quorum_threshold_safety_margin"),
+                bigIntegerValue(root, "refInputsCostPerMultiAssetByte", "ref_inputs_cost_per_multi_asset_byte"),
+                bigIntegerValue(root, "refInputsCostPerMultiAssetPolicy", "ref_inputs_cost_per_multi_asset_policy"),
+                bigIntegerValue(root, "refInputsCostPerDatumByte", "ref_inputs_cost_per_datum_byte"));
     }
 
     private static ReferenceScriptParams referenceScripts(JsonNode root) {
         var limit = bigDecimalValue(root, "maxRefScriptSizePerTx", "max_ref_script_size_per_tx");
         var stride = bigDecimalValue(root, "refScriptCostStride", "ref_script_cost_stride");
-        var factor = bigDecimalValue(root, "refScriptCostMultiplier", "ref_script_cost_multiplier");
+        var factor = node(root, "refScriptCostMultiplier", "ref_script_cost_multiplier");
         if (limit == null || stride == null || factor == null) return null;
-        return ReferenceScriptParams.decimal(limit.longValueExact(), stride.longValueExact(), factor);
+        if (factor.isObject()) {
+            var exact = fraction(factor);
+            return new ReferenceScriptParams(limit.longValueExact(), stride.longValueExact(),
+                    exact.getNumerator(), exact.getDenominator());
+        }
+        return ReferenceScriptParams.decimal(limit.longValueExact(), stride.longValueExact(),
+                bigDecimalValue(root, "refScriptCostMultiplier", "ref_script_cost_multiplier"));
+    }
+
+    // BaseTypes.hs encodes a non-terminating bounded ratio as an Aeson Rational object.
+    // REST uses the same decimal projection as the tracker. Keep validation's exact factor above.
+    private static BigDecimal dijkstraRatio(JsonNode root, String... names) {
+        var value = node(root, names);
+        return value != null && value.isObject() ? fraction(value).safeRatio() : bigDecimalValue(root, names);
+    }
+
+    private static NonNegativeInterval fraction(JsonNode value) {
+        var numerator = value.required("numerator");
+        var denominator = value.required("denominator");
+        if (!numerator.isIntegralNumber() || !denominator.isIntegralNumber()
+                || numerator.bigIntegerValue().signum() < 0 || denominator.bigIntegerValue().signum() <= 0
+                || numerator.bigIntegerValue().bitLength() > 64 || denominator.bigIntegerValue().bitLength() > 64) {
+            throw new IllegalArgumentException("Invalid Dijkstra protocol parameter fraction");
+        }
+        return new NonNegativeInterval(numerator.bigIntegerValue(), denominator.bigIntegerValue());
     }
 
     public static ProtocolParams fromSnapshot(ProtocolParamsSnapshot snapshot) {
@@ -547,6 +606,11 @@ public class ProtocolParamsMapper {
     private static Map<String, Object> objectMap(JsonNode node) {
         if (node == null || !node.isObject()) return null;
         return MAPPER.convertValue(node, MAP_TYPE);
+    }
+
+    private static Long longValue(JsonNode root, String... names) {
+        var value = bigDecimalValue(root, names);
+        return value == null ? null : value.longValueExact();
     }
 
     private static Integer intValue(JsonNode root, String... names) {

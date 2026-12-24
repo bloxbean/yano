@@ -58,6 +58,25 @@ class ProtocolParamsMapperTest {
     }
 
     @Test
+    void dijkstraNodeFractionsRetainTheExactFeeTierAndProjectNonTerminatingRates() throws IOException {
+        String json = """
+                {"protocolVersion":{"major":12,"minor":0},"maxRefScriptSizePerTx":204800,
+                 "refScriptCostStride":25600,"refScriptCostMultiplier":{"numerator":4,"denominator":3},
+                 "maxPledgeLeverage":{"numerator":7,"denominator":3},
+                 "minPoolMargin":{"numerator":1,"denominator":30},"perasBootstrapRound":0}
+                """;
+        var snapshot = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json, 7);
+        assertEquals(BigInteger.valueOf(4), snapshot.referenceScripts().numerator());
+        assertEquals(BigInteger.valueOf(3), snapshot.referenceScripts().denominator());
+        assertEquals(new BigDecimal("1.3333333333333333333333333333333333"), snapshot.dijkstra().refScriptCostMultiplier());
+        assertEquals(new BigDecimal("2.3333333333333333333333333333333333"), snapshot.dijkstra().maxPledgeLeverage());
+        assertEquals(new BigDecimal("0.033333333333333333333333333333333333"), snapshot.dijkstra().minPoolMargin());
+        assertEquals(0L, snapshot.dijkstra().perasBootstrapRound());
+        assertThrows(IllegalArgumentException.class, () -> ProtocolParamsMapper.fromNodeProtocolParamSnapshot(
+                json.replace("30}", "0}"), 7));
+    }
+
+    @Test
     void refusesToRoundAnEnactedRatioThatCclCannotRepresent() {
         var provider = new EpochParamProvider() {
             @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }

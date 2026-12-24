@@ -1,6 +1,8 @@
 package org.yanoproject.app.api.epochs.dto;
 
+import org.yanoproject.api.model.DijkstraProtocolParams;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -96,6 +98,9 @@ public class ProtocolParamsDto {
     private Integer drepActivity;
     private BigDecimal minFeeRefScriptCostPerByte;
 
+    @JsonUnwrapped
+    private DijkstraProtocolParams dijkstra;
+
     //To align with Blockfrost
     @JsonProperty("pvtpp_security_group")
     public BigDecimal getPvtppSecurityGroup() {
@@ -177,6 +182,7 @@ public class ProtocolParamsDto {
         dto.setDrepDeposit(snapshot.drepDeposit());
         dto.setDrepActivity(snapshot.drepActivity());
         dto.setMinFeeRefScriptCostPerByte(snapshot.minFeeRefScriptCostPerByte());
+        dto.setDijkstra(snapshot.dijkstra());
         return dto;
     }
 
