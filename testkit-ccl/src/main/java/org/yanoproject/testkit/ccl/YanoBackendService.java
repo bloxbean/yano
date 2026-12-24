@@ -291,23 +291,22 @@ public final class YanoBackendService implements BackendService {
             if (snapshot.isPresent()) {
                 return success(toCclProtocolParams(snapshot.get()));
             }
-            return getProtocolParameters();
-        }
-
-        @Override
-        public Result<ProtocolParams> getProtocolParameters() {
+            // Static devnets without epoch tracking expose only protocol-param.json.
             String json = kit.queries().protocolParameters();
             if (json == null || json.isBlank()) {
                 return Result.<ProtocolParams>error("Protocol parameters are not available").code(404);
             }
             try {
-                // The no-epoch CCL API has no snapshot key; parse the current
-                // Yano/node JSON with Yano's alias-aware protocol-parameter mapper.
                 return success(ProtocolParamsMapper.fromNodeProtocolParam(json));
             } catch (IOException e) {
                 return Result.<ProtocolParams>error("Protocol parameters could not be parsed: " + e.getMessage())
                         .code(500);
             }
+        }
+
+        @Override
+        public Result<ProtocolParams> getProtocolParameters() {
+            return getProtocolParameters(null);
         }
 
         private EpochSlotCalc epochSlotCalc() {

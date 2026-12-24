@@ -26,13 +26,12 @@ import java.util.stream.Stream;
 public final class YanoDevnetTestConfig implements AutoCloseable {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String DEVNET_RESOURCE_DIR = "genesis/devnet";
-    private static final String DEVNET_PROFILE_DIR = "config/network/devnet";
+    private static final String DIJKSTRA = "devnet-dijkstra";
     private static final List<String> DEVNET_PROFILE_FILES = List.of(
             "shelley-genesis.json",
             "byron-genesis.json",
             "alonzo-genesis.json",
             "conway-genesis.json",
-            "protocol-param.json",
             "vrf.skey",
             "kes.skey",
             "opcert.cert"
@@ -119,7 +118,7 @@ public final class YanoDevnetTestConfig implements AutoCloseable {
      */
     public Optional<Path> devnetProfileDir() {
         return storageRoot != null
-                ? Optional.of(storageRoot.resolve(DEVNET_PROFILE_DIR))
+                ? Optional.of(profileDir(storageRoot, yanoConfig))
                 : Optional.empty();
     }
 
@@ -175,6 +174,12 @@ public final class YanoDevnetTestConfig implements AutoCloseable {
          */
         public Builder yanoConfig(YanoConfig yanoConfig) {
             this.yanoConfig = YanoConfig.copyOf(Objects.requireNonNull(yanoConfig, "yanoConfig"));
+            return this;
+        }
+
+        /** Select the packaged Cardano 11.3.0 PV12 devnet instead of the default Conway profile. */
+        public Builder dijkstra() {
+            yanoConfig.setNetwork(DIJKSTRA);
             return this;
         }
 
@@ -311,7 +316,7 @@ public final class YanoDevnetTestConfig implements AutoCloseable {
                 default -> throw new IllegalStateException("Unhandled storage mode: " + storageMode);
             }
 
-            Path profileDir = copyDefaultDevnetProfile(storageRoot);
+            Path profileDir = copyDefaultDevnetProfile(storageRoot, runtimeConfig);
             if (epochLengthOverride != null) {
                 patchShelleyEpochLength(profileDir.resolve("shelley-genesis.json"), epochLengthOverride);
             }
@@ -371,15 +376,31 @@ public final class YanoDevnetTestConfig implements AutoCloseable {
                         YanoPropertyKeys.Ledger.GOVERNANCE_ENABLED, true));
     }
 
-    private static Path copyDefaultDevnetProfile(Path storageRoot) {
+    static boolean isDijkstra(YanoConfig config) {
+        return DIJKSTRA.equals(config.getNetwork());
+    }
+
+    private static Path profileDir(Path storageRoot, YanoConfig config) {
+        return storageRoot.resolve("config/network").resolve(isDijkstra(config) ? DIJKSTRA : "devnet");
+    }
+
+    private static Path copyDefaultDevnetProfile(Path storageRoot, YanoConfig config) {
         if (storageRoot == null) {
             throw new IllegalStateException("A storage root is required for file-backed devnet profile resources");
         }
-        Path targetDir = storageRoot.resolve(DEVNET_PROFILE_DIR);
+        Path targetDir = profileDir(storageRoot, config);
         try {
             Files.createDirectories(targetDir);
+            boolean dijkstra = isDijkstra(config);
             for (String fileName : DEVNET_PROFILE_FILES) {
-                copyResource(DEVNET_RESOURCE_DIR + "/" + fileName, targetDir.resolve(fileName));
+                String resources = dijkstra && fileName.endsWith("-genesis.json")
+                        ? "genesis/" + DIJKSTRA : DEVNET_RESOURCE_DIR;
+                copyResource(resources + "/" + fileName, targetDir.resolve(fileName));
+            }
+            if (dijkstra) {
+                copyResource("dijkstra/genesis-11.3.0.json", targetDir.resolve("dijkstra-genesis.json"));
+            } else {
+                copyResource(DEVNET_RESOURCE_DIR + "/protocol-param.json", targetDir.resolve("protocol-param.json"));
             }
             return targetDir;
         } catch (IOException e) {
@@ -419,7 +440,11 @@ public final class YanoDevnetTestConfig implements AutoCloseable {
         if (isBlank(config.getConwayGenesisFile())) {
             config.setConwayGenesisFile(profileDir.resolve("conway-genesis.json").toString());
         }
-        if (isBlank(config.getProtocolParametersFile())) {
+        if (isDijkstra(config)) {
+            if (isBlank(config.getDijkstraGenesisFile())) {
+                config.setDijkstraGenesisFile(profileDir.resolve("dijkstra-genesis.json").toString());
+            }
+        } else if (isBlank(config.getProtocolParametersFile())) {
             config.setProtocolParametersFile(profileDir.resolve("protocol-param.json").toString());
         }
         if (isBlank(config.getVrfSkeyFile())) {
