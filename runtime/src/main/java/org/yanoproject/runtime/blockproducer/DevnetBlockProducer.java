@@ -162,7 +162,7 @@ public class DevnetBlockProducer implements BlockProducerService {
         if (running || !(blockBuilder instanceof SignedBlockBuilder signed) || ledger.chain() != chainState
                 || !ledger.accounts().getParamTracker().startsInDijkstra())
             throw new IllegalStateException("Dijkstra devnet requires a stopped, signed producer with direct PV12 genesis");
-        signed.enableDijkstraDevnet();
+        signed.enableDijkstra();
         dijkstraDevnet = ledger;
     }
 

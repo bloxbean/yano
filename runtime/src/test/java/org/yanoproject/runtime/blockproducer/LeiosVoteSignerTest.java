@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.RocksDB;
 import org.rocksdb.RocksDBException;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
+import org.yanoproject.runtime.chain.DirectRocksDBChainState;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
 import supranational.blst.SecretKey;
@@ -35,6 +36,35 @@ class LeiosVoteSignerTest {
                                      List<byte[]> transactions) throws Exception {
         return signer.vote("11".repeat(28), secret, committee, LeiosVoteFixture::musashiEpoch, WINDOW,
                 read(31395), transactions, enactedParameters());
+    }
+
+    @Test
+    void existingConwayProducerCanEnrollOnlyOnceEvenAfterOriginRollback(@TempDir Path dir) throws Exception {
+        var votes = dir.resolve("votes");
+        var db = dir.resolve("chain").toString();
+        try (var chain = new DirectRocksDBChainState(db)) {
+            chain.forceStoreBlockHeader(network, 0L, 1L, new byte[]{1});
+            chain.forceStoreBlock(network, 0L, 1L, Files.readAllBytes(
+                    Path.of(getClass().getResource("/dijkstra/testnet-64738.cbor").toURI())));
+            LeiosVoteSigner.open(chain, votes, network, () -> START).close();
+            chain.rollbackToOrigin();
+        }
+        try (var chain = new DirectRocksDBChainState(db)) {
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("missing"), network, () -> START))
+                    .hasMessageContaining("Cannot open Leios voting journal");
+            LeiosVoteSigner.open(chain, votes, network, () -> START).close();
+        }
+    }
+
+    @Test
+    void cannotInitializeMissingHistoryOnDijkstra(@TempDir Path dir) throws Exception {
+        try (var chain = new DirectRocksDBChainState(dir.resolve("chain").toString())) {
+            chain.forceStoreBlockHeader(network, 0L, 1L, new byte[]{1});
+            chain.forceStoreBlock(network, 0L, 1L, Files.readAllBytes(
+                    Path.of(getClass().getResource("/dijkstra/testnet-64739.cbor").toURI())));
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("votes"), network, () -> START))
+                    .hasMessageContaining("Conway tip");
+        }
     }
 
     @Test

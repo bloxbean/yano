@@ -52,8 +52,9 @@ import java.util.function.Supplier;
  * <p>Two writers extend the local chain at its tip without one serializing the other through a write
  * section: the upstream header store and a slot-leader producer. {@link #chainExtensionLock()} orders them.
  * The header store holds it while it checks that a header extends the header tip and, when it does not,
- * rolls the competing local block back and stores the header; the producer only <em>tries</em> it, inside
- * its write section, before it re-checks its tip and stores a forged block. A producer therefore never
+ * rolls the competing local block back and stores the header; the producer only <em>tries</em> it before storing. When the producer
+ * crosses an epoch it also reserves extension from the boundary tick through the store, releasing
+ * the canonical write section during transaction selection. A producer therefore never
  * stores a block beside an upstream header of the same height, and never waits on a header store that is
  * itself waiting for a rollback to enter the write section.</p>
  *

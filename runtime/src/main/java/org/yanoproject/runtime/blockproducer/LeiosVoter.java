@@ -38,13 +38,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
-/** A voter on a private PV12 network. Only a fully applied ranking block starts an election. */
+/** A V16 voter on the selected PV12 chain. Only a fully applied ranking block starts an election. */
 @Slf4j
-public final class LeiosDevnetVoter implements AutoCloseable {
+public final class LeiosVoter implements AutoCloseable {
     private final DijkstraFollower ledger;
     private final PeerEndpoint upstream;
     private final Supplier<NodeServer> server;
-    private final Instant genesis;
+    private final SlotClock slots;
     private final long slotMs;
     private final SecretKey key;
     private final byte[] publicKey;
@@ -54,16 +54,16 @@ public final class LeiosDevnetVoter implements AutoCloseable {
     private volatile LeiosProducer producer;
     private volatile String latestHash;
 
-    public LeiosDevnetVoter(DijkstraFollower ledger, PeerEndpoint upstream, Supplier<NodeServer> server,
-                             Instant genesis, long slotMs, Path keyFile, Path journal, byte[] genesisHash, EventBus events) {
+    public LeiosVoter(DijkstraFollower ledger, PeerEndpoint upstream, Supplier<NodeServer> server,
+                      SlotClock slots, Path keyFile, Path journal, byte[] genesisHash, EventBus events) {
         this.ledger = ledger;
         this.upstream = upstream;
         this.server = server;
-        this.genesis = genesis;
-        this.slotMs = slotMs;
+        this.slots = slots;
+        this.slotMs = slots.slotMillis();
         this.key = LeiosVoteSigner.readKey(keyFile);
         publicKey = new P2(key).serialize();
-        signer = LeiosVoteSigner.open(ledger, journal, genesisHash, InstantSource.system());
+        signer = LeiosVoteSigner.open(ledger.chain(), journal, genesisHash, InstantSource.system());
         try {
             subscription = events.subscribe(BlockAppliedEvent.class, ctx -> onBlock(ctx.event()),
                     SubscriptionOptions.builder().build());
@@ -75,8 +75,7 @@ public final class LeiosDevnetVoter implements AutoCloseable {
 
     LeiosProducer attach(SignedBlockBuilder writer) {
         if (producer != null) throw new IllegalStateException("Leios producer already attached");
-        writer.enableDijkstraDevnet();
-        producer = new LeiosProducer(ledger, writer, genesis.toEpochMilli(), slotMs, InstantSource.system(),
+        producer = new LeiosProducer(ledger, writer, slots, InstantSource.system(),
                 List.of(upstream), key, signer);
         return producer;
     }
@@ -94,7 +93,7 @@ public final class LeiosDevnetVoter implements AutoCloseable {
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
             } catch (Exception failure) {
-                log.warn("Skipped devnet vote at slot {}", slot, failure);
+                log.warn("Skipped Leios vote at slot {}", slot, failure);
             }
         });
     }
@@ -103,7 +102,7 @@ public final class LeiosDevnetVoter implements AutoCloseable {
         var tracker = ledger.accounts().getParamTracker();
         int epoch = tracker.getEpochSlotCalc().slotToEpoch(slot);
         var params = tracker.getResolvedParams(epoch);
-        var onset = genesis.plusMillis(Math.multiplyExact(slot, slotMs));
+        var onset = Instant.ofEpochMilli(slots.slotStartMillis(slot));
         if (arrival.isBefore(onset) || arrival.isAfter(onset.plusMillis(params.getLeiosAnnouncementPeriodLength()))) return;
         var window = LeiosVoteSigner.Window.at(onset, params);
         var committee = new LeiosCommittee(ledger.accounts().leiosStakeForVotingEpoch(epoch));
@@ -154,7 +153,7 @@ public final class LeiosDevnetVoter implements AutoCloseable {
             Thread.sleep(Duration.between(Instant.now(), window.opens()));
             if (!hash.equals(latestHash)) return;
             signer.validateAndVote(ledger, pool.get(), key, committee, window, parent, txs, params);
-            log.info("Leios vote signed for slot {} by devnet voter", slot);
+            log.info("Leios vote signed for slot {} by Leios voter", slot);
             BlockProducerHelper.notifyServer(server.get());
         } finally {
             client.shutdown();

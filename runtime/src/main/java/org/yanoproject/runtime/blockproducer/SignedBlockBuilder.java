@@ -10,6 +10,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlockBody;
 import com.bloxbean.cardano.client.transaction.raw.RawEbReferences;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
+import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -38,17 +39,17 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     private final long slotsPerKESPeriod;
     private final long maxKESEvolutions;
     private PendingNonceCommit pendingNonceCommit;
-    private boolean dijkstraDevnet;
+    private boolean dijkstraEnabled;
 
-    void enableDijkstraDevnet() {
-        dijkstraDevnet = true;
+    void enableDijkstra() {
+        dijkstraEnabled = true;
     }
 
     @Override
     protected ProtocolVersion resolveProtocolVersion(long slot) {
-        if (!dijkstraDevnet) return super.resolveProtocolVersion(slot);
+        if (!dijkstraEnabled) return super.resolveProtocolVersion(slot);
         var version = protocolVersionSupplier.getProtocolVersion(slot);
-        if (version.major() != 12) throw new IllegalStateException("Expected PV12 on Dijkstra devnet");
+        if (version.major() != 12) EraBoundary.requireSupportedProtocol(version.major());
         return version;
     }
 

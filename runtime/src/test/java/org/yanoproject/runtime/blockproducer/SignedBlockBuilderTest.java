@@ -36,6 +36,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
@@ -130,21 +131,27 @@ class SignedBlockBuilderTest {
     }
 
     @Test
-    void dijkstraSiblingsUseTheSmallerVrfWithinFiveSlots() {
-        var first = RawBlock.of(isolatedDijkstraBuilder().buildBlock(1, 10, new byte[32], List.of()).blockCbor());
-        var other = RawBlock.of(isolatedDijkstraBuilder().buildBlock(1, 15, new byte[32], List.of()).blockCbor());
-        var late = RawBlock.of(isolatedDijkstraBuilder().buildBlock(1, 16, new byte[32], List.of()).blockCbor());
+    void praosTiebreakerAppliesOnBothSidesOfTheFork() {
+        checkPraosSiblings(createFreshBuilder(), SignedBlockBuilderTest::createFreshBuilder);
+        checkPraosSiblings(isolatedDijkstraBuilder(), SignedBlockBuilderTest::isolatedDijkstraBuilder);
+        checkPraosSiblings(createFreshBuilder(), SignedBlockBuilderTest::isolatedDijkstraBuilder);
+    }
+
+    private void checkPraosSiblings(SignedBlockBuilder local, Supplier<SignedBlockBuilder> writer) {
+        var first = RawBlock.of(local.buildBlock(1, 10, new byte[32], List.of()).blockCbor());
+        var other = RawBlock.of(writer.get().buildBlock(1, 15, new byte[32], List.of()).blockCbor());
+        var late = RawBlock.of(writer.get().buildBlock(1, 16, new byte[32], List.of()).blockCbor());
         var a = first.header().bytes();
         var b = other.header().bytes();
         var c = late.header().bytes();
         int order = Arrays.compareUnsigned(first.rawHeader().vrfResult().orElseThrow().output(),
                 other.rawHeader().vrfResult().orElseThrow().output());
         assertThat(order).isNotZero();
-        assertThat(ShelleyHeaderView.preferDijkstraSibling(a, b)).isEqualTo(order > 0);
-        assertThat(ShelleyHeaderView.preferDijkstraSibling(b, a)).isEqualTo(order < 0);
-        assertThat(ShelleyHeaderView.preferDijkstraSibling(a, a)).isFalse();
-        assertThat(ShelleyHeaderView.preferDijkstraSibling(a, c)).isFalse();
-        assertThat(ShelleyHeaderView.preferDijkstraSibling(c, a)).isFalse();
+        assertThat(ShelleyHeaderView.preferPraosSibling(a, b)).isEqualTo(order > 0);
+        assertThat(ShelleyHeaderView.preferPraosSibling(b, a)).isEqualTo(order < 0);
+        assertThat(ShelleyHeaderView.preferPraosSibling(a, a)).isFalse();
+        assertThat(ShelleyHeaderView.preferPraosSibling(a, c)).isFalse();
+        assertThat(ShelleyHeaderView.preferPraosSibling(c, a)).isFalse();
     }
 
     @Test

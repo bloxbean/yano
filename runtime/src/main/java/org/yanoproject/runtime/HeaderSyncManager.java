@@ -80,10 +80,16 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
      * competes with a local block fails the session (peer recovery) instead.
      */
     private volatile Consumer<Point> forkRollback;
+    private volatile boolean followDijkstra;
     private volatile Sibling sibling;
 
     /** Keep one competing validated header off the canonical chain until the peer extends or abandons it. */
     private record Sibling(Point parent, long slot, long number, String hash, byte[] bytes) {}
+
+    /** The linear store can only reconsider a competing branch while the local sibling is still the tip. */
+    public boolean hasPendingSibling() {
+        return sibling != null;
+    }
 
     boolean discardSibling(Point point) {
         var held = sibling;
@@ -353,7 +359,8 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
      * Sets the rollback used when an upstream header competes with a local block: the same path as an upstream
      * RollBackward, so that ledger state, nonce, mempool and downstream peers unwind as for any rollback.
      */
-    public void setForkRollback(Consumer<Point> forkRollback) {
+    public void setForkRollback(Consumer<Point> forkRollback, boolean followDijkstra) {
+        this.followDijkstra = followDijkstra;
         this.forkRollback = forkRollback;
     }
 
@@ -363,7 +370,7 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
      * <p>The chain store is linear by block number, so a header must extend the header tip. During sync it always
      * does: an upstream RollBackward moves the tip before the next header arrives. It does not when this node
      * forged a block the upstream does not have: the upstream's next header then follows an earlier local block.
-     * A private Dijkstra issuer resolves an equal-height sibling of its own block by the Praos tiebreaker.
+     * A producer following the Conway to Dijkstra fork resolves an equal-height sibling of its own block by the Praos tiebreaker.
      * Otherwise the single trusted upstream wins and the local chain is rolled back to the
      * header's parent through {@link #forkRollback}, then the header is stored. A parent that is not on the local
      * chain fails the session for peer recovery, and nothing is stored. A header that is already on the local
@@ -383,14 +390,14 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
             var held = sibling;
             sibling = null;
             if (held != null && held.hash().equalsIgnoreCase(prevHash)) {
-                if (!dijkstra || blockNumber != held.number() + 1 || headerTip == null
+                if (blockNumber != held.number() + 1 || headerTip == null
                         || blockNumber <= headerTip.getBlockNumber() || slot <= held.slot()
                         || localPoint(held.number() - 1, held.parent().getHash()) == null)
-                    throw new IllegalStateException("Re-intersect competing Dijkstra branches");
+                    throw new IllegalStateException("Re-intersect competing Praos branches");
                 forkRollback.accept(held.parent());
                 headerTip = chainState.getHeaderTip();
                 if (!extendsHeaderTip(headerTip, held.parent().getHash()))
-                    throw new IllegalStateException("Missing Dijkstra fork parent after rollback");
+                    throw new IllegalStateException("Missing Praos fork parent after rollback");
                 chainState.storeBlockHeader(HexUtil.decodeHexString(held.hash()), held.number(), held.slot(), held.bytes());
                 afterHeaderStored(held.slot(), held.number(), held.hash());
                 headerTip = chainState.getHeaderTip();
@@ -411,11 +418,11 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
                         parent == null ? "not on the local chain" : "a local block that cannot be rolled back here",
                         headerTip.getBlockNumber(), headerTip.getSlot()));
             }
-            if (dijkstra && headerTip.getBlockNumber() == blockNumber && chainState instanceof ForgedSlotStore forged
+            if ((dijkstra || followDijkstra) && headerTip.getBlockNumber() == blockNumber && chainState instanceof ForgedSlotStore forged
                     && forged.getLastForgedSlot() == headerTip.getSlot()
-                    && !ShelleyHeaderView.preferDijkstraSibling(chainState.getBlockHeader(headerTip.getBlockHash()), headerBytes)) {
+                    && !ShelleyHeaderView.preferPraosSibling(chainState.getBlockHeader(headerTip.getBlockHash()), headerBytes)) {
                 sibling = new Sibling(parent, slot, blockNumber, blockHash, headerBytes.clone());
-                log.info("Keeping local Dijkstra block #{} after Praos tiebreak", blockNumber);
+                log.info("Keeping local Praos block #{} after Praos tiebreak", blockNumber);
                 return false;
             }
             log.warn("Upstream header #{} at slot {} competes with local block #{} at slot {}: rolling back to its "

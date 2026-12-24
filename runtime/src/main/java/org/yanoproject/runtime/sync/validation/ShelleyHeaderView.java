@@ -206,14 +206,14 @@ public record ShelleyHeaderView(
         return nonceVrfOutput.length > 0 || nonceVrfProof.length > 0;
     }
 
-    /** Ouroboros 11b9ebb2, Praos.Common.comparePraos and Shelley.Ledger.Config, after Conway. */
-    public static boolean preferDijkstraSibling(byte[] local, byte[] incoming) {
+    /** Ouroboros 11b9ebb2 applies the five-slot Praos rule from Conway onwards.
+     * Cardano.CanHardFork selects SameTiebreakerAcrossEras even for siblings straddling enactment. */
+    public static boolean preferPraosSibling(byte[] local, byte[] incoming) {
         var ours = read(local);
         var candidate = read(incoming);
-        if (ours.leiosCertInBody().isEmpty() || candidate.leiosCertInBody().isEmpty()
-                || ours.blockNumber() != candidate.blockNumber()
+        if (ours.blockNumber() != candidate.blockNumber()
                 || !Arrays.equals(ours.prevHash().orElseThrow(), candidate.prevHash().orElseThrow()))
-            throw new IllegalArgumentException("Expected Dijkstra siblings");
+            throw new IllegalArgumentException("Expected Praos siblings");
         if (ours.slot() == candidate.slot() && Arrays.equals(ours.issuerVkey(), candidate.issuerVkey())
                 && ours.sequenceNumber() != candidate.sequenceNumber())
             return Long.compareUnsigned(candidate.sequenceNumber(), ours.sequenceNumber()) > 0;

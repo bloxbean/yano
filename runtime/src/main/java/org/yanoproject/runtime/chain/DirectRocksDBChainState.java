@@ -26,6 +26,7 @@ import org.yanoproject.runtime.db.RocksDbContext;
 import org.yanoproject.api.archive.ProjectionCfNames;
 import org.yanoproject.runtime.db.RocksDbSupplier;
 import org.yanoproject.runtime.db.UtxoCfNames;
+import org.yanoproject.runtime.era.EraBoundary;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGateOwner;
 import org.yanoproject.runtime.wallet.WalletIndexCf;
@@ -71,6 +72,7 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
     private static final byte[] HEADER_TIP_KEY = "header_tip".getBytes(StandardCharsets.UTF_8);
     private static final byte[] EPOCH_NONCE_STATE_KEY = "epoch_nonce_state".getBytes(StandardCharsets.UTF_8);
     // Not chain data: a rollback leaves it alone, a rollback to origin clears it (see ForgedSlotStore).
+    private static final byte[] VOTING_JOURNAL_KEY = "voting_journal".getBytes(StandardCharsets.UTF_8);
     private static final byte[] LAST_FORGED_SLOT_KEY = "last_forged_slot".getBytes(StandardCharsets.UTF_8);
     private static final String LEGACY_PROJ_BYRON_UTXO = "proj_byron_utxo";
     private final Object lastForgedSlotLock = new Object();
@@ -2057,7 +2059,20 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         });
     }
 
-    // --- Era start slot tracking ---
+    /** Claim voting history once, before opening the signer. Chain rollback must never clear this marker. */
+    public synchronized boolean claimVotingJournal(boolean missing) throws RocksDBException {
+        if (db.get(metadataHandle, VOTING_JOURNAL_KEY) != null) return false;
+        if (missing) {
+            var tip = getTip();
+            if (getEraStartSlot(Era.Dijkstra.value).isPresent() || (tip != null
+                    && !Long.valueOf(Era.Conway.value).equals(EraBoundary.envelopeIndex(getBlock(tip.getBlockHash())))))
+                throw new IllegalStateException("A new voting journal requires an empty chain or a Conway tip");
+        }
+        try (var sync = new WriteOptions().setSync(true)) {
+            db.put(metadataHandle, sync, VOTING_JOURNAL_KEY, new byte[]{1});
+        }
+        return missing;
+    }
 
     // --- ForgedSlotStore implementation ---
 

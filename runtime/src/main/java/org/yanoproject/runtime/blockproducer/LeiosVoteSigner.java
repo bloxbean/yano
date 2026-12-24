@@ -5,6 +5,7 @@ import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.yanoproject.runtime.chain.DijkstraFollower;
+import org.yanoproject.runtime.chain.DirectRocksDBChainState;
 import org.rocksdb.Options;
 import org.rocksdb.RocksDB;
 import org.rocksdb.RocksDBException;
@@ -96,9 +97,10 @@ final class LeiosVoteSigner implements AutoCloseable {
         }
     }
 
-    static LeiosVoteSigner open(DijkstraFollower ledger, Path journal, byte[] genesisHash, InstantSource clock) {
+    static LeiosVoteSigner open(DirectRocksDBChainState chain, Path journal, byte[] genesisHash, InstantSource clock) {
         try {
-            return ledger.chain().getTip() == null && Files.notExists(journal) ? initialize(journal, genesisHash, clock)
+            return chain.claimVotingJournal(Files.notExists(journal))
+                    ? initialize(journal, genesisHash, clock)
                     : reopen(journal, genesisHash, clock);
         } catch (RocksDBException failure) {
             throw new IllegalStateException("Cannot open Leios voting journal", failure);

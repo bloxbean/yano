@@ -186,6 +186,7 @@ class EpochRewardCalculatorTest {
         });
         var configured = NetworkConfig.builder()
                 .networkMagic(42)
+                .allegraHardforkEpoch(Integer.MAX_VALUE)
                 .vasilHardforkEpoch(Integer.MAX_VALUE)
                 .build();
 
@@ -194,6 +195,7 @@ class EpochRewardCalculatorTest {
         assertThat(effective).isNotSameAs(configured);
         assertThat(effective.getNetworkMagic()).isEqualTo(42);
         assertThat(effective.getVasilHardforkEpoch()).isZero();
+        assertThat(effective.getAllegraHardforkEpoch()).isZero();
     }
 
     @Test

@@ -5,7 +5,10 @@ import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
+import org.yanoproject.runtime.ledger.canonical.CanonicalLedgerView;
 import org.yanoproject.runtime.ledger.canonical.RocksCanonicalSnapshotSource;
+import org.yanoproject.runtime.ledger.canonical.SnapshotPurpose;
+import org.yanoproject.runtime.ledger.canonical.TickedLedgerView;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.utxo.DefaultUtxoStore;
 import org.yanoproject.runtime.validation.ValidationEnvFactory;
@@ -45,6 +48,20 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
         chain.storeDijkstraGenesis(header.hash(), header.slot(), bytes, localHeader);
     }
 
+    /** Do not tick a Conway boundary locally when the selected governance state enacts a hard fork.
+     * The first Dijkstra block goes through the same checked peer transition as on a follower. */
+    public boolean canForgeConway(long parentSlot, long slot) {
+        if (chain.getEraStartSlot(Era.Conway.value).orElse(Long.MAX_VALUE) > parentSlot) return false;
+        var epochs = accounts.getParamTracker().getEpochSlotCalc();
+        if (epochs.slotToEpoch(slot) == epochs.slotToEpoch(parentSlot)) return true;
+        try (var snapshot = chain.canonicalStateGate().acquireSnapshot(SnapshotPurpose.BLOCK_BUILD).require("Conway parent");
+             var base = CanonicalLedgerView.over(snapshot);
+             var ticked = TickedLedgerView.of(base, slot)) {
+            return snapshot.tip().slot() == parentSlot && ticked.mode() == TickedLedgerView.Mode.TICKED
+                    && !ticked.boundaryPreview().require("Conway boundary").hardForkEnacted();
+        }
+    }
+
     /** A following producer leaves the transition block to its upstream. Never forge on a Conway parent. */
     public boolean canExtendDijkstra(long parentSlot) {
         var start = chain.getEraStartSlot(Era.Dijkstra.getValue());
@@ -74,6 +91,11 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
                 environments, wrapped).event();
     }
 
+    /** A completed epoch tick can precede its first body across preemption or restart. */
+    public boolean boundaryComplete(int epoch) {
+        return RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) == epoch;
+    }
+
     public BlockAppliedEvent apply(RawBlock raw, byte[] bytes, byte[] references, List<byte[]> endorsed,
                                    BiConsumer<Long, Long> tick) {
         if (!chain.canonicalStateGate().isWriteHeldByCurrentThread())
@@ -95,7 +117,7 @@ public record DijkstraFollower(DirectRocksDBChainState chain, DefaultAccountStat
 
         // A crash can leave a completed tick with the old body cursor. Do not re-run an epoch.
         int epoch = accounts.getParamTracker().getEpochSlotCalc().slotToEpoch(header.slot());
-        if (epoch > 0 && RocksCanonicalSnapshotSource.completedBoundaryEpoch(accounts) != epoch)
+        if (epoch > 0 && !boundaryComplete(epoch))
             tick.accept(header.slot(), header.blockNumber());
         return transition.commit(chain, accounts, utxos, parent, bytes, companion, environments).event();
     }

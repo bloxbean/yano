@@ -30,7 +30,7 @@ final class LeiosProducer implements AutoCloseable {
     private final byte[] publicKey;
     private final LeiosVoteSigner signer;
     private final LongToIntFunction epochAt;
-    private final long genesisMs;
+    private final SlotClock slots;
     private final long slotMs;
     private final InstantSource clock;
     private final List<PeerEndpoint> peers;
@@ -45,18 +45,18 @@ final class LeiosProducer implements AutoCloseable {
 
     LeiosProducer(DijkstraFollower ledger, SignedBlockBuilder writer, Path keyFile, Path journal, byte[] genesisHash,
                   long genesisMs, long slotMs, InstantSource clock, List<PeerEndpoint> peers) {
-        this(ledger, writer, genesisMs, slotMs, clock, peers, LeiosVoteSigner.readKey(keyFile),
-                LeiosVoteSigner.open(ledger, journal, genesisHash, clock));
+        this(ledger, writer, SlotClock.shelleyOnly(genesisMs, slotMs), clock, peers, LeiosVoteSigner.readKey(keyFile),
+                LeiosVoteSigner.open(ledger.chain(), journal, genesisHash, clock));
     }
 
-    LeiosProducer(DijkstraFollower ledger, SignedBlockBuilder writer, long genesisMs, long slotMs, InstantSource clock,
+    LeiosProducer(DijkstraFollower ledger, SignedBlockBuilder writer, SlotClock slots, InstantSource clock,
                   List<PeerEndpoint> peers, SecretKey key, LeiosVoteSigner signer) {
         this.peers = List.copyOf(peers);
         this.ledger = ledger;
         this.stake = new LedgerStakeDataProvider(ledger.accounts());
         this.writer = writer;
-        this.genesisMs = genesisMs;
-        this.slotMs = slotMs;
+        this.slots = slots;
+        this.slotMs = slots.slotMillis();
         this.clock = clock;
         this.epochAt = ledger.accounts().getParamTracker().getEpochSlotCalc()::slotToEpoch;
         this.key = key;
@@ -81,7 +81,11 @@ final class LeiosProducer implements AutoCloseable {
 
     /** Check the active registration before draining the mempool or signing a candidate. */
     void requireRegisteredVrf(long slot) {
-        int epoch = epochAt.applyAsInt(slot);
+        requireRegisteredVrf(ledger, writer, slot);
+    }
+
+    static void requireRegisteredVrf(DijkstraFollower ledger, SignedBlockBuilder writer, long slot) {
+        int epoch = ledger.accounts().getParamTracker().getEpochSlotCalc().slotToEpoch(slot);
         String pool = writer.getIssuerPoolHashHex();
         var registered = epoch == 0
                 ? BlockProducerHelper.genesisData().shelley().pools().stream()
@@ -89,10 +93,6 @@ final class LeiosProducer implements AutoCloseable {
                 : ledger.accounts().getPoolParams(pool, epoch).map(p -> p.vrfKeyHash());
         writer.requireRegisteredVrf(registered.orElseThrow(
                 () -> new IllegalStateException("No VRF registration for pool " + pool + " in epoch " + epoch)));
-    }
-
-    DijkstraFollower ledger() {
-        return ledger;
     }
 
     boolean localIssuer(String issuer) {
@@ -133,7 +133,7 @@ final class LeiosProducer implements AutoCloseable {
         if (epochAt.applyAsInt(first) != epoch) return null;
         var committee = new LeiosCommittee(ledger.accounts().leiosStakeForVotingEpoch(epoch));
         if (!committee.eligible(writer.getIssuerPoolHashHex(), publicKey)) return null;
-        var onset = Instant.ofEpochMilli(Math.addExact(genesisMs, Math.multiplyExact(slot, slotMs)));
+        var onset = Instant.ofEpochMilli(slots.slotStartMillis(slot));
         long period = params.getLeiosAnnouncementPeriodLength();
         if (clock.instant().isAfter(onset.plusMillis(period))) return null;
         var window = LeiosVoteSigner.Window.at(onset, params);
