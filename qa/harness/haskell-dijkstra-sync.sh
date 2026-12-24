@@ -35,23 +35,28 @@ if [ "$SCENARIO" = fork-leios ]; then
   pool_keys "$KEYS/first"
   jq --arg pool "$POOL" --arg vrf "$VRF" '
     .staking.pools=(.staking.pools|to_entries|map(.key=$pool|.value.publicKey=$pool|.value.vrf=$vrf)|from_entries) |
-    .staking.stake |= map_values($pool) | .securityParam=6 | .epochLength=300' \
+    .staking.stake |= map_values($pool) | .securityParam=18 | .epochLength=300' \
     "$G/shelley-genesis.json" > "$G/first.json"
   mv "$G/first.json" "$G/shelley-genesis.json"
-  jq '.protocolConsts.k=6' "$G/byron-genesis.json" > "$G/first.json"
+  jq '.protocolConsts.k=18' "$G/byron-genesis.json" > "$G/first.json"
   mv "$G/first.json" "$G/byron-genesis.json"
 fi
 if [ "$SCENARIO" != sync ]; then
   dijkstra_issuer_keys "$KEYS"
   owner=$("$CLI" dijkstra stake-address key-hash --stake-verification-key-file "$KEYS/owner.vkey")
+  coefficient=0.2
   funds=60000000000
   if [ "$SCENARIO" = fork-leios ]; then
+    # With only half the stake issuing after handover, sparse slots can
+    # put an announcement beyond the immutable tip's 3k/f forecast.
+    # Scale k and f together to keep the same 90-slot horizon and 300-slot epoch.
+    coefficient=0.6
     funds=300000000000
     pool_certificate "$KEYS"
   fi
-  jq --argjson funds "$funds" --arg pool "$POOL" --arg vrf "$VRF" --arg owner "$owner" --arg key "00$PAYMENT$owner" '
+  jq --argjson coefficient "$coefficient" --argjson funds "$funds" --arg pool "$POOL" --arg vrf "$VRF" --arg owner "$owner" --arg key "00$PAYMENT$owner" '
     .staking.pools[$pool]=(.staking.pools[] | .publicKey=$pool | .vrf=$vrf | .rewardAccount.credential.keyHash=$owner) |
-    .staking.stake[$owner]=$pool | .initialFunds[$key]=$funds | .activeSlotsCoeff=0.2' \
+    .staking.stake[$owner]=$pool | .initialFunds[$key]=$funds | .activeSlotsCoeff=$coefficient' \
     "$G/shelley-genesis.json" > "$G/pools.json"
   mv "$G/pools.json" "$G/shelley-genesis.json"
   issuer=(-Dyano.block-producer.enabled=true -Dyano.block-producer.slot-leader-mode=true
@@ -190,13 +195,34 @@ if [ "$SCENARIO" = fork-leios ]; then
   jq -e 'any(.validationErrors[]; .rule=="AllInputsAreSpent")' "$RUN/replay.json"
   checkpoint Dijkstra 6 12 certified
   require_certificate "$(jq -er .block "$RUN/certified.json")"
+  # Attribute both votes to the same announcement, independently of the committee weights.
+  grep -F '"ns":"Leios.Voting.Voted"' "$RUN/voter.log" | jq -es '
+    [.[].data | select(.kind=="Voted")] | select(length==1) | .[0]' > "$RUN/vote.json"
+  slot=$(jq -er .slot "$RUN/vote.json")
+  grep -F "slot=$slot, txs=0, hash=$(jq -er .rbHash "$RUN/vote.json") Leios announcement" "$RUN/yano.log"
+  grep -E "Leios vote signed for slot $slot$" "$RUN/yano.log"
+  if grep -E 'ExnLeios|InvalidBlock|ChainValidationFailure|CandidateTooSparse' "$RUN/voter.log"; then exit 1; fi
 fi
 (cd "$RECEIVER" && query utxo --address "$ADDR" --output-json) > "$RUN/utxo.json"
 jq -e --arg tx "$TX#0" --argjson amount "$amount" 'length==1 and .[$tx].value.lovelace==$amount' "$RUN/utxo.json"
-# The intentional peer stop can reset one established inbound connection.
-if awk -v low="${before_stop:-0}" -v high="${after_stop:-0}" '
+# A second competing header while both branches advance forces a fresh intersection.
+# Require successful recovery and an independently matched checkpoint beyond that height.
+# A reset during the explicit issuer stop is the only expected transport error.
+if ! awk -v low="${before_stop:-0}" -v high="${after_stop:-0}" -v native_errors="$NATIVE_IMAGE_ERRORS" \
+    -v issuer="$SCENARIO" -v height="$(jq -er .height "$RUN/floors-block.json")" '
     NR>low && NR<=high && /MiniProtoServerInboundHandler.*java.net.SocketException: Connection reset$/ { next }
-    { print }' "$RUN/yano.log" | grep -E " ERROR |$NATIVE_IMAGE_ERRORS" ||
+    issuer!="sync" && / ERROR .*HeaderSyncManager.*blockNumber=[0-9]+: java.lang.IllegalStateException: Re-intersect competing Dijkstra branches$/ {
+        split($0, parts, "blockNumber=")
+        if (pending || parts[2]+0 >= height) bad=1
+        pending=1
+        print
+        next
+    }
+    pending==1 && /Upstream peer session recovered successfully: reason=APPLY_FAILED/ { pending=2 }
+    pending==2 && /Header intersection found at: .*slot=[0-9]+, hash=.[0-9a-f]{64}./ { pending=0; print }
+    / ERROR / || $0 ~ native_errors { bad=1; print }
+    END { exit (bad || pending) }
+  ' "$RUN/yano.log" ||
     grep -E 'ExnLeios|InvalidBlock|ChainValidationFailure|CandidateTooSparse' "$RUN/receiver.log"; then
   echo "VERDICT: FAIL (node errors)"
   exit 1

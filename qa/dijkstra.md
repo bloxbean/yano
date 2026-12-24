@@ -189,6 +189,16 @@ Once Yano has issued a block, restart the Haskell producer with an unstaked
 ranking credential and its registered voting key. Require a certified
 payment with both votes, a rejected replay, the exact certifying hash on
 the independent Haskell receiver and the matching output in epoch six.
+Match `vote.json` from the Haskell voter to Yano's announcement hash
+and signed slot.
+
+The private fork-leios fixture uses `k=18` and `f=0.6`. This keeps the
+90-slot forecast and 300-slot epoch while reducing the risk of sparse
+blocks during handover. With two active issuers, simultaneous competing
+branches can require a new ChainSync intersection. Require a successful
+peer recovery, a non-origin intersection and a later checkpoint beyond
+the disputed height that matches both Haskell nodes. A failed recovery
+or a reference node rejecting an announcement fails the job.
 
 ### Partition and rollback
 
