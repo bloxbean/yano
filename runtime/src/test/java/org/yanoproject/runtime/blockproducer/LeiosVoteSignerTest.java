@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.blockproducer;
 
+import com.bloxbean.cardano.yaci.core.model.Era;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.RocksDB;
@@ -53,6 +54,36 @@ class LeiosVoteSignerTest {
             assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("missing"), network, () -> START))
                     .hasMessageContaining("Cannot open Leios voting journal");
             LeiosVoteSigner.open(chain, votes, network, () -> START).close();
+        }
+    }
+
+    @Test
+    void directDijkstraGenesisCanEnrollOnlyOnceBeforeBlockZero(@TempDir Path dir) throws Exception {
+        var db = dir.resolve("chain").toString();
+        var votes = dir.resolve("votes");
+        try (var chain = new DirectRocksDBChainState(db)) {
+            chain.setEraStartSlot(Era.Dijkstra.value, 0);
+            LeiosVoteSigner.open(chain, votes, network, () -> START).close();
+        }
+        try (var chain = new DirectRocksDBChainState(db)) {
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("missing"), network, () -> START))
+                    .hasMessageContaining("Cannot open Leios voting journal");
+            LeiosVoteSigner.open(chain, votes, network, () -> START).close();
+        }
+    }
+
+    @Test
+    void dijkstraMetadataWithHistoryCannotEnrollAsGenesis(@TempDir Path dir) throws Exception {
+        try (var chain = new DirectRocksDBChainState(dir.resolve("transition").toString())) {
+            chain.setEraStartSlot(Era.Dijkstra.value, 10);
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("votes"), network, () -> START))
+                    .hasMessageContaining("Conway tip");
+        }
+        try (var chain = new DirectRocksDBChainState(dir.resolve("headers").toString())) {
+            chain.setEraStartSlot(Era.Dijkstra.value, 0);
+            chain.forceStoreBlockHeader(network, 0L, 1L, new byte[]{1});
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("votes"), network, () -> START))
+                    .hasMessageContaining("Conway tip");
         }
     }
 

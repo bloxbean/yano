@@ -2064,8 +2064,12 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         if (db.get(metadataHandle, VOTING_JOURNAL_KEY) != null) return false;
         if (missing) {
             var tip = getTip();
-            if (getEraStartSlot(Era.Dijkstra.value).isPresent() || (tip != null
-                    && !Long.valueOf(Era.Conway.value).equals(EraBoundary.envelopeIndex(getBlock(tip.getBlockHash())))))
+            var start = getEraStartSlot(Era.Dijkstra.value);
+            // Direct Dijkstra devnets record slot zero before producing their first header or body.
+            boolean fresh = tip == null && (start.isEmpty() || (start.getAsLong() == 0 && getHeaderTip() == null));
+            boolean conway = tip != null && start.isEmpty()
+                    && Long.valueOf(Era.Conway.value).equals(EraBoundary.envelopeIndex(getBlock(tip.getBlockHash())));
+            if (!fresh && !conway)
                 throw new IllegalStateException("A new voting journal requires an empty chain or a Conway tip");
         }
         try (var sync = new WriteOptions().setSync(true)) {
