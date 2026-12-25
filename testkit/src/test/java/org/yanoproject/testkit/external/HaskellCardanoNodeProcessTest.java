@@ -58,7 +58,7 @@ class HaskellCardanoNodeProcessTest {
         node.appendLogLine(trace);
         node.appendLogLine("x".repeat(51_000));
         assertEquals(42, node.latestSyncedSlot());
-        node.appendLogLine(trace.replace("@42", "@17"));
+        node.appendLogLine(trace.replace("AddedToCurrentChain", "SwitchedToAFork").replace("@42", "@17"));
         assertEquals(17, node.latestSyncedSlot());
     }
 

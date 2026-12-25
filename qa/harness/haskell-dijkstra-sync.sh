@@ -227,7 +227,7 @@ if [ "$SCENARIO" != sync ]; then
   first_slot=$((2 * $(jq -er .epochLength "$G/shelley-genesis.json")))
   # The same producer must issue on both sides of the on-chain transition.
   for node in receiver producer; do
-    grep -F '"ns":"ChainDB.AddBlockEvent.AddedToCurrentChain"' "$RUN/$node.log" |
+    grep -E '"ns":"ChainDB[.]AddBlockEvent[.](AddedToCurrentChain|SwitchedToAFork)"' "$RUN/$node.log" |
       jq -r '.data.newtip' > "$RUN/$node-adopted.txt"
   done
   awk -v hf="$first_slot" '

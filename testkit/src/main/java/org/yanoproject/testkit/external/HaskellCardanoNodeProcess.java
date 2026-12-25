@@ -454,12 +454,15 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
             Matcher matcher = CHAIN_EXTENDED_PATTERN.matcher(line);
             if (matcher.find()) {
                 latestSlot = Long.parseLong(matcher.group(1));
-            } else if (line.contains("AddedToCurrentChain")) {
+            } else if (line.contains("ChainDB.AddBlockEvent.")) {
                 try {
                     var event = JSON.readTree(line);
                     var tip = NEW_TIP.matcher(event.at("/data/newtip").asText());
-                    if ("ChainDB.AddBlockEvent.AddedToCurrentChain".equals(event.path("ns").asText())
-                            && tip.matches()) latestSlot = Long.parseLong(tip.group(1));
+                    String kind = event.path("ns").asText();
+                    if (("ChainDB.AddBlockEvent.AddedToCurrentChain".equals(kind)
+                            || "ChainDB.AddBlockEvent.SwitchedToAFork".equals(kind)) && tip.matches()) {
+                        latestSlot = Long.parseLong(tip.group(1));
+                    }
                 } catch (IOException | NumberFormatException malformed) {
                     log.debug("Unparseable chain tip trace", malformed);
                 }
