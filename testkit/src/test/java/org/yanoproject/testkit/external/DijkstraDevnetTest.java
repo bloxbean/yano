@@ -186,6 +186,9 @@ class DijkstraDevnetTest {
                     var header = block.rawHeader();
                     if (previous != null) assertArrayEquals(previous, header.prevHash().orElseThrow());
                     assertEquals(fork && header.slot() >= EPOCH_LENGTH ? 8 : 7, item.get(0).asLong());
+                    // The node advertises its supported version before and after enactment.
+                    assertEquals(12, header.protocolMajor());
+                    assertEquals(786448, header.protocolMinor());
                     assertArrayEquals(header.bodyHash(), block.bodyHash());
                     if (block.txCount() != 0) {
                         assertTrue(fork && crossed);
