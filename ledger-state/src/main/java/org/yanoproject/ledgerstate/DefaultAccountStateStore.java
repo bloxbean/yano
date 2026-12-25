@@ -3198,9 +3198,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
 
         if (!dijkstra) return;
-        // W49 seatInitialLeiosCommittee builds set from the genesis mark. They vote in
+        // seatInitialLeiosCommittee builds set from the genesis mark. They vote in
         // epochs 0 and 1 respectively. Never reconstruct their keys from live registrations.
-        var candidates = pools.stream().map(pool -> new LeiosStakeSnapshot.Candidate(pool.poolHash(),
+        var candidates = pools.stream()
+                .filter(pool -> dijkstraProfile != DijkstraProfile.CURRENT || stakes.containsKey(pool.poolHash()))
+                .map(pool -> new LeiosStakeSnapshot.Candidate(pool.poolHash(),
                 stakes.getOrDefault(pool.poolHash(), BigInteger.ZERO), genesisRegistration(pool, shelley.poolDeposit())))
                 .toList();
         for (int epoch = 0; epoch < 2; epoch++) {
@@ -5129,6 +5131,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         forEachRegisteredPool((id, latest) -> {
             if (!retired.contains(id)) {
                 var amount = stakes.remove(id);
+                // cardano-ledger #6381 uses PoolDistr. A zero-balance delegator still counts.
+                if (amount == null && dijkstraProfile == DijkstraProfile.CURRENT) return;
                 pools.add(new LeiosStakeSnapshot.Candidate(id, amount == null ? BigInteger.ZERO : amount,
                         snapshotPoolRegistration(id, votingEpoch).orElseThrow(
                                 () -> new IllegalStateException("Missing active registration for pool " + id))));

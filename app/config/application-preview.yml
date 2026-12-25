@@ -12,6 +12,8 @@ yano:
     byron-genesis-file: config/network/preview/byron-genesis.json
     alonzo-genesis-file: config/network/preview/alonzo-genesis.json
     conway-genesis-file: config/network/preview/conway-genesis.json
+    dijkstra-genesis-file: config/network/preview/dijkstra-genesis.json
+    dijkstra-genesis-hash: "079b78337d60d2a6b384fda58d1a5bf30582996ffb1f40b75a9d346b6ce654b2"
     protocol-parameters-file: config/network/preview/protocol-param.json
   upstream:
     discovery:

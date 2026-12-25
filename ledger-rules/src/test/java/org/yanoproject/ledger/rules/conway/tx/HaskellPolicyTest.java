@@ -7,6 +7,7 @@ import com.bloxbean.cardano.client.transaction.raw.FieldType;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.junit.jupiter.api.Test;
+import org.yanoproject.api.util.DijkstraProfile;
 
 import java.util.function.Consumer;
 
@@ -164,6 +165,23 @@ class HaskellPolicyTest {
         String redeemer = "820000" + "8200820101";
         bothAccept(BODY, "a105" + "ba00000001" + redeemer);
         bothReject(BODY, "a105" + "bb0000000000000001" + redeemer, "8-byte head");
+    }
+
+    @Test
+    void dijkstraDecodesLargeMultiAssetsBeforeCheckingLedgerSizeLimits() {
+        String value = multiAsset(1485, 7, "01");
+        String output = "a200581d60" + "33".repeat(28) + "018200" + value;
+        for (String body : new String[]{"a4" + INPUTS + OUTPUTS + FEE + "09" + value,
+                "a3" + INPUTS + "0181" + output + FEE}) {
+            var tx = RawTx.of(HexUtil.decodeHexString("84" + body + "a0f6f5"));
+            assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx)).doesNotThrowAnyException();
+            assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx, DijkstraProfile.CURRENT))
+                    .doesNotThrowAnyException();
+            for (var profile : new DijkstraProfile[]{DijkstraProfile.W49, DijkstraProfile.DIJKSTRA_11_2, DijkstraProfile.W51}) {
+                assertThatThrownBy(() -> HaskellPolicy.checkDijkstraTransaction(tx, profile))
+                        .hasMessageContaining("too big to compact");
+            }
+        }
     }
 
     @Test

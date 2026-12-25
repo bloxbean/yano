@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 
@@ -87,6 +88,27 @@ class LeiosStakeSnapshotTest {
             var snapshot = open(rocks).leiosStakeForVotingEpoch(10);
             assertThat(snapshot.committeeSize()).isEqualTo(2);
             assertThat(snapshot.pools()).extracting(LeiosStakeSnapshot.Candidate::poolId).containsExactly(POOL);
+        }
+    }
+
+    @Test
+    void currentCommitteeRequiresDelegatorsButNotPositiveStake(@TempDir Path path) throws Exception {
+        try (var rocks = TestRocksDBHelper.create(path)) {
+            var store = open(rocks);
+            store.setDijkstraProfile(DijkstraProfile.CURRENT);
+            var db = rocks.db();
+            var state = rocks.cfState();
+            db.put(state, accountKey(0, ACCOUNT), AccountStateCborCodec.encodeStakeAccount(ZERO, ZERO));
+            db.put(state, poolDelegKey(0, ACCOUNT), AccountStateCborCodec.encodePoolDelegation(POOL, 9, 0, 0));
+            db.put(state, poolDepositKey(POOL), pool(null, null));
+            db.put(state, poolParamsHistKey(POOL, 10), pool(null, null));
+            db.put(state, poolDepositKey(KEYLESS), pool("bb", 9));
+            db.put(state, poolParamsHistKey(KEYLESS, 10), pool("bb", 9));
+            store.createAndCommitDelegationSnapshot(9, Map.of());
+
+            var seats = store.leiosStakeForVotingEpoch(11).pools();
+            assertThat(seats).extracting(LeiosStakeSnapshot.Candidate::poolId).containsExactly(POOL);
+            assertThat(seats.getFirst().stake()).isZero();
         }
     }
 

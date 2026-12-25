@@ -25,6 +25,9 @@ public final class DijkstraGenesis {
     private static final String MUSASHI_W49 = "cd9ee5313a1692e2839762048c2eada8e751ce577ef1d1fd964751a836a21ed4";
     private static final String MUSASHI_W49A = "62db904f6b629c4958faf8b322e25a273b2da0a176f351924437af7e9f141f23";
 
+    // Node 11.3 seats even undelegated pools on this existing chain. A respin has a new genesis.
+    private static final String MUSASHI_W51 = "9b64ab35e5d86db3b367cb30e95fa8833f9392dd3eecd3039da07d8d3e247b7e";
+
     private DijkstraGenesis() {}
 
     /** Select historical ledger rules only for the original network and genesis bytes. */
@@ -35,6 +38,7 @@ public final class DijkstraGenesis {
                 return DijkstraProfile.DIJKSTRA_11_2;
             }
             if (magic == 164 && (MUSASHI_W49.equals(hash) || MUSASHI_W49A.equals(hash))) return DijkstraProfile.W49;
+            if (magic == 164 && MUSASHI_W51.equals(hash)) return DijkstraProfile.W51;
             return DijkstraProfile.CURRENT;
         }
     }
@@ -73,7 +77,7 @@ public final class DijkstraGenesis {
             if (!multiplier.isNumber() || multiplier.decimalValue().signum() <= 0) {
                 throw new IllegalArgumentException("Invalid Dijkstra genesis refScriptCostMultiplier");
             }
-            // cardano-node 11.3.0, ledger 3fba3781, Dijkstra/PParams.hs and Plutus/CostModels.hs.
+            // cardano-node 12.0.0, ledger-core 1.25.1.0, Dijkstra/PParams.hs and Plutus/CostModels.hs.
             // Preserve the 11.2 schema solely for the original testnet file, never by field inference.
             boolean historical = TESTNET_11_2.equals(actual);
             var model = root.path("plutusV4CostModel");
