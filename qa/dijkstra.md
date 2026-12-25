@@ -11,11 +11,19 @@ adds three more boundaries. See the [reward comparisons](#musashi-reward-parity)
 for four real boundaries and the [W49 Imp coverage](../ledger-conformance/docs/dijkstra-imp.md)
 for independent rule execution. These are distinct checks.
 
-## Node 11.3.0
+## Node 12.0.0
 
-Use [11.3.0](https://github.com/IntersectMBO/cardano-node/releases/tag/11.3.0)
-and [ledger 3fba3781](https://github.com/IntersectMBO/cardano-ledger/tree/3fba378154ad704ad9988594c4bc4427b65a6d5b)
+Use [12.0.0](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.0)
+and [ledger 89d02d31](https://github.com/IntersectMBO/cardano-ledger/tree/89d02d31f78cb8116866d10683f08e78c8d40e59)
 for new testnet checks. Historical runs below retain their original pins.
+Use the matching CLI, a fresh database and the release testnet template.
+The 12.0.0 node and CLI share revision `d9ee5c7aae585c611c1f16111da100955451b998`.
+The node advertises major 12 with CIP-0203 tag 786448. Check the enacted
+ledger version separately. Its N2N V16 and N2C V24 protocols require no
+experimental flags. A 12.0.0 reference node can reject historic Musashi
+certificates from 11.3.0 because committee membership changed. Keep the
+original matching reference node for historical replays.
+
 The standard build now includes the CCL pre9 native evaluator and unified
 writer, JuLC batch evaluation and the full offline W49 script replay.
 No evaluator qualification switches are required. Until publication, build
@@ -56,7 +64,7 @@ The profile has writable Shelley and Byron genesis files and
 its own `chainstate-devnet-dijkstra` and `history-devnet-dijkstra`. The
 Alonzo and Conway files come from the existing private Haskell fixtures.
 The [Dijkstra file](../app/config/network/devnet-dijkstra/dijkstra-genesis.json)
-is the unmodified [11.3.0 testnet template](https://github.com/IntersectMBO/cardano-node/blob/7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917/configuration/cardano/testnet-template-dijkstra.json).
+is the unmodified [12.0.0 testnet template](https://github.com/IntersectMBO/cardano-node/blob/d9ee5c7aae585c611c1f16111da100955451b998/configuration/cardano/testnet-template-dijkstra.json).
 Its SHA-256 is `a1e766a099b5696a9a93d0a69ac5082fad53722480878de2d5b233f0ea52a882`.
 On a fresh automatic start, the profile writes the same origin to Byron
 `startTime` and Shelley `systemStart`. Share the finalized files with followers,
@@ -85,7 +93,7 @@ is invisible to independent peers.
 
 ### Leios production on a private network
 
-Run these opt-in JVM checks with the pinned 11.3.0 fixture installed.
+Run these opt-in JVM checks with the pinned 12.0.0 fixture installed.
 
 ```sh
 qa/release-qa.sh --only haskell-dijkstra-leios-jvm,haskell-dijkstra-multi-jvm,haskell-dijkstra-mixed-jvm
@@ -107,10 +115,10 @@ including a producer restart, a replay rejection and the Haskell UTxO.
 | --- | --- | --- |
 | `leios-jvm` | One Yano pool | Yano |
 | `multi-jvm` | Two Yano pools | First Yano |
-| `mixed-jvm` | Yano and cardano-node 11.3.0 | Yano under Praos |
-| `live-jvm` | Yano and cardano-node 11.3.0 | Yano following the Haskell node after bootstrap |
+| `mixed-jvm` | Yano and cardano-node 12.0.0 | Yano under Praos |
+| `live-jvm` | Yano and cardano-node 12.0.0 | Yano following the Haskell node after bootstrap |
 | `dual-jvm` | Two Yano pools | Two Yano slot leaders following each other |
-| `cross-jvm` | Yano and cardano-node 11.3.0 | Both nodes using staked Praos credentials |
+| `cross-jvm` | Yano and cardano-node 12.0.0 | Both nodes using staked Praos credentials |
 
 The balanced two-pool fixtures require both voters for the 75% threshold.
 In the multi run, verify an EB before rotation. Stop the second voter
@@ -123,8 +131,8 @@ journal and restarts that voter with the same pool and chain. Require another EB
 reaches the committee, then check the issuer restart through epoch nine.
 Keep both transaction records, the fallback transaction and both voter logs.
 Compare the Haskell committee keys and weights at epochs three and seven.
-The 11.3.0 committee query can report all-zero pool IDs. Join by voting key
-to `query pool-state` and check that only the second pool changed its key.
+The 12.0.0 committee query reports actual pool IDs. Match each seat to its
+registered key in `query pool-state` and check that only the second pool changed its key.
 
 The mixed and live fixtures give cardano-node an unstaked ranking credential
 and the second pool's registered BLS key. This isolates the Haskell vote.
@@ -172,20 +180,21 @@ storage path and relay topology. Upgrade the relay to a compatible node and
 configure it to dial Yano's serving port. Yano must also dial the relay.
 Keep one active producer per pool. The default profiles do not enable signing.
 
-Before enactment, install the network's official Dijkstra genesis and pin its
-Blake2b-256 hash in the operator configuration. Set `yano.genesis.dijkstra-genesis-file`
-to the installed file and `yano.genesis.dijkstra-genesis-hash` to the published
-`DijkstraGenesisHash`. Apply this configuration at startup. Retain the existing
-Shelley hash and Conway validation anchor. Use the full RocksDB ledger with
+Mainnet, Preprod and Preview ship the original Dijkstra genesis bytes from
+the [12.0.0 release](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.0).
+Refresh the network profile and its genesis directory together on upgrade.
+The three format 5 configurations pin the same Blake2b-256 digest in
+`Configuration.Protocol.DijkstraGenesisHash`, `079b78337d60d2a6b384fda58d1a5bf30582996ffb1f40b75a9d346b6ce654b2`.
+For a custom network configure `yano.genesis.dijkstra-genesis-file` and
+`yano.genesis.dijkstra-genesis-hash` from that network's trusted configuration.
+Keep the Shelley hash and Conway validation anchor. Use the full RocksDB ledger with
 epoch snapshots, rewards, governance, protocol tracking, pipelined sync and
 the Java JuLC engine. Check the reference config against the relay's version.
 
-As of 2026-12-24 the published [Preview](https://book.play.dev.cardano.org/environments/preview/config.json),
-[Preprod](https://book.play.dev.cardano.org/environments/preprod/config.json) and
-[Mainnet](https://book.play.dev.cardano.org/environments/mainnet/config.json) configs
-omit the Dijkstra file and hash. [SanchoNet's prerelease config](https://book.play.dev.cardano.org/environments-pre/sanchonet/config.json)
-pins an 11.2-era file with 251 V4 costs and per-policy fees. The current
-11.3.0 schema requires 369 costs and per-byte fees. Recheck at release time.
+The private template differs from the public files. Public committee size is
+600, the endorser reference script size limit is 4,000,000 bytes and the
+Peras bootstrap round is null. The current schema uses 369 V4 costs and
+per-byte reference input fees.
 Do not substitute another network's file. The governance action supplies
 the protocol upgrade, while the file supplies the new parameters. Without
 the file Yano cannot follow PV12.
@@ -210,7 +219,7 @@ era. A peer advertising V16 cannot trigger the fork. The standalone
 ### Issuer activation after a governance fork
 
 Run `qa/release-qa.sh --only haskell-dijkstra-fork-issuer-jvm` on a private
-PV11 network. Yano uses ordinary pool credentials. A separate 11.3.0 relay
+PV11 network. Yano uses ordinary pool credentials. A separate 12.0.0 relay
 is its only peer and connects to a Haskell pool that proposes the hard fork.
 Require the relay to adopt Yano hashes on both sides of the fork, and the
 upstream pool to adopt a Yano hash after activation. Compare block times,
@@ -227,7 +236,7 @@ outpoints, including the child transaction IDs. Check both replays, two
 At epoch zero compare reserves, treasury and the active proposal. Genesis
 deposits and fees reconcile at the first boundary. Check pending ratification
 at epoch one and removal on enactment at epoch two. Compare every stake
-reward balance and each deposit category against 11.3.0. From epoch two,
+reward balance and each deposit category against 12.0.0. From epoch two,
 deduct the returned proposal deposit from balance growth before comparing
 distributed rewards and reconciling treasury, reserves and prior fees.
 The [embedded Testkit example](../testkit/README.md#dijkstra-client-tests)
@@ -268,7 +277,7 @@ and restart must never allow a second vote in the same pool and slot.
 
 Use `test-leios-partition` for the live four-node experiment. Both skills
 are available under `.agents/skills` and `.claude/skills`. Run from the
-repository root with the same private 11.3.0 fixture. The default ports
+repository root with the same private 12.0.0 fixture. The default ports
 also require 13443 and 13444 for the loopback proxy and 3104 for the
 second Haskell node.
 
@@ -705,7 +714,7 @@ writer reproduces the size, hash and complete block. Run it directly with
 ## Live Musashi and local dependencies
 
 These instructions record the historical W49 fixture and dependencies.
-For current builds use [the 11.3.0 pins](#node-1130).
+For current builds use [the 12.0.0 pins](#node-1200).
 
 The opt-in test uses the public relay on magic 164 and a temporary database.
 It starts with the standalone 31,394, verifies 1,223 transactions at 31,395

@@ -6,15 +6,32 @@
 - **Tracks** — [Yano #239](https://github.com/bloxbean/yano/issues/239) and the node work following the [cross-repository codec rollout](https://github.com/bloxbean/yano/pull/243).
 - **Related** — [Ordered apply](network/005-yaci-yano-data-flow-and-ordered-ledger-apply.md), [chain selection](consensus/002-validation-aware-chain-selection-and-praos-readiness.md), [ledger rules](056-conway-java-ledger-rules-with-state-overlays.md), [conformance](060-node-diversity-conformance-reports.md), [dependency pins](065-consume-yaci-app-message-throughput.md).
 
-## Node 11.3.0 qualification
+## Node 12.0.0 qualification
 
-New work targets [cardano-node 11.3.0](https://github.com/IntersectMBO/cardano-node/releases/tag/11.3.0),
-ledger `3fba378154ad704ad9988594c4bc4427b65a6d5b` and Plutus 1.73.0.0.
-See [current build pins](../qa/dijkstra.md#node-1130). Older qualification
+New work targets [cardano-node 12.0.0](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.0),
+ledger `89d02d31f78cb8116866d10683f08e78c8d40e59` and Plutus 1.73.0.0.
+See [current build pins](../qa/dijkstra.md#node-1200). Older qualification
 results below describe their respective builds. Use the same binary across
 eras. Resolve script eligibility from the ledger environment and transport
 capabilities from negotiation. Release with published upstream artifacts
 after the testnet and public-network regressions pass.
+
+Use [ledger 0.6.0.1](https://github.com/IntersectMBO/cardano-ledger/tree/89d02d31f78cb8116866d10683f08e78c8d40e59)
+and consensus 6.1.0.0 for new comparisons. The public profiles pin the
+published Dijkstra genesis. The enacted protocol controls the writer era.
+An upgraded PV11 producer can advertise support for 12 before enactment
+while retaining Conway encoding. Yano uses the unassigned implementation
+signal zero under [CIP-0203](https://cips.cardano.org/cip/CIP-0203).
+
+* [Ledger #6381](https://github.com/IntersectMBO/cardano-ledger/pull/6381)
+  selects seats from pools with at least one delegator, including a zero
+  balance. Freeze this membership at the mark, including initial snapshots.
+* [Ledger #6391](https://github.com/IntersectMBO/cardano-ledger/pull/6391)
+  removes the compact representation bound from PV12 mint and outputs.
+  Enforce the ledger's value and transaction size limits separately.
+* Retain the 11.3.0 behavior for the exact Musashi W51 genesis on magic 164.
+  Use a fresh database after a respin. Historic 11.3.0 results below are
+  separate from the 12.0.0 release checks.
 
 - [x] Compile JuLC batch and CCL native evaluation and block writing into ordinary builds.
 - [x] Compare Dijkstra pool refunds and retired voter removal with EpochSpec.

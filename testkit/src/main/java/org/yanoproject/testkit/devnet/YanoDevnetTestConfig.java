@@ -177,7 +177,7 @@ public final class YanoDevnetTestConfig implements AutoCloseable {
             return this;
         }
 
-        /** Select the packaged Cardano 11.3.0 PV12 devnet instead of the default Conway profile. */
+        /** Select the packaged Cardano 12.0.0 PV12 devnet instead of the default Conway profile. */
         public Builder dijkstra() {
             yanoConfig.setNetwork(DIJKSTRA);
             return this;
@@ -398,7 +398,7 @@ public final class YanoDevnetTestConfig implements AutoCloseable {
                 copyResource(resources + "/" + fileName, targetDir.resolve(fileName));
             }
             if (dijkstra) {
-                copyResource("dijkstra/genesis-11.3.0.json", targetDir.resolve("dijkstra-genesis.json"));
+                copyResource("genesis/" + DIJKSTRA + "/dijkstra-genesis.json", targetDir.resolve("dijkstra-genesis.json"));
             } else {
                 copyResource(DEVNET_RESOURCE_DIR + "/protocol-param.json", targetDir.resolve("protocol-param.json"));
             }

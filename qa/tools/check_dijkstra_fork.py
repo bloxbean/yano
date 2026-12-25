@@ -1,4 +1,4 @@
-"""Compare Yano with the 11.3.0 pool and relay at one checkpoint, in lovelace."""
+"""Compare Yano with the 12.0.0 pool and relay at one checkpoint, in lovelace."""
 import json
 import re
 import sys

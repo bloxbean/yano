@@ -14,7 +14,7 @@ SKILL.md runbooks under `.claude/skills/` simply call into them.
 ## Files
 
 - **`setup-haskell-test-node.sh`** — idempotent. Downloads the requested
-  `cardano-node` release (default `11.0.1`, override with
+  `cardano-node` release (default `12.0.0`, override with
   `HASKELL_NODE_VERSION=…`) into `test-data-dir/haskell-node/`, writes
   `configuration.json`, `files/topology.json`, `files/dijkstra-genesis.json`,
   and a convenience `tip.sh`. Also pulls a 251-entry preprod

@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HaskellCardanoNodeProcessTest {
@@ -15,16 +16,17 @@ class HaskellCardanoNodeProcessTest {
 
     @Test
     void defaultVersionTracksLatestHardForkCompatibleNode() {
-        assertEquals("11.0.1", HaskellCardanoNodeProcess.DEFAULT_VERSION);
+        assertEquals("12.0.0", HaskellCardanoNodeProcess.DEFAULT_VERSION);
     }
 
     @Test
     void configurationUsesRelativeGenesisPaths() {
         HaskellCardanoNodeProcess process = new HaskellCardanoNodeProcess(
-                tempDir, "11.0.1", tempDir.resolve("cache"));
+                tempDir, HaskellCardanoNodeProcess.DEFAULT_VERSION, tempDir.resolve("cache"));
 
         String config = process.buildConfigurationJson();
 
+        assertFalse(config.contains("Experimental"));
         assertTrue(config.contains("\"ShelleyGenesisFile\": \"./haskell-genesis/shelley-genesis.json\""));
         assertTrue(config.contains("\"ByronGenesisFile\": \"./haskell-genesis/byron-genesis.json\""));
         assertTrue(config.contains("\"AlonzoGenesisFile\": \"./haskell-genesis/alonzo-genesis.json\""));

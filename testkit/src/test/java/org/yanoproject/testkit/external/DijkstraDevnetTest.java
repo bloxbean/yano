@@ -31,7 +31,7 @@ class DijkstraDevnetTest {
     private static final String SCRIPT_ADDRESS = "70d441227553a0f1a965fee7d60a0f724b368dd1bddbc208730fccebcf";
     private static final String INPUT = "5bcc3b8aeeadc34dd88de8f11af926c63f970d72da194ea9e66a5a8da43f4ab0#0";
     private static final String TX_ID = "c302d1c921362818bdf846f6faea6ed55a54188836d0f696b12c210b6b08b8e1";
-    private static final String REVISION = "7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917";
+    private static final String REVISION = "d9ee5c7aae585c611c1f16111da100955451b998";
 
     @TempDir Path work;
 
@@ -50,7 +50,7 @@ class DijkstraDevnetTest {
         Files.createDirectories(evidence);
         Path cache = Path.of(System.getenv().getOrDefault("CARDANO_NODE_CACHE",
                 HaskellCardanoNodeProcess.defaultCacheRoot().toString()));
-        var node = new HaskellCardanoNodeProcess(work, "11.3.0", cache);
+        var node = new HaskellCardanoNodeProcess(work, "12.0.0", cache);
         Path binary = node.ensureBinary();
         Path cli = binary.resolveSibling("cardano-cli");
         Path version = evidence.resolve("version.txt");

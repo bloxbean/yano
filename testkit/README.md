@@ -144,8 +144,8 @@ Use `testkit-ccl` when a test needs a Cardano Client Lib `BackendService`.
 
 Run `./gradlew :testkit:dijkstraDevnetTest` on a POSIX host. The existing testkit downloader
 uses `~/.yaci/test` by default. For a preinstalled release, set `CARDANO_NODE_CACHE` to the
-parent of `cardano-node-11.3.0/bin` containing the matching node and CLI. Verify the archive
-against the [release checksums](https://github.com/IntersectMBO/cardano-node/releases/tag/11.3.0).
+parent of `cardano-node-12.0.0/bin` containing the matching node and CLI. Verify the archive
+against the [release checksums](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.0).
 On macOS use locally runnable, signed binaries. The task checks the node revision and fails
 if either executable, either era or the immutable boundary pair is unavailable.
 
@@ -167,9 +167,9 @@ immutable and checks the full UTxO set again. The test pins SHA-256 over the CLI
 JSON stdout for both UTxO sets and the epoch-one parameters. Changing CLI formatting
 requires deliberate review. These hashes describe UTxO state, not every ledger substate.
 
-The [11.3.0 template](https://github.com/IntersectMBO/cardano-node/blob/7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917/configuration/cardano/testnet-template-dijkstra.json)
-is vendored unchanged under `src/main/resources/dijkstra` for new private devnets.
-Keep supplied network files, including their limits and timings. The 11.3.0
+The [12.0.0 template](https://github.com/IntersectMBO/cardano-node/blob/d9ee5c7aae585c611c1f16111da100955451b998/configuration/cardano/testnet-template-dijkstra.json)
+is packaged from `app/config/network/devnet-dijkstra` for private devnets.
+Keep supplied network files, including their limits and timings. The 12.0.0
 template uses 369 V4 coefficients and `refInputsCostPerMultiAssetByte`.
 These two fields account for the changed epoch-one parameter digest compared
 with the [11.2.0 captures](../ledger-conformance/src/test/resources/dijkstra/README.md).
@@ -177,9 +177,9 @@ The spend and UTxO digests are unchanged.
 
 | Component | Version | Revision |
 |---|---|---|
-| cardano-node | 11.3.0 | `7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917` |
-| cardano-ledger-dijkstra | 0.6.0.0 | `3fba378154ad704ad9988594c4bc4427b65a6d5b` |
-| ouroboros-consensus | 6.0.0.0 | `11b9ebb28d8fcbff4df775d0591a9349af9ea30d` |
+| cardano-node | 12.0.0 | `d9ee5c7aae585c611c1f16111da100955451b998` |
+| cardano-ledger-dijkstra | 0.6.0.1 | `89d02d31f78cb8116866d10683f08e78c8d40e59` |
+| ouroboros-consensus | 6.1.0.0 | `ea09ca5b783e3a71c3d71a131235d0fa053ab900` |
 | ouroboros-network | 3.0.0.0 | `e1d9cb90f7fbc6bdf9043dc4e9bcb6d1d00d496d` |
 | plutus-ledger-api | 1.73.0.0 | `889179340895f53f3fbf00502d220fedfbb5b737` |
 

@@ -27,7 +27,7 @@ qa/release-qa.sh --render qa/results/<run-id> # re-render after adding triage no
 | `load` (opt-in) | `load-jvm` | `compat-tests/` load and chained-transaction cases on a fresh node |
 | `docker` | `docker-dist` | Compose bundle on devnet: launcher, read-only config and writable network mounts, API sweep, snapshot restore, edited and new profiles, instance ownership, older `config/env`, projection history, in-place upgrade from the unnamed-project layout |
 | `docker-public` (opt-in) | `docker-public` | Compose bundle syncing preprod (`wallet,small`), preview (`small`) and mainnet (`wallet,medium`) to a target epoch; needs internet |
-| `dijkstra` (opt-in) | `haskell-dijkstra-sync-{jvm,native}` | A private Haskell 11.3.0 producer enacts PV12 and a second Haskell node follows Yano across the fork and two further epochs |
+| `dijkstra` (opt-in) | `haskell-dijkstra-sync-{jvm,native}` | A private Haskell 12.0.0 producer enacts PV12 and a second Haskell node follows Yano across the fork and two further epochs |
 | | `haskell-dijkstra-fork-issuer-jvm` | Haskell relay adopts Yano blocks in Conway and Dijkstra without a producer restart |
 | | `haskell-dijkstra-fork-batch-{jvm,native}` | Two batches with signed children submitted through Haskell and Yano after enactment, with UTxO, proposal, reward and Ada pot comparisons |
 | | `haskell-dijkstra-devnet-{jvm,native}` | Yano produces PV12 from genesis, processes a payment, rejects a replay and restarts with a Haskell follower |
@@ -157,11 +157,11 @@ to the ledger rules or the ledger state.
 ## Dijkstra reference checks
 
 Use the `test-haskell-dijkstra-sync` skill or run the following from the checkout
-with the [upstream build pins](dijkstra.md#node-1130). The sync and producer jobs
-require the exact 11.3.0 release, including the bundled CLI and Dijkstra genesis.
+with the [upstream build pins](dijkstra.md#node-1200). The sync and producer jobs
+require the exact 12.0.0 release, including the bundled CLI and Dijkstra genesis.
 
 ```bash
-HASKELL_NODE_VERSION=11.3.0 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
+HASKELL_NODE_VERSION=12.0.0 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
 qa/release-qa.sh --only haskell-dijkstra-sync-jvm,haskell-dijkstra-sync-native
 ```
 

@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 public final class HaskellCardanoNodeProcess implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(HaskellCardanoNodeProcess.class);
 
-    static final String DEFAULT_VERSION = "11.0.1";
+    static final String DEFAULT_VERSION = "12.0.0";
     private static final int MAX_LOG_CHARS = 50_000;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern NEW_TIP = Pattern.compile("[0-9a-fA-F]{64}@(\\d+)");
@@ -333,6 +333,10 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
         String byronPath = workDir.relativize(genesis.resolve("byron-genesis.json")).toString();
         String alonzoPath = workDir.relativize(genesis.resolve("alonzo-genesis.json")).toString();
         String conwayPath = workDir.relativize(genesis.resolve("conway-genesis.json")).toString();
+        String experimental = versionAtLeast(version, "12.0.0") ? "" : """
+                  "ExperimentalHardForksEnabled": true,
+                  "ExperimentalProtocolsEnabled": true,
+                """;
         String dijkstraLine = "";
         if (includeDijkstraGenesis()) {
             String dijkstraPath = workDir.relativize(genesis.resolve("dijkstra-genesis.json")).toString();
@@ -364,15 +368,13 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
                   "TestAlonzoHardForkAtEpoch": 0,
                   "TestBabbageHardForkAtEpoch": 0,
                   "TestConwayHardForkAtEpoch": 0,
-                  "ExperimentalHardForksEnabled": true,
-                  "ExperimentalProtocolsEnabled": true,
-                  "TargetNumberOfActivePeers": 20,
+                %s  "TargetNumberOfActivePeers": 20,
                   "TargetNumberOfEstablishedPeers": 40,
                   "TargetNumberOfKnownPeers": 100,
                   "TargetNumberOfRootPeers": 100,
                   "MinBigLedgerPeersForTrustedState": 0,
                 %s}
-                """.formatted(alonzoPath, byronPath, conwayPath, dijkstraLine, shelleyPath, tracingConfiguration());
+                """.formatted(alonzoPath, byronPath, conwayPath, dijkstraLine, shelleyPath, experimental, tracingConfiguration());
     }
 
     private String tracingConfiguration() {
@@ -478,8 +480,8 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
         var target = genesisDir().resolve(YanoGenesisFiles.DIJKSTRA_GENESIS_FILE);
         if (Files.exists(target)) return;
         Files.createDirectories(genesisDir());
-        try (var stream = getClass().getResourceAsStream("/dijkstra/genesis-11.3.0.json")) {
-            if (stream == null) throw new IOException("Missing node 11.3.0 Dijkstra template");
+        try (var stream = getClass().getResourceAsStream("/genesis/devnet-dijkstra/dijkstra-genesis.json")) {
+            if (stream == null) throw new IOException("Missing node 12.0.0 Dijkstra template");
             Files.copy(stream, target);
         }
     }
