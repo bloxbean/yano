@@ -193,6 +193,10 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
             long blockNumber = blockHeader.getHeaderBody().getBlockNumber();
             String blockHash = blockHeader.getHeaderBody().getBlockHash();
 
+            // Narrow the fetch window before this header can be selected for BlockFetch.
+            if (syncTipContext != null && blockHeader.getHeaderBody().getLeiosCertInBody() != null)
+                syncTipContext.observeDijkstra();
+
             // Store header immediately when received from ChainSync
             if (storeShelleyHeader(blockHeader.getHeaderBody().getPrevHash(), slot, blockNumber, blockHash,
                     originalHeaderBytes, blockHeader.getHeaderBody().getLeiosCertInBody() != null)) {
@@ -536,7 +540,7 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
                     gap, currentHeaderBlockNumber, bodyBlockNumber);
 
             // Return true if gap exceeds threshold (needs backpressure)
-            return gap > maxGapThreshold;
+            return gap > (syncTipContext == null ? maxGapThreshold : syncTipContext.headerWindow(maxGapThreshold));
 
         } catch (Exception e) {
             log.warn("Failed to check backpressure, continuing without throttling", e);

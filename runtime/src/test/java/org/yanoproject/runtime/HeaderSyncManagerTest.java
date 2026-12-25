@@ -66,6 +66,17 @@ class HeaderSyncManagerTest {
     // ================================================================
 
     @Test
+    void leiosWindowFollowsHeaderEraAndPreservesLowerOperatorLimits() {
+        var context = new SyncTipContext();
+        assertEquals(50000, context.headerWindow(50000));
+        assertEquals(256, context.bodyBatch(256));
+        context.observeDijkstra();
+        assertEquals(128, context.headerWindow(50000));
+        assertEquals(32, context.bodyBatch(256));
+        assertEquals(16, context.bodyBatch(16));
+    }
+
+    @Test
     void testRollforward_ShelleyHeader_Success() {
         // Arrange
         Tip tip = new Tip(new Point(1000, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), 500L);
