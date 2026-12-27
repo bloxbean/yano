@@ -1,7 +1,11 @@
 package org.yanoproject.runtime.blockproducer;
 
 import com.bloxbean.cardano.yaci.core.common.Constants;
+import com.bloxbean.cardano.yaci.events.api.EventBus;
 import com.bloxbean.cardano.yaci.events.impl.NoopEventBus;
+import org.yanoproject.api.EpochParamProvider;
+import org.yanoproject.api.events.EpochTransitionEvent;
+import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +19,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -152,9 +157,42 @@ class SlotLeaderBlockProducerTest {
         assertThat(chainState.getTip().getSlot()).isEqualTo(1_200 + SlotLeaderBlockProducer.STAKE_RETRY_SLOTS);
     }
 
+    @Test
+    void aCompetingHeaderMustNotLeaveTheLedgerTickedAheadOfItsParent() throws Exception {
+        var events = new BlockProducerHelperEpochTransitionTest.RecordingEventBus();
+        BlockProducerHelper.setEpochParamProvider(new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public long getEpochLength() { return 1200; }
+        });
+        try {
+            var producer = startedProducer(events);
+            var extension = CanonicalStateGate.of(chainState).chainExtensionLock();
+            extension.lock();
+            try {
+                scheduler.submit(() -> producer.checkSlot(1200)).get(5, TimeUnit.SECONDS);
+                assertThat(events.events()).isEmpty();
+                assertThat(chainState.getTip().getSlot()).isZero();
+            } finally {
+                extension.unlock();
+            }
+            producer.checkSlot(1201);
+            producer.checkSlot(1202);
+            assertThat(chainState.getTip().getSlot()).isEqualTo(1202);
+            assertThat(events.events()).filteredOn(EpochTransitionEvent.class::isInstance)
+                    .containsExactly(new EpochTransitionEvent(0, 1, 1201, 1));
+        } finally {
+            BlockProducerHelper.setEpochParamProvider(null);
+        }
+    }
+
     private SlotLeaderBlockProducer startedProducer() {
+        return startedProducer(new NoopEventBus());
+    }
+
+    private SlotLeaderBlockProducer startedProducer(EventBus events) {
         SlotLeaderBlockProducer producer = new SlotLeaderBlockProducer(chainState, noTransactions(), () -> null,
-                new NoopEventBus(), scheduler, signing.signedBlockBuilder(), nonceState, signing.slotLeaderCheck(),
+                events, scheduler, signing.signedBlockBuilder(), nonceState, signing.slotLeaderCheck(),
                 stake(), "pool", FUTURE_CLOCK, tip -> caughtUp.get());
         producer.start();
         return producer;

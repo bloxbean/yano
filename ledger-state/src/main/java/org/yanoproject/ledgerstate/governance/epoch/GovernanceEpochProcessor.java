@@ -15,6 +15,7 @@ import org.yanoproject.ledgerstate.EpochParamTracker;
 import org.yanoproject.ledgerstate.governance.ratification.ProtocolParamGroupClassifier;
 import org.yanoproject.ledgerstate.governance.GovernanceCborCodec.CommitteeThreshold;
 import org.yanoproject.ledgerstate.CommitteeStatePruning;
+import org.yanoproject.ledgerstate.governance.ConwayGenesisBootstrap;
 import org.yanoproject.ledgerstate.governance.GovernanceStateStore;
 import org.yanoproject.ledgerstate.governance.GovernanceStateStore.CredentialKey;
 import org.yanoproject.ledgerstate.governance.epoch.DRepDistributionCalculator.DRepDistKey;
@@ -122,10 +123,8 @@ public class GovernanceEpochProcessor {
         this.hardForkDRepDelegationRebuilder = rebuilder;
     }
 
-    // Conway era first epoch — resolved from EraProvider at bootstrap time and cached
     private int conwayFirstEpoch = -1;
-    private volatile boolean genesisBootstrapped = false;
-    private final org.yanoproject.ledgerstate.governance.ConwayGenesisBootstrap genesisBootstrap;
+    private final ConwayGenesisBootstrap genesisBootstrap;
 
     /**
      * Resolves pool stake distribution and pool-to-DRep delegation mapping for SPO voting.
@@ -200,7 +199,7 @@ public class GovernanceEpochProcessor {
         this.adaPotTracker = adaPotTracker;
         this.poolStakeResolver = poolStakeResolver;
         this.rewardRestStore = rewardRestStore;
-        this.genesisBootstrap = new org.yanoproject.ledgerstate.governance.ConwayGenesisBootstrap(
+        this.genesisBootstrap = new ConwayGenesisBootstrap(
                 governanceStore, conwayGenesisFilePath);
     }
 
@@ -342,25 +341,7 @@ public class GovernanceEpochProcessor {
         if (rewardArchive != null) archiveWriters.add(rewardArchive);
         Set<GovActionId> archivedLifecycle = new java.util.HashSet<>();
 
-        // Bootstrap Conway genesis once when Conway is reachable. Fresh devnets can start
-        // directly in Conway at epoch 0, so there is no Byron/Babbage -> Conway boundary.
-        if (!genesisBootstrapped && eraProvider != null) {
-            Integer resolvedConwayEpoch = eraProvider.resolveFirstConwayEpochOrNull();
-            if (resolvedConwayEpoch != null && newEpoch >= resolvedConwayEpoch) {
-                if (conwayFirstEpoch < 0) {
-                    conwayFirstEpoch = resolvedConwayEpoch;
-                }
-                if (isConwayGenesisBootstrapPersisted(resolvedConwayEpoch)) {
-                    log.info("Conway genesis already bootstrapped (firstConwayEpoch={}, epoch {}), skipping",
-                            resolvedConwayEpoch, newEpoch);
-                    genesisBootstrapped = true;
-                } else if (genesisBootstrap.bootstrap(conwayFirstEpoch, batch, deltaOps)) {
-                    governanceStore.storeEraFirstEpoch(9, conwayFirstEpoch, batch, deltaOps);
-                    genesisBootstrapped = true;
-                }
-            }
-            // If resolvedConwayEpoch is null: Conway not reached yet, no bootstrap
-        }
+        bootstrapConway(newEpoch, batch, deltaOps);
 
         // 1. Enact pending proposals (ratified at previous epoch boundary)
         BigInteger treasuryDelta = BigInteger.ZERO;
@@ -1132,6 +1113,19 @@ public class GovernanceEpochProcessor {
             }
         }
         return BigDecimal.ONE;
+    }
+
+    void bootstrapConway(int newEpoch, WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
+        // A rollback or discarded batch can undo genesis even while this processor stays alive.
+        // Use the selected ledger's marker, including when Conway started at epoch zero.
+        if (eraProvider != null) {
+            Integer first = eraProvider.resolveFirstConwayEpochOrNull();
+            conwayFirstEpoch = first == null ? -1 : first;
+            if (first != null && newEpoch >= first && !isConwayGenesisBootstrapPersisted(first)
+                    && genesisBootstrap.bootstrap(first, batch, deltaOps)) {
+                governanceStore.storeEraFirstEpoch(9, first, batch, deltaOps);
+            }
+        }
     }
 
     private boolean isConwayGenesisBootstrapPersisted(int resolvedConwayEpoch) throws RocksDBException {

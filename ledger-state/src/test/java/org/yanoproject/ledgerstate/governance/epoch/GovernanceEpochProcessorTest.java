@@ -6,6 +6,7 @@ import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.yanoproject.api.EpochParamProvider;
+import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.ledgerstate.EpochParamTracker;
 import org.yanoproject.ledgerstate.governance.GovernanceStateStore;
 import org.yanoproject.ledgerstate.governance.GovernanceCborCodec.CommitteeThreshold;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.WriteBatch;
+import org.rocksdb.WriteOptions;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -34,6 +36,35 @@ import static org.assertj.core.api.Assertions.assertThat;
 class GovernanceEpochProcessorTest {
 
     @TempDir Path tempDir;
+
+    @Test
+    void replayRestoresConwayCommitteeAfterDiscardedFirstBoundary() throws Exception {
+        Path genesis = tempDir.resolve("conway.json");
+        Files.writeString(genesis, """
+                {"committee":{"members":{},"threshold":{"numerator":0,"denominator":1}}}
+                """);
+        try (var rocks = TestRocksDBHelper.create(tempDir); var options = new WriteOptions()) {
+            var store = rocks.governanceStore();
+            var processor = new GovernanceEpochProcessor(rocks.db(), rocks.cfState(), rocks.cfDelta(), store,
+                    null, null, null, null, null, zeroProvider(), null, null, null, null, genesis.toString());
+            processor.setEraProvider(new EraProvider() {
+                @Override public Integer resolveFirstConwayEpochOrNull() { return 0; }
+            });
+            try (var discarded = new WriteBatch()) {
+                processor.bootstrapConway(1, discarded, new ArrayList<>());
+            }
+            assertThat(store.getCommitteeThreshold()).isEmpty();
+            try (var replay = new WriteBatch()) {
+                processor.bootstrapConway(1, replay, new ArrayList<>());
+                rocks.db().write(options, replay);
+            }
+            assertThat(store.getCommitteeThreshold()).contains(new CommitteeThreshold(BigInteger.ZERO, BigInteger.ONE));
+            try (var later = new WriteBatch()) {
+                processor.bootstrapConway(2, later, new ArrayList<>());
+                assertThat(later.count()).isZero();
+            }
+        }
+    }
 
     @Test
     @DisplayName("Governance reward archive rows preserve same-account proposal sources")

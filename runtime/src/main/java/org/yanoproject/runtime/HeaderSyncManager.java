@@ -12,7 +12,9 @@ import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.helper.PeerClient;
+import org.yanoproject.runtime.blockproducer.ForgedSlotStore;
 import org.yanoproject.runtime.chain.ByronEbHeaderStore;
+import org.yanoproject.runtime.sync.validation.ShelleyHeaderView;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.yanoproject.runtime.sync.validation.HeaderValidationException;
 import org.yanoproject.runtime.sync.validation.HeaderValidationResult;
@@ -78,6 +80,23 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
      * competes with a local block fails the session (peer recovery) instead.
      */
     private volatile Consumer<Point> forkRollback;
+    private volatile boolean followDijkstra;
+    private volatile Sibling sibling;
+
+    /** Keep one competing validated header off the canonical chain until the peer extends or abandons it. */
+    private record Sibling(Point parent, long slot, long number, String hash, byte[] bytes) {}
+
+    /** The linear store can only reconsider a competing branch while the local sibling is still the tip. */
+    public boolean hasPendingSibling() {
+        return sibling != null;
+    }
+
+    boolean discardSibling(Point point) {
+        var held = sibling;
+        sibling = null;
+        return held != null && held.parent().getSlot() == point.getSlot()
+                && held.parent().getHash().equalsIgnoreCase(point.getHash());
+    }
 
     // Progress logging
     private static final int PROGRESS_LOG_INTERVAL = 1000;
@@ -150,7 +169,7 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
 
             // Store header immediately when received from ChainSync
             if (storeShelleyHeader(blockHeader.getHeaderBody().getPrevHash(), slot, blockNumber, blockHash,
-                    originalHeaderBytes)) {
+                    originalHeaderBytes, blockHeader.getHeaderBody().getLeiosCertInBody() != null)) {
                 afterHeaderStored(slot, blockNumber, blockHash);
             }
 
@@ -328,6 +347,7 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
 
     @Override
     public void onDisconnect() {
+        sibling = null;
         log.info("📄 Header sync disconnected - will auto-reconnect from last confirmed point");
         // leave last known tip; do not invalidate to keep best-effort proximity
         // No action needed here - ChainSyncAgent handles reconnection automatically
@@ -339,7 +359,8 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
      * Sets the rollback used when an upstream header competes with a local block: the same path as an upstream
      * RollBackward, so that ledger state, nonce, mempool and downstream peers unwind as for any rollback.
      */
-    public void setForkRollback(Consumer<Point> forkRollback) {
+    public void setForkRollback(Consumer<Point> forkRollback, boolean followDijkstra) {
+        this.followDijkstra = followDijkstra;
         this.forkRollback = forkRollback;
     }
 
@@ -349,7 +370,8 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
      * <p>The chain store is linear by block number, so a header must extend the header tip. During sync it always
      * does: an upstream RollBackward moves the tip before the next header arrives. It does not when this node
      * forged a block the upstream does not have: the upstream's next header then follows an earlier local block.
-     * The upstream wins, as the node follows a single trusted upstream: the local chain is rolled back to the
+     * A producer following the Conway to Dijkstra fork resolves an equal-height sibling of its own block by the Praos tiebreaker.
+     * Otherwise the single trusted upstream wins and the local chain is rolled back to the
      * header's parent through {@link #forkRollback}, then the header is stored. A parent that is not on the local
      * chain fails the session for peer recovery, and nothing is stored. A header that is already on the local
      * chain (a forged block the upstream adopted) is not stored again.</p>
@@ -360,11 +382,26 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
      * @return whether the header was stored
      */
     private boolean storeShelleyHeader(String prevHash, long slot, long blockNumber, String blockHash,
-                                       byte[] headerBytes) {
+                                       byte[] headerBytes, boolean dijkstra) {
         Lock extension = CanonicalStateGate.of(chainState).chainExtensionLock();
         extension.lock();
         try {
             ChainTip headerTip = chainState.getHeaderTip();
+            var held = sibling;
+            sibling = null;
+            if (held != null && held.hash().equalsIgnoreCase(prevHash)) {
+                if (blockNumber != held.number() + 1 || headerTip == null
+                        || blockNumber <= headerTip.getBlockNumber() || slot <= held.slot()
+                        || localPoint(held.number() - 1, held.parent().getHash()) == null)
+                    throw new IllegalStateException("Re-intersect competing Praos branches");
+                forkRollback.accept(held.parent());
+                headerTip = chainState.getHeaderTip();
+                if (!extendsHeaderTip(headerTip, held.parent().getHash()))
+                    throw new IllegalStateException("Missing Praos fork parent after rollback");
+                chainState.storeBlockHeader(HexUtil.decodeHexString(held.hash()), held.number(), held.slot(), held.bytes());
+                afterHeaderStored(held.slot(), held.number(), held.hash());
+                headerTip = chainState.getHeaderTip();
+            }
             if (extendsHeaderTip(headerTip, prevHash)) {
                 chainState.storeBlockHeader(HexUtil.decodeHexString(blockHash), blockNumber, slot, headerBytes);
                 return true;
@@ -380,6 +417,13 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
                         blockNumber, slot, blockHash, prevHash,
                         parent == null ? "not on the local chain" : "a local block that cannot be rolled back here",
                         headerTip.getBlockNumber(), headerTip.getSlot()));
+            }
+            if ((dijkstra || followDijkstra) && headerTip.getBlockNumber() == blockNumber && chainState instanceof ForgedSlotStore forged
+                    && forged.getLastForgedSlot() == headerTip.getSlot()
+                    && !ShelleyHeaderView.preferPraosSibling(chainState.getBlockHeader(headerTip.getBlockHash()), headerBytes)) {
+                sibling = new Sibling(parent, slot, blockNumber, blockHash, headerBytes.clone());
+                log.info("Keeping local Praos block #{} after Praos tiebreak", blockNumber);
+                return false;
             }
             log.warn("Upstream header #{} at slot {} competes with local block #{} at slot {}: rolling back to its "
                             + "parent at slot {}", blockNumber, slot, headerTip.getBlockNumber(), headerTip.getSlot(),

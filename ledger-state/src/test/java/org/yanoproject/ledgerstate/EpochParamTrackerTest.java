@@ -166,7 +166,7 @@ class EpochParamTrackerTest {
         var tracker = createTracker(BASE_PROVIDER, epochs);
         var ratio = new NonNegativeInterval(BigInteger.valueOf(6), BigInteger.valueOf(5));
         var unit = new UnitInterval(BigInteger.ONE, BigInteger.TWO);
-        var upgrade = ProtocolParamUpdate.builder()
+        var upgrade = ProtocolParamUpdate.builder().protocolMajorVer(12)
                 .maxRefScriptSizePerBlock(1048576L).maxRefScriptSizePerTx(204800L)
                 .refScriptCostStride(25600L).refScriptCostMultiplier(ratio)
                 .maxPledgeLeverage(Optional.of(ratio)).minPoolMargin(unit)
@@ -207,6 +207,22 @@ class EpochParamTrackerTest {
         var updated = createTracker(BASE_PROVIDER, epochs);
         assertThat(updated.getMaxRefScriptSizePerTx(6)).isEqualTo(99L);
         assertThat(updated.getMaxRefScriptSizePerTx(5)).isEqualTo(204_800L);
+        assertThat(DefaultAccountStateStore.protocolParamsSnapshot(updated, BASE_PROVIDER, 4)
+                .orElseThrow().dijkstra()).isNull();
+        var original = DefaultAccountStateStore.protocolParamsSnapshot(updated, BASE_PROVIDER, 5)
+                .orElseThrow().dijkstra();
+        assertThat(original.maxPledgeLeverage()).isEqualByComparingTo("1.2");
+        assertThat(original.perasBootstrapRound()).isEqualTo(12L);
+        var enacted = DefaultAccountStateStore.protocolParamsSnapshot(updated, BASE_PROVIDER, 6)
+                .orElseThrow().dijkstra();
+        assertThat(enacted.maxPledgeLeverage()).isNull();
+        assertThat(enacted.perasBootstrapRound()).isNull();
+        assertThat(enacted.minPoolMargin()).isEqualByComparingTo("0.5");
+        assertThat(enacted.maxRefScriptSizePerTx()).isEqualTo(99L);
+        assertThat(enacted.leiosCommitteeSize()).isEqualTo(900);
+        assertThat(enacted.maxEndorserBlockExSteps()).isEqualTo(200000000000L);
+        assertThat(enacted.refInputsCostPerMultiAssetByte()).isEqualTo(BigInteger.ONE);
+        assertThat(enacted.refInputsCostPerMultiAssetPolicy()).isNull();
         var after = updated.getResolvedParams(6);
         assertThat(after.getMaxPledgeLeverage()).isEmpty();
         assertThat(after.getPerasBootstrapRound()).isEmpty();

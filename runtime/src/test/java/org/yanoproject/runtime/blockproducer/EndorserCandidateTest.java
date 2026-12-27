@@ -25,6 +25,16 @@ import static org.assertj.core.api.Assertions.*;
 
 class EndorserCandidateTest {
     @Test
+    void commitToBlockOrderPreservingOriginalTransactionComponents() {
+        var hex = HexFormat.of();
+        var block = hex.parseHex("84bfffbffff6f5");
+        for (var tx : List.of("83bfffbffff6", "84bfffbffff5f6", "84bfffbffff6f5"))
+            assertThat(EndorserCandidate.blockTransaction(hex.parseHex(tx))).isEqualTo(block);
+        assertThat(EndorserCandidate.blockTransaction(hex.parseHex("84a0a0f4d90103a0")))
+                .isEqualTo(hex.parseHex("84a0a0d90103a0f4"));
+    }
+
+    @Test
     void reproduceAnnouncementInExecutionOrder() throws Exception {
         var expected = (MsgLeiosBlock) LeiosFetchStateBase.deserialize(read("musashi-w49/msg-leios-block-d0a14566"));
         var txs = LeiosVoteFixture.transactions31396();

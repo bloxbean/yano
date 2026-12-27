@@ -122,6 +122,11 @@ public final class YanoDevnetExtension implements BeforeEachCallback, AfterEachC
         return withConfigCustomizer(builder -> builder.persistentRocksDbStorage(path));
     }
 
+    /** Start the embedded fixture directly in Dijkstra (PV12). */
+    public YanoDevnetExtension dijkstra() {
+        return withConfigCustomizer(YanoDevnetTestConfig.Builder::dijkstra);
+    }
+
     /**
      * Configures the devnet block interval.
      *

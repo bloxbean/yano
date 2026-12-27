@@ -180,12 +180,10 @@ public final class UtxoSubsystem implements Subsystem {
             return;
         }
 
-        // A producer stores Shelley genesis UTXOs after it has committed the real
-        // genesis block, so those records carry that block's hash. Stage 64 owns
-        // only the capability marker and Byron distributions in producer mode;
-        // stage 68 remains the single Shelley-seeding authority.
-        Map<String, java.math.BigInteger> shelley = genesisConfig != null
-                && !config.isEnableBlockProducer()
+        // Only a devnet issuer creates the genesis block itself. An upstream slot leader
+        // follows from origin and needs the same initial funds as every other follower.
+        boolean createsGenesis = config.isEnableBlockProducer() && config.isDevMode();
+        Map<String, java.math.BigInteger> shelley = genesisConfig != null && !createsGenesis
                 ? genesisConfig.getInitialFunds() : Map.of();
         Map<String, java.math.BigInteger> nonAvvm = genesisConfig != null
                 ? genesisConfig.getByronNonAvvmBalances() : Map.of();
@@ -195,7 +193,7 @@ public final class UtxoSubsystem implements Subsystem {
                 shelley, networkMagic, nonAvvm, avvm,
                 0L, 0L, "00".repeat(32),
                 genesisConfig == null ? Map.of() : genesisConfig.getInitialFunds());
-        if (config.isEnableBlockProducer() && genesisConfig != null
+        if (createsGenesis && genesisConfig != null
                 && !genesisConfig.getInitialFunds().isEmpty()) {
             log.info("Deferred {} Shelley genesis UTXOs to the block-producer genesis path",
                     genesisConfig.getInitialFunds().size());

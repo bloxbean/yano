@@ -74,7 +74,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
 
     private final String name;
     private volatile DijkstraProfile admissionProfile;
-    private volatile boolean dijkstraDevnet;
+    private volatile boolean dijkstraBlockSelection;
 
     private final ScriptPhaseEvaluator evaluator;
     private final ConwayLedgerConstants constants;
@@ -115,11 +115,11 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         admissionProfile = Objects.requireNonNull(profile);
     }
 
-    /** Permit LEDGER revalidation of admitted wire transactions for standalone PV12 production. */
-    public void enableDijkstraDevnet() {
+    /** Permit LEDGER revalidation of admitted wire transactions for PV12 production. */
+    public void enableDijkstraBlockSelection() {
         if (admissionProfile != DijkstraProfile.CURRENT)
             throw new IllegalStateException("Block selection requires current Dijkstra admission");
-        dijkstraDevnet = true;
+        dijkstraBlockSelection = true;
     }
 
     /** @return this engine with other hardcoded constants (conformance fixtures that move them) */
@@ -162,7 +162,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         var profile = admissionProfile;
         boolean admission = major == 12 && profile != null && request.rule() == TxValidationRequest.Rule.MEMPOOL
                 && (request.origin() == TxValidationRequest.Origin.LOCAL || request.origin() == TxValidationRequest.Origin.PEER);
-        boolean selection = major == 12 && dijkstraDevnet && request.rule() == TxValidationRequest.Rule.LEDGER
+        boolean selection = major == 12 && dijkstraBlockSelection && request.rule() == TxValidationRequest.Rule.LEDGER
                 && request.origin() == TxValidationRequest.Origin.BLOCK_BUILD;
         if (follower || admission || selection) {
             if ((follower && request.origin() != TxValidationRequest.Origin.SYNC) || major != 12 || env.protocolMajor() != 12)

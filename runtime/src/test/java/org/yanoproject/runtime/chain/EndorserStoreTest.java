@@ -15,6 +15,7 @@ import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.N2NVersionData
 import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.ProposedVersions;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosPoint;
+import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosRawCbor;
 import com.bloxbean.cardano.yaci.core.protocol.leios.LeiosTxBitmap;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.PipelinedLeiosFetchAgent;
 import com.bloxbean.cardano.yaci.core.protocol.leiosfetch.messages.MsgClientDone;
@@ -26,6 +27,7 @@ import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBloc
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosBlockTxsOffer;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosNotificationRequestNext;
 import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgQuit;
+import com.bloxbean.cardano.yaci.core.protocol.leiosnotify.messages.MsgLeiosVotes;
 import com.bloxbean.cardano.yaci.core.protocol.txsubmission.TxSubmissionListener;
 import com.bloxbean.cardano.yaci.core.protocol.txsubmission.messges.RequestTxIds;
 import com.bloxbean.cardano.yaci.core.protocol.txsubmission.messges.RequestTxs;
@@ -404,6 +406,66 @@ class EndorserStoreTest {
         Segment segment = channel.readOutbound();
         assertThat(segment.getProtocol()).isEqualTo(0x8000 | 18);
         return segment.getPayload();
+    }
+
+    @Test
+    void offersLiveDataThenOneVotePerSessionWithoutCreatingACertificate(@TempDir Path dir) throws Exception {
+        var channel = new EmbeddedChannel();
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            seedParent(db);
+            assertThatThrownBy(() -> db.offerEndorser(parentHash, references, txs.reversed()))
+                    .isInstanceOf(IllegalArgumentException.class);
+            db.offerEndorser(parentHash, references, txs);
+            assertThat(db.references(request, 9000).getEndorserBlock().getCbor()).isEqualTo(references);
+            var work = new ArrayDeque<Runnable>();
+            var agent = notifications(db, channel, work, 16);
+            for (int i = 0; i < 5; i++) agent.receiveResponse(new MsgLeiosNotificationRequestNext());
+            while (!work.isEmpty()) work.remove().run();
+            assertThat(notification(channel)).isEqualTo(announcement());
+            assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockOffer(point, references.length).serialize());
+            assertThat(notification(channel)).isEqualTo(new MsgLeiosBlockTxsOffer(point).serialize());
+            assertThat(channel.outboundMessages()).isEmpty();
+            var vote = LeiosRawCbor.of(new byte[] { 1 });
+            db.offerVote(parentHash, vote, Instant.EPOCH);
+            assertThat(db.pendingVote(point)).isEmpty();
+            db.offerVote(parentHash, vote, Instant.MAX);
+            agent.onNewDataAvailable();
+            while (!work.isEmpty()) work.remove().run();
+            assertThat(notification(channel)).isEqualTo(new MsgLeiosVotes(List.of(vote)).serialize());
+            agent.onNewDataAvailable();
+            while (!work.isEmpty()) work.remove().run();
+            assertThat(channel.outboundMessages()).isEmpty();
+            assertThat(db.getTip().getBlockHash()).isEqualTo(parentHash);
+            db.storeBlockHeader(hash, 31396L, 655229L, RawBlock.of(child).header().bytes());
+            assertThat(db.pendingVote(point)).isEmpty();
+            assertThat(db.pendingEndorser()).isEmpty();
+            assertThatThrownBy(() -> db.references(request, 9000)).isInstanceOf(IllegalStateException.class).hasMessageContaining("Missing certifying block");
+        } finally {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void replayingAnAbandonedParentCannotReviveItsVote(@TempDir Path dir) throws Exception {
+        for (boolean origin : List.of(false, true)) {
+            checkWithdrawnVote(dir.resolve(origin ? "origin" : "ancestor"), origin);
+        }
+    }
+
+    private void checkWithdrawnVote(Path dir, boolean origin) throws Exception {
+        try (var db = new DirectRocksDBChainState(dir.toString())) {
+            db.forceStoreBlockHeader(new byte[32], 31394L, 655204L, new byte[]{1});
+            db.forceStoreBlock(new byte[32], 31394L, 655204L, new byte[]{1});
+            seedParent(db);
+            db.offerEndorser(parentHash, references, txs);
+            db.offerVote(parentHash, LeiosRawCbor.of(new byte[]{1}), Instant.MAX);
+            assertThat(db.pendingVote(point)).isPresent();
+            if (origin) db.rollbackToOrigin();
+            else db.rollbackTo(655204L);
+            seedParent(db);
+            assertThat(db.pendingVote(point)).isEmpty();
+            assertThat(db.pendingEndorser()).isEmpty();
+        }
     }
 
     @Test

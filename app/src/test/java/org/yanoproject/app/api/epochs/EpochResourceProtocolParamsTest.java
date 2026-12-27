@@ -64,8 +64,43 @@ class EpochResourceProtocolParamsTest {
         assertTrue(json.contains("\"n_opt\":500"));
         assertFalse(json.contains("\"emax\""));
         assertFalse(json.contains("\"nopt\""));
+        assertFalse(json.contains("dijkstra"));
+        assertFalse(json.contains("min_pool_margin"));
+        assertFalse(json.contains("max_pledge_leverage"));
         assertTrue(json.contains("\"pvt_p_p_security_group\":0.51"));
         assertTrue(json.contains("\"pvtpp_security_group\":0.51"));
+    }
+
+    @Test
+    void dijkstraStaticAndLedgerSnapshotsExposeTheSameFlatParameters() throws Exception {
+        String nodeParams = """
+                {"protocolVersion":{"major":12,"minor":0},"maxRefScriptSizePerBlock":1048576,
+                 "maxRefScriptSizePerTx":204800,"refScriptCostStride":25600,
+                 "refScriptCostMultiplier":1.200000000000000001,"minPoolMargin":0.015,"maxPledgeLeverage":null,
+                 "maxEndorserBlockExecutionUnits":{"memory":720000000,"steps":200000000000},
+                 "leiosCommitteeSize":900,"perasBootstrapRound":null,"refInputsCostPerMultiAssetByte":9,
+                 "perasMinCandidateBlockAge":18446744073709551615}
+                """;
+        EpochResource resource = new EpochResource();
+        wire(resource, nodeRolesWith(null, null, nodeParams));
+        String json = MAPPER.writeValueAsString(resource.getParametersByEpoch(42).getEntity());
+        var result = MAPPER.readTree(json);
+        assertFalse(result.has("dijkstra"));
+        assertTrue(result.required("max_pledge_leverage").isNull());
+        assertTrue(result.required("peras_bootstrap_round").isNull());
+        assertEquals("0.015", result.required("min_pool_margin").asText());
+        assertTrue(json.contains("\"ref_script_cost_multiplier\":1.200000000000000001"));
+        assertEquals("720000000", result.required("max_endorser_block_ex_mem").textValue());
+        assertEquals("200000000000", result.required("max_endorser_block_ex_steps").textValue());
+        assertEquals(900, result.required("leios_committee_size").intValue());
+        assertEquals(9, result.required("ref_inputs_cost_per_multi_asset_byte").intValue());
+        assertFalse(result.has("ref_inputs_cost_per_multi_asset_policy"));
+        assertEquals("18446744073709551615", result.required("peras_min_candidate_block_age").asText());
+
+        var roundTrip = staticSnapshot(json, 42).withEpoch(43);
+        assertEquals(staticSnapshot(nodeParams, 42).dijkstra(), roundTrip.dijkstra());
+        var mapped = resourceWith(provider(roundTrip)).getParametersByEpoch(43).getEntity();
+        assertEquals(result.deepCopy().withObject("").put("epoch", 43), MAPPER.readTree(MAPPER.writeValueAsString(mapped)));
     }
 
     @Test

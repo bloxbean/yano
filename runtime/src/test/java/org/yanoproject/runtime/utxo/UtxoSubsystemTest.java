@@ -15,6 +15,7 @@ import org.yanoproject.api.plugin.StorageFilter;
 import org.yanoproject.runtime.chain.DirectRocksDBChainState;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.yanoproject.runtime.plugins.PluginProviderRegistry;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.runtime.blockproducer.GenesisConfig;
 import org.yanoproject.runtime.genesis.ShelleyGenesisData;
 import org.junit.jupiter.api.Test;
@@ -364,6 +365,10 @@ class UtxoSubsystemTest {
         List<Scenario> scenarios = List.of(
                 new Scenario("relay", YanoConfig.serverOnly(0), fileGenesis),
                 new Scenario("client", YanoConfig.clientOnly("localhost", 3001, 42L), fileGenesis),
+                new Scenario("following-issuer", YanoConfig.clientOnly("localhost", 3001, 42L).toBuilder()
+                        .enableBlockProducer(true).build(), GenesisConfig.fromInMemory(withInitialFunds(
+                        fileGenesis.getShelleyGenesisData(), Map.of(HexUtil.encodeHexString(
+                                new Address(BASE_ADDRESS).getBytes()), BigInteger.valueOf(42))), null, null)),
                 new Scenario("producer-file", YanoConfig.devnetDefault(0), fileGenesis),
                 new Scenario("producer-memory", YanoConfig.devnetDefault(0), memoryGenesis),
                 new Scenario("empty-distribution", YanoConfig.serverOnly(0), null));
@@ -387,6 +392,8 @@ class UtxoSubsystemTest {
 
                     assertThat(store.hasByronMainApplyCapability())
                             .as(scenario.name()).isTrue();
+                    if (scenario.name().equals("following-issuer"))
+                        assertThat(store.computeTotalUtxoLovelace()).isEqualTo(BigInteger.valueOf(42));
                 } finally {
                     subsystem.close();
                 }

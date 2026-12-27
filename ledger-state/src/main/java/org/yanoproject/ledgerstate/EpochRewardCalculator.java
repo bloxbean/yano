@@ -824,8 +824,13 @@ public class EpochRewardCalculator {
                 firstBabbageEpoch = 0;
             }
         }
-        if (firstBabbageEpoch == null
-                || firstBabbageEpoch == networkConfig.getVasilHardforkEpoch()) {
+        // cf-rewards suppresses member rewards paid to a pool's reward account before Allegra.
+        // A chain starting in Babbage or later already uses cumulative rewards from epoch zero.
+        int allegra = networkConfig.getAllegraHardforkEpoch();
+        if (Integer.valueOf(0).equals(firstBabbageEpoch) && isCustomNetwork(networkConfig.getNetworkMagic()))
+            allegra = 0;
+        if (firstBabbageEpoch == null || (firstBabbageEpoch == networkConfig.getVasilHardforkEpoch()
+                && allegra == networkConfig.getAllegraHardforkEpoch())) {
             return networkConfig;
         }
 
@@ -835,10 +840,10 @@ public class EpochRewardCalculator {
                     firstBabbageEpoch, networkConfig.getVasilHardforkEpoch());
             loggedEffectiveVasilHardforkEpoch = firstBabbageEpoch;
         }
-        return copyWithVasilHardforkEpoch(networkConfig, firstBabbageEpoch);
+        return copyWithRewardEpochs(networkConfig, allegra, firstBabbageEpoch);
     }
 
-    private NetworkConfig copyWithVasilHardforkEpoch(NetworkConfig original, int vasilHardforkEpoch) {
+    private NetworkConfig copyWithRewardEpochs(NetworkConfig original, int allegraHardforkEpoch, int vasilHardforkEpoch) {
         return NetworkConfig.builder()
                 .networkMagic(original.getNetworkMagic())
                 .totalLovelace(original.getTotalLovelace())
@@ -849,7 +854,7 @@ public class EpochRewardCalculator {
                 .shelleyInitialUtxo(original.getShelleyInitialUtxo())
                 .genesisConfigSecurityParameter(original.getGenesisConfigSecurityParameter())
                 .shelleyStartEpoch(original.getShelleyStartEpoch())
-                .allegraHardforkEpoch(original.getAllegraHardforkEpoch())
+                .allegraHardforkEpoch(allegraHardforkEpoch)
                 .vasilHardforkEpoch(vasilHardforkEpoch)
                 .bootstrapAddressAmount(original.getBootstrapAddressAmount())
                 .activeSlotCoefficient(original.getActiveSlotCoefficient())
@@ -1836,23 +1841,24 @@ public class EpochRewardCalculator {
         if (ledgerStateProvider == null) return Set.of();
 
         var retiring = ledgerStateProvider.getPoolsRetiringAtEpoch(epoch);
+        if (retiring.isEmpty()) return Set.of();
+
         var result = new HashSet<RetiredPool>();
-        for (var pool : retiring) {
-            String rewardAddress = pool.poolHash();
-            var poolParamsOpt = ledgerStateProvider.getPoolParams(pool.poolHash());
-            if (poolParamsOpt.isPresent()) {
-                rewardAddress = extractCredKeyFromRewardAddress(
-                        poolParamsOpt.get().rewardAccount(), pool.poolHash());
+        boolean dijkstra = accountStateStore != null && accountStateStore.isDijkstraOrLater(epoch);
+        try (RocksIterator history = dijkstra ? db.newIterator(cfState) : null) {
+            for (var pool : retiring) {
+                String id = pool.poolHash();
+                String account = dijkstra
+                        ? PoolReapProcessor.activeRewardAccount(history, id, epoch)
+                        : ledgerStateProvider.getPoolParams(id).map(LedgerStateProvider.PoolParams::rewardAccount).orElse(null);
+                result.add(RetiredPool.builder()
+                        .poolId(id)
+                        .rewardAddress(extractCredKeyFromRewardAddress(account, id))
+                        .depositAmount(pool.deposit())
+                        .build());
             }
-            result.add(RetiredPool.builder()
-                    .poolId(pool.poolHash())
-                    .rewardAddress(rewardAddress)
-                    .depositAmount(pool.deposit())
-                    .build());
         }
-        if (!result.isEmpty()) {
-            log.info("Found {} pools retiring at epoch {}", result.size(), epoch);
-        }
+        log.info("Found {} pools retiring at epoch {}", result.size(), epoch);
         return result;
     }
 

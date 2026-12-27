@@ -42,7 +42,9 @@ public final class ChronologySubsystem implements Subsystem {
     }
 
     public boolean initialize(GenesisConfig genesisConfig, long resolvedGenesisTimestamp) {
-        if (!chronologyService.initialize(genesisConfig, resolvedGenesisTimestamp)) {
+        var epochs = ledgerStateSubsystem.epochParamProvider();
+        boolean shelleyOnly = epochs != null && epochs.getShelleyStartSlot() == 0;
+        if (!chronologyService.initialize(genesisConfig, resolvedGenesisTimestamp, shelleyOnly)) {
             return false;
         }
         if (!slotTimeEventSubscriptionRegistered) {

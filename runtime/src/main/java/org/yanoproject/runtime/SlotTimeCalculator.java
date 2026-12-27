@@ -26,6 +26,15 @@ public class SlotTimeCalculator {
     private final EraMetadataStore eraMetadataStore;
     private long firstNonByronSlot = -1;
 
+    public static SlotTimeCalculator shelleyOnly(long networkStartTimeSec, double slotLengthSec) {
+        return new SlotTimeCalculator(SlotClock.shelleyOnly(networkStartTimeSec * 1000, Math.round(slotLengthSec * 1000)));
+    }
+
+    private SlotTimeCalculator(SlotClock clock) {
+        this.clock = clock;
+        this.eraMetadataStore = null;
+    }
+
     public SlotTimeCalculator(long networkStartTimeSec, long byronSlotDurationSec,
                               double shelleySlotLengthSec, EraMetadataStore eraMetadataStore) {
         this.eraMetadataStore = eraMetadataStore;

@@ -67,7 +67,8 @@ public record ProtocolParamsSnapshot(
         BigInteger drepDeposit,
         Integer drepActivity,
         BigDecimal minFeeRefScriptCostPerByte,
-        @JsonInclude(JsonInclude.Include.NON_NULL) ReferenceScriptParams referenceScripts) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) ReferenceScriptParams referenceScripts,
+        @JsonInclude(JsonInclude.Include.NON_NULL) DijkstraProtocolParams dijkstra) {
     /** Public constructor for snapshots through Conway. */
     public ProtocolParamsSnapshot(
             int epoch, Integer minFeeA, Integer minFeeB, Integer maxBlockSize, Integer maxTxSize,
@@ -98,7 +99,7 @@ public record ProtocolParamsSnapshot(
             dvtCommitteeNormal, dvtCommitteeNoConfidence, dvtUpdateToConstitution, dvtHardForkInitiation,
             dvtPPNetworkGroup, dvtPPEconomicGroup, dvtPPTechnicalGroup, dvtPPGovGroup, dvtTreasuryWithdrawal,
             committeeMinSize, committeeMaxTermLength, govActionLifetime, govActionDeposit, drepDeposit,
-            drepActivity, minFeeRefScriptCostPerByte, null);
+            drepActivity, minFeeRefScriptCostPerByte, null, null);
     }
 
     public ProtocolParamsSnapshot withEpoch(int epoch) {
@@ -157,6 +158,6 @@ public record ProtocolParamsSnapshot(
                 govActionDeposit,
                 drepDeposit,
                 drepActivity,
-                minFeeRefScriptCostPerByte, referenceScripts);
+                minFeeRefScriptCostPerByte, referenceScripts, dijkstra);
     }
 }

@@ -1,16 +1,23 @@
-"""Check one Haskell producer -> Yano -> Haskell receiver checkpoint with exact lovelace."""
+"""Compare Yano with the 11.3.0 pool and relay at one checkpoint, in lovelace."""
 import json
+import re
 import sys
+from decimal import Decimal, ROUND_HALF_UP, localcontext
+from fractions import Fraction
 from pathlib import Path
 
 
 def compare(root, tag, era, epoch, major, proposal):
     def read(file):
-        return json.loads((root / f"{tag}-{file}.json").read_text())
+        return json.loads((root / f"{tag}-{file}.json").read_text(), parse_float=Decimal)
 
     def check(field, expected, actual):
         if expected != actual:
             raise ValueError(f"{tag} {field} expected {expected}, got {actual}")
+
+    def chain_total(snapshot):
+        account = snapshot["esChainAccountState"]
+        return account["treasury"] + account["reserves"]
 
     tip, block = read("tip"), read("block")
     check("era", era, tip["era"])
@@ -30,6 +37,33 @@ def compare(root, tag, era, epoch, major, proposal):
     ref, params = read("reference"), read("params")
     check("enacted protocol", major, ref["protocolVersion"]["major"])
     check("Yano protocol", major, params["protocol_major_ver"])
+    # Dijkstra PParams.hs keys 34–56. REST flattens execution units like max_block_ex_mem.
+    for name in (
+        "maxRefScriptSizePerBlock", "maxRefScriptSizePerTx", "refScriptCostStride",
+        "refScriptCostMultiplier", "maxPledgeLeverage", "minPoolMargin",
+        "leiosAnnouncementPeriodLength", "leiosVotePeriodLength", "leiosDiffusionPeriodLength",
+        "leiosCommitteeSize", "leiosQuorumStakeThreshold", "maxEndorserBlockReferencesSize",
+        "maxEndorserBlockTxsSize", "maxRefScriptSizePerEndorserBlock", "perasMinCandidateBlockAge",
+        "perasHealingFactor", "perasCertBoost", "perasTargetCommitteeSize", "perasBootstrapRound",
+        "perasQuorumThresholdSafetyMargin", "refInputsCostPerMultiAssetByte", "refInputsCostPerDatumByte",
+    ):
+        field = re.sub(r"([A-Z])", r"_\1", name).lower()
+        if major == 12:
+            expected = ref[name]
+            if isinstance(expected, dict):
+                # Match UnitInterval.safeRatio for Haskell's non-terminating fractions.
+                with localcontext() as ctx:
+                    ctx.prec, ctx.rounding = 35, ROUND_HALF_UP
+                    expected = Decimal(expected["numerator"]) / Decimal(expected["denominator"])
+            check(field, expected, params[field])
+        else:
+            check(field, False, field in params)
+    for unit, suffix in (("memory", "mem"), ("steps", "steps")):
+        field = "max_endorser_block_ex_" + suffix
+        if major == 12:
+            check(field, str(ref["maxEndorserBlockExecutionUnits"][unit]), params[field])
+        else:
+            check(field, False, field in params)
     if major == 12:
         costs = ref["costModels"]["PlutusV4"]
         check("Plutus V4 length", 369, len(costs))
@@ -52,12 +86,49 @@ def compare(root, tag, era, epoch, major, proposal):
         check("rewards", {k: v["balance"] for k, v in accounts.items()},
               {"keyHash-" + a["credential"]: int(a["reward_balance"]) for a in read("accounts")})
     if proposal != "direct":
-        ratify = ledger["utxoState"]["ppups"]["nextRatifyState"]
+        utxo = ledger["utxoState"]
+        proposals = utxo["ppups"]["proposals"]
+        ratify = utxo["ppups"]["nextRatifyState"]
         action = {"txId": proposal, "govActionIx": 0}
+        current = read("proposals")
+        check("reference actions", [action] if epoch < 2 else [], [p["actionId"] for p in proposals])
+        check("Yano actions", [p["actionId"] for p in proposals],
+              [{"txId": p["tx_hash"], "govActionIx": p["cert_index"]} for p in current])
+        for ref_action, row in zip(proposals, current):
+            procedure = ref_action["proposalProcedure"]
+            check("action type", "HardForkInitiation", procedure["govAction"]["tag"])
+            check("proposal type", "hard_fork_initiation", row["governance_type"])
+            check("proposal deposit", procedure["deposit"], int(row["deposit"]))
+            check("proposed epoch", ref_action["proposedIn"], row["proposed_epoch"])
+            check("expiry", ref_action["expiresAfter"], row["expires_after_epoch"])
+            check("status", "active" if epoch == 0 else "pending_ratified", row["status"])
+        if epoch > 0:
+            pools = ledger["delegationState"]["pstate"]["stakePools"]
+            check("key deposits", sum(a["deposit"] for a in accounts.values()), int(pots["deposits_key"]))
+            check("pool deposits", sum(p["spsDeposit"] for p in pools.values()), int(pots["deposits_pool"]))
+            check("proposal deposits", sum(p["proposalProcedure"]["deposit"] for p in proposals),
+                  int(pots["deposits_proposal"]))
+            check("DRep deposits", 0, int(pots["deposits_drep"]))
         if epoch == 1:
             check("ratification", action, ratify["enactedGovActions"][0]["actionId"])
         if epoch >= 2:
             check("enactment", action, ratify["nextEnactState"]["prevGovActionIds"]["HardFork"])
+            # The only credit outside rewards is the returned hard-fork deposit.
+            previous = ("ratification", "after", "stable", "floors", "committee")[epoch - 2]
+            prev = json.loads((root / f"{previous}-ledger.json").read_text())["stateBefore"]
+            prev_ledger = prev["esLState"]
+            prev_utxo = prev_ledger["utxoState"]
+            refunded = prev_utxo["deposited"] - utxo["deposited"]
+            prev_accounts = prev_ledger["delegationState"]["dstate"]["accounts"]
+            distributed = (sum(a["balance"] for a in accounts.values())
+                           - sum(a["balance"] for a in prev_accounts.values()) - refunded)
+            check("distributed rewards", distributed, int(pots["distributed_rewards"]))
+            pool = state["esNonMyopic"]["rewardPotNM"]
+            check("pool rewards", pool, int(pots["pool_rewards_pot"]))
+            check("undistributed rewards", pool - distributed, int(pots["undistributed_rewards"]))
+            gross = int(pots["rewards_pot"])
+            check("treasury cut", gross * Fraction(str(ref["treasuryCut"])) // 1, gross - pool)
+            check("reward conservation", chain_total(prev) + prev_utxo["fees"], chain_total(state) + distributed)
     print(f"{era} epoch {epoch} PV{major} block {tip['block']} matched {tip['hash']}")
 
 

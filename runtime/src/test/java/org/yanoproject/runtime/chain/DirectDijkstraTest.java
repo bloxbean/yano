@@ -56,6 +56,7 @@ class DirectDijkstraTest {
             byte[] hash = RawBlock.of(next).rawHeader().hash();
             node.applyDijkstra(first, null);
             var ledger = node.dijkstraLedger();
+            assertThat(ledger.canExtendDijkstra(0)).isTrue();
             var gate = node.chain.canonicalStateGate();
             assertThatThrownBy(() -> ledger.commitDevnetBlock(next, hash))
                     .hasMessageContaining("canonical write");
@@ -87,6 +88,7 @@ class DirectDijkstraTest {
             });
             assertThat(node.chain.getTip()).isNull();
             assertThat(node.chain.getEraStartSlot(Era.Dijkstra.getValue())).isEmpty();
+            assertThat(node.dijkstraLedger().canExtendDijkstra(0)).isFalse();
             node.applyDijkstra(first, null);
             assertThat(node.utxo.isPointerIndexReadyAtCurrentCoordinate()).isTrue();
             node.applyDijkstra(Files.readAllBytes(root().resolve("w51-1.cbor")), null);
