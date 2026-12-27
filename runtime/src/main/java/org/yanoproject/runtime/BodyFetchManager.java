@@ -1310,7 +1310,8 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
     @Override
     public void onDisconnect() {
         log.info("💔 Connection lost - pausing body fetch until reconnection");
-        batchInProgress = false; // Reset state on disconnect
+        pause();
+        batchInProgress = false;
         clearEpochBoundaryFence();
     }
 
