@@ -1,5 +1,5 @@
 #!/bin/bash
-# Direct PV12 producers and voters, with cardano-node 12.0.0 validating from origin.
+# Direct PV12 producers and voters, with cardano-node 12.0.1 validating from origin.
 source "$(dirname "$0")/common.sh"
 source "$(dirname "$0")/leios-common.sh"
 set -eo pipefail
@@ -73,7 +73,7 @@ prepare_leios_pool() {
       # At f=1 Praos elects even an unstaked issuer. Use nontrivial VRF elections and enough slots for 10k/f.
       jq '.activeSlotsCoeff=0.9 | .epochLength=300' "$G/shelley-genesis.json" > "$G/elections.json"
       mv "$G/elections.json" "$G/shelley-genesis.json"
-      # 12.0.0 reads BLS keys only with leader credentials. The original devnet issuer has
+      # 12.0.1 reads BLS keys only with leader credentials. The original devnet issuer has
       # no stake in this replacement genesis, so the Haskell node can vote without racing the RB issuer.
       cp "$BASE/devnet/vrf.skey" "$KEYS/receiver.vrf"
       chmod 600 "$KEYS/receiver.vrf"

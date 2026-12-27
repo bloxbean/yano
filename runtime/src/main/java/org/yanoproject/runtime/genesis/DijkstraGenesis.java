@@ -77,7 +77,7 @@ public final class DijkstraGenesis {
             if (!multiplier.isNumber() || multiplier.decimalValue().signum() <= 0) {
                 throw new IllegalArgumentException("Invalid Dijkstra genesis refScriptCostMultiplier");
             }
-            // cardano-node 12.0.0, ledger-core 1.25.1.0, Dijkstra/PParams.hs and Plutus/CostModels.hs.
+            // cardano-node 12.0.1, ledger-core 1.25.1.0, Dijkstra/PParams.hs and Plutus/CostModels.hs.
             // Preserve the 11.2 schema solely for the original testnet file, never by field inference.
             boolean historical = TESTNET_11_2.equals(actual);
             var model = root.path("plutusV4CostModel");

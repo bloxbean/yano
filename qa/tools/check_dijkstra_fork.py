@@ -1,4 +1,4 @@
-"""Compare Yano with the 12.0.0 pool and relay at one checkpoint, in lovelace."""
+"""Compare Yano with the 12.0.1 pool and relay at one checkpoint, in lovelace."""
 import json
 import re
 import sys
@@ -65,6 +65,8 @@ def compare(root, tag, era, epoch, major, proposal):
         else:
             check(field, False, field in params)
     if major == 12:
+        if tag in ("after", "epoch-0"):
+            check("12.0.1 initial minPoolMargin", 0, params["min_pool_margin"])
         costs = ref["costModels"]["PlutusV4"]
         check("Plutus V4 length", 369, len(costs))
         check("Plutus V4", costs, params["cost_models_raw"]["PlutusV4"])

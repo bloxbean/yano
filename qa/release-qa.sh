@@ -33,29 +33,29 @@ compat-native|compat|native|SDK compatibility: CCL, Mesh, Evolution|40|qa/harnes
 load-jvm|load|jvm|SDK load and chained transactions|60|qa/harness/compat.sh jvm "qa-$RUN_ID-load-jvm" --load-only
 docker-dist|docker|jvm|Docker Compose bundle on devnet: launcher, mounts, API, snapshots, upgrade|30|qa/harness/docker-dist.sh
 docker-public|docker-public|jvm|Docker Compose bundle on preprod, preview and mainnet|75|qa/harness/docker-public.sh
-haskell-dijkstra-sync-jvm|dijkstra|jvm|12.0.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh jvm
-haskell-dijkstra-fork-issuer-jvm|dijkstra|jvm|Live Yano issuer behind an 12.0.0 relay across the governance fork|7|qa/harness/haskell-dijkstra-sync.sh jvm fork-issuer
+haskell-dijkstra-sync-jvm|dijkstra|jvm|12.0.1 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh jvm
+haskell-dijkstra-fork-issuer-jvm|dijkstra|jvm|Live Yano issuer behind a 12.0.1 relay across the governance fork|7|qa/harness/haskell-dijkstra-sync.sh jvm fork-issuer
 haskell-dijkstra-fork-batch-jvm|dijkstra|jvm|Chained signed sub-transactions and pot reconciliation after the fork|7|qa/harness/haskell-dijkstra-sync.sh jvm fork-batch
 haskell-dijkstra-fork-batch-native|dijkstra|native|Chained signed sub-transactions and pot reconciliation after the fork|7|qa/harness/haskell-dijkstra-sync.sh native fork-batch
-haskell-dijkstra-sync-native|dijkstra|native|12.0.0 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh native
-haskell-dijkstra-devnet-jvm|dijkstra|jvm|Standalone PV12 devnet with 12.0.0 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh jvm
-haskell-dijkstra-leios-jvm|dijkstra|jvm|Single pool Leios certificate and 12.0.0 validation|8|qa/harness/haskell-dijkstra-devnet.sh jvm leios
-haskell-dijkstra-leios-native|dijkstra|native|Single pool Leios certificate and 12.0.0 validation|8|qa/harness/haskell-dijkstra-devnet.sh native leios
-haskell-dijkstra-multi-jvm|dijkstra|jvm|Two Yano voters, quorum loss, key rotation and 12.0.0 validation|11|qa/harness/haskell-dijkstra-devnet.sh jvm multi
-haskell-dijkstra-multi-native|dijkstra|native|Two Yano voters, quorum loss, key rotation and 12.0.0 validation|11|qa/harness/haskell-dijkstra-devnet.sh native multi
-haskell-dijkstra-mixed-jvm|dijkstra|jvm|Yano and 12.0.0 voting pools with Praos election|9|qa/harness/haskell-dijkstra-devnet.sh jvm mixed
-haskell-dijkstra-mixed-native|dijkstra|native|Yano and 12.0.0 voting pools with Praos election|9|qa/harness/haskell-dijkstra-devnet.sh native mixed
+haskell-dijkstra-sync-native|dijkstra|native|12.0.1 Conway to Dijkstra governance fork through Yano|6|qa/harness/haskell-dijkstra-sync.sh native
+haskell-dijkstra-devnet-jvm|dijkstra|jvm|Standalone PV12 devnet with 12.0.1 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh jvm
+haskell-dijkstra-leios-jvm|dijkstra|jvm|Single pool Leios certificate and 12.0.1 validation|8|qa/harness/haskell-dijkstra-devnet.sh jvm leios
+haskell-dijkstra-leios-native|dijkstra|native|Single pool Leios certificate and 12.0.1 validation|8|qa/harness/haskell-dijkstra-devnet.sh native leios
+haskell-dijkstra-multi-jvm|dijkstra|jvm|Two Yano voters, quorum loss, key rotation and 12.0.1 validation|11|qa/harness/haskell-dijkstra-devnet.sh jvm multi
+haskell-dijkstra-multi-native|dijkstra|native|Two Yano voters, quorum loss, key rotation and 12.0.1 validation|11|qa/harness/haskell-dijkstra-devnet.sh native multi
+haskell-dijkstra-mixed-jvm|dijkstra|jvm|Yano and 12.0.1 voting pools with Praos election|9|qa/harness/haskell-dijkstra-devnet.sh jvm mixed
+haskell-dijkstra-mixed-native|dijkstra|native|Yano and 12.0.1 voting pools with Praos election|9|qa/harness/haskell-dijkstra-devnet.sh native mixed
 haskell-dijkstra-live-jvm|dijkstra|jvm|Handover to a live Yano slot leader with Haskell voter|9|qa/harness/haskell-dijkstra-devnet.sh jvm live
 haskell-dijkstra-live-native|dijkstra|native|Handover to a live Yano slot leader with Haskell voter|9|qa/harness/haskell-dijkstra-devnet.sh native live
-haskell-dijkstra-dual-jvm|dijkstra|jvm|Two Yano slot leaders with 12.0.0 receiver|12|qa/harness/haskell-dijkstra-devnet.sh jvm dual
-haskell-dijkstra-dual-native|dijkstra|native|Two Yano slot leaders with 12.0.0 receiver|12|qa/harness/haskell-dijkstra-devnet.sh native dual
-haskell-dijkstra-cross-jvm|dijkstra|jvm|Yano and 12.0.0 slot leaders on one network|11|qa/harness/haskell-dijkstra-devnet.sh jvm cross
-haskell-dijkstra-cross-native|dijkstra|native|Yano and 12.0.0 slot leaders on one network|11|qa/harness/haskell-dijkstra-devnet.sh native cross
+haskell-dijkstra-dual-jvm|dijkstra|jvm|Two Yano slot leaders with 12.0.1 receiver|12|qa/harness/haskell-dijkstra-devnet.sh jvm dual
+haskell-dijkstra-dual-native|dijkstra|native|Two Yano slot leaders with 12.0.1 receiver|12|qa/harness/haskell-dijkstra-devnet.sh native dual
+haskell-dijkstra-cross-jvm|dijkstra|jvm|Yano and 12.0.1 slot leaders on one network|11|qa/harness/haskell-dijkstra-devnet.sh jvm cross
+haskell-dijkstra-cross-native|dijkstra|native|Yano and 12.0.1 slot leaders on one network|11|qa/harness/haskell-dijkstra-devnet.sh native cross
 haskell-dijkstra-partition-jvm|dijkstra|jvm|Certified fork, conflicting spends and healing during voting|9|qa/harness/haskell-dijkstra-devnet.sh jvm partition
 haskell-dijkstra-partition-native|dijkstra|native|Certified fork, conflicting spends and healing during voting|9|qa/harness/haskell-dijkstra-devnet.sh native partition
 haskell-dijkstra-fork-leios-jvm|dijkstra|jvm|Governance fork followed by two-pool Leios certification|11|qa/harness/haskell-dijkstra-sync.sh jvm fork-leios
 haskell-dijkstra-fork-leios-native|dijkstra|native|Governance fork followed by two-pool Leios certification|11|qa/harness/haskell-dijkstra-sync.sh native fork-leios
-haskell-dijkstra-devnet-native|dijkstra|native|Standalone PV12 devnet with 12.0.0 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh native
+haskell-dijkstra-devnet-native|dijkstra|native|Standalone PV12 devnet with 12.0.1 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh native
 dijkstra-reference-jvm|dijkstra|jvm|Dijkstra transition and Musashi offline replay|15|qa/harness/dijkstra-reference.sh
 ledger-rules-native|ledger-rules|native|Validation engines: JVM vs native parity (java-julc, java-scalus, scalus; PV 9-11)|90|qa/harness/ledger-rules-native-parity.sh'
 DEFAULT_CATEGORIES=l1,e2e,compat,docker

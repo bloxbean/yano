@@ -27,7 +27,7 @@ qa/release-qa.sh --render qa/results/<run-id> # re-render after adding triage no
 | `load` (opt-in) | `load-jvm` | `compat-tests/` load and chained-transaction cases on a fresh node |
 | `docker` | `docker-dist` | Compose bundle on devnet: launcher, read-only config and writable network mounts, API sweep, snapshot restore, edited and new profiles, instance ownership, older `config/env`, projection history, in-place upgrade from the unnamed-project layout |
 | `docker-public` (opt-in) | `docker-public` | Compose bundle syncing preprod (`wallet,small`), preview (`small`) and mainnet (`wallet,medium`) to a target epoch; needs internet |
-| `dijkstra` (opt-in) | `haskell-dijkstra-sync-{jvm,native}` | A private Haskell 12.0.0 producer enacts PV12 and a second Haskell node follows Yano across the fork and two further epochs |
+| `dijkstra` (opt-in) | `haskell-dijkstra-sync-{jvm,native}` | A private Haskell 12.0.1 producer enacts PV12 and a second Haskell node follows Yano across the fork and two further epochs |
 | | `haskell-dijkstra-fork-issuer-jvm` | Haskell relay adopts Yano blocks in Conway and Dijkstra without a producer restart |
 | | `haskell-dijkstra-fork-batch-{jvm,native}` | Two batches with signed children submitted through Haskell and Yano after enactment, with UTxO, proposal, reward and Ada pot comparisons |
 | | `haskell-dijkstra-devnet-{jvm,native}` | Yano produces PV12 from genesis, processes a payment, rejects a replay and restarts with a Haskell follower |
@@ -47,8 +47,8 @@ A full default run takes about 2-3 hours, most of it in the Haskell tests.
 - A Haskell cardano-node in `test-data-dir/haskell-node/bin` for the Haskell and
   sparse-backfill tests: `scripts/haskell-compatibility/setup-haskell-test-node.sh`.
   Override the location with `HASKELL_NODE_DIR` (the sparse-backfill runner always uses
-  `test-data-dir/haskell-node`). On macOS the setup script uses the `macos-amd64` asset;
-  the arm64 build is broken.
+  `test-data-dir/haskell-node`). On macOS the setup script uses the `macos-amd64` asset.
+  This needs Rosetta 2 on Apple silicon.
 - Docker with Compose v2 for the `docker` categories. They build `bloxbean/yano:qa-local-jvm`
   from the working tree (your own image tags are untouched) and reuse it while the commit
   and uncommitted changes stay the same.
@@ -157,11 +157,11 @@ to the ledger rules or the ledger state.
 ## Dijkstra reference checks
 
 Use the `test-haskell-dijkstra-sync` skill or run the following from the checkout
-with the [upstream build pins](dijkstra.md#node-1200). The sync and producer jobs
-require the exact 12.0.0 release, including the bundled CLI and Dijkstra genesis.
+with the [upstream build pins](dijkstra.md#node-1201). The sync and producer jobs
+require the exact 12.0.1 release, including the bundled CLI and Dijkstra genesis.
 
 ```bash
-HASKELL_NODE_VERSION=12.0.0 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
+HASKELL_NODE_VERSION=12.0.1 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
 qa/release-qa.sh --only haskell-dijkstra-sync-jvm,haskell-dijkstra-sync-native
 ```
 

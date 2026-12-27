@@ -71,12 +71,16 @@ class DijkstraNetworkTest {
         var root = Path.of("../app/config/network");
         for (String network : List.of("mainnet", "preprod", "preview")) {
             var upgrade = DijkstraGenesis.read(root.resolve(network + "/dijkstra-genesis.json").toString(),
-                    "079b78337d60d2a6b384fda58d1a5bf30582996ffb1f40b75a9d346b6ce654b2");
+                    "f1d98b8cc0e1f7bbd628c5cb5f7accf8f3c6496027d4d71e5d85374cbdd15ee3");
             assertThat(upgrade.dijkstraProfile(164)).isEqualTo(DijkstraProfile.CURRENT);
             assertThat(upgrade.parameters().getProtocolMajorVer()).isNull();
             assertThat(upgrade.parameters().getLeiosCommitteeSize()).isEqualTo(600);
+            assertThat(upgrade.parameters().getMinPoolMargin().safeRatio()).isZero();
         }
+        var devnet = DijkstraGenesis.load(root.resolve("devnet-dijkstra/dijkstra-genesis.json").toString());
+        assertThat(devnet.getMinPoolMargin().safeRatio()).isZero();
         var original = DijkstraGenesis.read(root.resolve("musashi/dijkstra-genesis.json").toString(), null);
+        assertThat(original.parameters().getMinPoolMargin().safeRatio()).isEqualByComparingTo("0.015");
         assertThat(original.dijkstraProfile(164)).isEqualTo(DijkstraProfile.W51);
         assertThat(original.dijkstraProfile(2)).isEqualTo(DijkstraProfile.CURRENT);
     }

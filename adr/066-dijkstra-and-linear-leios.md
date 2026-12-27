@@ -6,15 +6,22 @@
 - **Tracks** — [Yano #239](https://github.com/bloxbean/yano/issues/239) and the node work following the [cross-repository codec rollout](https://github.com/bloxbean/yano/pull/243).
 - **Related** — [Ordered apply](network/005-yaci-yano-data-flow-and-ordered-ledger-apply.md), [chain selection](consensus/002-validation-aware-chain-selection-and-praos-readiness.md), [ledger rules](056-conway-java-ledger-rules-with-state-overlays.md), [conformance](060-node-diversity-conformance-reports.md), [dependency pins](065-consume-yaci-app-message-throughput.md).
 
-## Node 12.0.0 qualification
+## Node 12.0.1 qualification
 
-New work targets [cardano-node 12.0.0](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.0),
+New work targets [cardano-node 12.0.1](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.1),
 ledger `89d02d31f78cb8116866d10683f08e78c8d40e59` and Plutus 1.73.0.0.
-See [current build pins](../qa/dijkstra.md#node-1200). Older qualification
+See [current build pins](../qa/dijkstra.md#node-1201). Older qualification
 results below describe their respective builds. Use the same binary across
 eras. Resolve script eligibility from the ledger environment and transport
 capabilities from negotiation. Release with published upstream artifacts
 after the testnet and public-network regressions pass.
+
+The [12.0.1 correction](https://github.com/IntersectMBO/cardano-node/compare/12.0.0...12.0.1)
+sets the initial `minPoolMargin` to zero in the public Dijkstra genesis
+and private template. Pin the new genesis hash with each public profile.
+Keep the floor network-specific and read it from the effective epoch
+parameters so later governance updates apply. Preserve historical fixtures
+and the existing Conway reward rules.
 
 Use [ledger 0.6.0.1](https://github.com/IntersectMBO/cardano-ledger/tree/89d02d31f78cb8116866d10683f08e78c8d40e59)
 and consensus 6.1.0.0 for new comparisons. The public profiles pin the
@@ -31,7 +38,7 @@ signal zero under [CIP-0203](https://cips.cardano.org/cip/CIP-0203).
   Enforce the ledger's value and transaction size limits separately.
 * Retain the 11.3.0 behavior for the exact Musashi W51 genesis on magic 164.
   Use a fresh database after a respin. Historic 11.3.0 results below are
-  separate from the 12.0.0 release checks.
+  separate from the 12.0.1 release checks.
 
 - [x] Compile JuLC batch and CCL native evaluation and block writing into ordinary builds.
 - [x] Compare Dijkstra pool refunds and retired voter removal with EpochSpec.

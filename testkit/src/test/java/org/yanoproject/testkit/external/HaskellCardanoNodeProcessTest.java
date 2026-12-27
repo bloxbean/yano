@@ -16,7 +16,7 @@ class HaskellCardanoNodeProcessTest {
 
     @Test
     void defaultVersionTracksLatestHardForkCompatibleNode() {
-        assertEquals("12.0.0", HaskellCardanoNodeProcess.DEFAULT_VERSION);
+        assertEquals("12.0.1", HaskellCardanoNodeProcess.DEFAULT_VERSION);
     }
 
     @Test
@@ -33,6 +33,12 @@ class HaskellCardanoNodeProcessTest {
         assertTrue(config.contains("\"ConwayGenesisFile\": \"./haskell-genesis/conway-genesis.json\""));
         assertTrue(config.contains("\"DijkstraGenesisFile\": \"./haskell-genesis/dijkstra-genesis.json\""));
         assertTrue(config.contains("\"TestConwayHardForkAtEpoch\": 0"));
+    }
+
+    @Test
+    void initialNode12ReleaseAlsoUsesStableProtocols() {
+        var process = new HaskellCardanoNodeProcess(tempDir, "12.0.0", tempDir.resolve("cache"));
+        assertFalse(process.buildConfigurationJson().contains("Experimental"));
     }
 
     @Test

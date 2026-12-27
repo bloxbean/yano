@@ -144,8 +144,8 @@ Use `testkit-ccl` when a test needs a Cardano Client Lib `BackendService`.
 
 Run `./gradlew :testkit:dijkstraDevnetTest` on a POSIX host. The existing testkit downloader
 uses `~/.yaci/test` by default. For a preinstalled release, set `CARDANO_NODE_CACHE` to the
-parent of `cardano-node-12.0.0/bin` containing the matching node and CLI. Verify the archive
-against the [release checksums](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.0).
+parent of `cardano-node-12.0.1/bin` containing the matching node and CLI. Verify the archive
+against the [release checksums](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.1).
 On macOS use locally runnable, signed binaries. The task checks the node revision and fails
 if either executable, either era or the immutable boundary pair is unavailable.
 
@@ -167,17 +167,19 @@ immutable and checks the full UTxO set again. The test pins SHA-256 over the CLI
 JSON stdout for both UTxO sets and the epoch-one parameters. Changing CLI formatting
 requires deliberate review. These hashes describe UTxO state, not every ledger substate.
 
-The [12.0.0 template](https://github.com/IntersectMBO/cardano-node/blob/d9ee5c7aae585c611c1f16111da100955451b998/configuration/cardano/testnet-template-dijkstra.json)
+The [12.0.1 template](https://github.com/IntersectMBO/cardano-node/blob/3d11801b2dbec354dfcd66943981f553a6b0093b/configuration/cardano/testnet-template-dijkstra.json)
 is packaged from `app/config/network/devnet-dijkstra` for private devnets.
-Keep supplied network files, including their limits and timings. The 12.0.0
+Keep supplied network files, including their limits and timings. The 12.0.1
 template uses 369 V4 coefficients and `refInputsCostPerMultiAssetByte`.
-These two fields account for the changed epoch-one parameter digest compared
-with the [11.2.0 captures](../ledger-conformance/src/test/resources/dijkstra/README.md).
-The spend and UTxO digests are unchanged.
+Compared with 12.0.0, the only change in the epoch-one CLI output is
+`minPoolMargin` moving from 0.015 to 0. The test pins the new parameter
+digest and retains the spend and UTxO digests. See the
+[11.2.0 captures](../ledger-conformance/src/test/resources/dijkstra/README.md)
+for the original fixtures.
 
 | Component | Version | Revision |
 |---|---|---|
-| cardano-node | 12.0.0 | `d9ee5c7aae585c611c1f16111da100955451b998` |
+| cardano-node | 12.0.1 | `3d11801b2dbec354dfcd66943981f553a6b0093b` |
 | cardano-ledger-dijkstra | 0.6.0.1 | `89d02d31f78cb8116866d10683f08e78c8d40e59` |
 | ouroboros-consensus | 6.1.0.0 | `ea09ca5b783e3a71c3d71a131235d0fa053ab900` |
 | ouroboros-network | 3.0.0.0 | `e1d9cb90f7fbc6bdf9043dc4e9bcb6d1d00d496d` |

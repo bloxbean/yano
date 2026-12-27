@@ -23,8 +23,9 @@ printed and stop. Do not kill whatever holds the port.
 ## Prerequisites
 
 - A Haskell cardano-node in `test-data-dir/haskell-node/`:
-  `scripts/haskell-compatibility/setup-haskell-test-node.sh` (default 12.0.0; override with
-  `HASKELL_NODE_VERSION`). On macOS it uses the `macos-amd64` asset; the arm64 build is broken.
+  `scripts/haskell-compatibility/setup-haskell-test-node.sh` (default 12.0.1; override with
+  `HASKELL_NODE_VERSION`). On macOS it uses the `macos-amd64` asset.
+  This needs Rosetta 2 on Apple silicon.
   Without it the test is reported `BLOCKED`.
 
 ## What it checks

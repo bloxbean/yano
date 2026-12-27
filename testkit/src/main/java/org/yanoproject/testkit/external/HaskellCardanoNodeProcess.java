@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 public final class HaskellCardanoNodeProcess implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(HaskellCardanoNodeProcess.class);
 
-    static final String DEFAULT_VERSION = "12.0.0";
+    static final String DEFAULT_VERSION = "12.0.1";
     private static final int MAX_LOG_CHARS = 50_000;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern NEW_TIP = Pattern.compile("[0-9a-fA-F]{64}@(\\d+)");
@@ -484,7 +484,7 @@ public final class HaskellCardanoNodeProcess implements AutoCloseable {
         if (Files.exists(target)) return;
         Files.createDirectories(genesisDir());
         try (var stream = getClass().getResourceAsStream("/genesis/devnet-dijkstra/dijkstra-genesis.json")) {
-            if (stream == null) throw new IOException("Missing node 12.0.0 Dijkstra template");
+            if (stream == null) throw new IOException("Missing node 12.0.1 Dijkstra template");
             Files.copy(stream, target);
         }
     }

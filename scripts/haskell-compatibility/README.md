@@ -14,13 +14,13 @@ SKILL.md runbooks under `.claude/skills/` simply call into them.
 ## Files
 
 - **`setup-haskell-test-node.sh`** — idempotent. Downloads the requested
-  `cardano-node` release (default `12.0.0`, override with
+  `cardano-node` release (default `12.0.1`, override with
   `HASKELL_NODE_VERSION=…`) into `test-data-dir/haskell-node/`, writes
   `configuration.json`, `files/topology.json`, `files/dijkstra-genesis.json`,
   and a convenience `tip.sh`. Also pulls a 251-entry preprod
   `conway-genesis.json` into `test-data-dir/genesis-overrides/`
   (cardano-node 11.0.x rejects Yano's bundled 297-entry plutusV3 cost model).
-  On macOS it picks the `macos-amd64` asset (arm64 has known issues).
+  On macOS it picks the `macos-amd64` asset, which needs Rosetta 2 on Apple silicon.
 - **`copy-devnet-genesis-to-haskell.sh`** — copies all four genesis files
   (shelley/byron/alonzo/conway) from the source directory passed as `$1`
   (default `app/config/network/devnet/`) into the Haskell node's `files/`

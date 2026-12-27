@@ -177,7 +177,7 @@ public final class YanoDevnetTestConfig implements AutoCloseable {
             return this;
         }
 
-        /** Select the packaged Cardano 12.0.0 PV12 devnet instead of the default Conway profile. */
+        /** Select the packaged Cardano 12.0.1 PV12 devnet instead of the default Conway profile. */
         public Builder dijkstra() {
             yanoConfig.setNetwork(DIJKSTRA);
             return this;

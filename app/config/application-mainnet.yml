@@ -14,7 +14,7 @@ yano:
     alonzo-genesis-file: config/network/mainnet/alonzo-genesis.json
     conway-genesis-file: config/network/mainnet/conway-genesis.json
     dijkstra-genesis-file: config/network/mainnet/dijkstra-genesis.json
-    dijkstra-genesis-hash: "079b78337d60d2a6b384fda58d1a5bf30582996ffb1f40b75a9d346b6ce654b2"
+    dijkstra-genesis-hash: "f1d98b8cc0e1f7bbd628c5cb5f7accf8f3c6496027d4d71e5d85374cbdd15ee3"
     protocol-parameters-file: config/network/mainnet/protocol-param.json
   upstream:
     discovery:

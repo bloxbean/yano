@@ -36,6 +36,8 @@ class EpochRewardCalculatorTest {
             @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
             @Override public int getProtocolMajor(long epoch) { return epoch < 3 ? 11 : 12; }
             @Override public UnitInterval getMinPoolMargin(long epoch) {
+                // Start with the 12.0.1 genesis, then enact a higher minimum.
+                if (epoch == 3) return new UnitInterval(BigInteger.ZERO, BigInteger.ONE);
                 return new UnitInterval(BigInteger.valueOf(3), BigInteger.valueOf(200));
             }
             @Override public NonNegativeInterval getMaxPledgeLeverage(long epoch) {
@@ -50,9 +52,12 @@ class EpochRewardCalculatorTest {
         assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 2)).isEqualTo(3);
         assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 3)).isEqualTo(3);
         var floors = EpochRewardCalculator.PoolFloors.from(params, 3);
-        assertThat(floors.margin()).isEqualByComparingTo("0.015");
+        assertThat(floors.margin()).isZero();
         assertThat(floors.cost()).isEqualTo(params.getMinPoolCost(3));
-        assertThat(EpochRewardCalculator.PoolFloors.from(params, 4)).isEqualTo(floors);
+        var updated = EpochRewardCalculator.PoolFloors.from(params, 4);
+        assertThat(updated.margin()).isEqualByComparingTo("0.015");
+        assertThat(updated.cost()).isEqualTo(floors.cost());
+        assertThat(EpochRewardCalculator.PoolFloors.from(params, 5)).isEqualTo(updated);
     }
 
     private static final int SNAPSHOT_EPOCH = 9;
