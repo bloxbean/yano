@@ -2059,23 +2059,33 @@ public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, Ro
         });
     }
 
-    /** Claim voting history once, before opening the signer. Chain rollback must never clear this marker. */
-    public synchronized boolean claimVotingJournal(boolean missing) throws RocksDBException {
-        if (db.get(metadataHandle, VOTING_JOURNAL_KEY) != null) return false;
+    /**
+     * Claim voting history once, before opening the signer. Rollback must never clear this marker.
+     * Empty means reopen only. For a new journal return the last selected slot to exclude,
+     * or -1 if voting was not yet possible.
+     */
+    public synchronized OptionalLong claimVotingJournal(boolean missing) throws RocksDBException {
+        if (db.get(metadataHandle, VOTING_JOURNAL_KEY) != null) return OptionalLong.empty();
+        long cutoff = -1;
         if (missing) {
             var tip = getTip();
+            var head = getHeaderTip();
             var start = getEraStartSlot(Era.Dijkstra.value);
+            Long era = tip == null ? null : EraBoundary.envelopeIndex(getBlock(tip.getBlockHash()));
             // Direct Dijkstra devnets record slot zero before producing their first header or body.
-            boolean fresh = tip == null && (start.isEmpty() || (start.getAsLong() == 0 && getHeaderTip() == null));
-            boolean conway = tip != null && start.isEmpty()
-                    && Long.valueOf(Era.Conway.value).equals(EraBoundary.envelopeIndex(getBlock(tip.getBlockHash())));
-            if (!fresh && !conway)
-                throw new IllegalStateException("A new voting journal requires an empty chain or a Conway tip");
+            boolean fresh = tip == null && head == null && start.orElse(0) == 0;
+            boolean conway = start.isEmpty() && Long.valueOf(Era.Conway.value).equals(era);
+            if (tip != null && Long.valueOf(Era.Dijkstra.value).equals(era) && start.isPresent()
+                    && start.getAsLong() >= 0 && start.getAsLong() <= tip.getSlot()) {
+                cutoff = Math.max(tip.getSlot(), head == null ? -1 : head.getSlot());
+            } else if (!fresh && !conway) {
+                throw new IllegalStateException("A new voting journal requires an empty chain, a Conway tip or a consistent Dijkstra tip");
+            }
         }
         try (var sync = new WriteOptions().setSync(true)) {
             db.put(metadataHandle, sync, VOTING_JOURNAL_KEY, new byte[]{1});
         }
-        return missing;
+        return missing ? OptionalLong.of(cutoff) : OptionalLong.empty();
     }
 
     // --- ForgedSlotStore implementation ---

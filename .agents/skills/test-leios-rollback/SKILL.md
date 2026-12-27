@@ -29,3 +29,6 @@ For BLS rotation and quorum loss run
 `qa/release-qa.sh --only haskell-dijkstra-multi-jvm`.
 Preserve the failing run, the first mismatched height or slot and the
 test report. Never reset an operator's chain or voting journal.
+For Dijkstra enrollment verify the cutoff survives a clock correction and
+rollback. Run `qa/release-qa.sh --only haskell-dijkstra-fork-enroll-jvm`
+for a producer that first enables BLS on an existing PV12 chain.

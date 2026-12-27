@@ -213,11 +213,21 @@ Ordinary ranking blocks need the existing VRF, KES and operational certificate.
 For voting and certification also set `yano.block-producer.bls-skey-file`,
 `yano.upstream.validation.level=praos-ledger` and
 `yano.upstream.validation.opcert-counter-mode=strict`. Verify that the database
-has the validation history needed for strict checking. The first BLS setup
-can create the sibling voting journal on an empty chain or a selected Conway tip.
-A durable marker prevents reinitialization even after rollback to origin.
-Retain this journal across upgrades and key rotation. Register the BLS key
-on chain and verify its inclusion in the voting snapshot.
+has the validation history needed for strict checking. For first-time
+setup, stop the producer, configure its BLS signing key and restart on
+the same database. This also works after the Dijkstra fork. Keep the
+existing pool, VRF, KES and operational credentials. Register the BLS
+key on chain and verify its inclusion in the effective voting snapshot.
+
+On a Dijkstra tip Yano excludes all announcement slots through the latest
+of the stored body, selected header and current network slot at enrollment.
+The cutoff persists in the sibling `<storage path>-votes` journal. A
+rollback, clock correction or key rotation cannot reopen those slots.
+An older binary cannot read this extended identity. Preserve the journal
+through upgrades and failover. Never delete it to downgrade or replace
+lost voting history. The chain records enrollment even across rollback
+to origin. A pool that has voted elsewhere must bring its original
+journal and stop the old signer before running here.
 
 Yano continues producing Conway blocks until governance enacts PV12. At the
 boundary it waits for the first validated Dijkstra parent from the relay.
@@ -269,6 +279,13 @@ payment with both votes, a rejected replay, the exact certifying hash on
 the independent Haskell receiver and the matching output in epoch six.
 Match `vote.json` from the Haskell voter to Yano's announcement hash
 and signed slot.
+
+Run `qa/release-qa.sh --only haskell-dijkstra-fork-enroll-jvm,haskell-dijkstra-fork-enroll-native`
+to test first-time setup after the fork. The issuer crosses the fork
+without BLS, registers its pool update, then stops in epoch three.
+Check that the chain exists and the journal is absent. On restart
+with the key, require a journal on that same chain, matching epoch
+four state and the same two-pool certificate checks as above.
 
 The private fork-leios fixture uses `k=18` and `f=0.6`. This keeps the
 90-slot forecast and 300-slot epoch while reducing the risk of sparse

@@ -347,6 +347,16 @@ Never lower that slot on rollback, restart, key rotation or a missed
 deadline. Check the deadline again after storage and before returning
 the signature. A crash can lose a vote. It must never allow a second vote.
 
+First-time BLS enrollment is also allowed on a selected Dijkstra body
+with a consistent era start. Before the first vote, persist the highest
+of the body slot, selected header slot and network slot at startup
+alongside the network identity in one synchronous write. Only later
+announcements are eligible. This cutoff applies across pools and key
+rotations. Existing genesis-only identities remain valid. The extended
+identity fails closed on older readers. Enroll once per chain database.
+A missing journal after enrollment still requires recovery of the
+original voting history, even after rolling the chain back to origin.
+
 The isolated signer uses generated keys and a supplied window. Enabling
 voting still requires verified ledger eligibility, selected chain checks,
 network-derived timing, operational key custody and exclusive ownership

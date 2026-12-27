@@ -55,6 +55,8 @@ haskell-dijkstra-partition-jvm|dijkstra|jvm|Certified fork, conflicting spends a
 haskell-dijkstra-partition-native|dijkstra|native|Certified fork, conflicting spends and healing during voting|9|qa/harness/haskell-dijkstra-devnet.sh native partition
 haskell-dijkstra-fork-leios-jvm|dijkstra|jvm|Governance fork followed by two-pool Leios certification|11|qa/harness/haskell-dijkstra-sync.sh jvm fork-leios
 haskell-dijkstra-fork-leios-native|dijkstra|native|Governance fork followed by two-pool Leios certification|11|qa/harness/haskell-dijkstra-sync.sh native fork-leios
+haskell-dijkstra-fork-enroll-jvm|dijkstra|jvm|First BLS activation on a synced Dijkstra producer and two-pool certification|11|qa/harness/haskell-dijkstra-sync.sh jvm fork-enroll
+haskell-dijkstra-fork-enroll-native|dijkstra|native|First BLS activation on a synced Dijkstra producer and two-pool certification|11|qa/harness/haskell-dijkstra-sync.sh native fork-enroll
 haskell-dijkstra-devnet-native|dijkstra|native|Standalone PV12 devnet with 12.0.1 receiver and restart|6|qa/harness/haskell-dijkstra-devnet.sh native
 dijkstra-reference-jvm|dijkstra|jvm|Dijkstra transition and Musashi offline replay|15|qa/harness/dijkstra-reference.sh
 ledger-rules-native|ledger-rules|native|Validation engines: JVM vs native parity (java-julc, java-scalus, scalus; PV 9-11)|90|qa/harness/ledger-rules-native-parity.sh'

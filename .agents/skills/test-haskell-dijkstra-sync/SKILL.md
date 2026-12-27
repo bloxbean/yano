@@ -84,6 +84,12 @@ Verify that the independent receiver adopted the certifying hash and
 the epoch-six UTxO agrees. Use `test-leios-partition` to switch branches during
 voting and `test-leios-rollback` for deterministic replay and restart tests.
 
+For first-time BLS activation after the fork, run
+`qa/release-qa.sh --only haskell-dijkstra-fork-enroll-jvm,haskell-dijkstra-fork-enroll-native`.
+Require the same chain database across the epoch-three restart, a new
+journal only after the key is configured, and a payment certified by
+both pools. Check the receiver hash and epoch-six UTxO as above.
+
 For one runtime select its ID. For the companion forced-fork control and
 offline ledger tests use `qa/release-qa.sh --categories dijkstra`. The forced
 control retains PV10. Only the governance run proves enactment of PV12.
