@@ -300,6 +300,18 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
     public MempoolAdmissionResult tryAdmit(byte[] txBytes, TxValidationRequest.Origin origin,
                                            AdmissionValidator validator, MempoolAdmissionLimits limits,
                                            Consumer<MemPoolTransaction> acceptedListener) {
+        return tryAdmit(txBytes, origin, false, validator, limits, acceptedListener);
+    }
+
+    /**
+     * As {@link #tryAdmit(byte[], TxValidationRequest.Origin, AdmissionValidator, MempoolAdmissionLimits, Consumer)};
+     * with {@code refusalVerdict}, a transaction refused before validation (DUPLICATE, CONFLICT) also carries the
+     * engine's verdict in {@link MempoolAdmissionResult#ledgerFailures()}, for a node-to-client submitter, at the cost
+     * of one engine run under the lane.
+     */
+    public MempoolAdmissionResult tryAdmit(byte[] txBytes, TxValidationRequest.Origin origin, boolean refusalVerdict,
+                                           AdmissionValidator validator, MempoolAdmissionLimits limits,
+                                           Consumer<MemPoolTransaction> acceptedListener) {
         Objects.requireNonNull(txBytes, "txBytes");
         Objects.requireNonNull(origin, "origin");
         if (lane.isHeldByCurrentThread()) {
@@ -349,15 +361,16 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
             if (existing != null) {
                 duplicateRejections++;
                 return new MempoolAdmissionResult(MempoolAdmissionResult.Status.DUPLICATE, txHash,
-                        copy(existing.transaction()), List.of(), "already present");
+                        copy(existing.transaction()), List.of(), "already present",
+                        refusalVerdict(s, owned, origin, refusalVerdict));
             }
             for (Outpoint input : projection.regularInputs()) {
                 String spender = s.indexes().spentBy().get(input);
                 if (spender != null) {
                     conflictRejections++;
-                    return result(MempoolAdmissionResult.Status.CONFLICT, txHash,
-                            "regular input is already claimed by " + spender + ": " + input.txHash() + "#"
-                                    + input.index());
+                    return new MempoolAdmissionResult(MempoolAdmissionResult.Status.CONFLICT, txHash, null,
+                            List.of(), "regular input is already claimed by " + spender + ": " + input.txHash() + "#"
+                                    + input.index(), refusalVerdict(s, owned, origin, refusalVerdict));
                 }
             }
             Set<String> parents = s.indexes().parentsOf(projection);
@@ -382,6 +395,35 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
         } finally {
             totalAdmissionHoldNanos += System.nanoTime() - holdStarted;
             lane.unlock();
+        }
+    }
+
+    /**
+     * Under the lane, when {@code wanted}: the engine's verdict on a node-to-client transaction the mempool refuses
+     * before validation (DUPLICATE, CONFLICT), over the published overlay, so a local client gets cardano-node's
+     * answer. That overlay is the UTxO as cardano-node's mempool sees it (Conway/Rules/Mempool.hs:110-120): a
+     * duplicate or a conflict on every input is ConwayMempoolFailure only, a conflict on some inputs is BadInputsUTxO
+     * for those.
+     */
+    private List<LedgerFailure> refusalVerdict(MempoolLedgerState s, byte[] owned, TxValidationRequest.Origin origin,
+                                               boolean wanted) {
+        if (!wanted) {
+            return List.of();
+        }
+        MempoolBase base = s.base().retain();
+        try {
+            ValidationEnv env = null;
+            String envFailure = null;
+            try {
+                env = base.env(envFactory);
+            } catch (LedgerStateUnavailableException e) {
+                envFailure = e.getMessage();
+            }
+            TxValidationOutcome outcome = validate(new Request(owned, s.overlay(), env, envFailure, origin, null));
+            return outcome instanceof TxValidationOutcome.Invalid invalid && !ledgerStateUnavailable(outcome, null)
+                    ? invalid.failures() : List.of();
+        } finally {
+            base.release();
         }
     }
 
@@ -433,15 +475,17 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                 return result(MempoolAdmissionResult.Status.CATCHING_UP, txHash,
                         "ledger state unavailable for validation; retry later");
             }
+            List<LedgerFailure> engineFailures = outcome instanceof TxValidationOutcome.Invalid invalid
+                    ? invalid.failures() : List.of();
             if (rejections != null && !rejections.isEmpty()) {
                 ledgerRejections++;
                 return new MempoolAdmissionResult(MempoolAdmissionResult.Status.LEDGER_REJECTED, txHash, null,
-                        rejections, "ledger validation rejected transaction");
+                        rejections, "ledger validation rejected transaction", engineFailures);
             }
-            if (outcome instanceof TxValidationOutcome.Invalid invalid) {
+            if (!engineFailures.isEmpty()) {
                 ledgerRejections++;
                 return new MempoolAdmissionResult(MempoolAdmissionResult.Status.LEDGER_REJECTED, txHash, null,
-                        rejections(invalid), "ledger validation rejected transaction");
+                        rejections(engineFailures), "ledger validation rejected transaction", engineFailures);
             }
             TxValidationOutcome.Valid valid = (TxValidationOutcome.Valid) outcome;
             OverlayLedgerView next;
@@ -502,9 +546,9 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                         .allMatch(r -> LedgerFailure.LEDGER_STATE_UNAVAILABLE.equals(r.source())));
     }
 
-    private static List<VetoableEvent.Rejection> rejections(TxValidationOutcome.Invalid invalid) {
+    private static List<VetoableEvent.Rejection> rejections(List<LedgerFailure> failures) {
         List<VetoableEvent.Rejection> out = new ArrayList<>();
-        for (LedgerFailure failure : invalid.failures()) {
+        for (LedgerFailure failure : failures) {
             ValidationError error = failure.toValidationError();
             out.add(new VetoableEvent.Rejection(error.rule(), error.message()));
         }

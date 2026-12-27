@@ -5,6 +5,8 @@ import com.bloxbean.cardano.client.common.cbor.CborSpan;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Optional;
 import java.util.zip.CRC32;
 
@@ -20,6 +22,20 @@ public final class AddressBytes {
 
     /** Haskell's bound on a bootstrap address's attributes (Shelley/Rules/Utxo.hs:544-561). */
     public static final int MAX_BOOTSTRAP_ATTRS_SIZE = 64;
+
+    /**
+     * Haskell's derived {@code Ord Addr} (Address.hs:167-170, Credential.hs:92-95, 213-217): Shelley addresses before
+     * bootstrap ones; then the network, the payment credential (script before key, then the hash) and the stake
+     * reference (a credential, script before key; a pointer; none). Pointers and bootstrap addresses compare by their
+     * bytes, which is not exactly Haskell's order.
+     */
+    public static final Comparator<byte[]> ORDER = Comparator
+            .comparing(AddressBytes::isBootstrap)
+            .thenComparingInt(a -> isBootstrap(a) ? 0 : a[0] & 0x0f)
+            .thenComparingInt(a -> isBootstrap(a) || (a[0] & 0x10) != 0 ? 0 : 1)
+            .thenComparing((a, b) -> Arrays.compareUnsigned(a, 1, Math.min(29, a.length), b, 1, Math.min(29, b.length)))
+            .thenComparingInt(AddressBytes::stakeReferenceRank)
+            .thenComparing(Arrays::compareUnsigned);
 
     private static final int NETWORK_TESTNET = 0;
     private static final int NETWORK_MAINNET = 1;
@@ -121,6 +137,18 @@ public final class AddressBytes {
                 throw new TxDecodingException("Decoding " + name + ": too many bytes.");
             }
         }
+    }
+
+    /** The header's type bits: 0-1 base with a key, 2-3 base with a script, 4-5 a pointer, 6-7 no stake reference. */
+    private static int stakeReferenceRank(byte[] address) {
+        if (isBootstrap(address)) {
+            return 0;
+        }
+        return switch ((address[0] >> 5) & 0x03) {
+            case 1 -> 0;
+            case 0 -> 1;
+            default -> (address[0] >> 5) & 0x03;
+        };
     }
 
     /** @return true for a Byron (bootstrap) address */

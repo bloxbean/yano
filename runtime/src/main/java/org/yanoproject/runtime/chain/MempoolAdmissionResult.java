@@ -2,16 +2,24 @@ package org.yanoproject.runtime.chain;
 
 import com.bloxbean.cardano.yaci.events.api.VetoableEvent;
 import org.yanoproject.api.model.MemPoolTransaction;
+import org.yanoproject.ledger.rules.LedgerFailure;
 
 import java.util.List;
 
-/** Typed result of one atomic mempool admission attempt. */
+/**
+ * Typed result of one atomic mempool admission attempt.
+ *
+ * @param rejections     the validation listeners' rejections
+ * @param ledgerFailures the admission engine's typed failures behind a {@link Status#LEDGER_REJECTED}, in the order
+ *                       the rules reported them; empty when no engine judged the transaction invalid
+ */
 public record MempoolAdmissionResult(
         Status status,
         String txHash,
         MemPoolTransaction transaction,
         List<VetoableEvent.Rejection> rejections,
-        String detail) {
+        String detail,
+        List<LedgerFailure> ledgerFailures) {
 
     public enum Status {
         ACCEPTED,
@@ -32,6 +40,13 @@ public record MempoolAdmissionResult(
 
     public MempoolAdmissionResult {
         rejections = rejections == null ? List.of() : List.copyOf(rejections);
+        ledgerFailures = ledgerFailures == null ? List.of() : List.copyOf(ledgerFailures);
+    }
+
+    /** A result without typed engine failures. */
+    public MempoolAdmissionResult(Status status, String txHash, MemPoolTransaction transaction,
+                                  List<VetoableEvent.Rejection> rejections, String detail) {
+        this(status, txHash, transaction, rejections, detail, List.of());
     }
 
     public boolean accepted() {

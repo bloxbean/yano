@@ -301,4 +301,9 @@ public enum ConwayPredicate {
     public LedgerFailure failure(String detail) {
         return new LedgerFailure(rule, constructor, phase(), Objects.requireNonNullElse(detail, ""));
     }
+
+    /** @return the failure with its fields typed, and their detail rendering */
+    public LedgerFailure failure(PredicatePayload payload) {
+        return new LedgerFailure(rule, constructor, phase(), payload.detail(), payload);
+    }
 }

@@ -214,4 +214,83 @@ class CanonicalStateGateTest {
             assertThat(writer.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
+
+    @Test
+    void stateQueriesReadTheStateBeforeALongWriteSectionWhileItRuns() throws Exception {
+        AtomicInteger captures = new AtomicInteger();
+        AtomicInteger freed = new AtomicInteger();
+        gate.installSnapshotSource(tip -> {
+            captures.incrementAndGet();
+            return new CanonicalSnapshotSource.Captured(null, null, null, freed::incrementAndGet);
+        });
+        gate.runWrite(() -> chainTip.set(new ChainTip(99, new byte[]{1}, 9)));
+        ExecutorService readers = Executors.newFixedThreadPool(2);
+        try {
+            AtomicReference<CanonicalSnapshot> held = new AtomicReference<>();
+            AtomicReference<CompletableFuture<Lookup<CanonicalSnapshot>>> rebuild = new AtomicReference<>();
+            gate.runWrite(() -> {
+                // Asked before the state is offered: this one must be answered as well.
+                CompletableFuture<Lookup<CanonicalSnapshot>> early = CompletableFuture.supplyAsync(
+                        () -> gate.acquireSnapshot(SnapshotPurpose.LOCAL_STATE_QUERY), readers);
+                assertThatThrownBy(() -> early.get(100, TimeUnit.MILLISECONDS))
+                        .isInstanceOf(java.util.concurrent.TimeoutException.class);
+                gate.serveStateBeforeWrite();
+                chainTip.set(new ChainTip(100, new byte[]{2}, 10));
+
+                CanonicalSnapshot first = present(early);
+                held.set(present(CompletableFuture.supplyAsync(
+                        () -> gate.acquireSnapshot(SnapshotPurpose.LOCAL_STATE_QUERY), readers)));
+                assertThat(held.get()).isSameAs(first);
+                assertThat(first.tip().slot()).isEqualTo(99);
+                first.release();
+
+                // The mempool rebuild needs the new state, so it still waits.
+                rebuild.set(CompletableFuture.supplyAsync(
+                        () -> gate.acquireSnapshot(SnapshotPurpose.REBUILD), readers));
+                assertThatThrownBy(() -> rebuild.get().get(100, TimeUnit.MILLISECONDS))
+                        .isInstanceOf(java.util.concurrent.TimeoutException.class);
+            });
+
+            assertThat(captures.get()).isLessThanOrEqualTo(2);   // one for the section, one for the rebuild
+            CanonicalSnapshot rebuilt = present(rebuild.get());
+            assertThat(rebuilt.tip().slot()).isEqualTo(100);
+            rebuilt.release();
+            CanonicalSnapshot after = present(CompletableFuture.supplyAsync(
+                    () -> gate.acquireSnapshot(SnapshotPurpose.LOCAL_STATE_QUERY), readers));
+            assertThat(after.tip().slot()).isEqualTo(100);
+            after.release();
+            assertThat(held.get().isReadable()).isTrue();        // the session outlives the write section
+            held.get().release();
+            assertThat(gate.liveSnapshotCount()).isZero();
+            assertThat(freed).hasValue(captures.get());
+        } finally {
+            readers.shutdownNow();
+        }
+    }
+
+    @Test
+    void theStateBeforeAWriteIsFreedWhenTheSectionFailsAndIsOnlyOfferedByAWriter() {
+        gate.installSnapshotSource(tip -> new CanonicalSnapshotSource.Captured(null, null, null, () -> { }));
+        assertThatThrownBy(gate::serveStateBeforeWrite).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> gate.runWrite(() -> {
+            gate.serveStateBeforeWrite();
+            assertThat(gate.liveSnapshotCount()).isEqualTo(1);
+            throw new IllegalStateException("boundary failed");
+        })).hasMessage("boundary failed");
+        assertThat(gate.liveSnapshotCount()).isZero();
+    }
+
+    @Test
+    void aWriterWithoutASnapshotSourceStillWrites() {
+        gate.runWrite(gate::serveStateBeforeWrite);
+        assertThat(gate.generation()).isEqualTo(1);
+    }
+
+    private static CanonicalSnapshot present(CompletableFuture<Lookup<CanonicalSnapshot>> acquired) {
+        try {
+            return ((Lookup.Present<CanonicalSnapshot>) acquired.get(2, TimeUnit.SECONDS)).value();
+        } catch (Exception e) {
+            throw new AssertionError("no snapshot while a writer holds the gate: " + e, e);
+        }
+    }
 }

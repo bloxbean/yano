@@ -111,6 +111,16 @@ public final class YanoPropertyKeys {
     }
 
     /**
+     * Node-to-client (local socket) server settings exposed by the runtime.
+     */
+    public static final class N2c {
+        public static final String SOCKET_PATH = "yano.n2c.socket-path";
+
+        private N2c() {
+        }
+    }
+
+    /**
      * Relay behavior exposed by the node-to-node server.
      */
     public static final class Relay {

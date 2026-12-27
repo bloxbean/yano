@@ -497,6 +497,20 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
 
     @Override
     public String admitTransaction(byte[] txCbor, String origin) {
+        return admissionResult(admission(txCbor, origin, false));
+    }
+
+    @Override
+    public String admitLocalTransaction(byte[] txCbor, String origin) {
+        MempoolAdmissionResult admission = admission(txCbor, origin, true);
+        if (admission.status() == MempoolAdmissionResult.Status.DUPLICATE) {
+            throw new MempoolAdmissionException(admission);
+        }
+        return admissionResult(admission);
+    }
+
+    /** @param refusalVerdict a DUPLICATE or CONFLICT also carries the engine's verdict (ledger-state mempool only) */
+    private MempoolAdmissionResult admission(byte[] txCbor, String origin, boolean refusalVerdict) {
         var readLock = admissionGate.readLock();
         readLock.lock();
         try {
@@ -506,7 +520,7 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
             if (ledger != null) {
                 // ADR-056 §6: admission reads only the published mempool state's own snapshot (no per-admission
                 // snapshot, never the gate); the validation event's default listener validates in its scope.
-                return admitLedger(ledger, txCbor, eventOrigin);
+                return admitLedger(ledger, txCbor, eventOrigin, refusalVerdict);
             }
             EngineAdmission engines = engineAdmission;
             if (engines == null) {
@@ -542,19 +556,20 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
         }
     }
 
-    private String admit(byte[] txCbor, String eventOrigin, Function<Outpoint, Utxo> canonicalResolver) {
-        var admission = memPool.tryAdmit(
+    private MempoolAdmissionResult admit(byte[] txCbor, String eventOrigin,
+                                         Function<Outpoint, Utxo> canonicalResolver) {
+        return memPool.tryAdmit(
                 txCbor,
                 canonicalResolver,
                 validationCallback(eventOrigin),
                 admissionLimits(),
                 acceptedListener(eventOrigin));
-        return admissionResult(admission);
     }
 
-    private String admitLedger(LedgerMempool ledger, byte[] txCbor, String eventOrigin) {
-        return admissionResult(ledger.tryAdmit(txCbor, EngineAdmission.origin(eventOrigin),
-                validationCallback(eventOrigin), admissionLimits(), acceptedListener(eventOrigin)));
+    private MempoolAdmissionResult admitLedger(LedgerMempool ledger, byte[] txCbor, String eventOrigin,
+                                               boolean refusalVerdict) {
+        return ledger.tryAdmit(txCbor, EngineAdmission.origin(eventOrigin), refusalVerdict,
+                validationCallback(eventOrigin), admissionLimits(), acceptedListener(eventOrigin));
     }
 
     private MemPool.AdmissionValidator validationCallback(String eventOrigin) {
@@ -582,7 +597,7 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
 
     private String admissionResult(MempoolAdmissionResult admission) {
         if (admission.status() == MempoolAdmissionResult.Status.LEDGER_REJECTED) {
-            throw new TransactionValidationException(admission.rejections());
+            throw new TransactionValidationException(admission.rejections(), admission.ledgerFailures());
         }
         if (!admission.present()) {
             throw new MempoolAdmissionException(admission);
@@ -607,6 +622,11 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
 
     public long mempoolBytes() {
         return memPool.byteSize();
+    }
+
+    /** The mempool's transactions in mempool order. */
+    public List<MemPoolTransaction> mempoolTransactions() {
+        return memPool.snapshotTransactions(Integer.MAX_VALUE, Long.MAX_VALUE);
     }
 
     public int mempoolMaxTxs() {

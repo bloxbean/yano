@@ -9,6 +9,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawWithdrawal;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.util.HexUtil;
+import org.yanoproject.ledger.rules.conway.failure.PurposeItem;
 import org.yanoproject.ledger.rules.conway.tx.RawVoter;
 import org.yanoproject.ledger.rules.conway.tx.TxDecodingException;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
@@ -46,7 +47,7 @@ record DijkstraWitnessNeeds(Set<String> keys, List<NeededScript> purposes) {
             if (key.isPresent()) keys.add(key.get());
             else {
                 var hash = WitnessNeeds.paymentScriptHash(entry);
-                if (hash.isPresent()) purposes.add(new NeededScript(WitnessNeeds.SPEND, i, ref.toString(), hash.get()));
+                if (hash.isPresent()) purposes.add(new NeededScript(i, new PurposeItem.Spending(ref), hash.get()));
             }
         }
         for (var input : body.collateral().orElse(List.of())) {
@@ -58,7 +59,7 @@ record DijkstraWitnessNeeds(Set<String> keys, List<NeededScript> purposes) {
             var account = withdrawals.get(i).rewardAccount();
             var hash = WitnessNeeds.rewardCredentialHash(account);
             if ((account[0] & 0x10) == 0) keys.add(hash);
-            else purposes.add(new NeededScript(WitnessNeeds.REWARD, i, HexUtil.encodeHexString(account), hash));
+            else purposes.add(new NeededScript(i, new PurposeItem.Rewarding(HexUtil.encodeHexString(account)), hash));
         }
         var certs = body.certificates();
         for (int i = 0; i < certs.size(); i++) {
@@ -72,21 +73,21 @@ record DijkstraWitnessNeeds(Set<String> keys, List<NeededScript> purposes) {
             } else {
                 var hash = HexUtil.encodeHexString(cert.credential().hash());
                 if (cert.credential().isScript())
-                    purposes.add(new NeededScript(WitnessNeeds.CERT, i, cert.kind().name(), hash));
+                    purposes.add(new NeededScript(i, new PurposeItem.Untyped(WitnessNeeds.CERT, cert.kind().name()), hash));
                 else keys.add(hash);
             }
         }
         var policies = body.mint().stream().map(policy -> HexUtil.encodeHexString(policy.policyId())).sorted().toList();
         for (int i = 0; i < policies.size(); i++) {
             var hash = policies.get(i);
-            purposes.add(new NeededScript(WitnessNeeds.MINT, i, hash, hash));
+            purposes.add(new NeededScript(i, new PurposeItem.Minting(hash), hash));
         }
         var voters = body.votingProcedures().stream().flatMap(votes -> votes.voters().stream())
                 .map(votes -> RawVoter.of(votes.voter())).sorted().toList();
         for (int i = 0; i < voters.size(); i++) {
             var voter = voters.get(i);
             var hash = HexUtil.encodeHexString(voter.hash());
-            if (voter.isScript()) purposes.add(new NeededScript(WitnessNeeds.VOTING, i, voter.toString(), hash));
+            if (voter.isScript()) purposes.add(new NeededScript(i, new PurposeItem.Voting(voter), hash));
             else keys.add(hash);
         }
         var proposals = body.proposalProcedures().orElse(List.of());
@@ -94,15 +95,15 @@ record DijkstraWitnessNeeds(Set<String> keys, List<NeededScript> purposes) {
             var action = proposals.get(i).govAction();
             if (action.kind() == GovActionKind.PARAMETER_CHANGE || action.kind() == GovActionKind.TREASURY_WITHDRAWALS) {
                 var policy = action.policyHash();
-                if (policy.isPresent()) purposes.add(new NeededScript(WitnessNeeds.PROPOSING, i, action.kind().name(),
-                        HexUtil.encodeHexString(policy.get())));
+                if (policy.isPresent()) purposes.add(new NeededScript(i, new PurposeItem.Untyped(WitnessNeeds.PROPOSING,
+                        action.kind().name()), HexUtil.encodeHexString(policy.get())));
             }
         }
         var guards = body.guards().orElse(List.of());
         for (int i = 0; i < guards.size(); i++) {
             var guard = guards.get(i);
             var hash = HexUtil.encodeHexString(guard.hash());
-            if (guard.isScript()) purposes.add(new NeededScript(WitnessNeeds.GUARDING, i, hash, hash));
+            if (guard.isScript()) purposes.add(new NeededScript(i, new PurposeItem.Untyped(WitnessNeeds.GUARDING, hash), hash));
             else keys.add(hash);
         }
         return new DijkstraWitnessNeeds(keys, purposes);

@@ -136,6 +136,27 @@ class EngineAdmissionTest {
                 .isEqualTo(BigInteger.valueOf(1_000_000));
     }
 
+    /**
+     * Only a node-to-client submission pays an engine run for its DUPLICATE verdict: REST answers a duplicate with
+     * its hash, so it runs nothing beyond the mempool check.
+     */
+    @Test
+    void onlyALocalSocketDuplicateRunsTheEngine() {
+        CanonicalStateGate gate = gate(true);
+        RecordingEngine engine = new RecordingEngine("amaru", Verdict.ACCEPT);
+        TxSubsystem subsystem = subsystem(gate, engines(engine, List.of(), null));
+        byte[] tx = tx(new Outpoint("aa".repeat(32), 0), 1_000_000);
+        String hash = subsystem.submitTransaction(tx, null);
+        int admitted = engine.requests.size();
+
+        assertThat(subsystem.submitTransaction(tx, null)).isEqualTo(hash);
+        assertThat(engine.requests).as("a REST duplicate runs no engine").hasSize(admitted);
+
+        assertThatThrownBy(() -> subsystem.admitLocalTransaction(tx, "local-tx-submission"))
+                .isInstanceOf(MempoolAdmissionException.class);
+        assertThat(engine.requests).as("a local-socket duplicate gets the engine's verdict").hasSize(admitted + 1);
+    }
+
     @Test
     void rejectionsKeepTheLegacyRejectionPath() {
         CanonicalStateGate gate = gate(true);
@@ -145,7 +166,10 @@ class EngineAdmissionTest {
         assertThatThrownBy(() -> subsystem.admitTransaction(tx(new Outpoint("aa".repeat(32), 0), 1_000_000),
                 "txsubmission"))
                 .isInstanceOf(TransactionValidationException.class)
-                .hasMessageContaining("UTXO.BadInputsUTxO");
+                .hasMessageContaining("UTXO.BadInputsUTxO")
+                .satisfies(e -> assertThat(((TransactionValidationException) e).getLedgerFailures())
+                        .as("the engine's typed failures ride along with the listener's rejections")
+                        .extracting(LedgerFailure::qualifiedName).containsExactly("UTXO.BadInputsUTxO"));
         assertThat(gate.liveSnapshotCount()).as("only the published base").isEqualTo(1);
         assertThat(released.get()).isZero();
     }

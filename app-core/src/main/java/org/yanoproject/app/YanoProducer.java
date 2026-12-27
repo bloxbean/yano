@@ -154,6 +154,9 @@ public class YanoProducer {
     @ConfigProperty(name = YanoPropertyKeys.Server.ENABLED, defaultValue = "true")
     boolean serverEnabled;
 
+    @ConfigProperty(name = YanoPropertyKeys.N2c.SOCKET_PATH)
+    Optional<String> n2cSocketPath;
+
     @ConfigProperty(name = YanoPropertyKeys.Relay.AUTO_DISCOVERY, defaultValue = "false")
     boolean relayAutoDiscovery;
 
@@ -641,6 +644,8 @@ public class YanoProducer {
         globals.put(YanoPropertyKeys.Tx.DIFFUSION_MAX_IN_FLIGHT_BYTES_PER_PEER,
                 txDiffusionMaxInFlightBytesPerPeer);
         globals.put(YanoPropertyKeys.Tx.DIFFUSION_PEER_COOLDOWN_MS, txDiffusionPeerCooldownMs);
+        n2cSocketPath.map(String::trim).filter(path -> !path.isBlank())
+                .ifPresent(path -> globals.put(YanoPropertyKeys.N2c.SOCKET_PATH, path));
         globals.put(YanoPropertyKeys.Relay.AUTO_DISCOVERY, relayAutoDiscovery);
         globals.put(YanoPropertyKeys.Relay.ADVERTISED_HOST,
                 relayAdvertisedHost.map(String::trim).filter(host -> !host.isBlank()).orElse("auto"));

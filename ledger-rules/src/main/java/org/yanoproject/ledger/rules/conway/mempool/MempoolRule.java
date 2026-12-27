@@ -7,6 +7,8 @@ import com.bloxbean.cardano.client.transaction.spec.governance.VotingProcedures;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
+import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSet;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSets;
 import org.yanoproject.ledger.rules.conway.ruleset.RuleUnit;
@@ -210,6 +212,6 @@ public final class MempoolRule {
     }
 
     static LedgerFailure failure(String text) {
-        return new LedgerFailure(LedgerRuleName.LEDGER, CONWAY_MEMPOOL_FAILURE, LedgerFailure.Phase.PHASE_1, text);
+        return ConwayPredicate.CONWAY_MEMPOOL_FAILURE.failure(new PredicatePayload.MempoolFailure(text));
     }
 }

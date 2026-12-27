@@ -3,6 +3,7 @@ package org.yanoproject.ledger.rules.conway.utxow;
 import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.yanoproject.ledger.rules.conway.TransitionContext;
+import org.yanoproject.ledger.rules.conway.failure.PurposeItem;
 import org.yanoproject.ledger.rules.conway.tx.AddressBytes;
 import org.yanoproject.ledger.rules.conway.tx.RawCertificate;
 import org.yanoproject.ledger.rules.conway.tx.RawProposal;
@@ -43,25 +44,28 @@ public final class WitnessNeeds {
     /**
      * One needed script: the purpose as a redeemer pointer and item, and the script hash.
      *
-     * @param tag   the purpose's redeemer tag
      * @param index the purpose's index ({@code AsIx})
-     * @param item  the purpose's item, rendered ({@code AsItem})
+     * @param item  the purpose with its item ({@code AsItem})
      * @param hash  the script hash, hex
      */
-    public record NeededScript(int tag, long index, String item, String hash) {
+    public record NeededScript(long index, PurposeItem item, String hash) {
+
+        public int tag() {
+            return item.tag();
+        }
 
         /** @return the redeemer key {@code (tag, index)}, packed as the redeemer map keys it */
         long key() {
-            return RawRedeemer.key(tag, index);
+            return RawRedeemer.key(tag(), index);
         }
 
         String purpose() {
-            return purposeName(tag) + " (AsIx " + index + ")";
+            return purposeName(tag()) + " (AsIx " + index + ")";
         }
 
         @Override
         public String toString() {
-            return "(" + purposeName(tag) + " (AsItem " + item + "), " + hash + ")";
+            return "(" + purposeName(tag()) + " (AsItem " + item + "), " + hash + ")";
         }
     }
 
@@ -104,7 +108,7 @@ public final class WitnessNeeds {
         for (TxInRef in : raw.inputSet()) {
             int ix = index++;
             utxo.apply(in).flatMap(WitnessNeeds::paymentScriptHash)
-                    .ifPresent(hash -> needed.add(new NeededScript(SPEND, ix, in.toString(), hash)));
+                    .ifPresent(hash -> needed.add(new NeededScript(ix, new PurposeItem.Spending(in), hash)));
         }
 
         // getWithdrawingScriptsNeeded: the withdrawals' account addresses in Map order (network, then credential:
@@ -114,7 +118,8 @@ public final class WitnessNeeds {
             int ix = index++;
             byte[] account = w.rewardAccount();
             if ((account[0] & 0x10) != 0) {
-                needed.add(new NeededScript(REWARD, ix, HexUtil.encodeHexString(account), rewardCredentialHash(account)));
+                needed.add(new NeededScript(ix, new PurposeItem.Rewarding(HexUtil.encodeHexString(account)),
+                        rewardCredentialHash(account)));
             }
         }
 
@@ -122,14 +127,15 @@ public final class WitnessNeeds {
         for (RawCertificate cert : raw.certificates()) {
             byte[] hash = cert.scriptWitness();
             if (hash != null) {
-                needed.add(new NeededScript(CERT, cert.index(), cert.toString(), HexUtil.encodeHexString(hash)));
+                needed.add(new NeededScript(cert.index(), new PurposeItem.Untyped(CERT, cert.toString()),
+                        HexUtil.encodeHexString(hash)));
             }
         }
 
         // getMintingScriptsNeeded: every minted policy (a Set PolicyID) (Alonzo/UTxO.hs:350-358).
         index = 0;
         for (String policy : new TreeSet<>(raw.mint().keySet())) {
-            needed.add(new NeededScript(MINT, index++, policy, policy));
+            needed.add(new NeededScript(index++, new PurposeItem.Minting(policy), policy));
         }
 
         // votingScriptsNeeded: committee and DRep script credentials, voters in Ord Voter order (:83-94).
@@ -137,7 +143,7 @@ public final class WitnessNeeds {
         for (RawVoter voter : raw.voters()) {
             int ix = index++;
             if (voter.isScript()) {
-                needed.add(new NeededScript(VOTING, ix, voter.toString(), HexUtil.encodeHexString(voter.hash())));
+                needed.add(new NeededScript(ix, new PurposeItem.Voting(voter), HexUtil.encodeHexString(voter.hash())));
             }
         }
 
@@ -145,7 +151,7 @@ public final class WitnessNeeds {
         for (RawProposal proposal : raw.proposals()) {
             byte[] policy = proposal.policyHash();
             if (policy != null) {
-                needed.add(new NeededScript(PROPOSING, proposal.index(), proposal.toString(),
+                needed.add(new NeededScript(proposal.index(), new PurposeItem.Untyped(PROPOSING, proposal.toString()),
                         HexUtil.encodeHexString(policy)));
             }
         }

@@ -282,6 +282,12 @@ final class MempoolTestWorld {
         return mempool.tryAdmit(tx, origin, null, MempoolAdmissionLimits.unbounded(), null);
     }
 
+    /** As a node-to-client submission: a DUPLICATE or CONFLICT also carries the engine's verdict. */
+    static MempoolAdmissionResult admitLocal(LedgerMempool mempool, byte[] tx) {
+        return mempool.tryAdmit(tx, TxValidationRequest.Origin.LOCAL, true, null, MempoolAdmissionLimits.unbounded(),
+                null);
+    }
+
     /** The canonical state after {@code txs} were confirmed on {@code world} (their effects applied). */
     static LedgerView confirm(LedgerView world, ScriptPhaseEvaluator evaluator, byte[]... txs) {
         OverlayLedgerView view = OverlayLedgerView.over(world);

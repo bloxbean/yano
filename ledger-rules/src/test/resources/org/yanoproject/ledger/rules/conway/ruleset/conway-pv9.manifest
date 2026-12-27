@@ -8,130 +8,130 @@ LEDGER.ConwayMempoolFailure#allInputsSpent | check | dynamic | 9 | mempool.Mempo
 LEDGER.ConwayMempoolFailure#unelectedCommitteeVoters | check | dynamic | 9 | mempool.MempoolChecks$UnelectedCommitteeVoters | 1890dc32adaf179e |  | Conway/Rules/Mempool.hs:120-138 (unless hardforkConwayDisallowUnelectedCommitteeFromVoting: failOnNonEmpty unelectedCommitteeVoters); Gov.hs:652-665
 
 [LEDGER]
-LEDGER.ConwayTreasuryValueMismatch | check | dynamic | 9 | ledger.LedgerChecks$TreasuryValueMismatch | 808322cef636f509 |  | Conway/Rules/Ledger.hs:364, 442-454 (validateTreasuryValue: only when the body states currentTreasuryValue; against the chain account state's treasury): runTest
-LEDGER.ConwayTxRefScriptsSizeTooBig | check | dynamic | 9 | ledger.LedgerChecks$TxRefScriptsSizeTooBig | e791298f04af1a53 |  | Conway/Rules/Ledger.hs:365, 456-471 (validateRefScriptSize: txNonDistinctRefScriptsSize over spending ∪ reference inputs ≤ ppMaxRefScriptSizePerTxG = 200 KiB, Conway/PParams.hs:981): runTest
+LEDGER.ConwayTreasuryValueMismatch | check | dynamic | 9 | ledger.LedgerChecks$TreasuryValueMismatch | 79fff86741b069fc |  | Conway/Rules/Ledger.hs:364, 442-454 (validateTreasuryValue: only when the body states currentTreasuryValue; against the chain account state's treasury): runTest
+LEDGER.ConwayTxRefScriptsSizeTooBig | check | dynamic | 9 | ledger.LedgerChecks$TxRefScriptsSizeTooBig | 7d69f3963d8d9f0c |  | Conway/Rules/Ledger.hs:365, 456-471 (validateRefScriptSize: txNonDistinctRefScriptsSize over spending ∪ reference inputs ≤ ppMaxRefScriptSizePerTxG = 200 KiB, Conway/PParams.hs:981): runTest
 
 [CERTS]
-CERTS.WithdrawalsNotInRewardsCERTS | check | dynamic | 9 | certs.CertsChecks$WithdrawalsNotInRewards | 933abf65c150e858 |  | Conway/Rules/Certs.hs:222-236 (base case, before the first certificate; hardforkConwayMoveWithdrawalsAndDRepChecksToLedgerRule moves it to LEDGER from PV 11): failOnJust
+CERTS.WithdrawalsNotInRewardsCERTS | check | dynamic | 9 | certs.CertsChecks$WithdrawalsNotInRewards | 035593e15407bd6f |  | Conway/Rules/Certs.hs:222-236 (base case, before the first certificate; hardforkConwayMoveWithdrawalsAndDRepChecksToLedgerRule moves it to LEDGER from PV 11): failOnJust
 CERTS.preCertificateStep | step | dynamic | 9 | certs.CertsChecks$PreCertificateStep | dd05cfd49e453b8e |  | Conway/Rules/Certs.hs:237-241 (updateDormantDRepExpiries, updateVotingDRepExpiries, drainAccounts)
 
 [DELEG.ConwayRegCert]
-DELEG.IncorrectDepositDELEG#deposit | check | dynamic | 9 | certs.DelegChecks$IncorrectDeposit | c152c79c7d0949da |  | Conway/Rules/Deleg.hs:199-211 (checkDepositAgainstPParams); PV ≤ 10: not hardforkConwayDELEGIncorrectDepositsAndRefunds
-DELEG.StakeKeyRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$StakeKeyRegistered | fa8f14d00c174486 |  | Conway/Rules/Deleg.hs:212-214 (checkStakeKeyNotRegistered)
+DELEG.IncorrectDepositDELEG#deposit | check | dynamic | 9 | certs.DelegChecks$IncorrectDeposit | ebe7c7f8921f2c08 |  | Conway/Rules/Deleg.hs:199-211 (checkDepositAgainstPParams); PV ≤ 10: not hardforkConwayDELEGIncorrectDepositsAndRefunds
+DELEG.StakeKeyRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$StakeKeyRegistered | 7617afd1d3962fa3 |  | Conway/Rules/Deleg.hs:212-214 (checkStakeKeyNotRegistered)
 
 [DELEG.ConwayUnRegCert]
-DELEG.IncorrectDepositDELEG#refund | check | dynamic | 9 | certs.DelegChecks$IncorrectRefund | 56f9dcdde7635e13 |  | Conway/Rules/Deleg.hs:242-259 (checkInvalidRefund); PV ≤ 10: not hardforkConwayDELEGIncorrectDepositsAndRefunds
-DELEG.StakeKeyHasNonZeroAccountBalanceDELEG | check | dynamic | 9 | certs.DelegChecks$NonZeroAccountBalance | 5965bd07aa5d5db3 |  | Conway/Rules/Deleg.hs:260-268: failOnJust
-DELEG.StakeKeyNotRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$StakeKeyNotRegistered | b3473fa359e20c44 |  | Conway/Rules/Deleg.hs:271 (UnReg), 283 (Deleg): failBecause
+DELEG.IncorrectDepositDELEG#refund | check | dynamic | 9 | certs.DelegChecks$IncorrectRefund | d152a3438719c5b5 |  | Conway/Rules/Deleg.hs:242-259 (checkInvalidRefund); PV ≤ 10: not hardforkConwayDELEGIncorrectDepositsAndRefunds
+DELEG.StakeKeyHasNonZeroAccountBalanceDELEG | check | dynamic | 9 | certs.DelegChecks$NonZeroAccountBalance | da48f6b5a0cbd707 |  | Conway/Rules/Deleg.hs:260-268: failOnJust
+DELEG.StakeKeyNotRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$StakeKeyNotRegistered | 54a969c7736ccd7e |  | Conway/Rules/Deleg.hs:271 (UnReg), 283 (Deleg): failBecause
 
 [DELEG.ConwayDelegCert]
-DELEG.DelegateeStakePoolNotRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$DelegateeStakePoolNotRegistered | 5bc59b1ed62f722e |  | Conway/Rules/Deleg.hs:216-219 (checkPoolRegistered)
-DELEG.StakeKeyNotRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$StakeKeyNotRegistered | b3473fa359e20c44 |  | Conway/Rules/Deleg.hs:271 (UnReg), 283 (Deleg): failBecause
+DELEG.DelegateeStakePoolNotRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$DelegateeStakePoolNotRegistered | fab99804cfca839a |  | Conway/Rules/Deleg.hs:216-219 (checkPoolRegistered)
+DELEG.StakeKeyNotRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$StakeKeyNotRegistered | 54a969c7736ccd7e |  | Conway/Rules/Deleg.hs:271 (UnReg), 283 (Deleg): failBecause
 
 [DELEG.ConwayRegDelegCert]
-DELEG.IncorrectDepositDELEG#deposit | check | dynamic | 9 | certs.DelegChecks$IncorrectDeposit | c152c79c7d0949da |  | Conway/Rules/Deleg.hs:199-211 (checkDepositAgainstPParams); PV ≤ 10: not hardforkConwayDELEGIncorrectDepositsAndRefunds
-DELEG.StakeKeyRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$StakeKeyRegistered | fa8f14d00c174486 |  | Conway/Rules/Deleg.hs:212-214 (checkStakeKeyNotRegistered)
-DELEG.DelegateeStakePoolNotRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$DelegateeStakePoolNotRegistered | 5bc59b1ed62f722e |  | Conway/Rules/Deleg.hs:216-219 (checkPoolRegistered)
+DELEG.IncorrectDepositDELEG#deposit | check | dynamic | 9 | certs.DelegChecks$IncorrectDeposit | ebe7c7f8921f2c08 |  | Conway/Rules/Deleg.hs:199-211 (checkDepositAgainstPParams); PV ≤ 10: not hardforkConwayDELEGIncorrectDepositsAndRefunds
+DELEG.StakeKeyRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$StakeKeyRegistered | 7617afd1d3962fa3 |  | Conway/Rules/Deleg.hs:212-214 (checkStakeKeyNotRegistered)
+DELEG.DelegateeStakePoolNotRegisteredDELEG | check | dynamic | 9 | certs.DelegChecks$DelegateeStakePoolNotRegistered | fab99804cfca839a |  | Conway/Rules/Deleg.hs:216-219 (checkPoolRegistered)
 
 [POOL.RegPool]
-POOL.WrongNetworkPOOL | check | dynamic | 9 | certs.PoolChecks$WrongNetwork | b126bd31105da246 |  | Shelley/Rules/Pool.hs:231-243 (hardforkAlonzoValidatePoolAccountAddressNetID, always in Conway)
-POOL.PoolMedataHashTooBig | check | dynamic | 9 | certs.PoolChecks$MetadataHashTooBig | aa97f884e261cd6c |  | Shelley/Rules/Pool.hs:245-250 (restrictPoolMetadataHash, always in Conway): size ≤ 32
-POOL.StakePoolCostTooLowPOOL | check | dynamic | 9 | certs.PoolChecks$CostTooLow | 64b7f7c65fc91591 |  | Shelley/Rules/Pool.hs:252-261
+POOL.WrongNetworkPOOL | check | dynamic | 9 | certs.PoolChecks$WrongNetwork | f295b22bacae30b9 |  | Shelley/Rules/Pool.hs:231-243 (hardforkAlonzoValidatePoolAccountAddressNetID, always in Conway)
+POOL.PoolMedataHashTooBig | check | dynamic | 9 | certs.PoolChecks$MetadataHashTooBig | 706b0693473ff6ea |  | Shelley/Rules/Pool.hs:245-250 (restrictPoolMetadataHash, always in Conway): size ≤ 32
+POOL.StakePoolCostTooLowPOOL | check | dynamic | 9 | certs.PoolChecks$CostTooLow | 9163ec1a6fdfce0b |  | Shelley/Rules/Pool.hs:252-261
 
 [POOL.RetirePool]
-POOL.StakePoolNotRegisteredOnKeyPOOL | check | dynamic | 9 | certs.PoolChecks$NotRegisteredOnKey | 50bd385de02e05c8 |  | Shelley/Rules/Pool.hs:308 (RetirePool)
-POOL.StakePoolRetirementWrongEpochPOOL | check | dynamic | 9 | certs.PoolChecks$RetirementWrongEpoch | 3c183a6a281a856b |  | Shelley/Rules/Pool.hs:309-322: cEpoch < e ≤ cEpoch + eMax
+POOL.StakePoolNotRegisteredOnKeyPOOL | check | dynamic | 9 | certs.PoolChecks$NotRegisteredOnKey | f9864e392288ee8b |  | Shelley/Rules/Pool.hs:308 (RetirePool)
+POOL.StakePoolRetirementWrongEpochPOOL | check | dynamic | 9 | certs.PoolChecks$RetirementWrongEpoch | e2e9bfce7858066f |  | Shelley/Rules/Pool.hs:309-322: cEpoch < e ≤ cEpoch + eMax
 
 [GOVCERT.ConwayRegDRep]
-GOVCERT.ConwayDRepAlreadyRegistered | check | dynamic | 9 | certs.GovCertChecks$DRepAlreadyRegistered | 956f8bd2e0510aea |  | Conway/Rules/GovCert.hs:210-212
-GOVCERT.ConwayDRepIncorrectDeposit | check | dynamic | 9 | certs.GovCertChecks$DRepIncorrectDeposit | 675c567acca49525 |  | Conway/Rules/GovCert.hs:213-219
+GOVCERT.ConwayDRepAlreadyRegistered | check | dynamic | 9 | certs.GovCertChecks$DRepAlreadyRegistered | c97767e5c3a9f5d6 |  | Conway/Rules/GovCert.hs:210-212
+GOVCERT.ConwayDRepIncorrectDeposit | check | dynamic | 9 | certs.GovCertChecks$DRepIncorrectDeposit | 6e1cb88ed8c26043 |  | Conway/Rules/GovCert.hs:213-219
 
 [GOVCERT.ConwayUnRegDRep]
-GOVCERT.ConwayDRepNotRegistered | check | dynamic | 9 | certs.GovCertChecks$DRepNotRegistered | 7e0ee22e393801a1 |  | Conway/Rules/GovCert.hs:241 (UnRegDRep), 257-258 (UpdateDRep)
-GOVCERT.ConwayDRepIncorrectRefund | check | dynamic | 9 | certs.GovCertChecks$DRepIncorrectRefund | 4740113c7a6cdd67 |  | Conway/Rules/GovCert.hs:236-242: failOnJust
+GOVCERT.ConwayDRepNotRegistered | check | dynamic | 9 | certs.GovCertChecks$DRepNotRegistered | a808240d6870e04d |  | Conway/Rules/GovCert.hs:241 (UnRegDRep), 257-258 (UpdateDRep)
+GOVCERT.ConwayDRepIncorrectRefund | check | dynamic | 9 | certs.GovCertChecks$DRepIncorrectRefund | e05c9384df5c2534 |  | Conway/Rules/GovCert.hs:236-242: failOnJust
 
 [GOVCERT.ConwayUpdateDRep]
-GOVCERT.ConwayDRepNotRegistered | check | dynamic | 9 | certs.GovCertChecks$DRepNotRegistered | 7e0ee22e393801a1 |  | Conway/Rules/GovCert.hs:241 (UnRegDRep), 257-258 (UpdateDRep)
+GOVCERT.ConwayDRepNotRegistered | check | dynamic | 9 | certs.GovCertChecks$DRepNotRegistered | a808240d6870e04d |  | Conway/Rules/GovCert.hs:241 (UnRegDRep), 257-258 (UpdateDRep)
 
 [GOVCERT.ConwayAuthCommitteeHotKey]
-GOVCERT.ConwayCommitteeHasPreviouslyResigned | check | dynamic | 9 | certs.GovCertChecks$CommitteeHasPreviouslyResigned | 2c47fd34cb31a608 |  | Conway/Rules/GovCert.hs:190-196: failOnJust
-GOVCERT.ConwayCommitteeIsUnknown | check | dynamic | 9 | certs.GovCertChecks$CommitteeIsUnknown | 9fd91f6556b93e45 |  | Conway/Rules/GovCert.hs:197-205: current committee or a pending UpdateCommittee proposal (Ledger.hs:367-370, the pre-transaction proposals)
+GOVCERT.ConwayCommitteeHasPreviouslyResigned | check | dynamic | 9 | certs.GovCertChecks$CommitteeHasPreviouslyResigned | 6670b0cb02e0df53 |  | Conway/Rules/GovCert.hs:190-196: failOnJust
+GOVCERT.ConwayCommitteeIsUnknown | check | dynamic | 9 | certs.GovCertChecks$CommitteeIsUnknown | d256e99a1b1f6f9d |  | Conway/Rules/GovCert.hs:197-205: current committee or a pending UpdateCommittee proposal (Ledger.hs:367-370, the pre-transaction proposals)
 
 [GOVCERT.ConwayResignCommitteeColdKey]
-GOVCERT.ConwayCommitteeHasPreviouslyResigned | check | dynamic | 9 | certs.GovCertChecks$CommitteeHasPreviouslyResigned | 2c47fd34cb31a608 |  | Conway/Rules/GovCert.hs:190-196: failOnJust
-GOVCERT.ConwayCommitteeIsUnknown | check | dynamic | 9 | certs.GovCertChecks$CommitteeIsUnknown | 9fd91f6556b93e45 |  | Conway/Rules/GovCert.hs:197-205: current committee or a pending UpdateCommittee proposal (Ledger.hs:367-370, the pre-transaction proposals)
+GOVCERT.ConwayCommitteeHasPreviouslyResigned | check | dynamic | 9 | certs.GovCertChecks$CommitteeHasPreviouslyResigned | 6670b0cb02e0df53 |  | Conway/Rules/GovCert.hs:190-196: failOnJust
+GOVCERT.ConwayCommitteeIsUnknown | check | dynamic | 9 | certs.GovCertChecks$CommitteeIsUnknown | d256e99a1b1f6f9d |  | Conway/Rules/GovCert.hs:197-205: current committee or a pending UpdateCommittee proposal (Ledger.hs:367-370, the pre-transaction proposals)
 
 [CERT]
 CERT.applyCertificate | step | dynamic | 9 | certs.CertsChecks$ApplyCertificate | 9598efc38498cff5 |  | Conway/Rules/Deleg.hs:233-301, Shelley/Rules/Pool.hs:225-323, Conway/Rules/GovCert.hs:210-276 (each certificate's new state)
 
 [GOV.proposal]
-GOV.DisallowedProposalDuringBootstrap | check | dynamic | 9 | gov.GovChecks$DisallowedProposalDuringBootstrap | bc00c1e67afa45fe |  | Conway/Rules/Gov.hs:435-444 (checkBootstrapProposal: only isBootstrapAction, :633-639 — ParameterChange, HardForkInitiation, InfoAction — while hardforkConwayBootstrapPhase), 483: runTest, the first check of processProposal
-GOV.ProposalCantFollow | check | dynamic | 9 | gov.GovChecks$ProposalCantFollow | c0df722beed3d394 |  | Conway/Rules/Gov.hs:488-499, 673-695 (preceedingHardFork; pvCanFollow): failOnJust
-GOV.MalformedProposal | check | dynamic | 9 | gov.GovChecks$MalformedProposal | f8f67a6b37a64e00 | nonZero=[2, 3, 4, 22, 23, 28, 29, 6, 30, 31] | Conway/Rules/Gov.hs:393-399, 502 (actionWellFormed: ppuWellFormed pv, Conway/PParams.hs:935-963; coinsPerUTxOByte may be 0 during bootstrap)
-GOV.ProposalDepositIncorrect | check | dynamic | 9 | gov.GovChecks$ProposalDepositIncorrect | 8db9e3d3b8c65071 |  | Conway/Rules/Gov.hs:522-530 (pProcDeposit == ppGovActionDeposit): ?!
-GOV.ProposalProcedureNetworkIdMismatch | check | dynamic | 9 | gov.GovChecks$ProposalProcedureNetworkIdMismatch | 0720a02305fee17c |  | Conway/Rules/Gov.hs:532-535: ?!
-GOV.TreasuryWithdrawalsNetworkIdMismatch | check | dynamic | 9 | gov.GovChecks$TreasuryWithdrawalsNetworkIdMismatch | 8eac3a45e1d2492f |  | Conway/Rules/Gov.hs:539-544: failOnNonEmptySet
-GOV.InvalidGuardrailsScriptHash#treasuryWithdrawals | check | dynamic | 9 | gov.GovChecks$InvalidGuardrailsScriptHash | 28ae06581d075cdc |  | Conway/Rules/Gov.hs:420-426, 547 (TreasuryWithdrawals): runTest checkGuardrailsScriptHash
-GOV.ZeroTreasuryWithdrawals | check | dynamic | 9 | gov.GovChecks$ZeroTreasuryWithdrawals | 13ce0722e971604c |  | Conway/Rules/Gov.hs:550 (F.fold wdrls /= mempty, so also an empty map): ?!
-GOV.ConflictingCommitteeUpdate | check | dynamic | 9 | gov.GovChecks$ConflictingCommitteeUpdate | b2039c3eff1af2a5 |  | Conway/Rules/Gov.hs:551-553: failOnNonEmptySet
-GOV.ExpirationEpochTooSmall | check | dynamic | 9 | gov.GovChecks$ExpirationEpochTooSmall | 090b317d02b6af07 |  | Conway/Rules/Gov.hs:555-556 (expiry ≤ currentEpoch): failOnNonEmptyMap
-GOV.InvalidGuardrailsScriptHash#parameterChange | check | dynamic | 9 | gov.GovChecks$InvalidGuardrailsScriptHash | 28ae06581d075cdc |  | Conway/Rules/Gov.hs:420-426, 557-558 (ParameterChange): runTest checkGuardrailsScriptHash
+GOV.DisallowedProposalDuringBootstrap | check | dynamic | 9 | gov.GovChecks$DisallowedProposalDuringBootstrap | 4cfc3cf6a4e3328b |  | Conway/Rules/Gov.hs:435-444 (checkBootstrapProposal: only isBootstrapAction, :633-639 — ParameterChange, HardForkInitiation, InfoAction — while hardforkConwayBootstrapPhase), 483: runTest, the first check of processProposal
+GOV.ProposalCantFollow | check | dynamic | 9 | gov.GovChecks$ProposalCantFollow | 06330357cdd8f70d |  | Conway/Rules/Gov.hs:488-499, 673-695 (preceedingHardFork; pvCanFollow): failOnJust
+GOV.MalformedProposal | check | dynamic | 9 | gov.GovChecks$MalformedProposal | 9e02efd129da084e | nonZero=[2, 3, 4, 22, 23, 28, 29, 6, 30, 31] | Conway/Rules/Gov.hs:393-399, 502 (actionWellFormed: ppuWellFormed pv, Conway/PParams.hs:935-963; coinsPerUTxOByte may be 0 during bootstrap)
+GOV.ProposalDepositIncorrect | check | dynamic | 9 | gov.GovChecks$ProposalDepositIncorrect | 55382dfbbe445bd4 |  | Conway/Rules/Gov.hs:522-530 (pProcDeposit == ppGovActionDeposit): ?!
+GOV.ProposalProcedureNetworkIdMismatch | check | dynamic | 9 | gov.GovChecks$ProposalProcedureNetworkIdMismatch | 129dc327b34e30da |  | Conway/Rules/Gov.hs:532-535: ?!
+GOV.TreasuryWithdrawalsNetworkIdMismatch | check | dynamic | 9 | gov.GovChecks$TreasuryWithdrawalsNetworkIdMismatch | ee53bea5e8c2c7dc |  | Conway/Rules/Gov.hs:539-544: failOnNonEmptySet
+GOV.InvalidGuardrailsScriptHash#treasuryWithdrawals | check | dynamic | 9 | gov.GovChecks$InvalidGuardrailsScriptHash | cb8194ca3e34f278 |  | Conway/Rules/Gov.hs:420-426, 547 (TreasuryWithdrawals): runTest checkGuardrailsScriptHash
+GOV.ZeroTreasuryWithdrawals | check | dynamic | 9 | gov.GovChecks$ZeroTreasuryWithdrawals | 75decb614b69fb89 |  | Conway/Rules/Gov.hs:550 (F.fold wdrls /= mempty, so also an empty map): ?!
+GOV.ConflictingCommitteeUpdate | check | dynamic | 9 | gov.GovChecks$ConflictingCommitteeUpdate | 2b59e05cf3fd33eb |  | Conway/Rules/Gov.hs:551-553: failOnNonEmptySet
+GOV.ExpirationEpochTooSmall | check | dynamic | 9 | gov.GovChecks$ExpirationEpochTooSmall | 12c806eb0ebbee29 |  | Conway/Rules/Gov.hs:555-556 (expiry ≤ currentEpoch): failOnNonEmptyMap
+GOV.InvalidGuardrailsScriptHash#parameterChange | check | dynamic | 9 | gov.GovChecks$InvalidGuardrailsScriptHash | cb8194ca3e34f278 |  | Conway/Rules/Gov.hs:420-426, 557-558 (ParameterChange): runTest checkGuardrailsScriptHash
 GOV.proposalsAddAction | step | dynamic | 9 | gov.GovChecks$ProposalsAddAction | 7c2ced0e1b520dbe |  | Conway/Rules/Gov.hs:561-566 (proposalsAddAction, Governance/Proposals.hs:297-333); expiry currentEpoch + govActionLifetime (:483-486)
-GOV.InvalidPrevGovActionId | check | dynamic | 9 | gov.GovChecks$InvalidPrevGovActionId | fad431f8b7e01a72 |  | Conway/Rules/Gov.hs:561-566 (proposalsAddAction, Governance/Proposals.hs:297-333): failBecause
+GOV.InvalidPrevGovActionId | check | dynamic | 9 | gov.GovChecks$InvalidPrevGovActionId | 09bd7d67d6ba0bb1 |  | Conway/Rules/Gov.hs:561-566 (proposalsAddAction, Governance/Proposals.hs:297-333): failBecause
 
 [GOV.votes]
-GOV.VotersDoNotExist | check | dynamic | 9 | gov.GovChecks$VotersDoNotExist | 40633f04e2738d1c |  | Conway/Rules/Gov.hs:591-604 (post-CERTS committee state, DReps and pools): failOnNonEmpty
-GOV.GovActionsDoNotExist | check | dynamic | 9 | gov.GovChecks$GovActionsDoNotExist | d3f4e8c83479104e |  | Conway/Rules/Gov.hs:568-605 (known voters only; this transaction's proposals included): failOnNonEmpty
-GOV.DisallowedVotesDuringBootstrap | check | dynamic | 9 | gov.GovChecks$DisallowedVotesDuringBootstrap | 6d4384d2a4dce4ba |  | Conway/Rules/Gov.hs:378-391 (checkBootstrapVotes while hardforkConwayBootstrapPhase: DReps only on InfoAction, committee and stake pools only on isBootstrapAction), 606: runTest, after GovActionsDoNotExist
-GOV.VotingOnExpiredGovAction | check | dynamic | 9 | gov.GovChecks$VotingOnExpiredGovAction | 8da7bec5ff29c621 |  | Conway/Rules/Gov.hs:356-362, 607 (currentEpoch > gasExpiresAfter): runTest
-GOV.DisallowedVoters | check | dynamic | 9 | gov.GovChecks$DisallowedVoters | 7e92437a86d6f505 |  | Conway/Rules/Gov.hs:364-376, 608 (isCommitteeVotingAllowed / isDRepVotingAllowed / isStakePoolVotingAllowed, Governance/Internal.hs:350-497): runTest
+GOV.VotersDoNotExist | check | dynamic | 9 | gov.GovChecks$VotersDoNotExist | 756a44d60f8945ab |  | Conway/Rules/Gov.hs:591-604 (post-CERTS committee state, DReps and pools): failOnNonEmpty
+GOV.GovActionsDoNotExist | check | dynamic | 9 | gov.GovChecks$GovActionsDoNotExist | eaf2beebaacf775c |  | Conway/Rules/Gov.hs:568-605 (known voters only; this transaction's proposals included): failOnNonEmpty
+GOV.DisallowedVotesDuringBootstrap | check | dynamic | 9 | gov.GovChecks$DisallowedVotesDuringBootstrap | 881cef917f4221ef |  | Conway/Rules/Gov.hs:378-391 (checkBootstrapVotes while hardforkConwayBootstrapPhase: DReps only on InfoAction, committee and stake pools only on isBootstrapAction), 606: runTest, after GovActionsDoNotExist
+GOV.VotingOnExpiredGovAction | check | dynamic | 9 | gov.GovChecks$VotingOnExpiredGovAction | ee10519cd81dfd8b |  | Conway/Rules/Gov.hs:356-362, 607 (currentEpoch > gasExpiresAfter): runTest
+GOV.DisallowedVoters | check | dynamic | 9 | gov.GovChecks$DisallowedVoters | a4d91efa7823ef63 |  | Conway/Rules/Gov.hs:364-376, 608 (isCommitteeVotingAllowed / isDRepVotingAllowed / isStakePoolVotingAllowed, Governance/Internal.hs:350-497): runTest
 
 [UTXOW]
-UTXOW.prepareScripts | step | dynamic | 9 | utxow.UtxowChecks$PrepareScripts | 1257a3c7bc571b0a |  | Alonzo/UTxO.hs (plutusLanguagesUsed); Alonzo/Plutus/Context.hs (collectPlutusScriptsWithContext, whose CollectErrors UTXOS reports: Babbage/Rules/Utxos.hs:143, 206)
-UTXOW.ScriptWitnessNotValidatingUTXOW | check | dynamic | 9 | utxow.UtxowChecks$ScriptWitnessNotValidating | 824aa383a85a1ce1 |  | Babbage/Rules/Utxow.hs:211-232 (validateFailedBabbageScripts), 349: runTest
-UTXOW.ExtraneousScriptWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$ExtraneousScriptWitnesses | ac4b034f6385f70c |  | Babbage/Rules/Utxow.hs:193-208 (babbageMissingScripts), 354
-UTXOW.MissingScriptWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$MissingScriptWitnesses | d7ff2b0c844869d1 |  | Babbage/Rules/Utxow.hs:193-208 (babbageMissingScripts), 354
-UTXOW.UnspendableUTxONoDatumHash | check | dynamic | 9 | utxow.UtxowChecks$UnspendableUtxoNoDatumHash | acb0e8784298789c |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Alonzo/UTxO.hs:245-275; Babbage/Rules/Utxow.hs:357
-UTXOW.MissingRequiredDatums | check | dynamic | 9 | utxow.UtxowChecks$MissingRequiredDatums | 71aa40b1095091be |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Babbage/Rules/Utxow.hs:357
-UTXOW.NotAllowedSupplementalDatums | check | dynamic | 9 | utxow.UtxowChecks$NotAllowedSupplementalDatums | aea551372f7fa842 |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Babbage/UTxO.hs:74-84; Babbage/Rules/Utxow.hs:357
-UTXOW.ExtraRedeemers | check | dynamic | 9 | utxow.UtxowChecks$ExtraRedeemers | bb7daa0423e4e4a6 |  | Alonzo/Rules/Utxow.hs (hasExactSetOfRedeemers); Babbage/Rules/Utxow.hs:361
-UTXOW.MissingRedeemers | check | dynamic | 9 | utxow.UtxowChecks$MissingRedeemers | 433a6cce5bbc61fa |  | Alonzo/Rules/Utxow.hs (hasExactSetOfRedeemers); Babbage/Rules/Utxow.hs:361
-UTXOW.InvalidWitnessesUTXOW | check | static | 9 | utxow.UtxowChecks$InvalidWitnesses | 01b71721247c7c6f |  | Shelley/Rules/Utxow.hs:391-408 (validateVerifiedWits); Babbage/Rules/Utxow.hs:366: runTestOnSignal
-UTXOW.MissingVKeyWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$MissingVKeyWitnesses | de11d3b0d7c7d9ff |  | Shelley/Rules/Utxow.hs:412-424 (validateNeededWitnesses); Conway/UTxO.hs:174-199; Babbage/Rules/Utxow.hs:369
-UTXOW.MissingTxMetadata | check | static | 9 | utxow.UtxowChecks$MissingTxMetadata | 84397b36a0b00cfd |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
-UTXOW.MissingTxBodyMetadataHash | check | static | 9 | utxow.UtxowChecks$MissingTxBodyMetadataHash | 207c01da1ad7d529 |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
-UTXOW.ConflictingMetadataHash | check | static | 9 | utxow.UtxowChecks$ConflictingMetadataHash | 750ada368b02dd2d |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
-UTXOW.InvalidMetadata | check | static | 9 | utxow.UtxowChecks$InvalidMetadata | cd43e3fe34295e88 |  | Shelley/Rules/Utxow.hs:442; Alonzo/TxAuxData.hs:360-373 (validateAlonzoTxAuxData: Plutus scripts well formed); Babbage/Rules/Utxow.hs:374
-UTXOW.MalformedScriptWitnesses | check | static | 9 | utxow.UtxowChecks$MalformedScriptWitnesses | fa4c65b1b931268b |  | Babbage/Rules/Utxow.hs:234-273 (validateScriptsWellFormed), 379: runTestOnSignal
-UTXOW.MalformedReferenceScripts | check | static | 9 | utxow.UtxowChecks$MalformedReferenceScripts | 9ff4420caff8753d |  | Babbage/Rules/Utxow.hs:234-273 (validateScriptsWellFormed), 379: outputs and collateral return
-UTXOW.PPViewHashesDontMatch | check | dynamic | 9 | utxow.UtxowChecks$PpViewHashesDontMatch | ce4e34e5208aa529 |  | Alonzo/Rules/Utxow.hs (checkScriptIntegrityHash, pvMajor < 11); Babbage/Rules/Utxow.hs:387-389
+UTXOW.prepareScripts | step | dynamic | 9 | utxow.UtxowChecks$PrepareScripts | 4b01992300b025f3 |  | Alonzo/UTxO.hs (plutusLanguagesUsed); Alonzo/Plutus/Context.hs (collectPlutusScriptsWithContext, whose CollectErrors UTXOS reports: Babbage/Rules/Utxos.hs:143, 206)
+UTXOW.ScriptWitnessNotValidatingUTXOW | check | dynamic | 9 | utxow.UtxowChecks$ScriptWitnessNotValidating | cb572efb7168d2af |  | Babbage/Rules/Utxow.hs:211-232 (validateFailedBabbageScripts), 349: runTest
+UTXOW.ExtraneousScriptWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$ExtraneousScriptWitnesses | ae091607ced8587c |  | Babbage/Rules/Utxow.hs:193-208 (babbageMissingScripts), 354
+UTXOW.MissingScriptWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$MissingScriptWitnesses | 9d78f0d330035b40 |  | Babbage/Rules/Utxow.hs:193-208 (babbageMissingScripts), 354
+UTXOW.UnspendableUTxONoDatumHash | check | dynamic | 9 | utxow.UtxowChecks$UnspendableUtxoNoDatumHash | 3a560a077a8e1888 |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Alonzo/UTxO.hs:245-275; Babbage/Rules/Utxow.hs:357
+UTXOW.MissingRequiredDatums | check | dynamic | 9 | utxow.UtxowChecks$MissingRequiredDatums | d60dd7be31a0fc4b |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Babbage/Rules/Utxow.hs:357
+UTXOW.NotAllowedSupplementalDatums | check | dynamic | 9 | utxow.UtxowChecks$NotAllowedSupplementalDatums | 64b808f8d9be7d14 |  | Alonzo/Rules/Utxow.hs (missingRequiredDatums); Babbage/UTxO.hs:74-84; Babbage/Rules/Utxow.hs:357
+UTXOW.ExtraRedeemers | check | dynamic | 9 | utxow.UtxowChecks$ExtraRedeemers | 78459a679c024d91 |  | Alonzo/Rules/Utxow.hs (hasExactSetOfRedeemers); Babbage/Rules/Utxow.hs:361
+UTXOW.MissingRedeemers | check | dynamic | 9 | utxow.UtxowChecks$MissingRedeemers | 560e260ce18d63e2 |  | Alonzo/Rules/Utxow.hs (hasExactSetOfRedeemers); Babbage/Rules/Utxow.hs:361
+UTXOW.InvalidWitnessesUTXOW | check | static | 9 | utxow.UtxowChecks$InvalidWitnesses | d2c829c29abc6087 |  | Shelley/Rules/Utxow.hs:391-408 (validateVerifiedWits); Babbage/Rules/Utxow.hs:366: runTestOnSignal
+UTXOW.MissingVKeyWitnessesUTXOW | check | dynamic | 9 | utxow.UtxowChecks$MissingVKeyWitnesses | 2a3a18bf88a2090e |  | Shelley/Rules/Utxow.hs:412-424 (validateNeededWitnesses); Conway/UTxO.hs:174-199; Babbage/Rules/Utxow.hs:369
+UTXOW.MissingTxMetadata | check | static | 9 | utxow.UtxowChecks$MissingTxMetadata | b6f4ef08b36a66e1 |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
+UTXOW.MissingTxBodyMetadataHash | check | static | 9 | utxow.UtxowChecks$MissingTxBodyMetadataHash | a8f7cc706b1c777b |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
+UTXOW.ConflictingMetadataHash | check | static | 9 | utxow.UtxowChecks$ConflictingMetadataHash | 76bf2d9c8202ce8f |  | Shelley/Rules/Utxow.hs:427-443 (validateMetadata); Babbage/Rules/Utxow.hs:374
+UTXOW.InvalidMetadata | check | static | 9 | utxow.UtxowChecks$InvalidMetadata | d21eeedde7f73167 |  | Shelley/Rules/Utxow.hs:442; Alonzo/TxAuxData.hs:360-373 (validateAlonzoTxAuxData: Plutus scripts well formed); Babbage/Rules/Utxow.hs:374
+UTXOW.MalformedScriptWitnesses | check | static | 9 | utxow.UtxowChecks$MalformedScriptWitnesses | 0fecb52a8a7e78ab |  | Babbage/Rules/Utxow.hs:234-273 (validateScriptsWellFormed), 379: runTestOnSignal
+UTXOW.MalformedReferenceScripts | check | static | 9 | utxow.UtxowChecks$MalformedReferenceScripts | 51a1dab4cae431dd |  | Babbage/Rules/Utxow.hs:234-273 (validateScriptsWellFormed), 379: outputs and collateral return
+UTXOW.PPViewHashesDontMatch | check | dynamic | 9 | utxow.UtxowChecks$PpViewHashesDontMatch | 294b2dc427d9baa1 |  | Alonzo/Rules/Utxow.hs (checkScriptIntegrityHash, pvMajor < 11); Babbage/Rules/Utxow.hs:387-389
 
 [UTXO]
-UTXO.BabbageNonDisjointRefInputs | check | dynamic | 9 | utxo.UtxoChecks$NonDisjointRefInputs | f3e9af5774edfac2 |  | Babbage/Rules/Utxo.hs:200-214, 356
-UTXO.OutsideValidityIntervalUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutsideValidityInterval | d7ee158d2fc5b4ad |  | Allegra/Rules/Utxo.hs:230-240; Babbage/Rules/Utxo.hs:359
-UTXO.OutsideForecast | check | dynamic | 9 | utxo.UtxoChecks$OutsideForecast | e44e64d90a9038d7 |  | Alonzo/Rules/Utxo.hs:366-386; Babbage/Rules/Utxo.hs:365; unreachable at the pin (linear extension)
-UTXO.InputSetEmptyUTxO | check | static | 9 | utxo.UtxoChecks$InputSetEmpty | 4228f8007d043436 |  | Shelley/Rules/Utxo.hs:428-435; Babbage/Rules/Utxo.hs:368
-UTXO.FeeTooSmallUTxO | check | dynamic | 9 | utxo.UtxoChecks$FeeTooSmall | 03e5f3b6bd11f3d8 |  | Babbage/Rules/Utxo.hs:168-194 (feesOK part 1), 371
-UTXO.ScriptsNotPaidUTxO | check | dynamic | 9 | utxo.UtxoChecks$ScriptsNotPaid | ddc0ac503981e1b2 |  | Babbage/Rules/Utxo.hs:216-245 (part 3); Alonzo/Rules/Utxo.hs:262-266, 327-333
-UTXO.CollateralContainsNonADA | check | dynamic | 9 | utxo.UtxoChecks$CollateralContainsNonAda | 983623c727c27273 |  | Babbage/Rules/Utxo.hs:216-245 (part 4), 253-293
-UTXO.InsufficientCollateral | check | dynamic | 9 | utxo.UtxoChecks$InsufficientCollateral | 14e839bba08f5c61 |  | Babbage/Rules/Utxo.hs:216-245 (part 5); Alonzo/Rules/Utxo.hs:335-351
-UTXO.IncorrectTotalCollateralField | check | dynamic | 9 | utxo.UtxoChecks$IncorrectTotalCollateralField | af74ceb2a7fb590f |  | Babbage/Rules/Utxo.hs:216-245 (part 6), 295-301
-UTXO.NoCollateralInputs | check | dynamic | 9 | utxo.UtxoChecks$NoCollateralInputs | c42ca8ea329ade0d |  | Babbage/Rules/Utxo.hs:216-245 (part 7)
-UTXO.BadInputsUTxO | check | dynamic | 9 | utxo.UtxoChecks$BadInputs | af3ae564f4dc974b |  | Shelley/Rules/Utxo.hs:461-472; Babbage/Rules/Utxo.hs:373-375
-UTXO.ValueNotConservedUTxO | check | dynamic | 9 | utxo.UtxoChecks$ValueNotConserved | e77f5f69bf94fa12 |  | Shelley/Rules/Utxo.hs:506-522; Babbage/Rules/Utxo.hs:378
-UTXO.BabbageOutputTooSmallUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutputTooSmall | 0fd5f1113a1fc2ca |  | Babbage/Rules/Utxo.hs:303-323, 385; Babbage/TxOut.hs:665-689
-UTXO.OutputTooBigUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutputTooBig | e41a89148c7b71d9 |  | Alonzo/Rules/Utxo.hs:412-434; Babbage/Rules/Utxo.hs:389
-UTXO.OutputBootAddrAttrsTooBig | check | static | 9 | utxo.UtxoChecks$OutputBootAddrAttrsTooBig | 835839997cc0cf05 |  | Shelley/Rules/Utxo.hs:544-561; Babbage/Rules/Utxo.hs:392
-UTXO.WrongNetwork | check | static | 9 | utxo.UtxoChecks$WrongNetwork | bc7964e48499c6bd |  | Shelley/Rules/Utxo.hs:474-488; Babbage/Rules/Utxo.hs:397
-UTXO.WrongNetworkWithdrawal | check | static | 9 | utxo.UtxoChecks$WrongNetworkWithdrawal | 03106ef8cf2376e9 |  | Shelley/Rules/Utxo.hs:490-504; Babbage/Rules/Utxo.hs:400
-UTXO.WrongNetworkInTxBody | check | static | 9 | utxo.UtxoChecks$WrongNetworkInTxBody | ee153c8765958d2d |  | Alonzo/Rules/Utxo.hs:436-449; Babbage/Rules/Utxo.hs:403
-UTXO.MaxTxSizeUTxO | check | static | 9 | utxo.UtxoChecks$MaxTxSize | 5bc05f44676c53d6 |  | Shelley/Rules/Utxo.hs:563-578; Babbage/Rules/Utxo.hs:406
-UTXO.ExUnitsTooBigUTxO | check | dynamic | 9 | utxo.UtxoChecks$ExUnitsTooBig | fcc4ed865265ace1 |  | Alonzo/Rules/Utxo.hs:451-468; Babbage/Rules/Utxo.hs:409
-UTXO.TooManyCollateralInputs | check | dynamic | 9 | utxo.UtxoChecks$TooManyCollateralInputs | 16f94c7dd38ac208 |  | Alonzo/Rules/Utxo.hs:470-481; Babbage/Rules/Utxo.hs:412
+UTXO.BabbageNonDisjointRefInputs | check | dynamic | 9 | utxo.UtxoChecks$NonDisjointRefInputs | 2dd11b59a8127cf4 |  | Babbage/Rules/Utxo.hs:200-214, 356
+UTXO.OutsideValidityIntervalUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutsideValidityInterval | afad1f38496343b7 |  | Allegra/Rules/Utxo.hs:230-240; Babbage/Rules/Utxo.hs:359
+UTXO.OutsideForecast | check | dynamic | 9 | utxo.UtxoChecks$OutsideForecast | a3d2f4f82a154953 |  | Alonzo/Rules/Utxo.hs:366-386; Babbage/Rules/Utxo.hs:365; unreachable at the pin (linear extension)
+UTXO.InputSetEmptyUTxO | check | static | 9 | utxo.UtxoChecks$InputSetEmpty | 7dbafb8b03820825 |  | Shelley/Rules/Utxo.hs:428-435; Babbage/Rules/Utxo.hs:368
+UTXO.FeeTooSmallUTxO | check | dynamic | 9 | utxo.UtxoChecks$FeeTooSmall | 11e84bd28e018390 |  | Babbage/Rules/Utxo.hs:168-194 (feesOK part 1), 371
+UTXO.ScriptsNotPaidUTxO | check | dynamic | 9 | utxo.UtxoChecks$ScriptsNotPaid | d1866ff350dc0855 |  | Babbage/Rules/Utxo.hs:216-245 (part 3); Alonzo/Rules/Utxo.hs:262-266, 327-333
+UTXO.CollateralContainsNonADA | check | dynamic | 9 | utxo.UtxoChecks$CollateralContainsNonAda | 6441142c5043366d |  | Babbage/Rules/Utxo.hs:216-245 (part 4), 253-293
+UTXO.InsufficientCollateral | check | dynamic | 9 | utxo.UtxoChecks$InsufficientCollateral | 7eab0e51b0d00da3 |  | Babbage/Rules/Utxo.hs:216-245 (part 5); Alonzo/Rules/Utxo.hs:335-351
+UTXO.IncorrectTotalCollateralField | check | dynamic | 9 | utxo.UtxoChecks$IncorrectTotalCollateralField | a4c4982de03401d8 |  | Babbage/Rules/Utxo.hs:216-245 (part 6), 295-301
+UTXO.NoCollateralInputs | check | dynamic | 9 | utxo.UtxoChecks$NoCollateralInputs | 07804691cd7b2f74 |  | Babbage/Rules/Utxo.hs:216-245 (part 7)
+UTXO.BadInputsUTxO | check | dynamic | 9 | utxo.UtxoChecks$BadInputs | eddc01013e8acba2 |  | Shelley/Rules/Utxo.hs:461-472; Babbage/Rules/Utxo.hs:373-375
+UTXO.ValueNotConservedUTxO | check | dynamic | 9 | utxo.UtxoChecks$ValueNotConserved | 1e2ebed7d1287433 |  | Shelley/Rules/Utxo.hs:506-522; Babbage/Rules/Utxo.hs:378
+UTXO.BabbageOutputTooSmallUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutputTooSmall | 142185e9ef4096f1 |  | Babbage/Rules/Utxo.hs:303-323, 385; Babbage/TxOut.hs:665-689
+UTXO.OutputTooBigUTxO | check | dynamic | 9 | utxo.UtxoChecks$OutputTooBig | 444b4fc6087f1581 |  | Alonzo/Rules/Utxo.hs:412-434; Babbage/Rules/Utxo.hs:389
+UTXO.OutputBootAddrAttrsTooBig | check | static | 9 | utxo.UtxoChecks$OutputBootAddrAttrsTooBig | 04dafe1ae9f9c11d |  | Shelley/Rules/Utxo.hs:544-561; Babbage/Rules/Utxo.hs:392
+UTXO.WrongNetwork | check | static | 9 | utxo.UtxoChecks$WrongNetwork | 50ce1a47b4573534 |  | Shelley/Rules/Utxo.hs:474-488; Babbage/Rules/Utxo.hs:397
+UTXO.WrongNetworkWithdrawal | check | static | 9 | utxo.UtxoChecks$WrongNetworkWithdrawal | bd9ead3a44b429fa |  | Shelley/Rules/Utxo.hs:490-504; Babbage/Rules/Utxo.hs:400
+UTXO.WrongNetworkInTxBody | check | static | 9 | utxo.UtxoChecks$WrongNetworkInTxBody | bfc5e91e5a0d70cf |  | Alonzo/Rules/Utxo.hs:436-449; Babbage/Rules/Utxo.hs:403
+UTXO.MaxTxSizeUTxO | check | static | 9 | utxo.UtxoChecks$MaxTxSize | 628946185285c7a8 |  | Shelley/Rules/Utxo.hs:563-578; Babbage/Rules/Utxo.hs:406
+UTXO.ExUnitsTooBigUTxO | check | dynamic | 9 | utxo.UtxoChecks$ExUnitsTooBig | 54893baf7100cf76 |  | Alonzo/Rules/Utxo.hs:451-468; Babbage/Rules/Utxo.hs:409
+UTXO.TooManyCollateralInputs | check | dynamic | 9 | utxo.UtxoChecks$TooManyCollateralInputs | ec8f67a4aa3148c8 |  | Alonzo/Rules/Utxo.hs:470-481; Babbage/Rules/Utxo.hs:412
 
 [UTXOS]
 UTXOS.CollectErrors | check | dynamic | 9 | utxos.UtxosChecks$CollectErrors | 2452a5eba3402b5e |  | Babbage/Rules/Utxos.hs:143 (valid), 206 (invalid): ?!: is unlabelled
-UTXOS.ValidationTagMismatch | check | static | 9 | utxos.UtxosChecks$BootstrapPhasePlutusExecution | 360e778d07c3dfdf |  | Babbage/Rules/Utxos.hs:145-157, 208-222: when2Phase (static) $ whenFailureFree; bootstrap-phase PlutusV3 context without certificate deposits (Conway/TxInfo.hs:572-581, 636-640)
+UTXOS.ValidationTagMismatch | check | static | 9 | utxos.UtxosChecks$BootstrapPhasePlutusExecution | 75a8e814b6bfa71d |  | Babbage/Rules/Utxos.hs:145-157, 208-222: when2Phase (static) $ whenFailureFree; bootstrap-phase PlutusV3 context without certificate deposits (Conway/TxInfo.hs:572-581, 636-640)
 
 [policies]
 GOVCERT.computeDRepExpiry | policy | - | 9 | certs.DRepExpiries$Bootstrap | 7fe5fc20a0c01b06 |  | Conway/Rules/GovCert.hs:282-292 (computeDRepExpiryVersioned, hardforkConwayBootstrapPhase: currentEpoch + drepActivity)

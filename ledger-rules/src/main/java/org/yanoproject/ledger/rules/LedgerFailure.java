@@ -1,5 +1,7 @@
 package org.yanoproject.ledger.rules;
 
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
+
 import java.util.Objects;
 
 /**
@@ -14,8 +16,10 @@ import java.util.Objects;
  * @param constructor the constructor name
  * @param phase       the validation phase
  * @param detail      structured detail for operators and clients (may be empty)
+ * @param payload     the constructor's fields, typed, for the constructors a local client decodes; null otherwise
  */
-public record LedgerFailure(LedgerRuleName rule, String constructor, Phase phase, String detail) {
+public record LedgerFailure(LedgerRuleName rule, String constructor, Phase phase, String detail,
+                            PredicatePayload payload) {
 
     /** Engine constructor: a {@code LedgerView} read was unavailable (invariant 2). */
     public static final String LEDGER_STATE_UNAVAILABLE = "LedgerStateUnavailable";
@@ -37,6 +41,11 @@ public record LedgerFailure(LedgerRuleName rule, String constructor, Phase phase
         }
         Objects.requireNonNull(phase, "phase");
         detail = detail == null ? "" : detail;
+    }
+
+    /** A failure without a typed payload. */
+    public LedgerFailure(LedgerRuleName rule, String constructor, Phase phase, String detail) {
+        this(rule, constructor, phase, detail, null);
     }
 
     public static LedgerFailure ledgerStateUnavailable(String detail) {
