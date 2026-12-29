@@ -670,21 +670,33 @@ public class HeaderSyncManager implements ChainSyncAgentListener {
     }
 
     /** Replay in wire order before requesting more. Return false when the next boundary needs more bodies. */
-    private synchronized boolean resumeHeaderSync() {
-        if (stopped || peerClient == null || !peerClient.isRunning()) {
-            pendingHeaders.clear();
+    private boolean resumeHeaderSync() {
+        synchronized (this) {
+            if (stopped || peerClient == null || !peerClient.isRunning()) {
+                pendingHeaders.clear();
+                isPaused = false;
+                return true;
+            }
+            while (!pendingHeaders.isEmpty()) {
+                pendingHeaders.removeFirst().apply().run();
+                if (stopped) return true;
+                var head = chainState.getHeaderTip();
+                if (head != null && checkBackpressure(head.getBlockNumber())) return false;
+            }
             isPaused = false;
-            return true;
         }
-        while (!pendingHeaders.isEmpty()) {
-            pendingHeaders.removeFirst().apply().run();
-            if (stopped) return true;
-            var head = chainState.getHeaderTip();
-            if (head != null && checkBackpressure(head.getBlockNumber())) return false;
-        }
-        isPaused = false;
+
+        // Yaci holds the ChainSync agent lock while delivering headers. Resuming takes
+        // that lock, so the delivery thread must be free to enter this manager meanwhile.
         peerClient.resumeChainSync();
-        log.info("✅ BACKPRESSURE: Header sync resumed via PeerClient");
+        synchronized (this) {
+            // An in-flight header can establish a new hold before Yaci clears its pause flag.
+            if (isPaused || stopped) {
+                peerClient.pauseChainSync();
+            } else {
+                log.info("✅ BACKPRESSURE: Header sync resumed via PeerClient");
+            }
+        }
         return true;
     }
 

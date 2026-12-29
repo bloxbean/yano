@@ -116,6 +116,53 @@ class HeaderSyncManagerTest {
     }
 
     @Test
+    void resumingDoesNotBlockAnIncomingHeaderOrLoseItsNewPause() throws Exception {
+        var start = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var pausedAgain = new CountDownLatch(1);
+        var hold = new AtomicBoolean(true);
+        var resumed = new AtomicBoolean();
+        var peer = new MockPeerClient() {
+            @Override
+            public void pauseChainSync() {
+                if (resumed.get()) pausedAgain.countDown();
+            }
+
+            @Override
+            public void resumeChainSync() {
+                start.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                    resumed.set(true);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        peer.setRunning(true);
+        var manager = new HeaderSyncManager(peer, chainState);
+        manager.setEpochBoundaryHold(hold::get);
+        var tip = new Tip(new Point(1000, "aa".repeat(32)), 500L);
+        manager.rollforward(tip, createMockShelleyHeader(1000L, 500L, "bb".repeat(32)), new byte[]{1});
+        hold.set(false);
+        try {
+            assertTrue(start.await(3, TimeUnit.SECONDS));
+            // Yaci can deliver a header with its agent lock held while resume waits for that lock.
+            hold.set(true);
+            var next = createMockShelleyHeader(1001L, 501L, "cc".repeat(32));
+            var incoming = Thread.startVirtualThread(() -> manager.rollforward(tip, next, new byte[]{2}));
+            incoming.join(2000);
+            assertFalse(incoming.isAlive(), "Incoming header blocked by resume");
+            assertTrue(manager.isPaused());
+            release.countDown();
+            assertTrue(pausedAgain.await(2, TimeUnit.SECONDS), "New pause must survive a late resume");
+        } finally {
+            release.countDown();
+            manager.stopBackpressure();
+        }
+    }
+
+    @Test
     void stoppedPeerCannotResumeAfterReleasingItsEpochHold() throws Exception {
         var hold = new AtomicBoolean(true);
         headerSyncManager.setEpochBoundaryHold(hold::get);
