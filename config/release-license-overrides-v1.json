@@ -1,13 +1,4 @@
 {
   "schemaVersion": 1,
-  "overrides": [
-    {
-      "group": "org.cardanofoundation",
-      "name": "cf-rewards-calculation",
-      "version": "1.0.2",
-      "license": {
-        "id": "MIT"
-      }
-    }
-  ]
+  "overrides": []
 }
