@@ -38,6 +38,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.IntFunction;
 import java.util.function.LongToIntFunction;
 
 /**
@@ -228,8 +229,43 @@ public final class DijkstraBlockTransition {
         // The announcing slot is the EB's LEDGER slot. LEIOSCERT requires both headers in the same epoch.
         var txEnv = new ValidationEnv(certified ? parent.slot() : header.slot(), env.currentEpoch(), 12,
                 env.protocolMinor(), env.networkId(), env.slotConfig(), env.phase2EnvDigest(), parent.slot() + 1, env.dijkstraProfile());
+        var endorsed = certified ? eb.transactions() : List.<byte[]>of();
+        var block = certified ? eb.assemble(bytes) : BlockSerializer.INSTANCE.deserialize(bytes);
+        return validateTransactions(block, header.blockNumber(), before, txEnv, limits, certified,
+                certified ? endorsed.size() : raw.txCount(),
+                certified ? endorsed::get : i -> raw.transaction(i).bytes());
+    }
+
+    /** Run EBLEDGERS against the selected announcer without advancing any projection or accepting a certificate. */
+    public void validateForVote(DijkstraFollower follower, RawHeader parent, List<byte[]> transactions) {
+        var gate = follower.chain().canonicalStateGate();
+        if (!gate.isWriteHeldByCurrentThread()) throw new IllegalStateException("Missing voting section");
+        gate.eraBoundary().requireReady();
+        try (var snapshot = gate.captureInWriteSection(SnapshotPurpose.SYNC).require("announcing block");
+             var ledger = CanonicalLedgerView.over(snapshot)) {
+            var tip = snapshot.tip();
+            var epoch = epochAt.applyAsInt(parent.slot());
+            var accounts = follower.accounts();
+            var limits = accounts.getParamTracker().getResolvedParams(epoch);
+            var env = follower.environments().create(parent.slot(), ledger);
+            if (tip.slot() != parent.slot() || !HexUtil.encodeHexString(parent.hash()).equals(tip.blockHash())
+                    || tip.ledgerEpoch() != epoch || env.currentEpoch() != epoch || env.currentSlot() != parent.slot()
+                    || limits == null || env.protocolMajor() != 12 || !Integer.valueOf(12).equals(limits.getProtocolMajorVer())
+                    || !Integer.valueOf(env.protocolMinor()).equals(limits.getProtocolMinorVer()))
+                throw new LedgerStateUnavailableException("Unexpected voting ledger point");
+            EndorserLimits.checkTransactions(transactions, limits);
+            var txEnv = new ValidationEnv(parent.slot(), epoch, 12, env.protocolMinor(), env.networkId(),
+                    env.slotConfig(), env.phase2EnvDigest(), Math.addExact(parent.slot(), 1), accounts.dijkstraProfile());
+            validateTransactions(null, parent.blockNumber() + 1, OverlayLedgerView.over(ledger), txEnv, limits,
+                    true, transactions.size(), transactions::get);
+        }
+    }
+
+    private Checked validateTransactions(Block block, long number, OverlayLedgerView before, ValidationEnv txEnv,
+                                         ProtocolParamUpdate limits, boolean certified, int count,
+                                         IntFunction<byte[]> transaction) {
         var view = before;
-        int count = certified ? eb.transactions().size() : raw.txCount();
+        var params = before.protocolParams().require("protocol parameters");
         var applied = new ArrayList<DijkstraChecks.Applied>(count);
         var mem = BigInteger.ZERO;
         var steps = BigInteger.ZERO;
@@ -240,10 +276,10 @@ public final class DijkstraBlockTransition {
         var maxMem = certified ? null : new BigInteger(params.getMaxBlockExMem());
         var maxSteps = certified ? null : new BigInteger(params.getMaxBlockExSteps());
         for (int i = 0; i < count; i++) {
-            byte[] tx = certified ? eb.transactions().get(i) : raw.transaction(i).bytes();
+            byte[] tx = transaction.apply(i);
             var result = engine.validate(TxValidationRequest.dijkstraSync(tx, view, txEnv));
             if (result instanceof TxValidationOutcome.Invalid rejected) {
-                String reason = "Block " + header.blockNumber() + " transaction " + i + " rejected " + rejected.failures();
+                String reason = "Block " + number + " transaction " + i + " rejected " + rejected.failures();
                 var failure = rejected.failures().getFirst();
                 if (failure.rule() == LedgerRuleName.ENGINE
                         && !JavaLedgerValidationEngine.DECODING_FAILURE.equals(failure.constructor()))
@@ -267,7 +303,6 @@ public final class DijkstraBlockTransition {
             view = view.apply(step.effects());
             applied.add(step);
         }
-        var block = certified ? eb.assemble(bytes) : BlockSerializer.INSTANCE.deserialize(bytes);
         return new Checked(block, applied, view);
     }
 }

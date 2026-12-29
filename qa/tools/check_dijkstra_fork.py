@@ -1,6 +1,7 @@
-"""Check one Haskell producer -> Yano -> Haskell receiver checkpoint with exact lovelace."""
+"""Compare Yano with the 11.3.0 pool and relay at one checkpoint, in lovelace."""
 import json
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 
@@ -11,6 +12,10 @@ def compare(root, tag, era, epoch, major, proposal):
     def check(field, expected, actual):
         if expected != actual:
             raise ValueError(f"{tag} {field} expected {expected}, got {actual}")
+
+    def chain_total(snapshot):
+        account = snapshot["esChainAccountState"]
+        return account["treasury"] + account["reserves"]
 
     tip, block = read("tip"), read("block")
     check("era", era, tip["era"])
@@ -52,12 +57,49 @@ def compare(root, tag, era, epoch, major, proposal):
         check("rewards", {k: v["balance"] for k, v in accounts.items()},
               {"keyHash-" + a["credential"]: int(a["reward_balance"]) for a in read("accounts")})
     if proposal != "direct":
-        ratify = ledger["utxoState"]["ppups"]["nextRatifyState"]
+        utxo = ledger["utxoState"]
+        proposals = utxo["ppups"]["proposals"]
+        ratify = utxo["ppups"]["nextRatifyState"]
         action = {"txId": proposal, "govActionIx": 0}
+        current = read("proposals")
+        check("reference actions", [action] if epoch < 2 else [], [p["actionId"] for p in proposals])
+        check("Yano actions", [p["actionId"] for p in proposals],
+              [{"txId": p["tx_hash"], "govActionIx": p["cert_index"]} for p in current])
+        for ref_action, row in zip(proposals, current):
+            procedure = ref_action["proposalProcedure"]
+            check("action type", "HardForkInitiation", procedure["govAction"]["tag"])
+            check("proposal type", "hard_fork_initiation", row["governance_type"])
+            check("proposal deposit", procedure["deposit"], int(row["deposit"]))
+            check("proposed epoch", ref_action["proposedIn"], row["proposed_epoch"])
+            check("expiry", ref_action["expiresAfter"], row["expires_after_epoch"])
+            check("status", "active" if epoch == 0 else "pending_ratified", row["status"])
+        if epoch > 0:
+            pools = ledger["delegationState"]["pstate"]["stakePools"]
+            check("key deposits", sum(a["deposit"] for a in accounts.values()), int(pots["deposits_key"]))
+            check("pool deposits", sum(p["spsDeposit"] for p in pools.values()), int(pots["deposits_pool"]))
+            check("proposal deposits", sum(p["proposalProcedure"]["deposit"] for p in proposals),
+                  int(pots["deposits_proposal"]))
+            check("DRep deposits", 0, int(pots["deposits_drep"]))
         if epoch == 1:
             check("ratification", action, ratify["enactedGovActions"][0]["actionId"])
         if epoch >= 2:
             check("enactment", action, ratify["nextEnactState"]["prevGovActionIds"]["HardFork"])
+            # The only credit outside rewards is the returned hard-fork deposit.
+            previous = ("ratification", "after", "stable", "floors", "committee")[epoch - 2]
+            prev = json.loads((root / f"{previous}-ledger.json").read_text())["stateBefore"]
+            prev_ledger = prev["esLState"]
+            prev_utxo = prev_ledger["utxoState"]
+            refunded = prev_utxo["deposited"] - utxo["deposited"]
+            prev_accounts = prev_ledger["delegationState"]["dstate"]["accounts"]
+            distributed = (sum(a["balance"] for a in accounts.values())
+                           - sum(a["balance"] for a in prev_accounts.values()) - refunded)
+            check("distributed rewards", distributed, int(pots["distributed_rewards"]))
+            pool = state["esNonMyopic"]["rewardPotNM"]
+            check("pool rewards", pool, int(pots["pool_rewards_pot"]))
+            check("undistributed rewards", pool - distributed, int(pots["undistributed_rewards"]))
+            gross = int(pots["rewards_pot"])
+            check("treasury cut", gross * Fraction(str(ref["treasuryCut"])) // 1, gross - pool)
+            check("reward conservation", chain_total(prev) + prev_utxo["fees"], chain_total(state) + distributed)
     print(f"{era} epoch {epoch} PV{major} block {tip['block']} matched {tip['hash']}")
 
 

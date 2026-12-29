@@ -69,7 +69,20 @@ public interface EndorserStore extends ChainState, PointRollbackCapable, Archive
         }
     }
 
-    /** Notify only after the selected certifier and its companion are durable. */
+    /** A private producer may offer a live election before it has a durable certificate. */
+    default Optional<EndorserData> pendingEndorser() {
+        return Optional.empty();
+    }
+
+    default Optional<LeiosRawCbor> pendingVote(LeiosPoint point) {
+        return Optional.empty();
+    }
+
+    default Optional<LeiosPoint> availableTip() {
+        return pendingEndorser().map(EndorserData::point).or(this::certifiedTip);
+    }
+
+    /** Return only durable certified data. */
     default Optional<LeiosPoint> certifiedTip() {
         synchronized (this) {
             var tip = getTip();
@@ -92,10 +105,12 @@ public interface EndorserStore extends ChainState, PointRollbackCapable, Archive
         return reply(request.getPoint(), data -> data.transactions(request, maxBytes));
     }
 
-    /** Only a selected, retained direct successor can certify this announcement. */
+    /** Offer pending data only while its announcer is selected. Historical replies require a durable companion. */
     private <T> T reply(LeiosPoint point, Function<EndorserData, T> encode) {
         synchronized (this) {
             long before = canonicalMutationSequence().orElseThrow();
+            var pending = pendingEndorser().filter(data -> data.point().equals(point));
+            if (pending.isPresent()) return encode.apply(pending.get());
             var number = getBlockNumberBySlot(point.getSlot());
             if (number == null) throw new IllegalArgumentException("Unknown endorser point");
             var parent = getCanonicalBlockReference(number).orElseThrow(

@@ -6,11 +6,14 @@ import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
 import org.yanoproject.api.utxo.UtxoState;
+import org.yanoproject.p2p.peer.PeerEndpoint;
 import org.yanoproject.runtime.chain.DijkstraFollower;
 import org.yanoproject.runtime.chain.MemPool;
 import org.yanoproject.runtime.tx.BlockTransactionSelector;
 import lombok.extern.slf4j.Slf4j;
 
+import java.nio.file.Path;
+import java.time.InstantSource;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ScheduledExecutorService;
@@ -33,6 +36,8 @@ public class DevnetBlockProducer implements BlockProducerService {
     private final ScheduledExecutorService scheduler;
     private final DevnetBlockBuilder blockBuilder;
     private DijkstraFollower dijkstraDevnet;
+    private Supplier<LeiosProducer> openLeios;
+    private LeiosProducer leios;
 
     private final int blockTimeMillis;
     private final boolean lazy;
@@ -157,8 +162,17 @@ public class DevnetBlockProducer implements BlockProducerService {
         if (running || !(blockBuilder instanceof SignedBlockBuilder signed) || ledger.chain() != chainState
                 || !ledger.accounts().getParamTracker().startsInDijkstra())
             throw new IllegalStateException("Dijkstra devnet requires a stopped, signed producer with direct PV12 genesis");
-        signed.enableDijkstraDevnet();
+        signed.enableDijkstra();
         dijkstraDevnet = ledger;
+    }
+
+    public synchronized void enableLeios(Path key, Path journal, byte[] genesisHash, List<PeerEndpoint> peers) {
+        if (running || dijkstraDevnet == null || openLeios != null || forceSequentialSlots)
+            throw new IllegalStateException("Leios requires a stopped live Dijkstra devnet producer");
+        var identity = genesisHash.clone();
+        var voters = List.copyOf(peers);
+        openLeios = () -> new LeiosProducer(dijkstraDevnet, (SignedBlockBuilder) blockBuilder, key, journal,
+                identity, genesisTimestamp, slotLengthMillis, InstantSource.system(), voters);
     }
 
     /**
@@ -171,6 +185,16 @@ public class DevnetBlockProducer implements BlockProducerService {
             return;
         }
 
+        if (openLeios != null) leios = openLeios.get();
+        try {
+            startProduction();
+        } catch (RuntimeException | Error failure) {
+            stop();
+            throw failure;
+        }
+    }
+
+    private void startProduction() {
         // Check for existing tip (restart scenario)
         ChainTip existingTip = chainState.getTip();
         if (existingTip != null) {
@@ -209,6 +233,10 @@ public class DevnetBlockProducer implements BlockProducerService {
             scheduledTask.cancel(false);
             scheduledTask = null;
         }
+        if (leios != null) {
+            leios.close();
+            leios = null;
+        }
         log.info("Block producer stopped");
     }
 
@@ -221,6 +249,7 @@ public class DevnetBlockProducer implements BlockProducerService {
      * Called after an external rollback to sync nextBlockNumber/prevBlockHash.
      */
     public synchronized void resetToChainTip() {
+        if (leios != null) leios.clear();
         ChainTip tip = chainState.getTip();
         if (tip != null) {
             this.nextBlockNumber = tip.getBlockNumber() + 1;
@@ -245,19 +274,23 @@ public class DevnetBlockProducer implements BlockProducerService {
      * When enabled, slots increment sequentially from lastUsedSlot instead of using wall-clock time.
      * Used in past-time-travel mode where blocks must start at slot 0.
      */
-    public void setForceSequentialSlots(boolean force) {
+    public synchronized void setForceSequentialSlots(boolean force) {
+        if (force && openLeios != null) throw new IllegalStateException("Leios requires wall-clock slots");
         this.forceSequentialSlots = force;
     }
 
     private void produceGenesisBlock() {
         long slot = calculateCurrentSlot();
+        var proof = leios == null ? null : leios.leadership(slot, genesisConfig.getActiveSlotsCoeff());
+        if (leios != null && proof == null) return;
 
         if (genesisConfig != null && genesisConfig.hasInitialFunds()) {
             log.info("Genesis funds ({} addresses) will be stored directly in UTXO store (not embedded in block)",
                     genesisConfig.getInitialFunds().size());
         }
 
-        var result = blockBuilder.buildBlock(0, slot, null, List.of());
+        var result = proof == null ? blockBuilder.buildBlock(0, slot, null, List.of())
+                : ((SignedBlockBuilder) blockBuilder).buildBlock(0, slot, null, List.of(), proof);
         // ADR-056: genesis bootstrap, block store and apply form one canonical write section.
         try (var ignored = BlockProducerHelper.enterCanonicalWrite(chainState)) {
             try {
@@ -294,37 +327,51 @@ public class DevnetBlockProducer implements BlockProducerService {
             return;
         }
 
+        if (leios != null) {
+            long wallSlot = (System.currentTimeMillis() - genesisTimestamp) / slotLengthMillis;
+            if (wallSlot <= lastUsedSlot) return;
+            if (nextBlockNumber == 0) {
+                produceGenesisBlock();
+                return;
+            }
+        }
+
         // In lazy mode, skip boundary work and block production when no transactions exist.
-        if (lazy && !transactions.hasPendingTransactions()) {
+        if (lazy && (leios == null || !leios.pending()) && !transactions.hasPendingTransactions()) {
             return;
         }
 
         long slot = calculateCurrentSlot();
+        boolean finishing = leios != null && leios.pending();
+        if (finishing && leios.waiting(slot)) {
+            notifyServer();
+            return;
+        }
+        var proof = leios == null ? null : leios.leadership(slot, genesisConfig.getActiveSlotsCoeff());
+        if (leios != null && proof == null) return;
         // ADR-056: boundary section, then block selection, then the store-and-apply section.
         BlockProducerHelper.prepareEpochTransitionInWriteSection(
                 chainState, eventBus, slot, nextBlockNumber, "devnet-block-producer");
 
         try {
-            List<byte[]> txList = blockBuilder.fitTransactions(slot, drainMempool(slot));
-            if (lazy && txList.isEmpty()) {
+            var candidate = BlockProducerHelper.selectCandidate(blockBuilder, transactions,
+                    nextBlockNumber, slot, prevBlockHash, proof, leios, lazy);
+            if (candidate == null) {
                 transactions.blockSelectionFailed();
                 return;
             }
-            var result = blockBuilder.buildBlock(nextBlockNumber, slot, prevBlockHash, txList);
+            var result = candidate.result();
+            int count = candidate.count();
             try (var section = BlockProducerHelper.enterCanonicalWrite(chainState)) {
                 BlockProducerHelper.requireCurrentSelection(transactions, section, blockBuilder, slot);
-                var applied = BlockProducerHelper.storeAndApply(chainState, blockBuilder, result, dijkstraDevnet);
-
-                long producedBlockNumber = nextBlockNumber;
-                nextBlockNumber++;
+                var applied = candidate.commit(chainState, blockBuilder, dijkstraDevnet);
+                long producedBlockNumber = nextBlockNumber++;
                 prevBlockHash = result.blockHash();
-
-                log.info("Block #{} produced: slot={}, txs={}",
-                        producedBlockNumber, slot, txList.size());
-
-                BlockProducerHelper.publishEvent(eventBus, result, txList.size(), "block-producer", true, applied);
+                log.info("Block #{} produced: slot={}, txs={}{}", producedBlockNumber, slot, count,
+                        candidate.label());
+                BlockProducerHelper.publishEvent(eventBus, result, count, "block-producer", true, applied);
             }
-            transactions.blockCandidatePublished();
+            candidate.publish(transactions, leios);
             notifyServer();
         } catch (UnfitBlockTransactionException e) {
             int removed;
@@ -337,16 +384,16 @@ public class DevnetBlockProducer implements BlockProducerService {
                     removed, e.getMessage());
         } catch (StaleBlockSelectionException e) {
             // The slot was consumed (lastUsedSlot); the next tick selects again on the new canonical state.
+            if (leios != null) leios.clear();
             transactions.blockSelectionFailed();
             log.info(e.getMessage());
         } catch (RuntimeException | Error e) {
+            if (leios != null) leios.clear();
             transactions.blockSelectionFailed();
             throw e;
+        } finally {
+            if (finishing) leios.clear();
         }
-    }
-
-    private List<byte[]> drainMempool(long slot) {
-        return transactions.drainForBlock(slot);
     }
 
     private long calculateCurrentSlot() {

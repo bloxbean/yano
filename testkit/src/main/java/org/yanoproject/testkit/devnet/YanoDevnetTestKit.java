@@ -10,6 +10,8 @@ import org.yanoproject.api.TxGateway;
 import org.yanoproject.api.config.YanoConfig;
 import org.yanoproject.devnet.YanoDevnetAssembly;
 import org.yanoproject.runtime.assembly.Yano;
+import org.yanoproject.runtime.tx.TransactionBootstrapOptions;
+import org.yanoproject.tx.DefaultTransactionServicesFactory;
 
 import java.nio.file.Path;
 import java.util.Objects;
@@ -126,6 +128,10 @@ public final class YanoDevnetTestKit implements AutoCloseable {
                 ? YanoDevnetAssembly.devnetTimeTravel(config.yanoConfig())
                 : YanoDevnetAssembly.devnet(config.yanoConfig());
         builder.runtimeOptions(config.runtimeOptions());
+        if (YanoDevnetTestConfig.isDijkstra(config.yanoConfig())) {
+            builder.transactionBootstrap(TransactionBootstrapOptions.enabled(true, false, "julc"),
+                    DefaultTransactionServicesFactory::create);
+        }
         Yano node = null;
         try {
             node = builder.build();

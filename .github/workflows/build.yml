@@ -39,7 +39,6 @@ jobs:
       - name: Test consumer input staging script
         run: bash .github/scripts/tests/stage-consumer-inputs-test.sh
       - name: Prepare the pinned Dijkstra dependencies
-        if: github.head_ref == 'integration/leios-dijkstra' || github.ref == 'refs/heads/integration/leios-dijkstra'
         run: bash .github/scripts/prepare-dijkstra-snapshots.sh
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew

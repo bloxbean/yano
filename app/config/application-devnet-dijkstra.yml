@@ -1,4 +1,5 @@
-# Experimental single-producer PV12 devnet. Ordinary blocks only.
+# Experimental single-producer PV12 devnet. Ordinary blocks by default.
+# For private Leios voting and certification see qa/dijkstra.md.
 # Start with:
 #   ./yano.sh start:devnet-dijkstra
 #

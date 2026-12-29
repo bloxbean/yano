@@ -5,6 +5,7 @@
 # never kills by port, and only kills PIDs it started (tracked in $PIDFILE).
 
 REPO=${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
+QA_MAGIC=42
 QA_HOME=${QA_HOME:-$REPO/qa/work}
 QA_BIN=${QA_BIN:-$QA_HOME/bin}          # yano.jar and native-dist/ from the build step
 SP=${SP:-$QA_HOME}                      # runs/ and pids.txt for the current run
@@ -113,9 +114,9 @@ start_haskell() { # <hs_dir> <logfile> [producer options...]
 }
 
 # Relative socket path: the absolute scratchpad path exceeds macOS's 104-byte sun_path limit.
-hs_tip() { (cd "$1" && CARDANO_NODE_SOCKET_PATH=db/node.socket ./bin/cardano-cli query tip --testnet-magic 42 2>/dev/null); }
+hs_tip() { (cd "$1" && CARDANO_NODE_SOCKET_PATH=db/node.socket ./bin/cardano-cli query tip --testnet-magic "$QA_MAGIC" 2>/dev/null); }
 
-# The two 11.3.0 scenarios fund an ephemeral key only on their private magic-42 chain.
+# The two 11.3.0 scenarios fund an ephemeral key only on their private chain.
 prepare_dijkstra_fixture() {
   "$HASKELL_NODE_DIR/bin/cardano-node" --version > "$RUN/version.txt"
   grep -q 7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917 "$RUN/version.txt" &&
@@ -127,7 +128,7 @@ prepare_dijkstra_fixture() {
   trap 'set +e; kill_tracked; rm -rf "$KEYS"' EXIT
   "$CLI" address key-gen --verification-key-file "$KEYS/pay.vkey" --signing-key-file "$KEYS/pay.skey"
   PAYMENT=$("$CLI" address key-hash --payment-verification-key-file "$KEYS/pay.vkey")
-  ADDR=$("$CLI" address build --payment-verification-key-file "$KEYS/pay.vkey" --testnet-magic 42)
+  ADDR=$("$CLI" address build --payment-verification-key-file "$KEYS/pay.vkey" --testnet-magic "$QA_MAGIC")
 }
 
 # query targets the Haskell node whose ledger is authoritative for this scenario.
@@ -140,4 +141,39 @@ capture_dijkstra_ledger() {
   query ledger-state > "$RUN/$tag-ledger.json"
   curl -fsS "$API/epochs/latest/adapot" > "$RUN/$tag-pots.json"
   curl -fsS "$API/accounts/registrations" > "$RUN/$tag-accounts.json"
+}
+
+# Validate a private chain from genesis with strict Praos and opcert checks.
+dijkstra_issuer_keys() {
+  local dir=$1
+  mkdir -p "$dir"
+  "$CLI" dijkstra node key-gen --cold-verification-key-file "$dir/cold.vkey" --cold-signing-key-file "$dir/cold.skey" \
+    --operational-certificate-issue-counter-file "$dir/op.count"
+  for algorithm in VRF BLS; do
+    "$CLI" dijkstra node key-gen-"$algorithm" --verification-key-file "$dir/$algorithm.vkey" --signing-key-file "$dir/$algorithm.skey"
+  done
+  "$CLI" dijkstra node key-gen-KES --verification-key-file "$dir/KES.vkey" --signing-key-file "$dir/KES.skey"
+  "$CLI" dijkstra node issue-op-cert --kes-verification-key-file "$dir/KES.vkey" --cold-signing-key-file "$dir/cold.skey" \
+    --operational-certificate-issue-counter-file "$dir/op.count" --kes-period 0 --out-file "$dir/op.cert"
+  "$CLI" dijkstra stake-address key-gen --verification-key-file "$dir/owner.vkey" --signing-key-file "$dir/owner.skey"
+  POOL=$("$CLI" dijkstra stake-pool id --cold-verification-key-file "$dir/cold.vkey" --output-hex)
+  VRF=$("$CLI" dijkstra node key-hash-VRF --verification-key-file "$dir/VRF.vkey")
+}
+
+start_dijkstra_relay() { # run directory, HTTP port, N2N port, upstream port
+  local era genesis_options
+  genesis_options=()
+  for era in byron shelley alonzo conway dijkstra; do
+    genesis_options+=("-Dyano.genesis.$era-genesis-file=$HS/files/$era-genesis.json")
+  done
+  start_yano "$MODE" "$1" "$2" "$3" "$1/yano.log" \
+    -Dquarkus.http.host=127.0.0.1 -Dyano.genesis.protocol-parameters-file= \
+    -Dyano.upstream.validation.level=praos-ledger -Dyano.upstream.validation.opcert-counter-mode=strict \
+    -Dyano.upstream.validation.start.mode=immediate -Dyano.upstream.validation.start.slot=-1 \
+    -Dyano.upstream.validation.start.hash= -Dyano.relay.connection.source-port-reuse=false \
+    -Dyano.network=custom-"$QA_MAGIC" -Dyano.remote.protocol-magic="$QA_MAGIC" \
+    -Dyano.remote.host=127.0.0.1 -Dyano.remote.port="$4" -Dyano.server.enabled=true \
+    -Dyano.validation.engine=java-julc "${genesis_options[@]}" "${@:5}" \
+    -Dyano.genesis.shelley-genesis-hash="$(jq -r .ShelleyGenesisHash "$HS/configuration.json")" \
+    -Dyano.genesis.dijkstra-genesis-hash="$(jq -r .DijkstraGenesisHash "$HS/configuration.json")"
 }

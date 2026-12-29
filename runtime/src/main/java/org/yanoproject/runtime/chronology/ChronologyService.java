@@ -20,7 +20,7 @@ public final class ChronologyService {
         this.eraMetadataStore = chainState instanceof EraMetadataStore store ? store : null;
     }
 
-    public boolean initialize(GenesisConfig genesisConfig, long resolvedGenesisTimestampMillis) {
+    public boolean initialize(GenesisConfig genesisConfig, long resolvedGenesisTimestampMillis, boolean shelleyOnly) {
         if (genesisConfig == null) {
             return false;
         }
@@ -35,8 +35,10 @@ public final class ChronologyService {
             return false;
         }
 
-        slotTimeCalculator = new SlotTimeCalculator(
-                networkStartTimeSec, byronSlotDurationSec, shelleySlotLengthSec, eraMetadataStore);
+        // Empty slots before the first block on a Shelley-only network are still Shelley slots.
+        slotTimeCalculator = shelleyOnly
+                ? SlotTimeCalculator.shelleyOnly(networkStartTimeSec, shelleySlotLengthSec)
+                : new SlotTimeCalculator(networkStartTimeSec, byronSlotDurationSec, shelleySlotLengthSec, eraMetadataStore);
         log.info("SlotTimeCalculator initialized: networkStart={}, byronSlotDuration={}s, shelleySlotLength={}s",
                 networkStartTimeSec, byronSlotDurationSec, shelleySlotLengthSec);
         return true;

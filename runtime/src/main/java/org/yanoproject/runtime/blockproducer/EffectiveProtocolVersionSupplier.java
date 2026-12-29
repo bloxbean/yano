@@ -15,6 +15,7 @@ public class EffectiveProtocolVersionSupplier implements ProtocolVersionSupplier
     private final LedgerStateProvider ledgerStateProvider;
     private final EpochSlotCalc epochSlotCalc;
     private final IntConsumer epochBootstrapper;
+    private final boolean cacheEpoch;
 
     private volatile CacheEntry cache;
 
@@ -25,12 +26,19 @@ public class EffectiveProtocolVersionSupplier implements ProtocolVersionSupplier
             if (tracker != null && tracker.isEnabled()) {
                 tracker.bootstrapEpochIfNeeded(epoch);
             }
-        });
+        }, tracker == null || !tracker.hasDijkstraUpgrade());
     }
 
     EffectiveProtocolVersionSupplier(LedgerStateProvider ledgerStateProvider,
                                      EpochSlotCalc epochSlotCalc,
                                      IntConsumer epochBootstrapper) {
+        this(ledgerStateProvider, epochSlotCalc, epochBootstrapper, true);
+    }
+
+    private EffectiveProtocolVersionSupplier(LedgerStateProvider ledgerStateProvider,
+                                             EpochSlotCalc epochSlotCalc,
+                                             IntConsumer epochBootstrapper, boolean cacheEpoch) {
+        this.cacheEpoch = cacheEpoch;
         this.ledgerStateProvider = Objects.requireNonNull(ledgerStateProvider,
                 "ledgerStateProvider must not be null");
         this.epochSlotCalc = Objects.requireNonNull(epochSlotCalc, "epochSlotCalc must not be null");
@@ -44,6 +52,8 @@ public class EffectiveProtocolVersionSupplier implements ProtocolVersionSupplier
         }
 
         int epoch = epochSlotCalc.slotToEpoch(slot);
+        // The same epoch can have a different enacted version after a fork rollback.
+        if (!cacheEpoch) return resolve(epoch);
         CacheEntry current = cache;
         if (current != null && current.epoch == epoch) {
             return current.protocolVersion;

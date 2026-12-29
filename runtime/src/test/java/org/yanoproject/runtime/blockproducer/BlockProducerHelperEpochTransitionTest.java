@@ -107,7 +107,7 @@ class BlockProducerHelperEpochTransitionTest {
         assertThat(eventBus.events()).isEmpty();
     }
 
-    private static final class RecordingEventBus implements EventBus {
+    static final class RecordingEventBus implements EventBus {
         private final List<Event> events = new ArrayList<>();
 
         @Override

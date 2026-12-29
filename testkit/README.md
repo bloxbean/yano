@@ -93,6 +93,31 @@ try (YanoDevnetTestConfig config = YanoDevnetTestConfig.builder()
 }
 ```
 
+## Dijkstra client tests
+
+The default fixture starts in Conway. To run a JVM client test directly in
+Dijkstra, use the packaged PV12 devnet with temporary storage and the Java/JuLC
+validator. No external node or CLI is required.
+
+```java
+@RegisterExtension
+final YanoDevnetExtension yano = YanoDevnetExtension.devnet().dijkstra().startNode();
+
+@Test
+void dijkstra(YanoDevnetTestKit kit) {
+    kit.await().untilBlockAtLeast(1);
+    assertEquals(12, kit.queries().protocolParameters(0).orElseThrow().protocolMajorVer());
+}
+```
+
+Plain Java callers can use `YanoDevnetTestConfig.builder().dijkstra().build()`.
+Use a separate data directory if you select persistent storage.
+[The signed batch test](src/test/java/org/yanoproject/testkit/devnet/YanoDijkstraTest.java)
+funds two wallets and submits a CCL transaction with an independently signed
+child. The fixture exercises ordinary PV12 blocks. Use the
+[private fork scenarios](../qa/dijkstra.md#issuer-activation-after-a-governance-fork)
+for governance transitions and multi-node Leios voting.
+
 ## External Process Helpers
 
 The `external` package is for slower compatibility tests that need process

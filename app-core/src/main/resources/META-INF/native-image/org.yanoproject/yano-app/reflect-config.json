@@ -487,6 +487,12 @@
     "allDeclaredConstructors": true
   },
   {
+    "name": "org.yanoproject.app.api.tx.dto.TxDto$DijkstraLocation",
+    "allDeclaredFields": true,
+    "allDeclaredMethods": true,
+    "allDeclaredConstructors": true
+  },
+  {
     "name": "org.yanoproject.app.api.genesis.dto.GenesisDto",
     "allDeclaredFields": true,
     "allDeclaredMethods": true,
