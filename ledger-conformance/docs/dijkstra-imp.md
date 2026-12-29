@@ -26,6 +26,22 @@ Record the reviewed SHA, affected examples, Yano test or outstanding gap and any
 cases in #239. Keep removed cases as historical regressions when applicable. Update the
 pin and regenerate vectors together after review.
 
+## Release comparison with cardano-node 12.0.1
+
+[Ledger 89d02d31](https://github.com/IntersectMBO/cardano-ledger/tree/89d02d31f78cb8116866d10683f08e78c8d40e59)
+registers 15 Dijkstra and 27 inherited Imp suites. The implementation runner
+adds seven suites. Dijkstra UTXOS has moved into conformance, Conway CERTS
+has left the PV12 runner, and EbBuilder is in the implementation group.
+The W49 capture hooks target the old module layout. Its archived signals keep
+their original revision, failure strings and script traces.
+
+The current replay records seven release differences under ledger #6362.
+`Imp-ConwayCERTS/1/19` now reaches JuLC and applies. W49 stopped before
+phase two so no reference trace exists for this execution. Six positive
+mismatches must fail with the renamed predicate and the exact same credential,
+withdrawal and balance. These are checked separately from matching verdicts.
+`LeiosStakeSnapshotTest` also exercises the reward-account update at the mark.
+
 ## W49 inventory
 
 The [PV12 runner](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs)
@@ -58,7 +74,7 @@ as a historical rejection of zero against a 123-lovelace balance.
 [Upstream #6362](https://github.com/IntersectMBO/cardano-ledger/pull/6362) changes legacy withdrawals.
 Its [zero after a child withdrawal](https://github.com/IntersectMBO/cardano-ledger/blob/df89a0763fc3ff1de878565270b2ea2b8e1b4b17/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/EntitiesSpec.hs#L167-L178)
 and [pending zero after a deposit](https://github.com/IntersectMBO/cardano-ledger/blob/df89a0763fc3ff1de878565270b2ea2b8e1b4b17/eras/dijkstra/impl/testlib/Test/Cardano/Ledger/Dijkstra/Imp/EntitiesSpec.hs#L619-L630)
-examples use `disableInConformanceIt`. Yano tests the [profile split](../../ledger-rules/README.md#haskell-ledger-revisions)
+examples use `disableInConformanceIt`. Yano tests the [released rule](../../ledger-rules/README.md#haskell-ledger-revisions)
 directly in `JavaEngineFactoriesTest.legacyWithdrawalAllowsZeroOrDrainsTheBalanceLeftByTheChildren`
 with a funded account, a child deposit and a child withdrawal. `DijkstraAccountsTest` checks the
 balances and rollback in both account stores. Recheck both upstream examples when regenerating the corpus.
@@ -232,12 +248,12 @@ ledger-state field. See the separate Plutus measurements above.
 
 | Build | Applied | Single failure | Multiple failures | Epoch projections | Boundaries | Unexpected differences |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Local CCL and JuLC | 9859 | 481 | 79 | 946 | 16 | 0 |
+| Local CCL and JuLC | 9859 | 474 | 79 | 946 | 23 | 0 |
 
 The ConwayDELEG hard-fork example includes 13 PV10 and two PV13 steps.
 They must return `PV12 required`. ShelleyUTXOW constructs oversized metadata
 in memory. The encoded transaction must fail Yano's 64-byte wire limit.
-These 16 checks are excluded from LEDGER matches. The 424 former missing-evaluator exceptions
+These 16 checks and the seven release differences are excluded from LEDGER matches. The 424 former missing-evaluator exceptions
 are no longer permitted.
 
 Each NEWEPOCH check compares the signal, epoch and slot, block counts, unchanged
@@ -269,8 +285,11 @@ Each node case starts with fresh RocksDB state. Apply the recomputed rewards
 to registered accounts, then resume
 at POOLREAP, take the delegation and Leios snapshots, commit governance
 changes and credit spendable rewards. Compare nonzero stake by credential and
-pool, all pool totals including zero, mark epoch, committee size, maximum key
+pool, mark epoch, committee size, maximum key
 age, surviving proposal IDs and anchors, and all account reward balances.
+For the current Leios mark derive eligible pools from the W49 account
+delegations. Exclude undelegated zero totals under ledger #6381. Check zero
+stake explicitly when a registered pool still has a delegator.
 The 946 inputs contain 998 proposal occurrences with 191 distinct anchors.
 All 742 survivors must match the Haskell post-state by ID, URL and hash.
 All 591 registered DRep occurrences at these boundaries have absent anchors.

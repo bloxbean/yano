@@ -50,7 +50,7 @@ final class ImpReport {
 
                 Pinned ledger `%s`, seed %d. See [scope and regeneration](dijkstra-imp.md).
                 Counts include setup. Applied and rejected count LEDGER matches. Epoch counts independent
-                projections. Boundaries include engine and wire exclusions. Formal differences are
+                projections. Boundaries include engine, wire and ledger-version differences. Formal differences are
                 upstream results and can overlap any column. Implementation suites have no formal hook.
 
                 | Suite | Examples | Applied | Rejected | Epoch | Boundaries | Differences | Formal differences |
@@ -63,6 +63,7 @@ final class ImpReport {
         ConformanceSettings.write("dijkstra-imp.tsv", "conformance.dijkstra.tsv", trace.toString());
         ConformanceSettings.write("dijkstra-imp.md", "conformance.dijkstra.file", summary);
         assertThat(total.steps).isEqualTo(11381);
+        assertThat(total.boundaries).isEqualTo(23);
         assertThat(empty).hasSize(30);
         assertThat(differences.stream().limit(12).toList()).as("%s differences, see dijkstra-imp.tsv", differences.size())
                 .isEmpty();
