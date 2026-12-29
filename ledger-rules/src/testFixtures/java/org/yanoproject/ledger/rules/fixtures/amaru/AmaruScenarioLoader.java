@@ -112,7 +112,7 @@ public final class AmaruScenarioLoader {
     public static final String SCENARIOS_ENV = "AMARU_SCENARIOS_DIR";
 
     /** Scenario count at the pinned tag ({@code AMARU_TAG} in ledger-conformance/node-diversity/corpora.env). */
-    public static final int EXPECTED_SCENARIOS = 368;
+    public static final int EXPECTED_SCENARIOS = 419;
 
     private static final String TRANSACTION_DATA = "crates/amaru-ledger/tests/data/transaction";
     private static final String COMMON = "common/";
@@ -247,7 +247,7 @@ public final class AmaruScenarioLoader {
         LedgerConstants constants = ledgerConstants(pp);
 
         JsonNode s = fixture.path("initial_state");
-        // Schema v10.11.20261105: `voting_state` would override dreps, committee and governance_activity below.
+        // Schema v10.11.20261224: `voting_state` would override dreps, committee and governance_activity below.
         if (s.has("voting_state")) {
             throw new IllegalStateException("initial_state.voting_state is not read by this loader");
         }

@@ -37,7 +37,7 @@ import java.util.function.Supplier;
 public final class JavaViewEngine implements ConformanceEngine {
 
     private static final String DESCRIPTION = "JavaLedgerValidationEngine (ADR-056 Phases 3–5b: every Conway rule "
-            + "family, LEDGER, GOV, CERTS, DELEG, POOL, GOVCERT, UTXOW, UTXO, UTXOS, protocol versions 9–11) over the "
+            + "family, LEDGER, GOV, CERTS, DELEG, POOL, GOVCERT, UTXOW, UTXO, UTXOS, protocol versions 9–11, PV12 Dijkstra follower) over the "
             + "LedgerView, ";
 
     private final TxValidationRequest.Rule rule;
@@ -88,8 +88,11 @@ public final class JavaViewEngine implements ConformanceEngine {
         if (!testCase.constants().isNone()) {
             engine = engine.withConstants(constants(testCase.constants()));
         }
-        return Observation.of(engine.validate(new TxValidationRequest(testCase.txCbor(), testCase.view(),
-                testCase.env(), rule, TxValidationRequest.Origin.SYNC, null)));
+        TxValidationRequest request = rule == TxValidationRequest.Rule.LEDGER && testCase.env().protocolMajor() == 12
+                ? TxValidationRequest.dijkstraSync(testCase.txCbor(), testCase.view(), testCase.env())
+                : new TxValidationRequest(testCase.txCbor(), testCase.view(), testCase.env(), rule,
+                        TxValidationRequest.Origin.SYNC, null);
+        return Observation.of(engine.validate(request));
     }
 
     /** @return engine {@code java-julc} as the node would create it, with {@code julc} */

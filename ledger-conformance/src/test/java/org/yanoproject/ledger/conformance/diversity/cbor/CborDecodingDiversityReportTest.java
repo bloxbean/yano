@@ -45,7 +45,11 @@ class CborDecodingDiversityReportTest {
         List<CborRejectionGate.Sample> gated = new ArrayList<>();
         for (Path sample : samples(conway)) {
             Path relative = conway.relativize(sample);
-            String ruleName = relative.getName(0).toString();
+            String ruleName = switch (relative.getName(0).toString()) {
+                case "constr-plutus-data" -> "%constr<plutus_data>";
+                case "multiasset-positive-coin" -> "%multiasset<positive_coin>";
+                default -> relative.getName(0).toString().replace('-', '_');
+            };
             boolean valid = isValid(relative.getName(1).toString());
             int[] c = counts.computeIfAbsent(ruleName, k -> new int[COUNTS]);
             CborRule rule = rules.get(ruleName);

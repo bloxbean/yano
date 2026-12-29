@@ -21,6 +21,7 @@ on:
       - 'qa/tools/export_dijkstra_direct.py'
       - 'runtime/src/test/resources/dijkstra/w49-direct.json.gz'
       - 'runtime/src/test/java/**/DijkstraDirectTest.java'
+      - 'runtime/src/test/java/**/DijkstraBlockTest.java'
       - 'runtime/src/main/java/**/sync/validation/**'
       - 'qa/tools/dijkstra_imp.py'
       - 'qa/tools/export_dijkstra_imp.py'
@@ -38,6 +39,7 @@ on:
       - 'qa/tools/export_dijkstra_direct.py'
       - 'runtime/src/test/resources/dijkstra/w49-direct.json.gz'
       - 'runtime/src/test/java/**/DijkstraDirectTest.java'
+      - 'runtime/src/test/java/**/DijkstraBlockTest.java'
       - 'runtime/src/main/java/**/sync/validation/**'
       - 'qa/tools/dijkstra_imp.py'
       - 'qa/tools/export_dijkstra_imp.py'
@@ -88,13 +90,15 @@ jobs:
       - name: Conformance harness (Amaru, blueprint, Dijkstra Imp, mutation matrix, strict coverage)
         # conformance.strict is the default since the ADR-056 Phase 5 gate; it is passed explicitly so that this
         # job never runs without it: every in-scope constructor needs a @Covers test, the Java engine must match all
-        # 368 scenarios (JavaEnginePhase5GateTest) and pass every blueprint vector Amaru passes
+        # 419 scenarios (JavaEnginePhase5GateTest) and pass every blueprint vector Amaru passes
         # (BlueprintVectorGateTest).
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew :ledger-conformance:test :ledger-state:test --tests '*DijkstraSnapTest' :runtime:test --tests '*DijkstraDirectTest' -PskipSigning=true --stacktrace \
+          ./gradlew :ledger-conformance:test :ledger-state:test --tests '*DijkstraSnapTest' :runtime:test --tests '*DijkstraDirectTest' --tests '*DijkstraBlockTest' \
+            :ledger-rules:test --tests '*HaskellPolicyTest' :script-evaluators:test --tests '*JulcScriptPhaseEvaluatorTest' \
+            -PskipSigning=true --stacktrace \
             -Pconformance.strict=true \
             -PamaruScenariosDir="$RUNNER_TEMP/amaru"
 

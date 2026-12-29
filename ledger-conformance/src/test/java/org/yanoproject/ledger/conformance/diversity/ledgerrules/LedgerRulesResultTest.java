@@ -14,12 +14,20 @@ import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LedgerRulesResultTest {
 
     @Test
     void acceptedIsPass() {
         assertThat(result(new Expected.Pass(), Observation.accepted())).isEqualTo("pass");
+    }
+
+    @Test
+    void aBrokenClasspathCannotProduceALedgerVerdict() {
+        var crash = Observation.crash(new NoClassDefFoundError("missing ledger class"));
+        assertThatThrownBy(() -> result(new Expected.Pass(), crash))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("missing ledger class");
     }
 
     @Test

@@ -9,8 +9,6 @@ import org.yanoproject.ledger.conformance.runner.CaseResult;
 import org.yanoproject.ledger.conformance.runner.ConformanceCase;
 import org.yanoproject.ledger.conformance.runner.ConformanceRunner;
 import org.yanoproject.ledger.conformance.runner.ScenarioCases;
-import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSet;
-import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSets;
 import org.yanoproject.ledger.rules.fixtures.amaru.AmaruScenarioLoader;
 
 import java.util.ArrayList;
@@ -24,7 +22,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The ADR-056 Phase 5 gate: the Java engine ({@code java-julc}, every rule family) against <em>all</em> 368 Amaru
+ * The ADR-056 Phase 5 gate: the Java engine ({@code java-julc}, every rule family) against <em>all</em> 419 Amaru
  * scenarios. Each must match (verdict and constructor: the first failure, any constructor of Haskell's list where
  * Haskell reports several, or a constructor Amaru's checker reports under the same corpus name), or be a recorded
  * divergence with the engine reporting what Haskell reports.
@@ -60,7 +58,8 @@ class JavaEnginePhase5GateTest {
             "00328-fail-phase-one-script-witness",
             "00329-fail-extraneous-redeemer",
             "00374-pass-plutus-v3-script-spending-a-script-locked-utxo-without-a-datum",
-            "00376-pass-zero-coins-per-utxo-byte-in-protocol-parameter-update-during-bootstrap");
+            "00376-pass-zero-coins-per-utxo-byte-in-protocol-parameter-update-during-bootstrap",
+            "00403-pass-plutus-v3-spend-with-a-collateral-return");
 
     /**
      * The gate's tally at one protocol version.
@@ -78,9 +77,10 @@ class JavaEnginePhase5GateTest {
      * cannot be masked by the others, and a scenario that moves between versions or categories changes a count.
      */
     static final Map<Integer, Tally> PER_VERSION = Map.of(
-            9, new Tally(18, 0, 0, 18),
-            10, new Tally(347, 347, 0, 0),
-            11, new Tally(3, 3, 0, 0));
+            9, new Tally(19, 0, 0, 19),
+            10, new Tally(394, 394, 0, 0),
+            11, new Tally(5, 5, 0, 0),
+            12, new Tally(1, 1, 0, 0));
 
     /** One scenario's gate verdict. */
     private record Verdict(int protocolVersion, String family, String category, String miss) {
@@ -106,13 +106,13 @@ class JavaEnginePhase5GateTest {
         assertThat(all).hasSize(AmaruScenarioLoader.EXPECTED_SCENARIOS);
         assertThat(all.stream().map(Verdict::protocolVersion).distinct().sorted().toList())
                 .as("every protocol version of the corpus has a pinned tally")
-                .isSubsetOf(PER_VERSION.keySet());
+                .containsExactlyInAnyOrderElementsOf(PER_VERSION.keySet());
     }
 
     /** The gate per protocol version: every supported version is its own test. */
     @TestFactory
     Stream<DynamicTest> everyScenarioOfEveryProtocolVersionMatchesHaskell() {
-        return ConwayRuleSets.all().stream().map(ConwayRuleSet::protocolVersion).map(version ->
+        return PER_VERSION.keySet().stream().sorted().map(version ->
                 DynamicTest.dynamicTest("protocol version " + version, () -> {
                     List<Verdict> atVersion = verdicts().stream().filter(v -> v.protocolVersion() == version)
                             .toList();
