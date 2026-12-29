@@ -1,12 +1,17 @@
 package org.yanoproject.runtime.blockproducer;
 
+import org.yanoproject.ledger.rules.dijkstra.ExecutionUnitTotal;
+import org.yanoproject.runtime.chain.ShelleyHeaderEnvelope;
+import org.yanoproject.runtime.era.EraBoundary;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import co.nstant.in.cbor.model.*;
-import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
 import com.bloxbean.cardano.client.plutus.spec.ExUnits;
 import com.bloxbean.cardano.client.plutus.spec.Redeemer;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawBlockBody;
+import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
@@ -19,22 +24,16 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Builds structurally valid Conway-era CBOR blocks for devnet block production.
+ * Builds structurally valid devnet blocks. The runtime gate admits Conway only.
  * No real cryptography — uses dummy zero-filled byte arrays of correct lengths.
  * <p>
  * Produces two outputs per block:
- * - Full block CBOR for ChainState.storeBlock(): [7, [header, tx_bodies, witnesses, aux_data, invalid_txs]], each
- *   transaction as submitted (CCL RawBlockBody)
- * - Wrapped header CBOR for ChainState.storeBlockHeader(): [6, 24(h'serialized_header_array')]
+ * - Full CCL block (type 7 for Conway or 8 for Dijkstra)
+ * - ChainSync header [headerType, tag24(serialized_header_array)]
  */
 @Slf4j
 public class DevnetBlockBuilder {
 
-    // BlockHeaderType (used in ChainSync MsgRollForward / SerialisedHeader):
-    //   Byron=0, Shelley=1, Allegra=2, Mary=3, Alonzo=4, Babbage=5, Conway=6
-    // It differs from the BlockType of the block envelope (Conway=7, RawBlockBody.block) because Byron has two block
-    // sub-types (EBB + Main) but one header type. This matches gouroboros: BlockHeaderTypeConway=6.
-    protected static final int CONWAY_HEADER_TYPE = 6;      // For ChainSync headers
     private static final int HASH_LENGTH = 32;
     private static final int VKEY_LENGTH = 32;
     private static final int VRF_VKEY_LENGTH = 32;
@@ -48,7 +47,7 @@ public class DevnetBlockBuilder {
     private static final long DEFAULT_PROTOCOL_MAJOR = 10;
     private static final long DEFAULT_PROTOCOL_MINOR = 2;
 
-    private final ProtocolVersionSupplier protocolVersionSupplier;
+    protected final ProtocolVersionSupplier protocolVersionSupplier;
     private final BlockBodySizeLimitSupplier blockBodySizeLimitSupplier;
 
     public DevnetBlockBuilder() {
@@ -84,22 +83,23 @@ public class DevnetBlockBuilder {
     }
 
     /**
-     * Build a Conway-era block.
+     * Build an ordinary block in the era selected for this slot.
      *
      * @param blockNumber  the block number
      * @param slot         the slot number
      * @param prevHash     the previous block hash (null for genesis)
-     * @param transactions list of complete transaction CBOR bytes (each is [body, witnesses, is_valid, aux_data])
+     * @param transactions complete transaction CBOR bytes in submission order
      * @return BlockBuildResult with full block, wrapped header, and computed block hash
      */
     public BlockBuildResult buildBlock(long blockNumber, long slot, byte[] prevHash,
                                        List<byte[]> transactions) {
+        var version = resolveProtocolVersion(slot);
         // 1. Compute block body
-        RawBlockBody body = computeBlockBody(transactions);
-        enforceBlockLimits(slot, body.size(), transactions);
+        RawBlockBody body = computeBlockBody(version, transactions);
+        enforceBlockLimits(slot, body, transactions);
 
         // 2. Build header array: [[header_body], signature]
-        Array headerArray = buildHeaderArray(blockNumber, slot, prevHash, body.size(), body.hash());
+        Array headerArray = buildHeaderArray(blockNumber, slot, prevHash, body.size(), body.hash(), version);
 
         // 3-5. Compute block hash, assemble full block and wrapped header
         return assembleBlock(headerArray, body, blockNumber, slot, transactions != null ? transactions.size() : 0);
@@ -111,10 +111,14 @@ public class DevnetBlockBuilder {
      * mempool and are eligible for the next block.
      */
     public List<byte[]> fitTransactions(long slot, List<byte[]> transactions) {
+        Era era = writerEra(resolveProtocolVersion(slot));
         if (transactions == null || transactions.isEmpty()) {
             return List.of();
         }
 
+        if (era == Era.Dijkstra && transactions.size() > DijkstraBody.MAX_TRANSACTIONS) {
+            transactions = transactions.subList(0, DijkstraBody.MAX_TRANSACTIONS);
+        }
         BlockProductionLimits limits = resolveBlockProductionLimits(slot);
         if (limits.maxBodyBytes() == Long.MAX_VALUE
                 && limits.maxExecutionMemory() == null
@@ -130,7 +134,7 @@ public class DevnetBlockBuilder {
         steps[0] = BigInteger.ZERO;
         for (int i = 0; i < transactions.size(); i++) {
             requireReadable(transactions.get(i));
-            ExecutionUnitTotal units = measureExecutionUnits(transactions.get(i));
+            ExecutionUnitTotal units = measureExecutionUnits(era, transactions.get(i));
             memory[i + 1] = memory[i].add(units.memory());
             steps[i + 1] = steps[i].add(units.steps());
         }
@@ -140,7 +144,7 @@ public class DevnetBlockBuilder {
             int count = (accepted + rejected) >>> 1;
             boolean fits = !exceeds(memory[count], limits.maxExecutionMemory())
                     && !exceeds(steps[count], limits.maxExecutionSteps())
-                    && RawBlockBody.of(Era.Conway, transactions.subList(0, count)).size() <= limits.maxBodyBytes();
+                    && RawBlockBody.of(era, transactions.subList(0, count)).size() <= limits.maxBodyBytes();
             if (fits) {
                 accepted = count;
             } else {
@@ -175,23 +179,12 @@ public class DevnetBlockBuilder {
      */
     protected BlockBuildResult assembleBlock(Array headerArray, RawBlockBody body,
                                               long blockNumber, long slot, int txCount) {
-        // Compute block hash = blake2b-256(serialized header array)
+        // W49 hashes the header body and raw KES signature. Use the same rule as the reader.
         byte[] headerArrayBytes = CborSerializationUtil.serialize(headerArray);
-        byte[] blockHash = Blake2bUtil.blake2bHash256(headerArrayBytes);
+        byte[] blockHash = RawHeader.of(CborSpan.of(headerArrayBytes), body.era()).hash();
 
-        // Block format: [blockType, [header, tx_bodies, witnesses, aux_data, invalid_txs]], blockType 7 for Conway
-        // (BlockType numbering includes Byron EBB=0 + Main=1), with every transaction as its original bytes
         byte[] blockCbor = body.block(headerArrayBytes);
-
-        // Build wrapped header (ChainSync format):
-        //    [headerType, 24(h'<serialized_header_array>')]
-        //    headerType=6 for Conway (BlockHeaderType numbering, Byron=1 entry)
-        Array wrappedHeader = new Array();
-        wrappedHeader.add(new UnsignedInteger(CONWAY_HEADER_TYPE));
-        ByteString headerByteString = new ByteString(headerArrayBytes);
-        headerByteString.setTag(24L);
-        wrappedHeader.add(headerByteString);
-        byte[] wrappedHeaderCbor = CborSerializationUtil.serialize(wrappedHeader);
+        byte[] wrappedHeaderCbor = ShelleyHeaderEnvelope.encode(body.era(), headerArrayBytes);
 
         log.debug("Built block #{} at slot {} with {} txs, bodySize={}, blockHash={}",
                 blockNumber, slot, txCount, body.size(), HexUtil.encodeHexString(blockHash));
@@ -208,9 +201,24 @@ public class DevnetBlockBuilder {
      * @return the block body, with the size and hash the header declares
      */
     protected RawBlockBody computeBlockBody(List<byte[]> transactions) {
+        return encodeBody(Era.Conway, transactions);
+    }
+
+    protected RawBlockBody computeBlockBody(ProtocolVersion version, List<byte[]> transactions) {
+        return writerEra(version) == Era.Dijkstra ? encodeBody(Era.Dijkstra, transactions) : computeBlockBody(transactions);
+    }
+
+    private static Era writerEra(ProtocolVersion version) {
+        if (version.major() == 12) return Era.Dijkstra;
+        EraBoundary.requireSupportedProtocol(version.major());
+        return Era.Conway;
+    }
+
+    private static RawBlockBody encodeBody(Era era, List<byte[]> transactions) {
         List<byte[]> txs = transactions != null ? transactions : List.of();
+        if (era == Era.Dijkstra) DijkstraBody.checkTransactionCount(txs.size());
         txs.forEach(DevnetBlockBuilder::requireReadable);
-        RawBlockBody body = RawBlockBody.of(Era.Conway, txs);
+        RawBlockBody body = RawBlockBody.of(era, txs);
         // ADR-056 §6 guard: phase-2-invalid transactions are rejected at admission and never selected, so the body
         // never needs invalid_txs. One that reaches the builder is refused as unfit (the producer invalidates it and
         // its dependents).
@@ -254,14 +262,26 @@ public class DevnetBlockBuilder {
         return blockBodySizeLimitSupplier.getLimits(slot);
     }
 
+    protected void enforceBlockLimits(long slot, RawBlockBody body, List<byte[]> transactions) {
+        if (body.era() == Era.Conway) {
+            enforceBlockLimits(slot, body.size(), transactions);
+        } else {
+            enforceBlockLimits(slot, body.size(), transactions, body.era());
+        }
+    }
+
     protected void enforceBlockLimits(long slot, long bodySize, List<byte[]> transactions) {
+        enforceBlockLimits(slot, bodySize, transactions, Era.Conway);
+    }
+
+    private void enforceBlockLimits(long slot, long bodySize, List<byte[]> transactions, Era era) {
         BlockProductionLimits limits = resolveBlockProductionLimits(slot);
         if (bodySize > limits.maxBodyBytes()) {
             throw new IllegalStateException("Encoded block body size " + bodySize
                     + " exceeds effective maxBlockSize " + limits.maxBodyBytes() + " at slot " + slot);
         }
 
-        ExecutionUnitTotal total = measureExecutionUnits(transactions);
+        ExecutionUnitTotal total = measureExecutionUnits(era, transactions);
         if (exceeds(total.memory(), limits.maxExecutionMemory())) {
             throw new IllegalStateException("Block execution memory " + total.memory()
                     + " exceeds effective maxBlockExMem " + limits.maxExecutionMemory()
@@ -274,21 +294,24 @@ public class DevnetBlockBuilder {
         }
     }
 
-    private static ExecutionUnitTotal measureExecutionUnits(List<byte[]> transactions) {
+    private static ExecutionUnitTotal measureExecutionUnits(Era era, List<byte[]> transactions) {
         if (transactions == null || transactions.isEmpty()) {
             return ExecutionUnitTotal.ZERO;
         }
         BigInteger memory = BigInteger.ZERO;
         BigInteger steps = BigInteger.ZERO;
         for (byte[] transaction : transactions) {
-            ExecutionUnitTotal total = measureExecutionUnits(transaction);
+            ExecutionUnitTotal total = measureExecutionUnits(era, transaction);
             memory = memory.add(total.memory());
             steps = steps.add(total.steps());
         }
         return new ExecutionUnitTotal(memory, steps);
     }
 
-    private static ExecutionUnitTotal measureExecutionUnits(byte[] txCbor) {
+    private static ExecutionUnitTotal measureExecutionUnits(Era era, byte[] txCbor) {
+        if (era == Era.Dijkstra) {
+            return ExecutionUnitTotal.dijkstra(RawTx.of(txCbor));
+        }
         try {
             Transaction transaction = Transaction.deserialize(txCbor);
             if (transaction.getWitnessSet() == null
@@ -318,11 +341,6 @@ public class DevnetBlockBuilder {
         return limit != null && value.compareTo(limit) > 0;
     }
 
-    private record ExecutionUnitTotal(BigInteger memory, BigInteger steps) {
-        private static final ExecutionUnitTotal ZERO =
-                new ExecutionUnitTotal(BigInteger.ZERO, BigInteger.ZERO);
-    }
-
     /**
      * Build the header array: [[header_body_fields...], signature]
      * Post-Babbage header body fields (per BlockHeaderSerializer.postBabbageHeader):
@@ -330,7 +348,7 @@ public class DevnetBlockBuilder {
      * blockBodySize, blockBodyHash, operationalCert, protocolVersion]
      */
     protected Array buildHeaderArray(long blockNumber, long slot, byte[] prevHash,
-                                   long bodySize, byte[] bodyHash) {
+                                   long bodySize, byte[] bodyHash, ProtocolVersion protocolVersion) {
         Array headerBody = new Array();
 
         // 0: blockNumber
@@ -363,12 +381,7 @@ public class DevnetBlockBuilder {
         opCert.add(new UnsignedInteger(0));
         opCert.add(new ByteString(new byte[OPCERT_SIGMA_LENGTH]));
         headerBody.add(opCert);
-        // 9: protocolVersion [major, minor]
-        ProtocolVersion protocolVersion = resolveProtocolVersion(slot);
-        Array protoVersion = new Array();
-        protoVersion.add(new UnsignedInteger(protocolVersion.major()));
-        protoVersion.add(new UnsignedInteger(protocolVersion.minor()));
-        headerBody.add(protoVersion);
+        appendHeaderTail(headerBody, protocolVersion, false);
 
         // Header array: [header_body, signature]
         Array headerArray = new Array();
@@ -378,7 +391,23 @@ public class DevnetBlockBuilder {
         return headerArray;
     }
 
+    /** Append the complete tail before KES signing. */
+    protected static void appendHeaderTail(Array headerBody, ProtocolVersion version, boolean certifies) {
+        boolean dijkstra = writerEra(version) == Era.Dijkstra;
+        var info = new Array();
+        info.add(new UnsignedInteger(version.major()));
+        // W49 header_version_info reports highest supported major and software tag.
+        info.add(new UnsignedInteger(dijkstra ? 0 : version.minor()));
+        headerBody.add(info);
+        if (dijkstra) {
+            headerBody.add(certifies ? SimpleValue.TRUE : SimpleValue.FALSE);
+            headerBody.add(SimpleValue.NULL);
+        }
+    }
+
     protected ProtocolVersion resolveProtocolVersion(long slot) {
-        return protocolVersionSupplier.getProtocolVersion(slot);
+        ProtocolVersion version = protocolVersionSupplier.getProtocolVersion(slot);
+        EraBoundary.requireSupportedProtocol(version.major());
+        return version;
     }
 }

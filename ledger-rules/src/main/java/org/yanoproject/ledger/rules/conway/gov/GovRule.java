@@ -68,8 +68,9 @@ public final class GovRule {
     public static void apply(RuleFrame ledger, String proposalTxId) {
         TransitionContext ctx = ledger.context();
         RuleFrame gov = ledger.child(LedgerRuleName.GOV);
-        GovSubject subject = new GovSubject(ctx, ctx.certState().current(), new Proposals(ctx.preState()),
-                proposalTxId);
+        var inputs = new GovSubject.TransitionContext(ctx.env(), ctx.params(), ctx.protocolMajor(),
+                ctx.preState(), ctx.raw().governance());
+        GovSubject subject = new GovSubject(inputs, ctx.certState().current(), new Proposals(ctx.preState()), proposalTxId);
         gov.run(ConwayScopes.GOV, subject);
         for (RawProposal proposal : ctx.raw().proposals()) {
             gov.run(ConwayScopes.GOV_PROPOSAL, new ProposalSubject(subject, proposal,
@@ -83,7 +84,7 @@ public final class GovRule {
     }
 
     /** Sorts the votes (:568-603): unknown voters, unknown actions of known voters, and the known votes. */
-    private static VotesSubject votes(GovSubject gov, Map<RawVoter, SortedMap<GovActionId, Integer>> votes) {
+    public static VotesSubject votes(GovSubject gov, Map<RawVoter, SortedMap<GovActionId, Integer>> votes) {
         List<RawVoter> unknownVoters = new ArrayList<>();
         List<GovActionId> unknownActions = new ArrayList<>();
         List<Map.Entry<RawVoter, GovAction>> known = new ArrayList<>();

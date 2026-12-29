@@ -94,6 +94,9 @@ class YanoBackendServiceTest {
             assertEquals("submitted", submitted.getValue());
             assertArrayEquals(new byte[]{1, 2, 3}, node.txGateway.submittedCbor.getFirst());
             assertTrue(evaluated.isSuccessful());
+            node.txEvaluationGateway.results = List.of(new TxEvaluationResult("spend", 0, 10, 20, "aa".repeat(32), 0));
+            assertThrows(UnsupportedOperationException.class,
+                    () -> backend.getTransactionService().evaluateTx(new byte[]{4}));
             assertEquals(BigInteger.valueOf(10), evaluated.getValue().getFirst().getExUnits().getMem());
             assertEquals(BigInteger.valueOf(20), evaluated.getValue().getFirst().getExUnits().getSteps());
         }

@@ -25,19 +25,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /**
- * Orchestrates epoch boundary processing across the three-phase epoch transition sequence
- * that mirrors the Cardano ledger spec's EPOCH rule (shelley-ledger.pdf §17.4):
- *
- * <ol>
- *   <li>{@link #processEpochBoundary} — Reward calculation, AdaPot update, param finalization
- *       (called from {@code PreEpochTransitionEvent})</li>
- *   <li><em>SNAP (delegation snapshot)</em> — handled directly by {@code DefaultAccountStateStore}
- *       (called from {@code EpochTransitionEvent})</li>
- *   <li>{@link #processPostEpochBoundary} — <b>POOLREAP</b>: pool deposit refunds
- *       (called from {@code PostEpochTransitionEvent})</li>
- * </ol>
- *
- * <p>Each subsystem is independently enabled/disabled via configuration.</p>
+ * Orchestrates the durable epoch boundary. Dijkstra reaps retiring pools before taking
+ * the delegation snapshot. Earlier eras retain the original snapshot-first order.
  */
 public class EpochBoundaryProcessor {
     private static final Logger log = LoggerFactory.getLogger(EpochBoundaryProcessor.class);
@@ -85,8 +74,11 @@ public class EpochBoundaryProcessor {
     // Boundary step constants for crash recovery tracking
     public static final int STEP_STARTED = 0;
     public static final int STEP_REWARDS = 1;
+    // Durable step numbers are ordinals within the era running the transition. Keep the pre-Dijkstra numbering.
     public static final int STEP_SNAPSHOT = 2;
     public static final int STEP_POOLREAP = 3;
+    static final int DIJKSTRA_POOLREAP = 2;
+    static final int DIJKSTRA_SNAPSHOT = 3;
     public static final int STEP_GOVERNANCE = 4;
     public static final int STEP_COMPLETE = 5;
 
@@ -261,7 +253,7 @@ public class EpochBoundaryProcessor {
             long expectedBoundarySlot = snapshotCreator.slotForEpochStart(epoch);
             if (poolReapProgress.epoch() != epoch
                     || poolReapProgress.boundarySlot() != expectedBoundarySlot
-                    || step != STEP_SNAPSHOT) {
+                    || step != (snapshotCreator.isDijkstraOrLater(epoch) ? STEP_REWARDS : STEP_SNAPSHOT)) {
                 throw new IllegalStateException("Unfinished POOLREAP does not match durable "
                         + "boundary state for epoch " + epoch + " at step " + step);
             }
@@ -333,6 +325,9 @@ public class EpochBoundaryProcessor {
         }
 
         // Check for interrupted boundary for THIS epoch and resume if needed
+        boolean dijkstra = snapshotCreator != null && snapshotCreator.isDijkstraOrLater(newEpoch);
+        int snapshotStep = dijkstra ? DIJKSTRA_SNAPSHOT : STEP_SNAPSHOT;
+        int reapStep = dijkstra ? DIJKSTRA_POOLREAP : STEP_POOLREAP;
         int resumeFromStep = STEP_STARTED;
         if (snapshotCreator != null) {
             int lastStep = snapshotCreator.getBoundaryStep(newEpoch);
@@ -354,7 +349,7 @@ public class EpochBoundaryProcessor {
                         deltaResumeFrom = Math.max(deltaResumeFrom, STEP_GOVERNANCE + 1);
                         log.info("Boundary delta evidence: governance committed for epoch {}", newEpoch);
                     } else if (committedPhases.contains(DefaultAccountStateStore.PHASE_POOLREAP)) {
-                        deltaResumeFrom = Math.max(deltaResumeFrom, STEP_POOLREAP + 1);
+                        deltaResumeFrom = Math.max(deltaResumeFrom, reapStep + 1);
                         log.info("Boundary delta evidence: pool refund committed for epoch {}", newEpoch);
                     } else if (committedPhases.contains(DefaultAccountStateStore.PHASE_REWARDS)) {
                         deltaResumeFrom = Math.max(deltaResumeFrom, STEP_REWARDS + 1);
@@ -386,7 +381,7 @@ public class EpochBoundaryProcessor {
         }
 
         boolean orderedStakeIndex = snapshotCreator != null
-                && resumeFromStep <= STEP_SNAPSHOT
+                && resumeFromStep <= snapshotStep
                 && snapshotCreator.probeOrderedStakeBalanceIndex(previousEpoch);
 
         // 1. Finalize protocol parameters for the new epoch
@@ -429,7 +424,7 @@ public class EpochBoundaryProcessor {
                 orderedStakeIndex
                         ? (pointerOverlayRequired ? "stake-index+pointer-auto" : "stake-index")
                         : "utxo-scan")) {
-            if (snapshotCreator != null && resumeFromStep <= STEP_SNAPSHOT
+            if (snapshotCreator != null && resumeFromStep <= snapshotStep
                     && (!orderedStakeIndex || pointerOverlayRequired)) {
                 final int snapshotEpoch = previousEpoch;
                 utxoBalancesFuture = utxoScanExecutor.submit(() -> orderedStakeIndex
@@ -461,7 +456,9 @@ public class EpochBoundaryProcessor {
                 }
             }
 
-            // 4. SNAP: Wait for parallel UTXO input, then create delegation snapshot.
+            if (dijkstra) reapPools(telemetry, newEpoch, resumeFromStep, reapStep);
+
+            // Wait for the parallel UTXO input, then capture the delegation snapshot.
             Map<UtxoBalanceAggregator.CredentialKey, BigInteger> precomputedBalances = null;
             if (utxoBalancesFuture != null) {
                 try (var ignored = telemetry.phase("snapshot-input-wait", "parallel")) {
@@ -486,7 +483,7 @@ public class EpochBoundaryProcessor {
                             : "stake-index")
                     : "utxo-scan";
             try (var ignored = telemetry.phase("snapshot-write", snapshotWritePath)) {
-                if (resumeFromStep <= STEP_SNAPSHOT) {
+                if (resumeFromStep <= snapshotStep) {
                     if (snapshotCreator != null) {
                         utxoBalances = snapshotCreator.createAndCommitDelegationSnapshot(
                                 previousEpoch, precomputedBalances, orderedStakeIndex,
@@ -495,7 +492,7 @@ public class EpochBoundaryProcessor {
                                         : null);
                     }
                     if (snapshotCreator != null) {
-                        snapshotCreator.setBoundaryStep(newEpoch, STEP_SNAPSHOT);
+                        snapshotCreator.setBoundaryStep(newEpoch, snapshotStep);
                     }
                 } else {
                     log.info("Skipping snapshot for epoch {} (already committed in previous run)", previousEpoch);
@@ -505,24 +502,7 @@ public class EpochBoundaryProcessor {
             closeBoundaryStakeInput(utxoBalancesFuture, boundaryStakeInput);
         }
 
-        // 4b. POOLREAP: exact pool refunds plus bounded live-state cleanup
-        //     (after snapshot, before governance). The store-owned seam uses one
-        //     deterministic plan for the monetary and lifecycle mutations.
-        try (var ignored = telemetry.phase("pool-reap")) {
-            if (resumeFromStep <= STEP_POOLREAP) {
-                if (snapshotCreator != null) {
-                    long boundarySlot = snapshotCreator.slotForEpochStart(newEpoch);
-                    snapshotCreator.processPoolReap(newEpoch, boundarySlot,
-                            rewardCalculator);
-                }
-                // Step marker AFTER all refund and live cleanup chunks are durable.
-                if (snapshotCreator != null) {
-                    snapshotCreator.setBoundaryStep(newEpoch, STEP_POOLREAP);
-                }
-            } else {
-                log.info("Skipping POOLREAP for epoch {} (already committed in previous run)", newEpoch);
-            }
-        }
+        if (!dijkstra) reapPools(telemetry, newEpoch, resumeFromStep, reapStep);
 
         // 5. Conway governance epoch processing (ratify, enact, expire, refund)
         // reward_rest from previous boundaries is already credited to PREFIX_ACCT.reward
@@ -532,6 +512,16 @@ public class EpochBoundaryProcessor {
             if (resumeFromStep <= STEP_GOVERNANCE) {
                 if (governanceEpochProcessor != null) {
                     try {
+                        // After a restart the scan result is gone. The committed Dijkstra mark
+                        // already includes rewards and governance credits, and omits credentials
+                        // without pool delegation. DRep distribution needs raw UTxO stake instead.
+                        if (dijkstra && resumeFromStep > snapshotStep
+                                && !snapshotCreator.probeOrderedStakeBalanceIndex(previousEpoch)) {
+                            utxoBalances = snapshotCreator.aggregateUtxoBalances(previousEpoch);
+                            if (utxoBalances == null) {
+                                throw new IllegalStateException("Missing Dijkstra voting stake for epoch " + previousEpoch);
+                            }
+                        }
                         govResult = governanceEpochProcessor.processEpochBoundaryAndCommit(
                                 previousEpoch, newEpoch,
                                 orderedStakeIndex ? null : utxoBalances, null);
@@ -585,7 +575,9 @@ public class EpochBoundaryProcessor {
 
         // Mark boundary as fully complete
         try (var ignored = telemetry.phase("complete")) {
-            if (snapshotCreator != null) {
+            if (dijkstra) {
+                snapshotCreator.completeDijkstraBoundary(newEpoch);
+            } else if (snapshotCreator != null) {
                 snapshotCreator.setBoundaryStep(newEpoch, STEP_COMPLETE);
             }
         }
@@ -608,13 +600,22 @@ public class EpochBoundaryProcessor {
         }
     }
 
-    /**
-     * Process post-epoch boundary.
-     * POOLREAP is now done in processEpochBoundary (after snapshot, before governance)
-     * matching the Haskell/Amaru order: Snapshot → POOLREAP → Governance.
-     */
+    private void reapPools(EpochBoundaryTelemetry.BoundaryRun telemetry, int newEpoch,
+                           int resumeFromStep, int reapStep) {
+        try (var ignored = telemetry.phase("pool-reap")) {
+            if (resumeFromStep > reapStep) {
+                log.info("Skipping POOLREAP for epoch {} (already committed in previous run)", newEpoch);
+            } else if (snapshotCreator != null) {
+                long boundarySlot = snapshotCreator.slotForEpochStart(newEpoch);
+                snapshotCreator.processPoolReap(newEpoch, boundarySlot, rewardCalculator);
+                // Record progress only after all refund and live cleanup chunks are durable.
+                snapshotCreator.setBoundaryStep(newEpoch, reapStep);
+            }
+        }
+    }
+
     public void processPostEpochBoundary(int newEpoch) {
-        // POOLREAP moved to processEpochBoundary step 4b
+        // Pool refunds are already durable at the end of processEpochBoundary.
     }
 
     private static void closeBoundaryStakeInput(

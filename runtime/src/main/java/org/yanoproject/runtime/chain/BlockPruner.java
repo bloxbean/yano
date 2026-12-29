@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Prunes block bodies from the {@code blocks} column family beyond a configurable
- * retention window. Headers, indices, and metadata are preserved.
+ * retention window. Headers and indices are preserved. A companion has the same lifetime as its certifying body.
  * <p>
  * Algorithm:
  * <ol>
@@ -124,6 +124,8 @@ public final class BlockPruner implements Prunable {
                             byte[] existing = db.get(blocksCf, blockHash);
                             if (existing != null) {
                                 batch.delete(blocksCf, blockHash);
+                                if (EndorserData.certifies(existing))
+                                    batch.delete(metadataCf, EndorserData.key(blockHash));
                                 deleted++;
                             }
                         }

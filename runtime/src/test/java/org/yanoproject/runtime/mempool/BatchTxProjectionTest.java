@@ -1,0 +1,86 @@
+package org.yanoproject.runtime.mempool;
+
+import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.yaci.core.common.TxBodyType;
+import org.junit.jupiter.api.Test;
+import org.yanoproject.api.model.MemPoolTransaction;
+import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.TxValidationRequest.Origin;
+import org.yanoproject.ledger.rules.ValidatedTx;
+import org.yanoproject.runtime.chain.DefaultMemPool;
+import org.yanoproject.runtime.chain.MempoolAdmissionException;
+
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class BatchTxProjectionTest {
+    private static final HexFormat HEX = HexFormat.of();
+    private static final String PARENT = "aa".repeat(32);
+    private static final String SPEND = "bb".repeat(32);
+    private static final String READ = "cc".repeat(32);
+    private static final String DATUM = "a202030104";
+    private static final String OUTPUT = "a400581d60" + "33".repeat(28)
+            + "011a000f4240028201d81845" + DATUM + "03d8184482044101";
+    private static final String CHILD = "a30081825820" + SPEND + "000181" + OUTPUT + "1281825820" + READ + "00";
+    private static final String ID = HEX.formatHex(Blake2bUtil.blake2bHash256(HEX.parseHex(CHILD)));
+    private static final Outpoint CREATED = new Outpoint(ID, 0);
+
+    private static byte[] batch(String input) {
+        return HEX.parseHex("83a40081825820" + input + "0001800200178183" + CHILD + "a0f6a0f6");
+    }
+
+    private static MempoolEntry entry(String input) throws Exception {
+        byte[] bytes = batch(input);
+        var projection = TxProjection.of(bytes);
+        byte[] id = HEX.parseHex(projection.txHash());
+        return new MempoolEntry(new MemPoolTransaction(1, id, bytes, TxBodyType.DIJKSTRA), projection,
+                new ValidatedTx(bytes, id, 12, 0, new byte[32], true, Origin.LOCAL), Origin.LOCAL, Set.of());
+    }
+
+    @Test
+    void childSpendsReferencesOutputsAndDependentsBelongToTheParent() throws Exception {
+        var batch = entry(PARENT);
+        var p = batch.projection();
+        assertThat(p.requiresDijkstra()).isTrue();
+        byte[] bytes = batch.txBytes();
+        byte[] body = Arrays.copyOfRange(bytes, 1, bytes.length - 2);
+        assertThat(p.txHash()).isEqualTo(HEX.formatHex(Blake2bUtil.blake2bHash256(body)));
+        assertThat(p.regularInputs()).containsExactlyInAnyOrder(new Outpoint(SPEND, 0), new Outpoint(PARENT, 0));
+        assertThat(p.allInputs()).contains(new Outpoint(READ, 0));
+        var output = p.outputs().get(CREATED);
+        assertThat(output.inlineDatum()).containsExactly(HEX.parseHex(DATUM));
+        assertThat(output.scriptRef()).isEqualTo("82044101");
+        var indexes = MempoolIndexes.EMPTY.add(batch);
+        assertThat(indexes.spentBy().get(new Outpoint(SPEND, 0))).isEqualTo(p.txHash());
+        assertThat(indexes.producedBy().get(CREATED).owner()).isEqualTo(p.txHash());
+        var dependent = TxProjection.of(HEX.parseHex("84a30081825820" + ID + "0001800200a0f5f6"));
+        assertThat(indexes.parentsOf(dependent)).containsExactly(p.txHash());
+        assertThat(indexes.refScripts().get(output.referenceScriptHash()).references()).isOne();
+        assertThatThrownBy(() -> indexes.add(entry(READ))).hasMessageContaining("already owned");
+        var removed = indexes.remove(batch);
+        assertThat(removed.parentsOf(dependent)).isEmpty();
+        assertThat(removed.entryCount()).isZero();
+        assertThat(removed.byteSize()).isZero();
+    }
+
+    @Test
+    void rejectsSelfDependenciesAndDoubleSpends() {
+        assertThatThrownBy(() -> TxProjection.of(batch(SPEND))).hasMessageContaining("Duplicate spend");
+        assertThatThrownBy(() -> TxProjection.of(batch(ID))).hasMessageContaining("own outputs");
+    }
+
+    @Test
+    void cannotEnterOrRebuildUnderConway() throws Exception {
+        var batch = entry(PARENT);
+        var conway = new ValidatedTx(batch.txBytes(), HEX.parseHex(batch.txHash()), 11, 0,
+                new byte[32], true, Origin.LOCAL);
+        assertThatThrownBy(() -> batch.revalidated(conway, Set.of())).hasMessageContaining("PV12");
+        var legacy = new DefaultMemPool();
+        assertThatThrownBy(() -> legacy.addTransaction(batch.txBytes())).isInstanceOf(MempoolAdmissionException.class);
+        assertThat(legacy.isEmpty()).isTrue();
+    }
+}

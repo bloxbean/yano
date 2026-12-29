@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.apply;
 
+import org.yanoproject.runtime.era.EraBoundary.UnsupportedEra;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import org.yanoproject.api.config.YanoPropertyKeys;
@@ -1127,7 +1128,7 @@ public final class LedgerApplyProcessor implements AutoCloseable {
     }
 
     private void requestRecoveryOnce(long generation, Throwable failure) {
-        if (closing.get()) {
+        if (closing.get() || failure instanceof UnsupportedEra) {
             return;
         }
         if (!recoveryRequestedGenerations.add(generation)) {

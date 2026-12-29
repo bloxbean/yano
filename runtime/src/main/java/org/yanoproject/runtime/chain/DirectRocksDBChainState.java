@@ -6,7 +6,7 @@ import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.serializers.ByronEbBlockSerializer;
 import java.math.BigInteger;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
-import com.bloxbean.cardano.yaci.core.storage.ChainState;
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.CanonicalBlockReference;
@@ -57,12 +57,12 @@ import java.util.OptionalLong;
  * This implementation uses RocksDB directly without any caching layer.
  */
 @Slf4j
-public class DirectRocksDBChainState implements ChainState, AutoCloseable, RocksDbSupplier,
+public class DirectRocksDBChainState implements EndorserStore, AutoCloseable, RocksDbSupplier,
         NonceStateStore, RocksDbAccess, PointRollbackCapableStore, ByronEbHeaderStore,
-        OriginRollbackCapable, PointRollbackCapable, ChainStateRecovery, ChainStateSnapshots,
+        OriginRollbackCapable, ChainStateRecovery, ChainStateSnapshots,
         NearestSlotLookup, NearestPointLookup,
         BootstrapChainStateWriter, EraMetadataStore, ByronGenesisUtxoMetadataStore,
-        ArchiveChainStateCapabilities, CanonicalStateGateOwner, ForgedSlotStore {
+        CanonicalStateGateOwner, ForgedSlotStore {
 
     private static final byte[] TIP_KEY = "tip".getBytes(StandardCharsets.UTF_8);
     private static final byte[] HEADER_TIP_KEY = "header_tip".getBytes(StandardCharsets.UTF_8);
@@ -544,6 +544,29 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
 
     @Override
     public void storeBlock(byte[] blockHash, Long blockNumber, Long slot, byte[] block) {
+        EndorserData.requireStandalone(block);
+        writeBlock(blockHash, blockNumber, slot, block, null);
+    }
+
+    @Override
+    public synchronized void storeCertifiedBlock(byte[] child, byte[] references, List<byte[]> transactions) {
+        byte[] raw = child.clone();
+        var header = RawBlock.of(raw).rawHeader();
+        var parent = getBlockByNumber(header.blockNumber() - 1);
+        byte[] data = EndorserData.prepare(parent, raw, references, transactions);
+        writeBlock(header.hash(), header.blockNumber(), header.slot(), raw, data);
+    }
+
+    @Override
+    public byte[] companion(byte[] hash) {
+        try {
+            return db.get(metadataHandle, EndorserData.key(hash));
+        } catch (RocksDBException e) {
+            throw new IllegalStateException("Cannot read endorser data", e);
+        }
+    }
+
+    private void writeBlock(byte[] blockHash, Long blockNumber, Long slot, byte[] block, byte[] data) {
         try {
             // MANDATORY CONTINUITY CHECK: Prevent gaps in chainstate
             if (blockNumber > 1) {
@@ -589,16 +612,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
             // Use write batch for atomic updates
             try (WriteBatch batch = new WriteBatch();
                  WriteOptions writeOptions = new WriteOptions()) {
-                // Store block
-                batch.put(blocksHandle, blockHash, block);
-
-                // IMPORTANT: Do NOT update indices here - only headers should manage indices
-                // This prevents body sync from overwriting header mappings during forks
-                // updateChainState(batch, blockHash, blockNumber, slot); // REMOVED
-
-                // Update tip if this is a newer block
-                updateTip(batch, blockHash, blockNumber, slot);
-
+                stageBody(batch, blockHash, blockNumber, slot, block, data);
                 // Write batch atomically
                 db.write(writeOptions, batch);
 
@@ -609,6 +623,27 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
             log.error("Failed to store block: slot={}, blockNumber={}", slot, blockNumber, e);
             throw new RuntimeException("Failed to store block", e);
         }
+    }
+
+    // Persist the era and its first body together so startup can replay genesis after a crash.
+    synchronized void storeDijkstraGenesis(byte[] hash, long slot, byte[] block, byte[] localHeader) {
+        try (var batch = new WriteBatch(); var options = new WriteOptions()) {
+            if (localHeader != null) stageHeader(batch, hash, 0L, slot, localHeader);
+            // A direct genesis has no Byron slots, even if block zero arrives several slots later.
+            batch.put(metadataHandle, eraStartKey(Era.Dijkstra.getValue()), longToBytes(0));
+            stageBody(batch, hash, 0, slot, block, null);
+            db.write(options, batch);
+        } catch (RocksDBException e) {
+            throw new IllegalStateException("Cannot store Dijkstra genesis", e);
+        }
+    }
+
+    // Only headers manage the selected height and slot indexes.
+    void stageBody(WriteBatch batch, byte[] hash, long number, long slot, byte[] block, byte[] companion)
+            throws RocksDBException {
+        batch.put(blocksHandle, hash, block);
+        if (companion != null) batch.put(metadataHandle, EndorserData.key(hash), companion);
+        updateTip(batch, hash, number, slot);
     }
 
     @Override
@@ -631,6 +666,24 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
             return db.get(blocksHandle, ro, blockHash) != null;
         } catch (RocksDBException e) {
             throw new IllegalStateException("Failed to read block body " + HexUtil.encodeHexString(blockHash), e);
+        }
+    }
+
+    void stageHeader(WriteBatch batch, byte[] blockHash, Long blockNumber, Long slot, byte[] blockHeader)
+            throws RocksDBException {
+        // Store header
+        batch.put(headersHandle, blockHash, blockHeader);
+        ChainTip newHeaderTip = new ChainTip(slot, blockHash, blockNumber);
+        batch.put(metadataHandle, HEADER_TIP_KEY, serializeChainTip(newHeaderTip));
+
+        // If we successfully extracted slot and block number, update indices
+        if (slot != null && blockNumber != null) {
+            updateChainState(batch, blockHash, blockNumber, slot);
+            // MAIN header path (default): also update number -> slot mapping
+            batch.put(slotByNumberHandle, longToBytes(blockNumber), longToBytes(slot));
+            if (log.isDebugEnabled()) {
+                log.debug("Updated Metadata: slot={}, blockNumber={}", slot, blockNumber);
+            }
         }
     }
 
@@ -658,20 +711,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
             // Use write batch for atomic updates
             try (WriteBatch batch = new WriteBatch();
                  WriteOptions writeOptions = new WriteOptions()) {
-                // Store header
-                batch.put(headersHandle, blockHash, blockHeader);
-                ChainTip newHeaderTip = new ChainTip(slot, blockHash, blockNumber);
-                batch.put(metadataHandle, HEADER_TIP_KEY, serializeChainTip(newHeaderTip));
-
-                // If we successfully extracted slot and block number, update indices
-                if (slot != null && blockNumber != null) {
-                    updateChainState(batch, blockHash, blockNumber, slot);
-                    // MAIN header path (default): also update number -> slot mapping
-                    batch.put(slotByNumberHandle, longToBytes(blockNumber), longToBytes(slot));
-                    if (log.isDebugEnabled()) {
-                        log.debug("Updated Metadata: slot={}, blockNumber={}", slot, blockNumber);
-                    }
-                }
+                stageHeader(batch, blockHash, blockNumber, slot, blockHeader);
 
                 // Write batch atomically; replacing a different canonical entry is a mutation.
                 writeHeaderBatch(writeOptions, batch, blockNumber, slot, blockHash);
@@ -757,6 +797,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
      * Used only during bootstrap to seed synthetic chain entries at arbitrary block numbers.
      */
     public void forceStoreBlock(byte[] blockHash, Long blockNumber, Long slot, byte[] block) {
+        EndorserData.requireStandalone(block);
         try (WriteBatch batch = new WriteBatch();
              WriteOptions writeOptions = new WriteOptions()) {
             batch.put(blocksHandle, blockHash, block);
@@ -932,6 +973,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
         mutationSequence.begin();
         try {
             rollbackToUnsequenced(target);
+            canonicalStateGate.eraBoundary().rollback(target.getHash() == null ? -1 : target.getSlot());
         } finally {
             mutationSequence.end();
         }
@@ -985,6 +1027,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
         mutationSequence.begin();
         try {
             rollbackToOriginUnsequenced();
+            canonicalStateGate.eraBoundary().rollback(-1);
         } finally {
             mutationSequence.end();
         }
@@ -1009,6 +1052,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
                     if (blockHash != null) {
                         if (db.get(blocksHandle, blockHash) != null) {
                             batch.delete(blocksHandle, blockHash);
+                            batch.delete(metadataHandle, EndorserData.key(blockHash));
                             blocksDeleted++;
                         }
                         if (db.get(headersHandle, blockHash) != null) {
@@ -1030,6 +1074,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
                     byte[] hash = Arrays.copyOf(iterator.value(), iterator.value().length);
                     if (db.get(blocksHandle, hash) != null) {
                         batch.delete(blocksHandle, hash);
+                        batch.delete(metadataHandle, EndorserData.key(hash));
                         blocksDeleted++;
                     }
                     if (db.get(headersHandle, hash) != null) {
@@ -1202,6 +1247,11 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
     private void performFullRollback(ResolvedRollbackPoint target) throws RocksDBException {
         try (WriteBatch batch = new WriteBatch(); WriteOptions wo = new WriteOptions()) {
             DeleteCounts deleted = stageDeletesAfter(batch, target, true);
+            for (Era era : Era.values()) {
+                if (getEraStartSlot(era.value).orElse(-1) > target.slot()) {
+                    batch.delete(metadataHandle, eraStartKey(era.value));
+                }
+            }
             ChainTip newTip = target.toTip();
             batch.put(metadataHandle, HEADER_TIP_KEY, serializeChainTip(newTip));
             batch.put(metadataHandle, TIP_KEY, serializeChainTip(newTip));
@@ -1234,6 +1284,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
                 if (blockHash != null) {
                     if (deleteBodies && db.get(blocksHandle, blockHash) != null) {
                         batch.delete(blocksHandle, blockHash);
+                        batch.delete(metadataHandle, EndorserData.key(blockHash));
                         bodies++;
                     }
                     if (db.get(headersHandle, blockHash) != null) {
@@ -1260,6 +1311,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
 
                 if (deleteBodies && db.get(blocksHandle, blockHash) != null) {
                     batch.delete(blocksHandle, blockHash);
+                    batch.delete(metadataHandle, EndorserData.key(blockHash));
                     bodies++;
                 }
                 if (db.get(headersHandle, blockHash) != null) {
@@ -2118,6 +2170,10 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
     private static final String ERA_START_SLOT_PREFIX = "era_";
     private static final String ERA_START_SLOT_SUFFIX = "_start_slot";
 
+    private static byte[] eraStartKey(int value) {
+        return (ERA_START_SLOT_PREFIX + value + ERA_START_SLOT_SUFFIX).getBytes(StandardCharsets.UTF_8);
+    }
+
     /**
      * Store the start slot for a given era value in the metadata column family.
      * Idempotent: if already stored, this is a no-op.
@@ -2126,7 +2182,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
      * @param slot     the first slot of this era
      */
     public void setEraStartSlot(int eraValue, long slot) {
-        byte[] key = (ERA_START_SLOT_PREFIX + eraValue + ERA_START_SLOT_SUFFIX).getBytes(StandardCharsets.UTF_8);
+        byte[] key = eraStartKey(eraValue);
         try {
             byte[] existing = db.get(metadataHandle, key);
             if (existing != null) {
@@ -2146,7 +2202,7 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
      * @return the start slot, or empty if not stored
      */
     public OptionalLong getEraStartSlot(int eraValue) {
-        byte[] key = (ERA_START_SLOT_PREFIX + eraValue + ERA_START_SLOT_SUFFIX).getBytes(StandardCharsets.UTF_8);
+        byte[] key = eraStartKey(eraValue);
         try {
             byte[] val = db.get(metadataHandle, key);
             if (val != null) {
@@ -2170,10 +2226,9 @@ public class DirectRocksDBChainState implements ChainState, AutoCloseable, Rocks
     public OptionalLong getFirstNonByronEraStartSlot() {
         long minSlot = Long.MAX_VALUE;
         boolean found = false;
-        // Eras 2 (Shelley) through 7 (Conway)
-        for (int era = Era.Shelley.value;
-             era <= Era.Conway.value; era++) {
-            var opt = getEraStartSlot(era);
+        for (Era era : Era.values()) {
+            if (era == Era.Byron) continue;
+            var opt = getEraStartSlot(era.value);
             if (opt.isPresent() && opt.getAsLong() < minSlot) {
                 minSlot = opt.getAsLong();
                 found = true;

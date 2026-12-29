@@ -5,7 +5,7 @@ import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.utxo.model.Outpoint;
 import lombok.extern.slf4j.Slf4j;
 
-import java.util.HashSet;
+import org.yanoproject.api.chain.BlockTransactions;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -43,6 +43,7 @@ public class DefaultMempoolEvictionPolicy implements MempoolEvictionPolicy {
             return;
         }
 
+        var effects = BlockTransactions.effects(event.block(), event.era());
         List<TransactionBody> transactionBodies = event.block().getTransactionBodies();
         Set<String> confirmedHashes = transactionBodies.stream()
                 .map(TransactionBody::getTxHash)
@@ -57,13 +58,10 @@ public class DefaultMempoolEvictionPolicy implements MempoolEvictionPolicy {
         // Remove other mempool transactions that conflict with what canonical
         // apply actually consumed. Valid transactions consume regular inputs;
         // phase-2-invalid transactions consume collateral inputs instead.
-        Set<Integer> invalidIndexes = event.block().getInvalidTransactions() != null
-                ? new HashSet<>(event.block().getInvalidTransactions()) : Set.of();
         Set<Outpoint> consumed = new LinkedHashSet<>();
-        for (int index = 0; index < transactionBodies.size(); index++) {
-            TransactionBody body = transactionBodies.get(index);
-            var inputs = invalidIndexes.contains(index)
-                    ? body.getCollateralInputs() : body.getInputs();
+        for (var effect : effects) {
+            var body = effect.body();
+            var inputs = effect.invalid() ? body.getCollateralInputs() : body.getInputs();
             if (inputs == null) continue;
             inputs.forEach(input -> consumed.add(
                     new Outpoint(input.getTransactionId(), input.getIndex())));

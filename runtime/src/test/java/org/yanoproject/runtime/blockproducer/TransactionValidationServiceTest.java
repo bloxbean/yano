@@ -1,6 +1,17 @@
 package org.yanoproject.runtime.blockproducer;
 
+import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.common.model.SlotConfig;
+import com.bloxbean.cardano.client.plutus.spec.PlutusV4Script;
+import com.bloxbean.cardano.yaci.core.model.Era;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import org.yanoproject.api.EpochParamProvider;
+import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.ledgerstate.EpochParamTracker;
 import org.yanoproject.api.utxo.UtxoState;
+import org.yanoproject.api.utxo.model.Utxo;
+import org.yanoproject.ledger.rules.TransactionEvaluator;
+import org.yanoproject.ledger.scripteval.JulcTxEvaluator;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.TransactionValidator;
 import org.yanoproject.ledger.rules.ValidationError;
@@ -14,6 +25,7 @@ import java.math.BigInteger;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TransactionValidationServiceTest {
 
@@ -135,6 +147,131 @@ class TransactionValidationServiceTest {
 
         assertThat(overlayService.validate(txCbor, ignored -> resolved).valid()).isTrue();
         assertThat(supplier.getScript(scriptHash)).isEmpty();
+    }
+
+    @Test
+    void estimateV4GuardFromTheResolvedReferenceInput() throws Exception {
+        var script = PlutusV4Script.builder().cborHex("46450102002499").build();
+        var hex = HexFormat.of();
+        String hash = hex.formatHex(script.getScriptHash());
+        var ref = new Outpoint("cc".repeat(32), 0);
+        var input = new Utxo(ref,
+                "addr_test1qz2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3jcu5d8ps7zex2k2xt3uqxgjqnnj83ws8lhrn648jjxtwq2ytjqp",
+                BigInteger.TEN, List.of(), null, null, hex.formatHex(script.scriptRefBytes()),
+                hash, false, 1, 1, null);
+        var supplier = new YaciScriptSupplier(utxoState);
+        var evaluator = new JulcTxEvaluator(TransactionValidationServiceTest::unitPrices, supplier, new SlotConfig(1000, 0, 0));
+        var estimation = new TransactionEvaluationService(evaluator, utxoState);
+        // No script witnesses. The only script is attached to the reference input.
+        byte[] cbor = hex.parseHex("84a50080018002000ed90102818201581c" + hash
+                + "12d9010281825820" + ref.txHash() + "00a105a18206008207820000f5f6");
+        assertThat(supplier.getScript(hash)).isEmpty();
+        var estimates = estimation.evaluate(cbor, points -> {
+            assertThat(points).containsExactly(ref);
+            return Map.of(ref, input);
+        });
+        assertThat(estimates).containsExactly(new TransactionEvaluator.EvaluationResult("guarding", 0, 5, 5));
+        assertThat(supplier.getScript(hash)).isEmpty();
+    }
+
+    private static ProtocolParams unitPrices() {
+        var params = new ProtocolParams();
+        params.setProtocolMajorVer(12);
+        params.setMaxTxExMem("50");
+        params.setMaxTxExSteps("50");
+        var prices = new LinkedHashMap<String, List<Long>>();
+        prices.put("PlutusV4", Collections.nCopies(369, 1L));
+        params.setCostModelsRaw(prices);
+        return params;
+    }
+
+    private static byte[] batch(String firstDatum) throws Exception {
+        var script = PlutusV4Script.builder().cborHex("46450102002499").build();
+        var hex = HexFormat.of();
+        String guard = "8201581c" + hex.formatHex(script.getScriptHash());
+        String witnesses = "a205a1820600820782000008d901028146450102002499";
+        String child = "83a4008001800ed9010281" + guard + "1818a1" + guard;
+        return hex.parseHex("84a50080018002000ed9010281" + guard + "17d9010282"
+                + child + firstDatum + witnesses + "f6" + child + "09" + witnesses + "f6"
+                + witnesses + "f5f6");
+    }
+
+    @Test
+    void identicalGuardPointersKeepTheirSignedBodyAndChildIndex() throws Exception {
+        var evaluator = new JulcTxEvaluator(TransactionValidationServiceTest::unitPrices,
+                new YaciScriptSupplier(utxoState), new SlotConfig(1000, 0, 0));
+        var service = new TransactionEvaluationService(evaluator, utxoState);
+        var estimates = service.evaluate(batch("08"));
+        assertThat(estimates).hasSize(3);
+        assertThat(estimates).extracting(TransactionEvaluator.EvaluationResult::bodyId)
+                .doesNotContainNull().doesNotHaveDuplicates();
+        assertThat(estimates).extracting(TransactionEvaluator.EvaluationResult::subTransactionIndex)
+                .containsExactly(0, 1, null);
+        assertThat(estimates).allSatisfy(estimate -> {
+            assertThat(estimate.tag()).isEqualTo("guarding");
+            assertThat(estimate.index()).isZero();
+            assertThat(estimate.memory()).isEqualTo(5);
+            assertThat(estimate.steps()).isEqualTo(5);
+        });
+        assertThatThrownBy(() -> service.evaluate(batch("f6"))).hasMessageContaining("parent");
+    }
+
+    @Test
+    void releasePricesReachEachGuardOnlyAfterTheEraTransition() throws Exception {
+        var base = new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public int getProtocolMajor(long epoch) { return 11; }
+            @Override public BigInteger getMaxTxExMem(long epoch) { return BigInteger.valueOf(1_000_000); }
+            @Override public BigInteger getMaxTxExSteps(long epoch) { return BigInteger.valueOf(10_000_000); }
+        };
+        var tracker = new EpochParamTracker(base, true);
+        tracker.setEraProvider(new EraProvider() {
+            @Override public Integer resolveFirstEpochOrNull(int era) {
+                return era == Era.Dijkstra.value ? 5 : 0;
+            }
+        });
+        tracker.setDijkstraUpgrade(W49Release.genesis());
+        tracker.finalizeEpoch(4);
+        assertThat(tracker.getCostModelsRaw(4)).isNullOrEmpty();
+        assertThat(ProtocolParamsMapper.fromEpochParamProvider(tracker, 4).getRefScriptCostStride()).isNull();
+        tracker.finalizeEpoch(5);
+        tracker.applyEnactedParamChange(5, ProtocolParamUpdate.builder().protocolMajorVer(12).build());
+        var params = ProtocolParamsMapper.fromEpochParamProvider(tracker, 5);
+        assertThat(params.getProtocolMajorVer()).isEqualTo(12);
+        assertThat(params.getCostModelsRaw().get("PlutusV4")).hasSize(369);
+        assertThat(params.getRefScriptCostStride()).isEqualTo(25_600);
+        assertThat(params.getRefScriptCostMultiplier()).isEqualByComparingTo("1.2");
+        var evaluator = new JulcTxEvaluator(() -> params, new YaciScriptSupplier(utxoState), new SlotConfig(1000, 0, 0));
+        var service = new TransactionEvaluationService(evaluator, utxoState);
+        // Startup plus apply, lambda, data constant and unit constant at W49 CEK prices.
+        assertThat(service.evaluate(batch("08"))).hasSize(3).allSatisfy(estimate -> {
+            assertThat(estimate.memory()).isEqualTo(500);
+            assertThat(estimate.steps()).isEqualTo(64_100);
+        });
+    }
+
+    @Test
+    void legacyValidationCannotAcceptTheParentAlone() throws Exception {
+        var result = service.validate(batch("08"));
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors().getFirst().rule()).isEqualTo("EraNotSupported");
+    }
+
+    @Test
+    void childInputsResolveOnceFromTheSameViewAndNeverReachAFlatEvaluator() {
+        var ref = new Outpoint("cc".repeat(32), 0);
+        var spent = new Outpoint("aa".repeat(32), 0);
+        var bytes = HexFormat.of().parseHex("83a50080018002001281825820" + ref.txHash()
+                + "00178183a30081825820" + spent.txHash() + "0001801281825820" + ref.txHash() + "00a0f6a0f6");
+        var service = new TransactionEvaluationService((tx, inputs) -> {
+            throw new AssertionError("flat evaluation");
+        }, utxoState);
+        assertThatThrownBy(() -> service.evaluate(bytes, points -> {
+            assertThat(points).containsExactly(spent, ref);
+            return Map.of();
+        })).hasMessageContaining(spent.txHash());
+        assertThatThrownBy(() -> service.evaluate(batch("08"))).isInstanceOf(UnsupportedOperationException.class);
     }
 
     /**

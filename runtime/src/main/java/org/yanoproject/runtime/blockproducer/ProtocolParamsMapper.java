@@ -4,8 +4,10 @@ import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.util.CostModelUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -154,6 +156,15 @@ public class ProtocolParamsMapper {
         setInt(root, pp::setDrepActivity, "dRepActivity", "drepActivity", "drep_activity");
         setBigDecimal(root, pp::setMinFeeRefScriptCostPerByte, "minFeeRefScriptCostPerByte", "min_fee_ref_script_cost_per_byte");
 
+        if (Integer.valueOf(12).equals(pp.getProtocolMajorVer())) {
+            // The default node mapper reads floating point tokens as doubles. Preserve the PV12 prices exactly.
+            JsonNode exact = MAPPER.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(json);
+            var stride = bigDecimalValue(exact, "refScriptCostStride", "ref_script_cost_stride");
+            if (stride != null) pp.setRefScriptCostStride(stride.intValueExact());
+            pp.setRefScriptCostMultiplier(bigDecimalValue(exact, "refScriptCostMultiplier", "ref_script_cost_multiplier"));
+            pp.setMinFeeRefScriptCostPerByte(bigDecimalValue(exact, "minFeeRefScriptCostPerByte",
+                    "min_fee_ref_script_cost_per_byte"));
+        }
         return pp;
     }
 
@@ -202,6 +213,11 @@ public class ProtocolParamsMapper {
     public static ProtocolParamsSnapshot fromNodeProtocolParamSnapshot(String json, int epoch) throws IOException {
         JsonNode root = MAPPER.readTree(json);
         JsonNode protocolVersion = node(root, "protocolVersion", "protocol_version");
+        Integer major = protocolVersion != null ? intValue(protocolVersion, "major")
+                : intValue(root, "protocolMajorVer", "protocol_major_ver");
+        if (Integer.valueOf(12).equals(major)) {
+            root = MAPPER.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(json);
+        }
         JsonNode executionUnitPrices = node(root, "executionUnitPrices", "execution_unit_prices");
         JsonNode maxTxExecutionUnits = node(root, "maxTxExecutionUnits", "max_tx_execution_units");
         JsonNode maxBlockExecutionUnits = node(root, "maxBlockExecutionUnits", "max_block_execution_units");
@@ -229,9 +245,7 @@ public class ProtocolParamsMapper {
                 bigDecimalValue(root, "tau", "treasuryCut"),
                 bigDecimalValue(root, "decentralisationParam", "decentralization", "decentralisation_param"),
                 textValue(root, "extraEntropy", "extra_entropy", "extraPraosEntropy"),
-                protocolVersion != null
-                        ? intValue(protocolVersion, "major")
-                        : intValue(root, "protocolMajorVer", "protocol_major_ver"),
+                major,
                 protocolVersion != null
                         ? intValue(protocolVersion, "minor")
                         : intValue(root, "protocolMinorVer", "protocol_minor_ver"),
@@ -314,8 +328,17 @@ public class ProtocolParamsMapper {
                 bigIntegerValue(root, "govActionDeposit", "gov_action_deposit"),
                 bigIntegerValue(root, "dRepDeposit", "drepDeposit", "drep_deposit"),
                 intValue(root, "dRepActivity", "drepActivity", "drep_activity"),
-                bigDecimalValue(root, "minFeeRefScriptCostPerByte", "min_fee_ref_script_cost_per_byte")
+                bigDecimalValue(root, "minFeeRefScriptCostPerByte", "min_fee_ref_script_cost_per_byte"),
+                Integer.valueOf(12).equals(major) ? referenceScripts(root) : null
         );
+    }
+
+    private static ReferenceScriptParams referenceScripts(JsonNode root) {
+        var limit = bigDecimalValue(root, "maxRefScriptSizePerTx", "max_ref_script_size_per_tx");
+        var stride = bigDecimalValue(root, "refScriptCostStride", "ref_script_cost_stride");
+        var factor = bigDecimalValue(root, "refScriptCostMultiplier", "ref_script_cost_multiplier");
+        if (limit == null || stride == null || factor == null) return null;
+        return ReferenceScriptParams.decimal(limit.longValueExact(), stride.longValueExact(), factor);
     }
 
     public static ProtocolParams fromSnapshot(ProtocolParamsSnapshot snapshot) {
@@ -389,7 +412,7 @@ public class ProtocolParamsMapper {
 
         var poolThresholds = provider.getPoolVotingThresholds(epoch);
         var drepThresholds = provider.getDrepVotingThresholds(epoch);
-        return fromSnapshot(new ProtocolParamsSnapshot(
+        var params = fromSnapshot(new ProtocolParamsSnapshot(
                 epoch,
                 provider.getMinFeeA(epoch),
                 provider.getMinFeeB(epoch),
@@ -446,6 +469,17 @@ public class ProtocolParamsMapper {
                 provider.getDRepActivity(epoch),
                 provider.getMinFeeRefScriptCostPerByte(epoch)
         ));
+        if (Integer.valueOf(12).equals(params.getProtocolMajorVer())) {
+            var stride = provider.getRefScriptCostStride(epoch);
+            var factor = provider.getRefScriptCostMultiplier(epoch);
+            if (stride != null) params.setRefScriptCostStride(Math.toIntExact(stride));
+            if (factor != null) {
+                // CCL accepts decimals. Reject repeating ratios instead of rounding the ledger price.
+                params.setRefScriptCostMultiplier(new BigDecimal(factor.getNumerator())
+                        .divide(new BigDecimal(factor.getDenominator())));
+            }
+        }
+        return params;
     }
 
     private static LinkedHashMap<String, LinkedHashMap<String, Long>> toCostModels(Map<String, ?> costModels) {

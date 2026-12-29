@@ -1,6 +1,8 @@
 package org.yanoproject.ledger.rules.conway.gov;
 
-import org.yanoproject.ledger.rules.conway.TransitionContext;
+import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import org.yanoproject.ledger.rules.ValidationEnv;
+import org.yanoproject.ledger.rules.conway.tx.RawGovernance;
 import org.yanoproject.ledger.rules.view.LedgerView;
 
 import java.util.Objects;
@@ -15,6 +17,10 @@ import java.util.Objects;
  * @param proposalTxId the transaction id this transaction's proposals are identified by
  */
 public record GovSubject(TransitionContext ctx, LedgerView afterCerts, Proposals proposals, String proposalTxId) {
+
+    /** Only the fields read by the shared Haskell conwayGovTransition in GOV and SUBGOV. */
+    public record TransitionContext(ValidationEnv env, ProtocolParams params, int protocolMajor,
+                                    LedgerView preState, RawGovernance raw) {}
 
     public GovSubject {
         Objects.requireNonNull(ctx, "ctx");

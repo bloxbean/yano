@@ -97,6 +97,31 @@ class EpochSnapshotPagingTest {
     }
 
     @Test
+    void leaderTotalsDoNotSurviveRemovalOrRebuildOfTheSameEpoch() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(),
+                    LoggerFactory.getLogger(EpochSnapshotPagingTest.class), true, null);
+            var key = DefaultAccountStateStore.snapshotGenerationKey(EPOCH);
+            String pool = "ab".repeat(28);
+            for (int i = 1; i <= 3; i++) {
+                rocks.db().put(rocks.cfSnapshot(), snapshotKey(EPOCH, i),
+                        AccountStateCborCodec.encodeEpochDelegSnapshot(i == 3 ? "cd".repeat(28) : pool,
+                                BigInteger.valueOf(i)));
+            }
+            rocks.db().put(rocks.cfState(), key, DefaultAccountStateStore.completedGeneration(3));
+            assertThat(store.getTotalActiveStake(EPOCH)).contains(BigInteger.valueOf(6));
+            assertThat(store.getPoolActiveStake(EPOCH, pool).orElseThrow().amount()).isEqualTo(3);
+            assertThat(store.getPoolActiveStake(EPOCH, "ef".repeat(28))).isEmpty();
+            rocks.db().delete(rocks.cfState(), key);
+            for (int i = 1; i <= 3; i++) rocks.db().delete(rocks.cfSnapshot(), snapshotKey(EPOCH, i));
+            assertThat(store.getTotalActiveStake(EPOCH)).isEmpty();
+            store.createAndCommitDelegationSnapshot(EPOCH);
+            assertThat(store.getTotalActiveStake(EPOCH)).isEmpty();
+            assertThat(store.getPoolActiveStake(EPOCH, pool)).isEmpty();
+        }
+    }
+
+    @Test
     void buildingGenerationIsPendingAndCannotBeReadAsComplete() throws Exception {
         try (var rocks = TestRocksDBHelper.create(tempDir)) {
             var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(),

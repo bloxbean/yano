@@ -5,6 +5,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.WriteBatch;
+import org.rocksdb.WriteOptions;
+import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 
 import java.nio.file.Files;
@@ -53,6 +55,29 @@ class ConwayGenesisBootstrapTest {
         try (WriteBatch batch = new WriteBatch()) {
             assertThat(bootstrap.bootstrap(0, batch, new ArrayList<>())).isTrue();
         }
+    }
+
+    @Test
+    void directStartPreservesFirstEpochHotKey() throws Exception {
+        assertBootstrapPreserves(CommitteeMemberRecord.noHotKey(0).withHotKey(1, "be".repeat(28)));
+    }
+
+    @Test
+    void directStartPreservesFirstEpochResignation() throws Exception {
+        assertBootstrapPreserves(CommitteeMemberRecord.noHotKey(0).asResigned());
+    }
+
+    private void assertBootstrapPreserves(CommitteeMemberRecord prior) throws Exception {
+        var bootstrap = bootstrapFor(100);
+        var store = rocks.governanceStore();
+        try (var options = new WriteOptions(); var first = new WriteBatch(); var boundary = new WriteBatch()) {
+            store.storeCommitteeMember(0, COLD, prior, first, new ArrayList<>());
+            rocks.db().write(options, first);
+            assertThat(bootstrap.bootstrap(0, boundary, new ArrayList<>())).isTrue();
+            rocks.db().write(options, boundary);
+        }
+        assertThat(store.getCommitteeMember(0, COLD)).contains(
+                new CommitteeMemberRecord(prior.hotCredType(), prior.hotHash(), 100, prior.resigned()));
     }
 
     private ConwayGenesisBootstrap bootstrapFor(int term) throws Exception {

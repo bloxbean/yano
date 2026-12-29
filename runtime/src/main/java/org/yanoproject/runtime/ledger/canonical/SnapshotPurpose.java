@@ -18,5 +18,7 @@ public enum SnapshotPurpose {
      * section by {@link CanonicalStateGate#captureInWriteSection}. Never refused and not counted against
      * {@code max-live-snapshots}: shadow sync bounds its own snapshots ({@code shadow-sync-max-in-flight}).
      */
-    SHADOW_SYNC
+    SHADOW_SYNC,
+    /** Mandatory synchronous validation of the ticked parent inside the block's write section. */
+    SYNC
 }

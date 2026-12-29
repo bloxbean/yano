@@ -376,7 +376,7 @@ def cases() -> list[Case]:
         Case("devnet snapshots", "GET", "/devnet/snapshots", devnet_expected),
         Case("devnet delete snapshot guard", "DELETE", "/devnet/snapshot/smoke-test", devnet_expected,
              headers=json_headers, mutating=True, openapi_path="/devnet/snapshot/{name}"),
-        Case("devnet fund guard", "POST", "/devnet/fund", devnet_expected,
+        Case("devnet fund guard", "POST", "/devnet/fund", lambda ctx: statuses(400 if ctx.dev_mode else 403),
              body=json_body({"address": DEFAULT_ADDRESS, "ada": 1}), headers=json_headers, mutating=True),
         Case("devnet time advance guard", "POST", "/devnet/time/advance", devnet_expected,
              body=json_body({"slots": 1}), headers=json_headers, mutating=True),

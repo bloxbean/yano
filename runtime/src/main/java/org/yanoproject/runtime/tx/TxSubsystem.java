@@ -406,7 +406,8 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
     @Override
     public boolean admitting() {
         LedgerMempool ledger = ledgerMempool;
-        return accepting && (ledger == null || ledger.status() == LedgerMempool.Status.READY);
+        var gate = canonicalStateGate.get();
+        return accepting && (gate == null || gate.eraBoundary().ready()) && (ledger == null || ledger.status() == LedgerMempool.Status.READY);
     }
 
     private boolean catchingUp() {
@@ -444,7 +445,8 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
                                         ? canonicalState.getUtxo(outpoint).orElse(null) : null))
                 .stream()
                 .map(result -> new TxEvaluationResult(
-                        result.tag(), result.index(), result.memory(), result.steps()))
+                        result.tag(), result.index(), result.memory(), result.steps(),
+                        result.bodyId(), result.subTransactionIndex()))
                 .toList();
     }
 
@@ -486,6 +488,7 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
         String txHash = admitTransaction(txCbor, "rest-api");
 
         if (acceptedSubmitter != null) {
+            requireEraReady();
             acceptedSubmitter.accept(txHash, txCbor);
         }
 
@@ -561,6 +564,7 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
             eventBus.publish(validateEvent,
                     EventMetadata.builder().origin(eventOrigin).build(),
                     PublishOptions.builder().build());
+            requireEraReady();
             return validateEvent.rejections();
         };
     }
@@ -591,7 +595,12 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
         return memPool.size();
     }
 
-    /** Whether the mempool currently holds the transaction (hex hash). */
+    /** The pool owns the accepted bytes and the era selected by validation, including on duplicates. */
+    public MemPoolTransaction pendingTransaction(String txHash) {
+        requireEraReady();
+        return memPool.getTransaction(txHash);
+    }
+
     public boolean containsTransaction(String txHash) {
         return txHash != null && memPool.contains(txHash);
     }
@@ -922,7 +931,13 @@ public final class TxSubsystem implements Subsystem, TransactionAdmission, Block
         }
     }
 
+    private void requireEraReady() {
+        var gate = canonicalStateGate.get();
+        if (gate != null) gate.eraBoundary().requireReady();
+    }
+
     private void ensureAccepting() {
+        requireEraReady();
         if (closed) {
             throw new IllegalStateException("Transaction subsystem is closed");
         }

@@ -27,6 +27,9 @@ qa/release-qa.sh --render qa/results/<run-id> # re-render after adding triage no
 | `load` (opt-in) | `load-jvm` | `compat-tests/` load and chained-transaction cases on a fresh node |
 | `docker` | `docker-dist` | Compose bundle on devnet: launcher, read-only config and writable network mounts, API sweep, snapshot restore, edited and new profiles, instance ownership, older `config/env`, projection history, in-place upgrade from the unnamed-project layout |
 | `docker-public` (opt-in) | `docker-public` | Compose bundle syncing preprod (`wallet,small`), preview (`small`) and mainnet (`wallet,medium`) to a target epoch; needs internet |
+| `dijkstra` (opt-in) | `haskell-dijkstra-sync-{jvm,native}` | A private Haskell 11.3.0 producer enacts PV12 and a second Haskell node follows Yano across the fork and two further epochs |
+| | `haskell-dijkstra-devnet-{jvm,native}` | Yano produces PV12 from genesis, processes a payment, rejects a replay and restarts with a Haskell follower |
+| | `dijkstra-reference-jvm` | Forced epoch transition, Conway control and offline Musashi replay |
 | `ledger-rules` (opt-in) | `ledger-rules-native` | ADR-056 Phase 7c: the same transaction workload (`NativeParityWorkloadTest`) against a JVM and a native devnet producer with `engine: java-julc` (the default, julc phase 2; admission shadow `scalus`, shadow sync `java-julc,java-scalus` on the producer and a follower), with `engine: java-scalus` (Scalus phase 2), and with the legacy `scalus` path, at protocol versions 9, 10 and 11; every verdict, shadow counter and dump must be identical, and native dumps must replay on the JVM. |
 
 A full default run takes about 2-3 hours, most of it in the Haskell tests.
@@ -132,7 +135,35 @@ to the ledger rules or the ledger state.
    DReps, the DRep distribution of the last epochs (`--drep-epochs`) and every governance
    proposal's state. Add `--cafile /etc/ssl/cert.pem` when Python has no trust store
    (python.org builds on macOS).
+
+   To check payouts, sync with the `projection` profile and include `reward:v1` in the
+   epoch artifacts. Repeat `--reward-account ADDRESS` for each public stake address
+   you want to compare. Those addresses go to Koios and appear in the report.
+   The check matches leader and member amounts by earned epoch, role and pool,
+   including duplicates. The last eligible earned epoch is two epochs before the
+   earlier tip. Koios zero rows are counted separately because Yano only archives
+   positive payments. Without the flag the original checks run unchanged.
 5. Expected difference: the pool count at the tip (informational, not counted) can be
    above Yano's. Koios `pool_list` still reports pools registered and retired in the same
    transaction as registered, although POOLREAP retired them and refunded their deposits.
    AdaPots written before ADR-058 have no deposit categories and are listed, not compared.
+
+## Dijkstra reference checks
+
+Use the `test-haskell-dijkstra-sync` skill or run the following from the checkout
+with the [upstream build pins](dijkstra.md#node-1130). The sync and producer jobs
+require the exact 11.3.0 release, including the bundled CLI and Dijkstra genesis.
+
+```bash
+HASKELL_NODE_VERSION=11.3.0 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
+qa/release-qa.sh --only haskell-dijkstra-sync-jvm,haskell-dijkstra-sync-native
+```
+
+Select `--categories dijkstra` to include the producer and reference checks.
+Use `qa/release-qa.sh --only haskell-dijkstra-devnet-jvm,haskell-dijkstra-devnet-native`
+for the standalone Yano profile with a passive receiver.
+Run `qa/release-qa.sh --only epoch-crossing-jvm,dijkstra-reference-jvm` for the
+existing Conway development network and the opt-in [ADR-066 qualification checks](dijkstra.md).
+The second job uses the pinned node cache described in [testkit](../testkit/README.md).
+It does not change the default release categories. Check the capability matrix
+before interpreting a pass. CCL 0.8.0-pre9 includes the unified writer.

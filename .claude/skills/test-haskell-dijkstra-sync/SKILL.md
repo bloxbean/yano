@@ -1,0 +1,49 @@
+---
+name: test-haskell-dijkstra-sync
+description: Run the private cardano-node 11.3.0 Conway PV11 to Dijkstra PV12 governance fork through a Yano JVM or native relay. Use for Dijkstra sync, hard-fork regression checks and standalone PV12 devnet production.
+---
+
+# Conway to Dijkstra through Yano
+
+Run from the Yano repository. Use the JDK and QA dependencies in `qa/README.md` and
+the current dependency pins in `qa/dijkstra.md`. Native runs also need
+`QA_GRAALVM_HOME`. Check for an existing release QA run and wait for it to finish.
+The jobs share the harness ports and cached builds.
+
+Prepare the Haskell fixture with the 11.3.0 binary and genesis. The installer
+may reuse a newer local binary. If the revision differs, use a separate
+worktree containing 11.3.0 or set `HASKELL_NODE_DIR` to a prepared 11.3.0 fixture.
+Keep ordinary Conway-only coverage in `test-haskell-sync`.
+
+```bash
+HASKELL_NODE_VERSION=11.3.0 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
+qa/release-qa.sh --only haskell-dijkstra-sync-jvm,haskell-dijkstra-sync-native
+```
+
+The governance scenario runs a Haskell producer, a Yano relay and a Haskell
+receiver. For a single Yano producer starting directly at PV12 use the
+following command. Haskell only observes the locally produced blocks.
+
+```bash
+qa/release-qa.sh --only haskell-dijkstra-devnet-jvm,haskell-dijkstra-devnet-native
+```
+
+Report epochs 0, 1 and 2 from `runs/haskell-dijkstra-devnet-*/`, including
+the payment, rejected replay and post-restart output. Both scenarios use
+the [11.3.0 template](https://github.com/IntersectMBO/cardano-node/blob/7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917/configuration/cardano/testnet-template-dijkstra.json).
+
+For one runtime select its ID. For the companion forced-fork control and
+offline ledger tests use `qa/release-qa.sh --categories dijkstra`. The forced
+control retains PV10. Only the governance run proves enactment of PV12.
+
+Wait for completion. If preflight exits 3, report the missing tool or busy port.
+Keep all voting thresholds and generated funding keys confined to the private
+fixture. Use the harness to stop its own processes.
+
+For the governance scenario read the selected results and `runs/haskell-dijkstra-sync-*/` under the run
+directory. Report the pinned revision, both Conway checkpoints, the Dijkstra
+transition and subsequent boundary, transaction and replay verdicts, and
+paths to the HTML and Markdown reports. For failures inspect the producer,
+Yano and receiver logs in order. Record the first divergent epoch, block
+and field. This scenario uses ordinary blocks. Certified Leios traffic
+requires separate Musashi evidence.

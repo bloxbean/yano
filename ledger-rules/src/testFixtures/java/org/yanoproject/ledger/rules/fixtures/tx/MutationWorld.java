@@ -44,6 +44,7 @@ import com.bloxbean.cardano.client.transaction.spec.script.ScriptPubkey;
 import com.bloxbean.cardano.client.spec.Script;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.ledger.rules.ValidationEnv;
 import org.yanoproject.ledger.rules.conway.tx.RawTransaction;
 import org.yanoproject.ledger.rules.fixtures.amaru.AmaruScenario;
@@ -390,6 +391,11 @@ public final class MutationWorld {
      */
     public static InMemoryLedgerView.Builder builder(ProtocolParams params) {
         InMemoryLedgerView.Builder view = InMemoryLedgerView.builder().protocolParams(params);
+        if (Integer.valueOf(12).equals(params.getProtocolMajorVer())
+                && params.getRefScriptCostStride() != null && params.getRefScriptCostMultiplier() != null) {
+            view.referenceScripts(ReferenceScriptParams.decimal(204_800, params.getRefScriptCostStride(),
+                    params.getRefScriptCostMultiplier()));
+        }
         String owner = TestKey.DEV_42.enterpriseAddress(NETWORK);
         view.utxo(KEY_INPUT.getTransactionId(), KEY_INPUT.getIndex(), output(owner, KEY_INPUT_LOVELACE));
         view.utxo(SCRIPT_INPUT.getTransactionId(), SCRIPT_INPUT.getIndex(),

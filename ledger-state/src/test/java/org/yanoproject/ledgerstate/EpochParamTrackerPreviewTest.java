@@ -55,6 +55,19 @@ class EpochParamTrackerPreviewTest {
     };
 
     @Test
+    void capturedErasPreserveDijkstraTransitionForPreview() {
+        EraProvider live = new EraProvider() {
+            @Override public Integer resolveFirstEpochOrNull(int era) {
+                return era == Era.Dijkstra.value ? 5 : 0;
+            }
+        };
+        var captured = EpochParamTracker.CapturedEras.capture(live, 5);
+        assertThat(captured.isEraOrLater(4, Era.Dijkstra.value)).isFalse();
+        assertThat(captured.isEraOrLater(5, Era.Dijkstra.value)).isTrue();
+        assertThat(captured.resolveFirstEpochOrNull(Era.Dijkstra.value)).isEqualTo(5);
+    }
+
+    @Test
     void previewEqualsFinalizeThenEnactmentsAndMutatesNothing() {
         EpochParamTracker tracker = new EpochParamTracker(BASE, true);
         tracker.finalizeEpoch(5);

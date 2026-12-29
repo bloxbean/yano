@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.view;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
@@ -10,12 +11,14 @@ import org.yanoproject.ledger.rules.view.model.DRepState;
 import org.yanoproject.ledger.rules.view.model.EnactedRoots;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.math.BigInteger;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -57,6 +60,11 @@ public interface LedgerView {
      * @return the pool that holds it; Absent when no registered pool uses it
      */
     Lookup<PoolId> poolByVrfKeyHash(String vrfKeyHashHex);
+
+    /** PV12 checks both active and future keys, including keys with several historical owners. */
+    default Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        return Lookup.unavailable("active and pending pool keys");
+    }
 
     /**
      * @param credential DRep credential
@@ -159,4 +167,9 @@ public interface LedgerView {
      * Haskell.</p>
      */
     Lookup<ProtocolParams> protocolParams();
+
+    /** Enacted PV12 limit and exact tiers omitted by CCL's decimal transaction-construction model. */
+    default Lookup<ReferenceScriptParams> referenceScripts() {
+        return Lookup.unavailable("Dijkstra reference script parameters unavailable");
+    }
 }

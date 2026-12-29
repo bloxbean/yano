@@ -6,6 +6,7 @@ import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
 import org.yanoproject.api.utxo.UtxoState;
+import org.yanoproject.runtime.chain.DijkstraFollower;
 import org.yanoproject.runtime.chain.MemPool;
 import org.yanoproject.runtime.tx.BlockTransactionSelector;
 import lombok.extern.slf4j.Slf4j;
@@ -19,7 +20,7 @@ import java.util.function.Supplier;
 
 /**
  * Produces blocks for a standalone devnet node.
- * Drains transactions from the mempool and builds structurally valid Conway-era blocks
+ * Drains transactions from the mempool and builds ordinary blocks in the configured era
  * at a configured interval.
  */
 @Slf4j
@@ -31,6 +32,7 @@ public class DevnetBlockProducer implements BlockProducerService {
     private final EventBus eventBus;
     private final ScheduledExecutorService scheduler;
     private final DevnetBlockBuilder blockBuilder;
+    private DijkstraFollower dijkstraDevnet;
 
     private final int blockTimeMillis;
     private final boolean lazy;
@@ -150,6 +152,15 @@ public class DevnetBlockProducer implements BlockProducerService {
         this.genesisConfig = genesisConfig;
     }
 
+    /** Bind a signed private producer to the checked PV12 ledger before its first block. */
+    public synchronized void enableDijkstraDevnet(DijkstraFollower ledger) {
+        if (running || !(blockBuilder instanceof SignedBlockBuilder signed) || ledger.chain() != chainState
+                || !ledger.accounts().getParamTracker().startsInDijkstra())
+            throw new IllegalStateException("Dijkstra devnet requires a stopped, signed producer with direct PV12 genesis");
+        signed.enableDijkstraDevnet();
+        dijkstraDevnet = ledger;
+    }
+
     /**
      * Start block production. Checks existing chain state for restart scenario,
      * or produces a genesis block for fresh start.
@@ -256,14 +267,14 @@ public class DevnetBlockProducer implements BlockProducerService {
                 throw e;
             }
 
-            storeBlock(result);
+            BlockProducerHelper.storeAndApply(chainState, blockBuilder, result, dijkstraDevnet);
             nextBlockNumber = 1;
             prevBlockHash = result.blockHash();
 
             log.info("Genesis block produced: slot={}, hash={}",
                     slot, HexUtil.encodeHexString(result.blockHash()));
 
-            publishEvent(result, 0, false);
+            BlockProducerHelper.publishEvent(eventBus, result, 0, "block-producer", false);
         }
         notifyServer();
     }
@@ -302,7 +313,7 @@ public class DevnetBlockProducer implements BlockProducerService {
             var result = blockBuilder.buildBlock(nextBlockNumber, slot, prevBlockHash, txList);
             try (var section = BlockProducerHelper.enterCanonicalWrite(chainState)) {
                 BlockProducerHelper.requireCurrentSelection(transactions, section, blockBuilder, slot);
-                storeBlock(result);
+                var applied = BlockProducerHelper.storeAndApply(chainState, blockBuilder, result, dijkstraDevnet);
 
                 long producedBlockNumber = nextBlockNumber;
                 nextBlockNumber++;
@@ -311,7 +322,7 @@ public class DevnetBlockProducer implements BlockProducerService {
                 log.info("Block #{} produced: slot={}, txs={}",
                         producedBlockNumber, slot, txList.size());
 
-                publishEvent(result, txList.size());
+                BlockProducerHelper.publishEvent(eventBus, result, txList.size(), "block-producer", true, applied);
             }
             transactions.blockCandidatePublished();
             notifyServer();
@@ -338,10 +349,6 @@ public class DevnetBlockProducer implements BlockProducerService {
         return transactions.drainForBlock(slot);
     }
 
-    private void storeBlock(DevnetBlockBuilder.BlockBuildResult result) {
-        BlockProducerHelper.storeProducedBlock(chainState, blockBuilder, result);
-    }
-
     private long calculateCurrentSlot() {
         if (forceSequentialSlots) {
             // Past-time-travel mode: produce blocks sequentially, don't jump to wall-clock
@@ -352,14 +359,6 @@ public class DevnetBlockProducer implements BlockProducerService {
         long slot = Math.max(wallClockSlot, lastUsedSlot + 1);
         lastUsedSlot = slot;
         return slot;
-    }
-
-    private void publishEvent(DevnetBlockBuilder.BlockBuildResult result, int txCount) {
-        publishEvent(result, txCount, true);
-    }
-
-    private void publishEvent(DevnetBlockBuilder.BlockBuildResult result, int txCount, boolean includeGenesisEvent) {
-        BlockProducerHelper.publishEvent(eventBus, result, txCount, "block-producer", includeGenesisEvent);
     }
 
     /**
@@ -424,14 +423,14 @@ public class DevnetBlockProducer implements BlockProducerService {
 
             var result = blockBuilder.buildBlock(nextBlockNumber, currentSlot, prevBlockHash, List.of());
             try (var ignored = BlockProducerHelper.enterCanonicalWrite(chainState)) {
-                storeBlock(result);
+                var applied = BlockProducerHelper.storeAndApply(chainState, blockBuilder, result, dijkstraDevnet);
 
                 nextBlockNumber++;
                 prevBlockHash = result.blockHash();
                 lastUsedSlot = currentSlot;
                 blocksProduced++;
 
-                publishEvent(result, 0);
+                BlockProducerHelper.publishEvent(eventBus, result, 0, "block-producer", true, applied);
             }
 
             if (blocksProduced % 1000 == 0) {

@@ -13,6 +13,11 @@ public interface HeaderValidationLedgerViewProvider {
         return EmptyHeaderValidationLedgerViewProvider.INSTANCE;
     }
 
+    /** Unknown networks retain the mainnet protocol-version ceiling. */
+    default boolean isTestnet() {
+        return false;
+    }
+
     default Optional<LeaderStakeView> leaderStakeFor(ShelleyHeaderView header) {
         return Optional.empty();
     }

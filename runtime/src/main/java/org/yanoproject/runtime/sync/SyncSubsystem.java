@@ -1,5 +1,7 @@
 package org.yanoproject.runtime.sync;
 
+import org.yanoproject.runtime.chain.DijkstraFollower;
+import org.yanoproject.runtime.mempool.MempoolEntry;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
@@ -679,12 +681,13 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
         stopForShutdown();
     }
 
-    public void submitTxBytes(String txHash, byte[] txCbor, TxBodyType txBodyType) {
+    public void submitTxBytes(String txHash, byte[] bytes, TxBodyType txBodyType) {
         String forwarding = normalizedTxForwarding();
         if ("disabled".equals(forwarding)) {
             log.debug("Transaction {} upstream forwarding disabled by policy", txHash);
             return;
         }
+        byte[] txCbor = MempoolEntry.submissionBytes(bytes, txBodyType);
         TxDiffusion txDiffusion = txDiffusion();
         PeerSession activeSession = peerSession;
         ConfiguredUpstreamPeer active = activeUpstreamPeer();
@@ -877,9 +880,9 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
 
     @Override
     public void notifyServerNewBlockStored() {
-        if (syncPhase == SyncPhase.STEADY_STATE && serveSubsystem.notifyNewDataAvailable()) {
-            log.debug("Notified server agents about new block availability (at tip)");
-        }
+        // A downstream peer can reach our local tip and receive AwaitReply while we are
+        // still catching up. Yaci skips sessions without an outstanding RequestNext.
+        serveSubsystem.notifyNewDataAvailable();
     }
 
     @Override
@@ -2026,18 +2029,26 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
         return List.copyOf(peers);
     }
 
+    private DijkstraFollower dijkstra;
+
+    public void setDijkstraFollower(DijkstraFollower follower) {
+        dijkstra = follower;
+    }
+
     private PeerSession createPeerSession() {
         ConfiguredUpstreamPeer activeUpstream = activeUpstreamPeer();
+        var effectiveParams = ledgerStateSubsystem.effectiveEpochParamProvider();
         var session = new PeerSession(
                 activeUpstream.endpoint(),
                 chainState,
                 eventBus,
                 this,
-                epochParamProviderSupplier.get(),
+                effectiveParams != null ? effectiveParams : epochParamProviderSupplier.get(),
                 peerClientFactory,
                 headerValidator,
                 bodyValidator);
         session.setGenesisBootstrapDataSupplier(genesisBootstrapDataSupplier);
+        session.setDijkstraFollower(dijkstra);
         // Re-apply any external ingestion hold. A peer session is recreated on reconnect, so
         // installing the hold once on the first manager would silently lose it the first time
         // the upstream drops — exactly when a backlog is most likely to have grown.
@@ -2474,6 +2485,14 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
                                                  String context) {
         if (!usePipeline || headerTip == null) {
             return new ClientSyncTips(headerTip, bodyTip);
+        }
+
+        // Uncommitted headers can refer to a different peer's branch and nonce forecast.
+        // Revalidate from the last complete ranking block after the old generation has drained.
+        if ((dijkstra != null || headerValidator.requiresNonceForecast())
+                && (bodyTip == null || headerTip.getBlockNumber() > bodyTip.getBlockNumber())) {
+            discardHeaderOnlyCacheToBodyTip(bodyTip, context);
+            return new ClientSyncTips(chainState.getHeaderTip(), chainState.getTip());
         }
 
         if (isHeaderChainUsableForPipelinedSync(headerTip, bodyTip, context)) {

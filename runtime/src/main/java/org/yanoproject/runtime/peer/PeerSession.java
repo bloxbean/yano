@@ -1,24 +1,20 @@
 package org.yanoproject.runtime.peer;
 
+import org.yanoproject.runtime.chain.DijkstraFollower;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
+import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
+import com.bloxbean.cardano.yaci.events.impl.SimpleEventBus;
 import com.bloxbean.cardano.yaci.helper.PeerClient;
 import com.bloxbean.cardano.yaci.helper.PipelineConfig;
+import lombok.extern.slf4j.Slf4j;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.config.YanoPropertyKeys;
 import org.yanoproject.api.genesis.GenesisBootstrapData;
-import org.yanoproject.runtime.apply.LedgerApplyProcessor;
-import org.yanoproject.runtime.config.ResourceProfile;
-import org.yanoproject.runtime.BodyFetchManager;
-import org.yanoproject.runtime.HeaderSyncManager;
-import org.yanoproject.runtime.PipelineDataListener;
-import org.yanoproject.runtime.SyncTipContext;
-import org.yanoproject.runtime.HeaderAppliedEventPublisher;
-import org.yanoproject.runtime.sync.validation.BodyValidator;
-import org.yanoproject.runtime.sync.validation.HeaderValidator;
 import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 import org.yanoproject.p2p.peer.PeerClientFactory;
 import org.yanoproject.p2p.peer.PeerEndpoint;
@@ -26,7 +22,18 @@ import org.yanoproject.p2p.peer.PeerHealth;
 import org.yanoproject.p2p.peer.PeerRecoveryReason;
 import org.yanoproject.p2p.peer.PeerSessionState;
 import org.yanoproject.p2p.peer.PeerSessionStatus;
-import lombok.extern.slf4j.Slf4j;
+import org.yanoproject.runtime.BodyFetchManager;
+import org.yanoproject.runtime.HeaderAppliedEventPublisher;
+import org.yanoproject.runtime.HeaderSyncManager;
+import org.yanoproject.runtime.PipelineDataListener;
+import org.yanoproject.runtime.SyncTipContext;
+import org.yanoproject.runtime.apply.LedgerApplyProcessor;
+import org.yanoproject.runtime.blockproducer.BackfillPolicy;
+import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.runtime.config.ResourceProfile;
+import org.yanoproject.runtime.sync.validation.BodyValidator;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
+import org.yanoproject.runtime.sync.validation.HeaderValidator;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -118,6 +125,12 @@ public class PeerSession {
         this.peerHealth = new PeerHealth(endpoint.displayName(), System.currentTimeMillis());
     }
 
+    private DijkstraFollower dijkstra;
+
+    public void setDijkstraFollower(DijkstraFollower follower) {
+        dijkstra = follower;
+    }
+
     public void setGenesisBootstrapDataSupplier(Supplier<GenesisBootstrapData> supplier) {
         this.genesisBootstrapDataSupplier = supplier != null ? supplier : GenesisBootstrapData::empty;
         if (bodyFetchManager != null) {
@@ -125,14 +138,35 @@ public class PeerSession {
         }
     }
 
+    /** Fetch-only session for an isolated Dijkstra database. Never attach a ledger or a server. */
+    public static PeerSession followLeiosData(PeerEndpoint endpoint, EndorserStore store,
+                                              PeerSessionCallbacks callbacks, PeerClientFactory factory) {
+        var tip = store.getTip();
+        if (tip == null) throw new IllegalArgumentException("Missing Dijkstra bootstrap point");
+        byte[] bytes = store.getBlock(tip.getBlockHash());
+        var start = new Point(tip.getSlot(), HexUtil.encodeHexString(tip.getBlockHash()));
+        if (bytes == null) throw new IllegalArgumentException("Missing Dijkstra bootstrap body");
+        var raw = DijkstraBody.verify(bytes, start.getHash());
+        if (raw.rawHeader().slot() != tip.getSlot() || raw.rawHeader().blockNumber() != tip.getBlockNumber())
+            throw new IllegalArgumentException("Inconsistent Dijkstra bootstrap point");
+        if (raw.leiosCertificate().isPresent()) store.readCertifiedBlock(tip.getBlockHash());
+        var session = new PeerSession(endpoint, store, new SimpleEventBus(), callbacks, null, factory);
+        session.startPipelined(start, PipelineConfig.defaultClientConfig(), store);
+        return session;
+    }
+
     public void startPipelined(Point startPoint, PipelineConfig pipelineConfig) {
+        startPipelined(startPoint, pipelineConfig, null);
+    }
+
+    private void startPipelined(Point startPoint, PipelineConfig pipelineConfig, EndorserStore availability) {
         Objects.requireNonNull(startPoint, "startPoint");
         Objects.requireNonNull(pipelineConfig, "pipelineConfig");
 
         peerHealth.markState(PeerSessionState.STARTING);
         try {
             ensurePeerClient(startPoint);
-            initializePipelineManagers(pipelineConfig);
+            long forecastLead = initializePipelineManagers(pipelineConfig, availability != null || dijkstra != null);
 
             initializeLedgerApplyProcessor();
             pipelineDataListener = new PipelineDataListener(
@@ -141,18 +175,33 @@ public class PeerSession {
                     callbacks,
                     peerHealth,
                     ledgerApplyProcessor,
-                    ledgerGeneration);
+                    ledgerGeneration, availability);
             peerClient.connect(pipelineDataListener, null);
-            peerClient.enableTxSubmission();
-            peerClient.startHeaderSync(startPoint, true);
-            log.info("🔗 ==> Header sync started with pipelining enabled");
+            if (availability != null || dijkstra != null) {
+                // V15 can deliver ordinary Dijkstra blocks. Yaci closes the range at a certificate
+                // unless V16 was negotiated, before the body cursor or any later block can advance.
+                var version = peerClient.getProtocolVersion().orElseThrow(
+                        () -> new IllegalStateException("Missing Dijkstra handshake")).getVersionNumber();
+                if (!pipelineDataListener.completionRegistered()
+                        || (version != N2NVersionTableConstant.PROTOCOL_V15
+                        && version != N2NVersionTableConstant.PROTOCOL_V16)) {
+                    throw new IllegalStateException("Supervised Dijkstra delivery unavailable on V" + version);
+                }
+                if (availability != null) availability.resumeAt(startPoint);
+            }
+            if (availability == null) peerClient.enableTxSubmission();
+            boolean batchHeaders = canBatchHeaders(forecastLead);
+            peerClient.startHeaderSync(startPoint, batchHeaders);
+            log.info("Header sync started with batched requests={}", batchHeaders);
 
             bodyFetchManager.start();
             log.info("📦 ==> Body fetch manager started for range-based fetching");
             peerHealth.markState(PeerSessionState.RUNNING);
+            if (dijkstra != null && !peerClient.isRunning())
+                throw new IllegalStateException("Dijkstra peer disconnected during startup");
             log.info("🚀 Pipeline startup complete - HeaderSync and BodyFetch active");
         } catch (RuntimeException e) {
-            markStartupFailed();
+            if (!markStartupFailed() && availability != null) throw new SessionDrainFailure(e);
             throw e;
         }
     }
@@ -164,7 +213,7 @@ public class PeerSession {
         peerHealth.markState(PeerSessionState.STARTING);
         try {
             ensurePeerClient(startPoint);
-            initializePipelineManagers(pipelineConfig);
+            initializePipelineManagers(pipelineConfig, false);
 
             initializeLedgerApplyProcessor();
             pipelineDataListener = new PipelineDataListener(
@@ -248,6 +297,7 @@ public class PeerSession {
     }
 
     private void stopNetworkResources() {
+        if (headerSyncManager != null) headerSyncManager.stopBackpressure();
         if (bodyFetchManager != null && bodyFetchManager.isRunning()) {
             try {
                 bodyFetchManager.stop();
@@ -320,19 +370,25 @@ public class PeerSession {
         }
     }
 
-    private void initializePipelineManagers(PipelineConfig pipelineConfig) {
+    static boolean canBatchHeaders(long forecastLead) {
+        // Yaci 390a34e ChainsyncAgent sends 100 RequestNext messages. Pausing cannot
+        // recall them. Keep the independent body pipeline on short-epoch networks.
+        return forecastLead >= 100;
+    }
+
+    private long initializePipelineManagers(PipelineConfig pipelineConfig, boolean availability) {
         stopExistingBodyFetchManager();
         closeHeaderAppliedEventPublisher();
 
         SyncTipContext syncTipContext = new SyncTipContext();
 
-        long gapThreshold = Math.max(pipelineConfig.getBodyBatchSize() / 10, 100);
-        int maxBatchSize = pipelineConfig.getBodyBatchSize();
+        boolean praos = headerValidator.requiresNonceForecast() && epochParamProvider != null;
+        long gapThreshold = availability || praos ? 1 : Math.max(pipelineConfig.getBodyBatchSize() / 10, 100);
 
         // Preserve the current throughput default while allowing the explicit
         // low-memory profile to retain fewer decoded blocks per range.
         ResourceProfile resourceProfile = ResourceProfile.current();
-        maxBatchSize = configuredBodyFetchBatchSize(resourceProfile);
+        int maxBatchSize = availability ? 32 : configuredBodyFetchBatchSize(resourceProfile);
 
         bodyFetchManager = new BodyFetchManager(
                 peerClient,
@@ -346,14 +402,35 @@ public class PeerSession {
                 bodyValidator
         );
         bodyFetchManager.setPeerHealth(peerHealth);
+        bodyFetchManager.setDijkstraFollower(dijkstra);
         bodyFetchManager.setGenesisBootstrapDataSupplier(genesisBootstrapDataSupplier);
         log.info("📦 BodyFetchManager created with resourceProfile={}, gapThreshold={}, maxBatchSize={}",
                 resourceProfile.externalName(), gapThreshold, maxBatchSize);
 
         headerAppliedEventPublisher = new HeaderAppliedEventPublisher(eventBus);
-        headerSyncManager = new HeaderSyncManager(peerClient, chainState, 50000, syncTipContext,
+        int headerWindow = availability ? 128 : 50000;
+        headerSyncManager = new HeaderSyncManager(peerClient, chainState, headerWindow, syncTipContext,
                 bodyFetchManager, headerAppliedEventPublisher, headerValidator);
-        headerSyncManager.setEpochBoundaryHold(bodyFetchManager::isEpochBoundaryFenceActive);
+        // Leave room for ChainSync responses already in flight when pause takes effect.
+        long forecastLead = praos ? Math.max(1, BackfillPolicy.forecastWindowSlots(epochParamProvider.getSecurityParam(),
+                epochParamProvider.getActiveSlotsCoeff()) / 2) : Long.MAX_VALUE;
+        var slots = praos ? epochParamProvider.getEpochSlotCalc() : null;
+        headerSyncManager.setEpochBoundaryHold(() -> {
+            if (bodyFetchManager.isEpochBoundaryFenceActive()) return true;
+            // The ordinary gap calculation needs a body cursor. Bound the first burst as well,
+            // before the genesis block has supplied any nonce or stake updates.
+            if (!praos && dijkstra == null) return false;
+            var body = chainState.getTip();
+            var head = chainState.getHeaderTip();
+            if (head == null) return false;
+            if (body == null && head.getBlockNumber() >= headerWindow) return true;
+            if (!praos || body != null && head.getBlockNumber() <= body.getBlockNumber()) return false;
+            long applied = body == null ? 0 : body.getSlot();
+            // Allow the first next-epoch header through so BlockFetch can trigger the tick.
+            // Pause additional requests until that epoch's protocol view is available.
+            return head.getSlot() - applied >= forecastLead
+                    || slots.slotToEpoch(head.getSlot()) > slots.slotToEpoch(applied);
+        });
         log.info("📋 HeaderSyncManager created");
 
         if (epochParamProvider != null) {
@@ -368,6 +445,7 @@ public class PeerSession {
         log.info("🔗 Pipeline managers initialized and ready");
         log.info("ℹ️  HeaderSyncManager will receive headers through ChainSync protocol");
         log.info("ℹ️  BodyFetchManager will monitor for gaps and fetch ranges automatically");
+        return forecastLead;
     }
 
     private void initializeLedgerApplyProcessor() {
@@ -468,9 +546,16 @@ public class PeerSession {
         }
     }
 
-    private void markStartupFailed() {
-        stopResources(Duration.ofSeconds(5));
+    static final class SessionDrainFailure extends IllegalStateException {
+        SessionDrainFailure(Throwable cause) {
+            super("Failed to drain the interrupted availability session", cause);
+        }
+    }
+
+    private boolean markStartupFailed() {
+        boolean drained = stopResources(Duration.ofSeconds(5));
         peerHealth.markBodyFetchCompleted();
-        peerHealth.markState(PeerSessionState.STOPPED);
+        if (drained) peerHealth.markState(PeerSessionState.STOPPED);
+        return drained;
     }
 }

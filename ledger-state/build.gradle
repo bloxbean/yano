@@ -1,10 +1,18 @@
+plugins {
+    id 'java-test-fixtures'
+}
+
 dependencies {
     api project(':cardano-api')
     api libs.yaci.core
 
+    implementation libs.blst.java
     implementation libs.rocksdb
     implementation libs.cbor
     implementation libs.cardano.client.core
+    testFixturesImplementation libs.jackson.databind
+    testFixturesImplementation libs.rocksdb
+    testImplementation libs.jackson.databind
     api(libs.cf.rewards.calculation) {
         // Exclude transitive google-collections which conflicts with guava in Quarkus
         exclude group: 'com.google.collections', module: 'google-collections'
@@ -24,6 +32,10 @@ java {
     sourceCompatibility = 25
     targetCompatibility = 25
 }
+
+// Keep the shared W49 reward replay local to this build.
+components.java.withVariantsFromConfiguration(configurations.testFixturesApiElements) { skip() }
+components.java.withVariantsFromConfiguration(configurations.testFixturesRuntimeElements) { skip() }
 
 publishing {
     publications {

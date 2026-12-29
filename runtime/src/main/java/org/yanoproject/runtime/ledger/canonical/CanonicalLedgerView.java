@@ -1,19 +1,24 @@
 package org.yanoproject.runtime.ledger.canonical;
 
-import co.nstant.in.cbor.CborDecoder;
-import co.nstant.in.cbor.model.Array;
-import co.nstant.in.cbor.model.DataItem;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.exception.CborDeserializationException;
 import com.bloxbean.cardano.client.plutus.spec.PlutusData;
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawCertificate;
 import com.bloxbean.cardano.client.transaction.spec.Asset;
 import com.bloxbean.cardano.client.transaction.spec.MultiAsset;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.client.transaction.spec.Value;
+import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
+import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCommittee;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.util.ProposalParamUpdateKeys;
 import org.yanoproject.ledger.rules.view.LedgerView;
@@ -29,6 +34,7 @@ import org.yanoproject.ledger.rules.view.model.HexStrings;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -50,7 +56,6 @@ import org.yanoproject.runtime.utxo.UtxoSnapshotReader;
 import org.yanoproject.runtime.utxo.UtxoSnapshotReader.StoredAsset;
 import org.yanoproject.runtime.utxo.UtxoSnapshotReader.StoredOutput;
 
-import java.io.ByteArrayInputStream;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -78,8 +83,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>Mapping notes (what Yano stores versus what the view model expects):</p>
  * <ul>
  *   <li><b>Pools.</b> The live registration record holds the <em>latest</em> parameters and the
- *       lifecycle deposit, but not relays or metadata, so {@link PoolState#params()} and
- *       {@link PoolState#futureParams()} are {@code null}. The active VRF key hash comes from the
+ *       lifecycle deposit. On Dijkstra-enabled chains the original certificate supplies relays
+ *       and metadata. Older records lack that certificate. The active VRF key hash comes from the
  *       pool-parameter history row active at the ledger epoch {@code E} (rows are keyed registration
  *       epoch + 2 for fresh registrations and + 3 for re-registrations, so the newest row keyed
  *       {@code <= E+2} is the parameter set Haskell treats as active). A pool without such a row
@@ -248,17 +253,33 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
         if (live.isEmpty()) {
             return Lookup.absent();
         }
-        Lookup<String> vrf = activeVrf(ledger, hash, live.get(), epoch);
-        if (!(vrf instanceof Lookup.Present<String> present)) {
-            return Lookup.unavailable(((Lookup.Unavailable<String>) vrf).reason());
+        var active = activeParams(ledger, hash, live.get(), epoch);
+        if (active instanceof Lookup.Unavailable<PoolRegistrationData> missing) {
+            return Lookup.unavailable(missing.reason());
         }
+        var current = active.require("active pool parameters");
         Long retiring = ledger.poolRetirementEpoch(hash).orElse(null);
-        return Lookup.present(new PoolState(poolId, live.get().deposit(), present.value(), retiring, null, null));
+        var params = registration(current);
+        var future = live.get().certificateCbor() != null && ledger.hasPoolParamsHistoryAfter(hash, epoch + 2)
+                ? registration(live.get()) : null;
+        return Lookup.present(new PoolState(poolId, live.get().deposit(), current.vrfKeyHash(), retiring, params, future));
+    }
+
+    private static PoolRegistration registration(PoolRegistrationData data) throws CborDeserializationException {
+        if (data.certificateCbor() == null) return null;
+        var span = CborSpan.of(HexUtil.decodeHexString(data.certificateCbor()));
+        // The Dijkstra wire form has eleven fields including the optional BLS key.
+        return (PoolRegistration) Certificate.from(RawCertificate.of(span, span.size() == 11 ? Era.Dijkstra : Era.Conway));
     }
 
     /** The VRF key hash of the parameters active at ledger epoch {@code epoch} (see the class doc). */
     private static Lookup<String> activeVrf(LedgerStateSnapshotReader ledger, String poolHash,
                                             PoolRegistrationData live, int epoch) {
+        return activeParams(ledger, poolHash, live, epoch).map(PoolRegistrationData::vrfKeyHash);
+    }
+
+    private static Lookup<PoolRegistrationData> activeParams(LedgerStateSnapshotReader ledger, String poolHash,
+                                                              PoolRegistrationData live, int epoch) {
         if (epoch < 0) {
             return Lookup.unavailable("ledger epoch is unknown; cannot tell active from future pool parameters");
         }
@@ -273,7 +294,34 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
         if (vrf == null || vrf.isBlank()) {
             return Lookup.unavailable("pool " + poolHash + " has no stored VRF key hash");
         }
-        return Lookup.present(vrf);
+        return Lookup.present(active.get());
+    }
+
+    @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        if (closed.get()) return Lookup.unavailable("pool keys: canonical ledger view closed");
+        int epoch = snapshot.tip().ledgerEpoch();
+        return snapshot.memoized("pool-registration-keys", "pool registration keys",
+                state -> poolKeys(state, epoch, Set.of()));
+    }
+
+    static Lookup<Map<PoolId, PoolKeys>> poolKeys(CanonicalSnapshotSource.Captured state, int epoch, Set<String> excluded) {
+        var ledger = state.ledger();
+        if (ledger == null) return Lookup.unavailable("account state is disabled");
+        Map<PoolId, PoolKeys> keys = new HashMap<>();
+        for (var entry : ledger.pools().entrySet()) {
+            var id = entry.getKey();
+            if (excluded.contains(id)) continue;
+            var live = entry.getValue();
+            var result = activeParams(ledger, id, live, epoch);
+            if (result instanceof Lookup.Unavailable<PoolRegistrationData> u) return Lookup.unavailable(u.reason());
+            var active = result.require("active pool parameters");
+            if (live.vrfKeyHash() == null || live.vrfKeyHash().isBlank())
+                return Lookup.unavailable("missing VRF key hash for " + id);
+            keys.put(new PoolId(id), new PoolKeys(active.vrfKeyHash(), active.blsPublicKey(),
+                    live.vrfKeyHash(), live.blsPublicKey()));
+        }
+        return Lookup.present(Map.copyOf(keys));
     }
 
     /**
@@ -349,7 +397,14 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
             if (record.isEmpty()) {
                 return Lookup.unavailable("registered DRep " + credential + " has no governance record");
             }
-            return Lookup.present(new DRepState(credential, deposit.get(), record.get().expiryEpoch()));
+            var drep = record.get();
+            var params = state.protocolParams();
+            GovernanceAnchor anchor = null;
+            if (params != null && params.protocolMajorVer() != null && params.protocolMajorVer() >= 12
+                    && drep.anchorUrl() != null) {
+                anchor = new GovernanceAnchor(drep.anchorUrl(), drep.anchorHash());
+            }
+            return Lookup.present(new DRepState(credential, deposit.get(), drep.expiryEpoch(), anchor));
         });
     }
 
@@ -646,6 +701,7 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
     static Lookup<List<ProposalState>> activeProposals(List<StoredProposal> stored) throws Exception {
         List<StoredProposal> sorted = new ArrayList<>(stored);
         sorted.sort(Comparator.comparingLong((StoredProposal p) -> p.record().proposalSlot())
+                .thenComparingInt(p -> p.record().effectIndex())
                 .thenComparing(StoredProposal::txHash)
                 .thenComparingInt(StoredProposal::index));
         List<ProposalState> proposals = new ArrayList<>(sorted.size());
@@ -665,17 +721,13 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
                 .valueOf(record.actionType().name());
         return new ProposalState(new GovActionId(stored.txHash(), stored.index()), type, decodeAction(stored), prev,
                 record.proposedInEpoch(), record.expiresAfterEpoch(), record.deposit(), record.returnAddress(),
-                paramUpdateKeys(stored));
+                paramUpdateKeys(stored), record.sourceEra(), record.originalActionHex(), record.anchor());
     }
 
     /**
      * The {@code protocol_param_update} keys of a stored ParameterChange (ADR-057 Phase B deviation 4), read
-     * straight from the stored action CBOR with {@link ProposalParamUpdateKeys}, not from a decoded CCL
-     * action (CCL has no fields for the Conway keys 25-33). The stored bytes are yaci's re-serialisation of
-     * its parsed action; yaci's {@code ProtocolParamUpdate} carries every Conway key and its serializer
-     * writes each set field under its CDDL key, so the key set survives the round trip
-     * ({@code CanonicalParamUpdateKeysTest}). A stored proposal without a payload keeps {@code null}, so
-     * engines that need the keys fail closed.
+     * straight from the stored action CBOR in its submission era. Older rows store Yaci's
+     * re-serialization and default to Conway. A missing payload keeps the keys unknown.
      *
      * @return the keys for a ParameterChange with a stored payload, otherwise {@code null}
      */
@@ -684,7 +736,7 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
             return null;
         }
         byte[] cbor = stored.govActionCbor();
-        return cbor == null ? null : ProposalParamUpdateKeys.fromGovAction(cbor);
+        return cbor == null ? null : ProposalParamUpdateKeys.fromGovAction(cbor, stored.record().sourceEra());
     }
 
     @Override
@@ -775,6 +827,15 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
     }
 
     @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return read("reference script parameters", state -> {
+            var params = state.protocolParams();
+            return params == null || params.referenceScripts() == null
+                    ? LedgerView.super.referenceScripts() : Lookup.present(params.referenceScripts());
+        });
+    }
+
+    @Override
     public Lookup<ProtocolParams> protocolParams() {
         return read("protocol parameters", state -> {
             ProtocolParamsSnapshot params = state.protocolParams();
@@ -802,11 +863,6 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
         if (cbor == null) {
             return null;
         }
-        List<DataItem> items = new CborDecoder(new ByteArrayInputStream(cbor)).decode();
-        if (items.size() != 1 || !(items.getFirst() instanceof Array array)) {
-            throw new IllegalStateException("Stored governance action of " + proposal.txHash() + "#"
-                    + proposal.index() + " is not a CBOR array");
-        }
-        return GovAction.deserialize(array);
+        return ProposalState.decodeAction(cbor, proposal.record().sourceEra());
     }
 }

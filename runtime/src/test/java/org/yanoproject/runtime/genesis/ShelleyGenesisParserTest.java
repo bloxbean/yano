@@ -1,7 +1,10 @@
 package org.yanoproject.runtime.genesis;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -40,7 +43,7 @@ class ShelleyGenesisParserTest {
                 }
                 """;
 
-        try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+        try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
             ShelleyGenesisData data = ShelleyGenesisParser.parse(in);
 
             assertThat(data.initialFunds()).containsExactlyEntriesOf(
@@ -63,7 +66,7 @@ class ShelleyGenesisParserTest {
                 """;
 
         assertThatThrownBy(() -> {
-            try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+            try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
                 ShelleyGenesisParser.parse(in);
             }
         }).isInstanceOf(IllegalArgumentException.class)
@@ -85,7 +88,7 @@ class ShelleyGenesisParserTest {
                 """;
 
         assertThatThrownBy(() -> {
-            try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+            try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
                 ShelleyGenesisParser.parse(in);
             }
         }).isInstanceOf(IllegalArgumentException.class)
@@ -120,7 +123,7 @@ class ShelleyGenesisParserTest {
                   "maxLovelaceSupply": 45000000000000000
                 }
                 """;
-        try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+        try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
             ShelleyGenesisData data = ShelleyGenesisParser.parse(in);
 
             assertThat(data.initialFunds()).isEmpty();
@@ -141,7 +144,7 @@ class ShelleyGenesisParserTest {
                   }
                 }
                 """;
-        try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+        try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
             ShelleyGenesisData data = ShelleyGenesisParser.parse(in);
 
             assertThat(data.rho()).isEqualByComparingTo(new BigDecimal("0.003"));
@@ -191,7 +194,7 @@ class ShelleyGenesisParserTest {
                 }
                 """.formatted(poolHash, poolHash, rewardHash, stakeHash, poolHash);
 
-        try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+        try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
             ShelleyGenesisData data = ShelleyGenesisParser.parse(in);
 
             assertThat(data.bootstrap().poolDeposit()).isEqualTo(BigInteger.valueOf(500_000_000));
@@ -252,13 +255,41 @@ class ShelleyGenesisParserTest {
                 }
                 """.formatted(poolHash, poolHash, rewardHash, stakeHash, poolHash);
 
-        try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+        try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
             ShelleyGenesisData data = ShelleyGenesisParser.parse(in);
 
             assertThat(data.bootstrap().pools()).hasSize(1);
             assertThat(data.bootstrap().pools().get(0).poolHash()).isEqualTo(poolHash);
             assertThat(data.bootstrap().pools().get(0).rewardAccount()).isEqualTo("e0" + rewardHash);
             assertThat(data.bootstrap().delegations().get(0).poolHash()).isEqualTo(poolHash);
+
+            var mapper = new ObjectMapper();
+            var root = (ObjectNode) mapper.readTree(json);
+            var staking = (ObjectNode) root.get("staking");
+            var extra = root.putObject("extraConfig");
+            extra.putObject("stakePools").set("data", staking.remove("pools"));
+            extra.putObject("stakeCredentials").set("data", staking.remove("stake"));
+            var embedded = ShelleyGenesisParser.parse(new ByteArrayInputStream(mapper.writeValueAsBytes(root)));
+            assertThat(embedded.bootstrap()).isEqualTo(data.bootstrap());
+
+            staking.set("pools", extra.get("stakePools").get("data"));
+            assertThatThrownBy(() -> ShelleyGenesisParser.parse(new ByteArrayInputStream(mapper.writeValueAsBytes(root))))
+                    .hasMessageContaining("both staking.pools and extraConfig.stakePools");
+            staking.remove("pools");
+            staking.set("stake", extra.get("stakeCredentials").get("data"));
+            assertThatThrownBy(() -> ShelleyGenesisParser.parse(new ByteArrayInputStream(mapper.writeValueAsBytes(root))))
+                    .hasMessageContaining("both staking.stake and extraConfig.stakeCredentials");
+        }
+    }
+
+    @Test
+    void rejectUnresolvedStakeInjections() {
+        for (String name : new String[]{"stakePools", "stakeCredentials"}) {
+            var json = """
+                    {"extraConfig":{"%s":{"file":"unresolved.json"}}}
+                    """.formatted(name);
+            assertThatThrownBy(() -> ShelleyGenesisParser.parse(new ByteArrayInputStream(json.getBytes())))
+                    .hasMessageContaining("extraConfig." + name + " file injection is not supported");
         }
     }
 
@@ -290,7 +321,7 @@ class ShelleyGenesisParserTest {
                 """.formatted(poolHash, "cc".repeat(28));
 
         assertThatThrownBy(() -> {
-            try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+            try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
                 ShelleyGenesisParser.parse(in);
             }
         }).isInstanceOf(IllegalArgumentException.class)
@@ -324,7 +355,7 @@ class ShelleyGenesisParserTest {
                 """.formatted(poolHash, poolHash);
 
         assertThatThrownBy(() -> {
-            try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+            try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
                 ShelleyGenesisParser.parse(in);
             }
         }).isInstanceOf(IllegalArgumentException.class)
@@ -359,7 +390,7 @@ class ShelleyGenesisParserTest {
                 """.formatted(poolHash, poolHash);
 
         assertThatThrownBy(() -> {
-            try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+            try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
                 ShelleyGenesisParser.parse(in);
             }
         }).isInstanceOf(IllegalArgumentException.class)
@@ -375,7 +406,7 @@ class ShelleyGenesisParserTest {
                   "maxLovelaceSupply": 45000000000000000
                 }
                 """;
-        try (InputStream in = new java.io.ByteArrayInputStream(json.getBytes())) {
+        try (InputStream in = new ByteArrayInputStream(json.getBytes())) {
             ShelleyGenesisData data = ShelleyGenesisParser.parse(in);
 
             assertThat(data.bootstrap().hasStaking()).isFalse();

@@ -3,6 +3,7 @@ package org.yanoproject.ledger.rules.effects;
 import com.bloxbean.cardano.client.address.Address;
 import com.bloxbean.cardano.client.address.Credential;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.spec.UnitInterval;
 import com.bloxbean.cardano.client.transaction.spec.ProtocolParamUpdate;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
@@ -44,8 +45,10 @@ import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.junit.jupiter.api.Test;
 
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.TxIdentity;
+import org.yanoproject.ledger.rules.effects.LedgerChange.AccountBalanceDelta;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountRegistered;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountUnregistered;
 import org.yanoproject.ledger.rules.effects.LedgerChange.CommitteeHotAuthorized;
@@ -343,6 +346,33 @@ class TxEffectsDeriverTest {
         // computeDRepExpiry: 100 + 20 - 2 (GovCert.hs:294-306).
         assertThat(effects.changes()).containsExactly(
                 new DRepRegistered(d, DREP_DEPOSIT, EPOCH + DREP_ACTIVITY - 2));
+    }
+
+    @Test
+    void dijkstraDRepAnchorChangesOnlyOnRegistrationOrUpdate() {
+        var credential = keyCred(0x40);
+        var params = Fixtures.protocolParams();
+        var env = Fixtures.env(12);
+        var fold = IntraTxFold.start(TX_ID, base().build());
+        var original = new Anchor("https://example.org/first", new byte[32]);
+        var registration = new RegDRepCert(cred(0x40), DREP_DEPOSIT, original);
+        var conway = TxEffectsDeriver.certificateChanges(fold.current(), registration, params, env, Era.Conway);
+        assertThat(((DRepRegistered) conway.getFirst()).anchor()).isNull();
+        fold = fold.step(TxEffectsDeriver.certificateChanges(fold.current(), registration, params, env, Era.Dijkstra));
+        original.getAnchorDataHash()[0] = 1;
+        var first = new GovernanceAnchor("https://example.org/first", "00".repeat(32));
+        assertThat(fold.current().drep(credential).require("registered").anchor()).isEqualTo(first);
+        fold = fold.step(List.of(new DRepActivityUpdated(credential, 200L)));
+        assertThat(fold.current().drep(credential).require("voted").anchor()).isEqualTo(first);
+
+        var replacement = new Anchor("https://example.org/second", HexUtil.decodeHexString("ab".repeat(32)));
+        fold = fold.step(TxEffectsDeriver.certificateChanges(fold.current(),
+                new UpdateDRepCert(cred(0x40), replacement), params, env, Era.Dijkstra));
+        assertThat(fold.current().drep(credential).require("updated").anchor())
+                .isEqualTo(new GovernanceAnchor("https://example.org/second", "ab".repeat(32)));
+        fold = fold.step(TxEffectsDeriver.certificateChanges(fold.current(),
+                new UpdateDRepCert(cred(0x40), null), params, env, Era.Dijkstra));
+        assertThat(fold.current().drep(credential).require("cleared").anchor()).isNull();
     }
 
     @Test
@@ -716,6 +746,7 @@ class TxEffectsDeriverTest {
                 case AccountUnregistered x -> t.accounts().add(x.credential());
                 case StakeDelegated x -> t.accounts().add(x.credential());
                 case VoteDelegated x -> t.accounts().add(x.credential());
+                case AccountBalanceDelta x -> t.accounts().add(x.credential());
                 case RewardWithdrawn x -> t.accounts().add(x.credential());
                 case PoolRegistered x -> {
                     t.pools().add(x.pool());

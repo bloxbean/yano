@@ -10,6 +10,12 @@ public interface HeaderValidator {
 
     HeaderValidationSnapshot snapshot();
 
+    default boolean requiresNonceForecast() {
+        String level = snapshot().level();
+        return HeaderValidationPipeline.PROFILE_PRAOS_LEDGER.equals(level)
+                || HeaderValidationPipeline.PROFILE_PRAOS_LITE.equals(level);
+    }
+
     static HeaderValidator none() {
         return new HeaderValidator() {
             @Override

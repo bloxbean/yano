@@ -41,6 +41,7 @@ Examples:
   ./yano.sh start:preview
   ./yano.sh start:sanchonet
   ./yano.sh start:devnet
+  ./yano.sh start:devnet-dijkstra
   BLOCKFROST_API_KEY=... ./yano.sh start:preprod,bootstrap
   ./yano.sh start:preprod,pruned
   YANO_FILTERS_UTXO_ADDRESSES=addr_test1... \
@@ -114,6 +115,12 @@ reject_profile_pair() {
 validate_profile_compatibility() {
     reject_profile_pair bootstrap devnet \
         "bootstrap partial state cannot produce blocks"
+    reject_profile_pair bootstrap devnet-dijkstra \
+        "bootstrap partial state cannot produce blocks"
+    reject_profile_pair devnet devnet-dijkstra \
+        "choose one devnet era and its database"
+    reject_profile_pair devnet-slotleader devnet-dijkstra \
+        "Dijkstra devnet uses a single producer"
     reject_profile_pair bootstrap devnet-slotleader \
         "bootstrap partial state cannot produce blocks"
     reject_profile_pair bootstrap projection \

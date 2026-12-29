@@ -1,0 +1,82 @@
+diff --git a/libs/cardano-ledger-conformance/cardano-ledger-conformance.cabal b/libs/cardano-ledger-conformance/cardano-ledger-conformance.cabal
+index 2a03fe5d90..5bc6161b23 100644
+--- a/libs/cardano-ledger-conformance/cardano-ledger-conformance.cabal
++++ b/libs/cardano-ledger-conformance/cardano-ledger-conformance.cabal
+@@ -163,7 +163,8 @@ test-suite tests
+   build-depends:
+     base >=4.18 && <5,
+     cardano-ledger-allegra:testlib,
+-    cardano-ledger-alonzo:testlib,
++    cardano-ledger-alonzo:{cardano-ledger-alonzo, testlib},
++    plutus-ledger-api,
+     cardano-ledger-babbage:testlib,
+     cardano-ledger-conformance,
+     cardano-ledger-conway:{cardano-ledger-conway, testlib},
+diff --git a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs
+index 20c81c6805..5bcbec96e3 100644
+--- a/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs
++++ b/libs/cardano-ledger-conformance/test/Test/Cardano/Ledger/Conformance/Imp/Dijkstra.hs
+@@ -4,6 +4,17 @@
+
+ module Test.Cardano.Ledger.Conformance.Imp.Dijkstra (spec) where
+
++import Cardano.Ledger.Core (EraRule)
++import Data.List.NonEmpty (NonEmpty)
++import Cardano.Ledger.Alonzo.UTxO (plutusScriptsWithContextStAnnTx)
++import Cardano.Ledger.Plutus.Evaluate (PlutusWithContext (..), evaluatePlutusWithContext, pwcScriptHash)
++import Cardano.Ledger.Plutus.Language (plutusLanguage)
++import Cardano.Ledger.Plutus.TxInfo (exBudgetToExUnits)
++import Control.State.Transition (Event, PredicateFailure, State, TRC (..))
++import PlutusLedgerApi.Common qualified as P
++import Test.Cardano.Ledger.Conformance.ExecSpecRule.Core (dumpCbor)
++import UnliftIO.Directory (listDirectory)
++import UnliftIO.Environment (lookupEnv)
+ import Cardano.Ledger.BaseTypes
+ import Cardano.Ledger.Dijkstra (DijkstraEra)
+ import Test.Cardano.Ledger.Allegra.Imp.UtxoSpec qualified as AllegraUTXO
+@@ -66,7 +77,7 @@ spec = do
+     withImpInit @(LedgerSpec DijkstraEra) $
+       modifyImpInitProtVer @DijkstraEra (natVersion @12) $
+         enableImpInitRunningInConformance $ do
+-          modifyImpInitPostSubmitTxHook (submitTxConformanceHook True) $ do
++          modifyImpInitPostSubmitTxHook (captureScripts True) $ do
+             modifyImpInitPostEpochBoundaryHook (epochBoundaryConformanceHook True) $ do
+               CERT.spec
+
+@@ -130,7 +141,7 @@ spec = do
+   describe "Implementation" $
+     withImpInit @(LedgerSpec DijkstraEra) $
+       modifyImpInitProtVer @DijkstraEra (natVersion @12) $
+-        modifyImpInitPostSubmitTxHook (submitTxConformanceHook False) $
++        modifyImpInitPostSubmitTxHook (captureScripts False) $
+           modifyImpInitPostEpochBoundaryHook (epochBoundaryConformanceHook False) $ do
+             ImplBbody.spec
+             ImplEb.spec
+@@ -140,3 +151,27 @@ spec = do
+             ImplSnap.spec
+             ImplUtxos.spec
+             POOL.dijkstraOnlySpec
++
++-- Re-evaluate the scripts collected by the ledger in verbose mode, with the
++-- original arguments and limits. Keep the existing formal hook and verdict.
++captureScripts ::
++  Bool ->
++  Globals ->
++  TRC (EraRule "LEDGER" DijkstraEra) ->
++  Either
++    (NonEmpty (PredicateFailure (EraRule "LEDGER" DijkstraEra)))
++    (State (EraRule "LEDGER" DijkstraEra), [Event (EraRule "LEDGER" DijkstraEra)]) ->
++  ImpTestM DijkstraEra ()
++captureScripts checkFormal globals trc@(TRC (_, _, tx)) result = do
++  submitTxConformanceHook checkFormal globals trc result
++  destination <- lookupEnv "YANO_IMP_DIR"
++  case (destination, plutusScriptsWithContextStAnnTx @DijkstraEra tx) of
++    (Just root, Right scripts) | not (null scripts) -> do
++      entries <- listDirectory root
++      let path = root <> "/" <> show (length entries - 1)
++      forM_ (zip [0 :: Int ..] scripts) $ \(i, pwc@(PlutusWithContext _ script args limit _)) -> do
++        let (logs, outcome) = evaluatePlutusWithContext P.Verbose pwc
++            used = either (const Nothing) exBudgetToExUnits outcome
++        dumpCbor @DijkstraEra path (pwcScriptHash pwc, plutusLanguage script, args) ("args-" <> show i)
++        dumpCbor @DijkstraEra path (limit, logs, used) ("result-" <> show i)
++    _ -> pure ()

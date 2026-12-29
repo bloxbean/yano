@@ -62,8 +62,8 @@ public final class EraProviderImpl implements EraProvider {
                 minEraValue = era.getValue();
             }
         }
-        // Also scan beyond the enum for future eras (e.g., Dijkstra = 8+)
-        for (int ev = Era.Conway.getValue() + 1; ev <= 10; ev++) {
+        // Also scan beyond the enum for future eras
+        for (int ev = Era.Dijkstra.getValue() + 1; ev <= 10; ev++) {
             var slot = eraMetadataStore.getEraStartSlot(ev);
             if (slot.isPresent() && slot.getAsLong() < minSlot) {
                 minSlot = slot.getAsLong();

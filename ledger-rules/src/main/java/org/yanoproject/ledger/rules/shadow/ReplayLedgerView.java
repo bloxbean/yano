@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.shadow;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.Lookup;
@@ -15,6 +16,7 @@ import org.yanoproject.ledger.rules.view.model.EnactedRoots;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -61,6 +63,11 @@ public final class ReplayLedgerView implements LedgerView {
     @Override
     public Lookup<PoolState> pool(PoolId poolId) {
         return answer(RecordingLedgerView.POOL, poolId.hashHex());
+    }
+
+    @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        return answer(RecordingLedgerView.POOL_KEYS, "");
     }
 
     @Override
@@ -121,6 +128,11 @@ public final class ReplayLedgerView implements LedgerView {
     @Override
     public Lookup<BigInteger> treasury() {
         return answer(RecordingLedgerView.TREASURY, "");
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return answer(RecordingLedgerView.REFERENCE_SCRIPTS, "");
     }
 
     @Override

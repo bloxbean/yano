@@ -44,3 +44,11 @@ package or bundle id. Application-ledger code, its tests, QA and docs belong in
 `bloxbean/yano-x`. `./gradlew verifyNoYanoXDependency`, part of `check`, enforces
 this; outside `adr/`, `docs/`, `www/`, the top-level `README.md` and this section,
 the token scan rejects both strings.
+
+# Ledger conformance maintenance
+
+During Dijkstra rule work, at ledger pin changes and before release qualification,
+[review the upstream Haskell tests](ledger-conformance/docs/dijkstra-imp.md#review-procedure)
+for new, changed, skipped or missing cases. Record the revision and coverage gaps in
+[#239](https://github.com/bloxbean/yano/issues/239) and add regression cases.
+Keep manual ports distinct from Haskell exports. Check Amaru and PRAGMA corpus pins separately.

@@ -611,6 +611,8 @@ public final class YanoPropertyKeys {
         public static final String SHELLEY_FILE = "yano.genesis.shelley-genesis-file";
         public static final String BYRON_FILE = "yano.genesis.byron-genesis-file";
         public static final String ALONZO_FILE = "yano.genesis.alonzo-genesis-file";
+        public static final String DIJKSTRA_FILE = "yano.genesis.dijkstra-genesis-file";
+        public static final String DIJKSTRA_HASH = "yano.genesis.dijkstra-genesis-hash";
         public static final String CONWAY_FILE = "yano.genesis.conway-genesis-file";
         public static final String SHELLEY_HASH = "yano.genesis.shelley-genesis-hash";
         public static final String PROTOCOL_PARAMETERS_FILE =

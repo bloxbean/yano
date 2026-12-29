@@ -1,6 +1,6 @@
 package org.yanoproject.ledger.rules.conway.gov;
 
-import org.yanoproject.ledger.rules.conway.TransitionContext;
+import org.yanoproject.ledger.rules.conway.gov.GovSubject.TransitionContext;
 import org.yanoproject.ledger.rules.conway.certs.CertState;
 import org.yanoproject.ledger.rules.conway.tx.RawProposal;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
@@ -23,7 +23,7 @@ public final class ProposalSubject {
         this.gov = Objects.requireNonNull(gov, "gov");
         this.proposal = Objects.requireNonNull(proposal, "proposal");
         this.id = Objects.requireNonNull(id, "id");
-        this.network = CertState.network(gov.ctx());
+        this.network = CertState.network(gov.ctx().env());
     }
 
     public GovSubject gov() {

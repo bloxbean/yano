@@ -8,6 +8,7 @@ dependencies {
     api libs.cardano.client.core
     implementation libs.cardano.client.address
     implementation libs.cardano.client.common
+    implementation libs.blst.java
     implementation libs.cardano.client.crypto
     implementation libs.cardano.client.governance
 

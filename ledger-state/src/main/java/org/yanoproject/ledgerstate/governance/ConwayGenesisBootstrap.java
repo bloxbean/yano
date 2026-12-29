@@ -1,7 +1,7 @@
 package org.yanoproject.ledgerstate.governance;
 
 import org.yanoproject.ledgerstate.DefaultAccountStateStore.DeltaOp;
-import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
+import org.yanoproject.ledgerstate.governance.ratification.EnactmentProcessor;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.rocksdb.RocksDBException;
@@ -108,8 +108,9 @@ public class ConwayGenesisBootstrap {
                     hash = key;
                 }
 
-                // Store committee member with genesis expiry — no hot key yet
-                CommitteeMemberRecord record = CommitteeMemberRecord.noHotKey(expiryEpoch);
+                // On direct starts, epoch-zero certificates can precede this first boundary.
+                var existing = governanceStore.getCommitteeMember(credType, hash);
+                var record = EnactmentProcessor.enactedMemberRecord(existing.orElse(null), expiryEpoch);
                 governanceStore.storeCommitteeMember(credType, hash, record, batch, deltaOps);
                 count++;
                 log.debug("Genesis committee member: credType={}, hash={}..., expiry={}",

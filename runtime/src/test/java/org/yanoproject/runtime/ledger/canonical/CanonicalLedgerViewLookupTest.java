@@ -16,6 +16,7 @@ import com.bloxbean.cardano.yaci.core.model.certs.StakeCredType;
 import com.bloxbean.cardano.yaci.core.model.certs.StakeCredential;
 import com.bloxbean.cardano.yaci.core.model.certs.UnregCert;
 import com.bloxbean.cardano.yaci.core.model.certs.VoteDelegCert;
+import com.bloxbean.cardano.yaci.core.model.governance.Anchor;
 import com.bloxbean.cardano.yaci.core.model.governance.Drep;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import com.bloxbean.cardano.yaci.core.model.governance.actions.InfoAction;
@@ -31,8 +32,11 @@ import org.rocksdb.WriteBatch;
 import org.rocksdb.WriteOptions;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.events.EpochTransitionEvent;
+import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.shadow.ViewReadCodec;
 import org.yanoproject.ledger.rules.view.Lookup;
+import org.yanoproject.ledger.rules.view.RecordingLedgerView;
 import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
@@ -51,6 +55,7 @@ import org.yanoproject.ledgerstate.governance.GovernanceStateStore;
 import org.yanoproject.ledgerstate.governance.model.CommitteeMemberRecord;
 import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
 import org.yanoproject.runtime.blockproducer.BlockProducerHelper;
+import org.yanoproject.runtime.blockproducer.ProtocolParamsMapper;
 import org.yanoproject.runtime.utxo.UtxoTestRecords;
 
 import java.math.BigInteger;
@@ -96,6 +101,36 @@ class CanonicalLedgerViewLookupTest {
         if (stores != null) {
             stores.close();
         }
+    }
+
+    @Test
+    void dijkstraKeepsActiveAndPendingRegistrationCertificatesUntilTheNextEpoch() {
+        open(true);
+        setTip(11);
+        applyRegistration(10, VRF_1, "61");
+        applyRegistration(11, VRF_2, "62");
+
+        PoolState pool = read(v -> v.pool(new PoolId(POOL))).require("pool");
+        assertThat(pool.params().getVrfKeyHash()).isEqualTo(HexUtil.decodeHexString(VRF_1));
+        assertThat(pool.params().getPoolMetadataUrl()).isEqualTo("a");
+        assertThat(pool.futureParams().getVrfKeyHash()).isEqualTo(HexUtil.decodeHexString(VRF_2));
+        assertThat(pool.futureParams().getPoolMetadataUrl()).isEqualTo("b");
+
+        setTip(12);
+        PoolState promoted = read(v -> v.pool(new PoolId(POOL))).require("pool");
+        assertThat(promoted.params()).isEqualTo(pool.futureParams());
+        assertThat(promoted.futureParams()).isNull();
+    }
+
+    private void applyRegistration(int epoch, String vrf, String url) {
+        long number = ++blockNumber;
+        String cert = "8b03581c" + POOL + "5820" + vrf + "f6011a1443fd00d81e820001581de0" + CRED
+                + "d9010281581c" + CRED + "808261" + url + "5820" + TX;
+        var tx = TransactionBody.builder().txHash(String.format("%064x", number))
+                .cbor("a104d9010281" + cert).certificates(List.of(poolRegistration(vrf))).build();
+        var block = Block.builder().transactionBodies(List.of(tx)).build();
+        stores.gate.runWrite(() -> stores.accounts.applyBlock(
+                new BlockAppliedEvent(Era.Dijkstra, slot(epoch), number, "hash" + number, block)));
     }
 
     @Test
@@ -153,6 +188,24 @@ class CanonicalLedgerViewLookupTest {
         assertThat(state.deposit()).isEqualTo(BigInteger.valueOf(500));
         assertThat(state.expiryEpoch()).isEqualTo(10 + 20);  // epoch + drepActivity - dormant(0)
         assertThat(read(CanonicalLedgerView::dormantEpochs)).isEqualTo(Lookup.present(0L));
+    }
+
+    @Test
+    void dijkstraSnapshotRetainsExistingDRepAnchorThroughShadowReplay() throws Exception {
+        var params = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(
+                "{\"protocol_major_ver\": 12, \"protocol_minor_ver\": 0}", 10);
+        stores = new CanonicalTestStores(tempDir, true, epoch -> Optional.of(params));
+        setTip(10);
+        var anchor = new GovernanceAnchor("https://example.org/drep", "ab".repeat(32));
+        apply(slot(10), RegDrepCert.builder()
+                .drepCredential(Credential.builder().type(StakeCredType.ADDR_KEYHASH).hash(DREP).build())
+                .anchor(new Anchor(anchor.url(), anchor.dataHash()))
+                .coin(BigInteger.valueOf(500)).build());
+        var credential = CredentialKey.key(DREP);
+        var drep = read(v -> v.drep(credential));
+        assertThat(drep.require("drep").anchor()).isEqualTo(anchor);
+        var recorded = new RecordingLedgerView.Read(RecordingLedgerView.DREP, credential.toString(), drep);
+        assertThat(ViewReadCodec.decode(ViewReadCodec.encode(recorded)).result()).isEqualTo(drep);
     }
 
     @Test
@@ -366,6 +419,9 @@ class CanonicalLedgerViewLookupTest {
         // Re-registration in the ledger epoch: VRF_1 stays active, VRF_2 is the future VRF.
         apply(slot(11), poolRegistration(VRF_2));
         assertThat(read(v -> v.poolByVrfKeyHash(VRF_1))).isEqualTo(Lookup.present(new PoolId(POOL)));
+        var keys = read(v -> v.poolRegistrationKeys()).require("pool keys").get(new PoolId(POOL));
+        assertThat(keys.activeVrf()).isEqualTo(VRF_1);
+        assertThat(keys.pendingVrf()).isEqualTo(VRF_2);
         assertThat(read(v -> v.poolByVrfKeyHash(VRF_2.toUpperCase(Locale.ROOT))))
                 .isEqualTo(Lookup.present(new PoolId(POOL)));
     }

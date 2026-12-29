@@ -57,8 +57,10 @@ class GovernanceEpochProcessorTest {
     @Test
     @DisplayName("Ratification active check uses previous epoch boundary semantics")
     void drepActiveForRatification_usesPreviousEpoch() {
-        assertThat(GovernanceEpochProcessor.isDRepActiveForRatification(961, 962)).isTrue();
-        assertThat(GovernanceEpochProcessor.isDRepActiveForRatification(960, 962)).isFalse();
+        assertThat(GovernanceEpochProcessor.isDRepActiveForRatification(961, 962, 10)).isTrue();
+        assertThat(GovernanceEpochProcessor.isDRepActiveForRatification(960, 962, 10)).isFalse();
+        assertThat(GovernanceEpochProcessor.isDRepActiveForRatification(961, 962, 12)).isFalse();
+        assertThat(GovernanceEpochProcessor.isDRepActiveForRatification(962, 962, 12)).isTrue();
     }
 
     @Test

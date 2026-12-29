@@ -7,6 +7,7 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.InfoAction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
@@ -71,6 +72,7 @@ class ShadowDumpBundleTest {
                 .guardrailScriptHash(hash28(0x24))
                 .dormantEpochs(3)
                 .treasury(BigInteger.valueOf(123_456))
+                .referenceScripts(new ReferenceScriptParams(7, 3, BigInteger.valueOf(4), BigInteger.valueOf(3)))
                 .protocolParams(protocolParams())
                 .build();
         RecordingLedgerView recording = new RecordingLedgerView(base);
@@ -79,6 +81,7 @@ class ShadowDumpBundleTest {
         recording.account(keyCred(0x20));
         recording.account(keyCred(0x2f));
         recording.pool(pool.id());
+        recording.poolRegistrationKeys();
         recording.poolByVrfKeyHash(hash32(0x11));
         recording.drep(keyCred(0x21));
         recording.committeeMemberByCold(keyCred(0x22));
@@ -91,6 +94,7 @@ class ShadowDumpBundleTest {
         recording.guardrailScriptHash();
         recording.dormantEpochs();
         recording.treasury();
+        recording.referenceScripts();
         recording.protocolParams();
 
         TxValidationOutcome admission = TxValidationOutcome.Invalid.of(
@@ -123,6 +127,7 @@ class ShadowDumpBundleTest {
         PoolState replayedPool = replay.pool(pool.id()).orElseThrowUnavailable().orElseThrow();
         assertThat(replayedPool.retiringEpoch()).isEqualTo(120L);
         assertThat(replayedPool.params().getCost()).isEqualTo(pool.params().getCost());
+        assertThat(replay.poolRegistrationKeys()).isEqualTo(base.poolRegistrationKeys());
         assertThat(replay.poolByVrfKeyHash(hash32(0x11))).isEqualTo(base.poolByVrfKeyHash(hash32(0x11)));
         assertThat(replay.drep(keyCred(0x21))).isEqualTo(base.drep(keyCred(0x21)));
         assertThat(replay.committeeMemberByCold(keyCred(0x22))).isEqualTo(base.committeeMemberByCold(keyCred(0x22)));
@@ -137,6 +142,7 @@ class ShadowDumpBundleTest {
         assertThat(replay.guardrailScriptHash()).isEqualTo(base.guardrailScriptHash());
         assertThat(replay.dormantEpochs()).isEqualTo(base.dormantEpochs());
         assertThat(replay.treasury()).isEqualTo(base.treasury());
+        assertThat(replay.referenceScripts()).isEqualTo(base.referenceScripts());
         assertThat(replay.protocolParams().orElseThrowUnavailable().orElseThrow().getKeyDeposit())
                 .isEqualTo(protocolParams().getKeyDeposit());
         // Anything not recorded fails closed.

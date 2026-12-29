@@ -1,0 +1,48 @@
+# Experimental single-producer PV12 devnet. Ordinary blocks only.
+# Start with:
+#   ./yano.sh start:devnet-dijkstra
+#
+# The included keys and operational certificate are development fixtures only.
+
+yano:
+  network: devnet-dijkstra
+  storage:
+    path: ./chainstate-devnet-dijkstra
+  history:
+    dir: ./history-devnet-dijkstra
+  validation:
+    engine: java-julc
+  auto-sync-start: true
+  dev-mode: true
+  client:
+    enabled: false
+  remote:
+    protocol-magic: 42
+  genesis:
+    shelley-genesis-file: config/network/devnet-dijkstra/shelley-genesis.json
+    shelley-genesis-hash: ""
+    byron-genesis-file: config/network/devnet-dijkstra/byron-genesis.json
+    alonzo-genesis-file: config/network/devnet/pv10/alonzo-genesis.json
+    conway-genesis-file: config/network/devnet/pv10/conway-genesis.json
+    dijkstra-genesis-file: config/network/devnet-dijkstra/dijkstra-genesis.json
+    protocol-parameters-file: ""
+  account-state:
+    enabled: true
+  epoch-snapshot:
+    amounts-enabled: true
+  adapot:
+    enabled: true
+  rewards:
+    enabled: true
+  epoch-params:
+    tracking-enabled: true
+  governance:
+    enabled: true
+  utxo:
+    enabled: true
+  block-producer:
+    enabled: true
+    vrf-skey-file: config/network/devnet/vrf.skey
+    kes-skey-file: config/network/devnet/kes.skey
+    opcert-file: config/network/devnet/opcert.cert
+    past-time-travel-slot-leader-mode: false

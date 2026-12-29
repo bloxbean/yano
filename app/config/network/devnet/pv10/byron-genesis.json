@@ -27,7 +27,7 @@
     "unlockStakeEpoch": "18446744073709551615"
   },
   "protocolConsts": {
-    "k": 60,
+    "k": 100,
     "protocolMagic": 42
   },
   "avvmDistr": {}

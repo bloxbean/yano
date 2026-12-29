@@ -1,0 +1,127 @@
+{
+  "historical": [
+    {
+      "scriptHash": "dccbf3ce540ae195fc4a14490b9b857489fc74368c662fb21c404828",
+      "memory": 1403556,
+      "steps": 546304181
+    },
+    {
+      "scriptHash": "b5d62530a3e7676212968962aed565ec66b8da1f53f2ab9bbbbfcb69",
+      "memory": 2011577,
+      "steps": 656160246
+    },
+    {
+      "scriptHash": "aeab85784097c6a249a39b767eacb98439205a70c9d8dc1de6fea25e",
+      "memory": 796749,
+      "steps": 292621312
+    },
+    {
+      "scriptHash": "7074e9a8d0038e6d83feda216c387ac945cd18c7e972e2fbae561922",
+      "memory": 795472,
+      "steps": 269199870
+    },
+    {
+      "scriptHash": "69de4abcbc229433cda0ad1525d57bbbd69c440e7ede14d09610febd",
+      "memory": 1395827,
+      "steps": 465785090
+    },
+    {
+      "scriptHash": "1178b68f197b5fb6ce626edda82722d01d05d0fe8f49d54aa0d5ec3b",
+      "memory": 2064880,
+      "steps": 781302157
+    },
+    {
+      "scriptHash": "d7f5a4cf8d68763d23dd7c80de1a066b0951759311ce2a3f86229549",
+      "memory": 928013,
+      "steps": 386111565
+    },
+    {
+      "scriptHash": "d7f5a4cf8d68763d23dd7c80de1a066b0951759311ce2a3f86229549",
+      "memory": 829245,
+      "steps": 343694211
+    },
+    {
+      "scriptHash": "d7f5a4cf8d68763d23dd7c80de1a066b0951759311ce2a3f86229549",
+      "memory": 863251,
+      "steps": 360137850
+    },
+    {
+      "scriptHash": "7074e9a8d0038e6d83feda216c387ac945cd18c7e972e2fbae561922",
+      "memory": 71825,
+      "steps": 26765741
+    },
+    {
+      "scriptHash": "7074e9a8d0038e6d83feda216c387ac945cd18c7e972e2fbae561922",
+      "memory": 68557,
+      "steps": 25817990
+    },
+    {
+      "scriptHash": "7074e9a8d0038e6d83feda216c387ac945cd18c7e972e2fbae561922",
+      "memory": 65289,
+      "steps": 24870239
+    },
+    {
+      "scriptHash": "7074e9a8d0038e6d83feda216c387ac945cd18c7e972e2fbae561922",
+      "memory": 62021,
+      "steps": 23922488
+    },
+    {
+      "scriptHash": "7074e9a8d0038e6d83feda216c387ac945cd18c7e972e2fbae561922",
+      "memory": 58753,
+      "steps": 22974737
+    },
+    {
+      "scriptHash": "d7f5a4cf8d68763d23dd7c80de1a066b0951759311ce2a3f86229549",
+      "memory": 769089,
+      "steps": 321657168
+    },
+    {
+      "scriptHash": "d7f5a4cf8d68763d23dd7c80de1a066b0951759311ce2a3f86229549",
+      "memory": 803095,
+      "steps": 338100807
+    },
+    {
+      "scriptHash": "d7f5a4cf8d68763d23dd7c80de1a066b0951759311ce2a3f86229549",
+      "memory": 705591,
+      "steps": 296090110
+    }
+  ],
+  "mint": [
+    {
+      "language": 1,
+      "cborHex": "83a400d901028182582051e9702b4785856ee6b01c4a2ef1b03ec77bc14862bf487c75cf8f161cadb1f1080180020009a1581c789824bb4bcdc53d96c9114a9aec50149eb0ec7198d292c172556ec1a14001a203d9010281474601000022498105a18201008207821a00d59f801b00000002540be400f6",
+      "expected": {
+        "scriptHash": "789824bb4bcdc53d96c9114a9aec50149eb0ec7198d292c172556ec1",
+        "memory": 800,
+        "steps": 112100
+      }
+    },
+    {
+      "language": 2,
+      "cborHex": "83a400d901028182582051e9702b4785856ee6b01c4a2ef1b03ec77bc14862bf487c75cf8f161cadb1f1080180020009a1581c919d4c2c9455016289341b1a14dedf697687af31751170d56a31466ea14001a206d9010281474601000022498105a18201008207821a00d59f801b00000002540be400f6",
+      "expected": {
+        "scriptHash": "919d4c2c9455016289341b1a14dedf697687af31751170d56a31466e",
+        "memory": 800,
+        "steps": 112100
+      }
+    },
+    {
+      "language": 3,
+      "cborHex": "83a400d901028182582051e9702b4785856ee6b01c4a2ef1b03ec77bc14862bf487c75cf8f161cadb1f1080180020009a1581c2e6e936dd39a842f5de77979b099109fee0df6f101e390488bb0a648a14001a207d90102814645010200249905a18201008207821a00d59f801b00000002540be400f6",
+      "expected": {
+        "scriptHash": "2e6e936dd39a842f5de77979b099109fee0df6f101e390488bb0a648",
+        "memory": 500,
+        "steps": 64100
+      }
+    },
+    {
+      "language": 4,
+      "cborHex": "83a400d901028182582051e9702b4785856ee6b01c4a2ef1b03ec77bc14862bf487c75cf8f161cadb1f1080180020009a1581cba0ca892c35aeb110ea3e125f5feded76ca7c84246ee9dd7581e86b6a14001a208d90102814645010200249905a18201008207821a00d59f801b00000002540be400f6",
+      "expected": {
+        "scriptHash": "ba0ca892c35aeb110ea3e125f5feded76ca7c84246ee9dd7581e86b6",
+        "memory": 500,
+        "steps": 64100
+      }
+    }
+  ]
+}

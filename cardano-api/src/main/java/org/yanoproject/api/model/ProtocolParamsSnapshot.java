@@ -1,5 +1,7 @@
 package org.yanoproject.api.model;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.LinkedHashMap;
@@ -64,7 +66,40 @@ public record ProtocolParamsSnapshot(
         BigInteger govActionDeposit,
         BigInteger drepDeposit,
         Integer drepActivity,
-        BigDecimal minFeeRefScriptCostPerByte) {
+        BigDecimal minFeeRefScriptCostPerByte,
+        @JsonInclude(JsonInclude.Include.NON_NULL) ReferenceScriptParams referenceScripts) {
+    /** Public constructor for snapshots through Conway. */
+    public ProtocolParamsSnapshot(
+            int epoch, Integer minFeeA, Integer minFeeB, Integer maxBlockSize, Integer maxTxSize,
+            Integer maxBlockHeaderSize, BigInteger keyDeposit, BigInteger poolDeposit, Integer eMax,
+            Integer nOpt, BigDecimal a0, BigDecimal rho, BigDecimal tau, BigDecimal decentralisationParam,
+            String extraEntropy, Integer protocolMajorVer, Integer protocolMinorVer, BigInteger minUtxo,
+            BigInteger minPoolCost, String nonce, Map<String, LinkedHashMap<String, Long>> costModels,
+            Map<String, List<Long>> costModelsRaw, BigDecimal priceMem, BigDecimal priceStep,
+            BigInteger maxTxExMem, BigInteger maxTxExSteps, BigInteger maxBlockExMem,
+            BigInteger maxBlockExSteps, BigInteger maxValSize, Integer collateralPercent,
+            Integer maxCollateralInputs, BigInteger coinsPerUtxoSize, BigInteger coinsPerUtxoWord,
+            BigDecimal pvtMotionNoConfidence, BigDecimal pvtCommitteeNormal,
+            BigDecimal pvtCommitteeNoConfidence, BigDecimal pvtHardForkInitiation,
+            BigDecimal pvtPPSecurityGroup, BigDecimal dvtMotionNoConfidence, BigDecimal dvtCommitteeNormal,
+            BigDecimal dvtCommitteeNoConfidence, BigDecimal dvtUpdateToConstitution,
+            BigDecimal dvtHardForkInitiation, BigDecimal dvtPPNetworkGroup, BigDecimal dvtPPEconomicGroup,
+            BigDecimal dvtPPTechnicalGroup, BigDecimal dvtPPGovGroup, BigDecimal dvtTreasuryWithdrawal,
+            Integer committeeMinSize, Integer committeeMaxTermLength, Integer govActionLifetime,
+            BigInteger govActionDeposit, BigInteger drepDeposit, Integer drepActivity,
+            BigDecimal minFeeRefScriptCostPerByte) {
+        this(
+            epoch, minFeeA, minFeeB, maxBlockSize, maxTxSize, maxBlockHeaderSize, keyDeposit, poolDeposit,
+            eMax, nOpt, a0, rho, tau, decentralisationParam, extraEntropy, protocolMajorVer, protocolMinorVer,
+            minUtxo, minPoolCost, nonce, costModels, costModelsRaw, priceMem, priceStep, maxTxExMem,
+            maxTxExSteps, maxBlockExMem, maxBlockExSteps, maxValSize, collateralPercent, maxCollateralInputs,
+            coinsPerUtxoSize, coinsPerUtxoWord, pvtMotionNoConfidence, pvtCommitteeNormal,
+            pvtCommitteeNoConfidence, pvtHardForkInitiation, pvtPPSecurityGroup, dvtMotionNoConfidence,
+            dvtCommitteeNormal, dvtCommitteeNoConfidence, dvtUpdateToConstitution, dvtHardForkInitiation,
+            dvtPPNetworkGroup, dvtPPEconomicGroup, dvtPPTechnicalGroup, dvtPPGovGroup, dvtTreasuryWithdrawal,
+            committeeMinSize, committeeMaxTermLength, govActionLifetime, govActionDeposit, drepDeposit,
+            drepActivity, minFeeRefScriptCostPerByte, null);
+    }
 
     public ProtocolParamsSnapshot withEpoch(int epoch) {
         return new ProtocolParamsSnapshot(
@@ -122,6 +157,6 @@ public record ProtocolParamsSnapshot(
                 govActionDeposit,
                 drepDeposit,
                 drepActivity,
-                minFeeRefScriptCostPerByte);
+                minFeeRefScriptCostPerByte, referenceScripts);
     }
 }

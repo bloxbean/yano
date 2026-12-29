@@ -1,5 +1,7 @@
 package org.yanoproject.ledger.conformance.blueprint;
 
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.effects.LedgerChange;
 import org.yanoproject.ledger.rules.effects.TxEffects;
@@ -10,16 +12,19 @@ import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
 import org.yanoproject.ledger.rules.view.model.CredentialKey;
 import org.yanoproject.ledger.rules.view.model.DRepState;
+import org.yanoproject.ledger.rules.view.model.DRepTarget;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
-import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -35,9 +40,11 @@ import java.util.function.Function;
  * committee state (hot keys, resignations, terms) and the proposals (ids in order, epochs, deposit, type, parent).
  * Keys come from both sides: the final state's, the initial state's and every key an applied transaction touched.</p>
  *
- * <p><b>Not compared</b>, so a match is not full-state equality: the votes on proposals, proposal payloads beyond
- * type and parent (and their return addresses and anchors), DRep anchors and delegator sets, pool parameter bodies
- * beyond {@link #poolSummary} (pledge, cost, margin, owners, relays, metadata, reward account), the committee threshold,
+ * <p>The Dijkstra replay also checks inline datum bytes, proposal action bytes, return accounts, changed parameter keys
+ * and active and pending pool terms, plus proposal and DRep anchors.
+ * It compares pool and DRep delegator sets with the resulting accounts.
+ * Its caller checks votes and pot deltas separately.
+ * <p>Outside this comparison are Conway anchors, the committee threshold,
  * the constitution anchor, the deposit, fee and donation totals, the stake distribution and snapshots (the Java rules
  * do not read these, and the view model does not hold them), and the treasury, the enacted roots and the dormant-epoch
  * count (the rules read them, but only an epoch boundary changes them, and a compared vector crosses none).</p>
@@ -68,6 +75,7 @@ final class FinalStateCheck {
                     case LedgerChange.StakeDelegated c -> accounts.add(c.credential());
                     case LedgerChange.VoteDelegated c -> accounts.add(c.credential());
                     case LedgerChange.RewardWithdrawn c -> accounts.add(c.credential());
+                    case LedgerChange.AccountBalanceDelta c -> accounts.add(c.credential());
                     case LedgerChange.PoolRegistered c -> pools.add(c.pool());
                     case LedgerChange.PoolReregistered c -> pools.add(c.pool());
                     case LedgerChange.PoolRetirementScheduled c -> pools.add(c.pool());
@@ -88,19 +96,32 @@ final class FinalStateCheck {
     }
 
     /** @return the differences between Haskell's final state and the harness's (empty when they agree) */
-    static List<String> compare(NewEpochStateDecoder.Decoded expected, LedgerView actual, Touched touched) {
+    static List<String> compare(NewEpochStateDecoder.Decoded expected, LedgerView actual, Touched touched, Era era) {
         LedgerView haskell = expected.view();
         List<String> diffs = new ArrayList<>();
         Set<Outpoint> utxo = union(expected.keys().utxo(), touched.utxo);
         for (Outpoint op : utxo) {
             compare(diffs, "utxo " + op.txHash() + "#" + op.index(), haskell.utxo(op), actual.utxo(op),
-                    UtxoEntry::output);
+                    // UtxoEntry equality also checks the original inline datum bytes.
+                    entry -> era == Era.Dijkstra ? entry : entry.output());
         }
-        for (CredentialKey c : union(expected.keys().accounts(), touched.accounts)) {
-            compare(diffs, "account " + c, haskell.account(c), actual.account(c), Function.identity());
+        var accounts = union(expected.keys().accounts(), touched.accounts);
+        if (era == Era.Dijkstra) {
+            accounts.addAll(expected.poolDelegations().keySet());
+            accounts.addAll(expected.drepDelegations().keySet());
+        }
+        for (CredentialKey c : accounts) {
+            var account = actual.account(c);
+            compare(diffs, "account " + c, haskell.account(c), account, Function.identity());
+            if (era == Era.Dijkstra) {
+                compare(diffs, "pool delegator " + c, Lookup.ofNullable(expected.poolDelegations().get(c)),
+                        account.map(AccountState::delegatedPool), Function.identity());
+                compare(diffs, "DRep delegator " + c, Lookup.ofNullable(expected.drepDelegations().get(c)),
+                        account.map(AccountState::drepDelegation).map(DRepTarget::credential), Function.identity());
+            }
         }
         for (PoolId p : union(expected.keys().pools(), touched.pools)) {
-            compare(diffs, "pool " + p, haskell.pool(p), actual.pool(p), FinalStateCheck::poolSummary);
+            compare(diffs, "pool " + p, haskell.pool(p), actual.pool(p), pool -> poolSummary(pool, era == Era.Dijkstra));
         }
         for (CredentialKey d : union(expected.keys().dreps(), touched.dreps)) {
             compare(diffs, "drep " + d, haskell.drep(d), actual.drep(d), Function.identity());
@@ -134,14 +155,27 @@ final class FinalStateCheck {
         }
     }
 
-    private static Object poolSummary(PoolState p) {
-        return List.of(p.deposit(), p.vrfKeyHashHex(), String.valueOf(p.retiringEpoch()),
+    // W49 retains the active BLS key but discards its registration proof. PoolKeys covers
+    // the VRF and BLS keys. The remaining fields should survive registration and promotion.
+    static List<?> poolTerms(PoolRegistration params) {
+        if (params == null) return List.of();
+        return Arrays.asList(params.getPledge(), params.getCost(), params.getMargin(), params.getRewardAccount(),
+                params.getPoolOwners(), params.getRelays(), params.getPoolMetadataUrl(), params.getPoolMetadataHash());
+    }
+
+    private static Object poolSummary(PoolState p, boolean dijkstra) {
+        var summary = List.of(p.deposit(), PoolKeys.from(p, null), String.valueOf(p.retiringEpoch()),
                 p.futureParams() != null ? "future params" : "no future params");
+        return dijkstra ? List.of(summary, poolTerms(p.params()), poolTerms(p.futureParams())) : summary;
     }
 
     private static Object proposalSummary(ProposalState p) {
-        return List.of(p.type(), p.proposedEpoch(), p.expiresAfterEpoch(), p.deposit(),
+        var summary = List.of(p.type(), p.proposedEpoch(), p.expiresAfterEpoch(), p.deposit(),
                 String.valueOf(p.prevActionId()));
+        return p.sourceEra() == Era.Dijkstra
+                ? List.of(summary, p.returnAddress(), Optional.ofNullable(p.paramUpdateKeys()), p.originalActionHex(),
+                        Optional.ofNullable(p.anchor()))
+                : summary;
     }
 
     private static <T> Set<T> union(Set<T> a, Set<T> b) {

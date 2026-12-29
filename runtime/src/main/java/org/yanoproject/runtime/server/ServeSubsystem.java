@@ -1,31 +1,38 @@
 package org.yanoproject.runtime.server;
 
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.network.server.AgentFactory;
 import com.bloxbean.cardano.yaci.core.network.server.NodeServer;
-import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.VersionTable;
-import com.bloxbean.cardano.yaci.core.protocol.peersharing.PeerSharingServerAgent;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.messages.VersionTable;
 import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
+import com.bloxbean.cardano.yaci.core.protocol.peersharing.PeerSharingServerAgent;
 import com.bloxbean.cardano.yaci.core.protocol.txsubmission.TxSubmissionConfig;
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
-import org.yanoproject.runtime.handlers.YaciTxSubmissionHandler;
-import org.yanoproject.runtime.kernel.Subsystem;
-import org.yanoproject.runtime.kernel.SubsystemHealth;
+import org.slf4j.Logger;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.p2p.connection.RelayConnectionInfo;
 import org.yanoproject.p2p.connection.RelayConnectionManager;
 import org.yanoproject.p2p.governor.PeerStoreEntry;
 import org.yanoproject.p2p.peersharing.RelayPeerSharingProvider;
-import org.yanoproject.runtime.tx.TransactionAdmission;
 import org.yanoproject.p2p.tx.diffusion.TxDiffusion;
-import org.slf4j.Logger;
+import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.runtime.era.EraBoundary;
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
+import org.yanoproject.runtime.handlers.YaciTxSubmissionHandler;
+import org.yanoproject.runtime.kernel.Subsystem;
+import org.yanoproject.runtime.kernel.SubsystemHealth;
+import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
+import org.yanoproject.runtime.tx.TransactionAdmission;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongUnaryOperator;
 import java.util.function.Supplier;
 
 /**
@@ -33,10 +40,14 @@ import java.util.function.Supplier;
  */
 public final class ServeSubsystem implements Subsystem {
     private final boolean appOnly;
+    private final EraBoundary boundary;
+    private boolean requested;
     private final int serverPort;
     private final long protocolMagic;
     private final ChainState chainState;
     private final TransactionAdmission transactionAdmission;
+    private ProtocolParamUpdate leios;
+    private LongUnaryOperator slotToUnixTime;
     private final boolean blockProducerMode;
     private final Supplier<TxDiffusion> txDiffusionSupplier;
     private final boolean relayAutoDiscovery;
@@ -120,6 +131,7 @@ public final class ServeSubsystem implements Subsystem {
                            Supplier<List<PeerStoreEntry>> peerStoreSupplier,
                            RelayConnectionManager relayConnectionManager, Logger log, boolean appOnly) {
         this.appOnly = appOnly;
+        this.boundary = appOnly ? null : CanonicalStateGate.of(chainState).eraBoundary();
         this.serverPort = serverPort;
         this.protocolMagic = protocolMagic;
         this.chainState = appOnly ? null : Objects.requireNonNull(chainState, "chainState");
@@ -152,6 +164,25 @@ public final class ServeSubsystem implements Subsystem {
         this.appLayerAgentFactories = agentFactories != null ? List.copyOf(agentFactories) : List.of();
     }
 
+    /** Install only after checking genesis, storage and the validation engine, before opening the listener. */
+    public synchronized void configureLeios(DijkstraGenesis.Upgrade upgrade, LongUnaryOperator slotToUnixTime) {
+        if (running.get()) throw new IllegalStateException("Configure Leios before server startup");
+        this.slotToUnixTime = Objects.requireNonNull(slotToUnixTime);
+        leios = !appOnly && upgrade.dijkstraProfile(protocolMagic) != DijkstraProfile.DIJKSTRA_11_2
+                ? upgrade.parameters() : null;
+    }
+
+    static VersionTable supportedVersions(long magic, int peerSharing, boolean app) {
+        var table = app ? N2NVersionTableConstant.v11AndAboveWithAppLayer(magic, false, peerSharing, false)
+                : N2NVersionTableConstant.v11AndAbove(magic, false, peerSharing, false);
+        // A future Yaci default must not imply Yano can answer LeiosNotify/Fetch or V16 TxSubmission.
+        for (long version : List.copyOf(table.getVersionDataMap().keySet())) {
+            if (version > N2NVersionTableConstant.PROTOCOL_V15 && version < N2NVersionTableConstant.PROTOCOL_V100)
+                table.remove(version);
+        }
+        return table;
+    }
+
     private NodeServer createServer() {
         if (appOnly) {
             if (appLayerAgentFactories.isEmpty()) {
@@ -181,12 +212,20 @@ public final class ServeSubsystem implements Subsystem {
                     log);
             int peerSharing = relayAutoDiscovery ? 1 : 0;
             List<AgentFactory> appFactories = appLayerAgentFactories;
-            VersionTable versionTable = appFactories.isEmpty()
-                    ? N2NVersionTableConstant.v11AndAbove(protocolMagic, false, peerSharing, false)
-                    : N2NVersionTableConstant.v11AndAboveWithAppLayer(protocolMagic, false, peerSharing, false);
+            VersionTable versionTable = supportedVersions(protocolMagic, peerSharing, !appFactories.isEmpty());
             List<AgentFactory> agentFactories = new ArrayList<>();
             if (relayAutoDiscovery) {
                 agentFactories.add(() -> new PeerSharingServerAgent(peerSharingProvider::peers));
+            }
+            if (leios != null) {
+                var store = (EndorserStore) chainState;
+                // Each tagged transaction adds at most seven bytes. Each EB reference
+                // includes a 32-byte hash, so the references limit covers that overhead.
+                int refs = Math.addExact(Math.toIntExact(leios.getMaxEndorserBlockReferencesSize()), 16);
+                int txs = Math.addExact(Math.toIntExact(leios.getMaxEndorserBlockTxsSize()), refs);
+                agentFactories.add(() -> new LeiosNotifyResponder(store, Thread::startVirtualThread, refs, slotToUnixTime));
+                agentFactories.add(() -> new LeiosFetchResponder(store, Thread::startVirtualThread, refs, txs));
+                N2NVersionTableConstant.withV16(versionTable);
             }
             agentFactories.addAll(appFactories);
             if (!appFactories.isEmpty()) {
@@ -202,6 +241,14 @@ public final class ServeSubsystem implements Subsystem {
 
     @Override
     public synchronized void start() {
+        requested = true;
+        if (boundary != null) {
+            boundary.onReadinessChange(this::readinessChanged);
+            if (!boundary.ready()) {
+                log.warn("Cardano server paused: {}", boundary.reason());
+                return;
+            }
+        }
         if (running.get()) {
             return;
         }
@@ -273,7 +320,28 @@ public final class ServeSubsystem implements Subsystem {
         stopAndAwait(Duration.ofSeconds(10));
     }
 
+    private void readinessChanged() {
+        // No server join, bind or startup sleep on the ledger or rollback thread.
+        Thread.startVirtualThread(() -> {
+            synchronized (this) {
+                if (!requested) return;
+                if (boundary.ready()) {
+                    if (!running.get()) start();
+                } else {
+                    log.warn("Pausing Cardano server: {}", boundary.reason());
+                    shutdown(Duration.ofSeconds(10));
+                }
+            }
+        });
+    }
+
     public synchronized boolean stopAndAwait(Duration timeout) {
+        requested = false;
+        if (boundary != null) boundary.onReadinessChange(null);
+        return shutdown(timeout);
+    }
+
+    private boolean shutdown(Duration timeout) {
         boolean wasRunning = running.get();
         NodeServer server = nodeServer;
         Thread thread = serverThread;
@@ -316,7 +384,7 @@ public final class ServeSubsystem implements Subsystem {
     }
 
     public boolean isRunning() {
-        return running.get();
+        return running.get() && (boundary == null || boundary.ready());
     }
 
     public boolean isRelayAutoDiscoveryEnabled() {
@@ -332,7 +400,7 @@ public final class ServeSubsystem implements Subsystem {
     }
 
     public NodeServer server() {
-        return running.get() ? nodeServer : null;
+        return isRunning() ? nodeServer : null;
     }
 
     public boolean notifyNewDataAvailable() {
@@ -370,7 +438,8 @@ public final class ServeSubsystem implements Subsystem {
 
     @Override
     public SubsystemHealth health() {
-        return running.get()
+        if (boundary != null && !boundary.ready()) return SubsystemHealth.down(name(), boundary.reason());
+        return isRunning()
                 ? SubsystemHealth.up(name())
                 : SubsystemHealth.down(name(), "stopped");
     }
@@ -389,9 +458,7 @@ public final class ServeSubsystem implements Subsystem {
         } else if (blockProducerMode) {
             log.info("Server starting with empty chain state - block producer will create genesis block");
         } else {
-            log.error("CRITICAL: Server starting with empty chain state (no tip)");
-            log.error("Real Cardano nodes will not connect to an empty server");
-            log.error("Yano must sync some blockchain data first before serving");
+            log.info("ChainSync peers can intersect at origin and wait for the first block");
         }
     }
 }

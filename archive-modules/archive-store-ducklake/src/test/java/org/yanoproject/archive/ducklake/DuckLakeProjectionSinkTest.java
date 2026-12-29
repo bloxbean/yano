@@ -15,6 +15,7 @@ import org.yanoproject.archive.api.projection.ProjectionReceiptMismatchException
 import org.yanoproject.archive.api.projection.ProjectionRowBatch;
 import org.yanoproject.archive.api.projection.ProjectionSectionType;
 import org.yanoproject.archive.api.projection.ProjectionSinkException;
+import org.yanoproject.archive.core.projection.ForkProcess;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
@@ -31,6 +32,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -58,6 +60,10 @@ class DuckLakeProjectionSinkTest {
     }
 
     private DuckLakeProjectionSink open(String name) throws Exception {
+        return open(name, UUID.randomUUID());
+    }
+
+    private DuckLakeProjectionSink open(String name, UUID id) throws Exception {
         Path root = temp.resolve(name);
         Files.createDirectories(root);
         config = new DuckLakeArchiveConfig(root.resolve("catalog.sqlite"), root.resolve("data"),
@@ -65,7 +71,7 @@ class DuckLakeProjectionSinkTest {
                 Duration.ofHours(168), Duration.ofHours(24));
         // Opening the backend creates the archive tables the sink writes into.
         backend = DuckLakeHistoryArchiveBackend.openReadOnly(
-                new ArchiveIdentity(UUID.randomUUID(), "ducklake", 1, 1, "fixture-genesis"),
+                new ArchiveIdentity(id, "ducklake", 1, 1, "fixture-genesis"),
                 config, DuckDbManagerConfig.defaults(root.resolve("tmp")),
                 new PackagedDuckDbExtensionLoader(temp.resolve("extensions")));
         // Each sink owns its own manager and closes it, exactly as the provider arranges in
@@ -580,6 +586,44 @@ class DuckLakeProjectionSinkTest {
                         .completeRanges()).containsExactly(new BlockRange(0, 4));
                 assertThat(backend.findTransaction(read, new byte[32])).isPresent();
             }
+        }
+    }
+
+    private static final UUID PUBLICATION_ID = new UUID(0, 31396);
+
+    // Same transaction count as the certified Musashi block at 31,396. Rows are synthetic.
+    private static ProjectionRowBatch denseBatch(boolean interrupt) {
+        return batchWith(31396, 31396, () -> IntStream.range(0, 472).mapToObj(i -> {
+            if (interrupt && i == 236) Runtime.getRuntime().halt(71);
+            return i % 2 == 0 ? txRow(31396, i / 2) : inputRow(31396, i / 2);
+        }).iterator(), List.of());
+    }
+
+    public static void main(String[] args) throws Exception {
+        var worker = new DuckLakeProjectionSinkTest();
+        worker.temp = Path.of(args[0]).getParent();
+        try (var sink = worker.open("interrupted", PUBLICATION_ID)) {
+            assertThat(sink.receiptFor(31396)).isEmpty();
+            assertThat(worker.count("chain_transaction")).isZero();
+            assertThat(worker.count("transaction_inputs")).isZero();
+            sink.append(denseBatch(args[1].equals("streaming")), NO_ARTIFACTS);
+            Runtime.getRuntime().halt(72);
+        }
+    }
+
+    @Test
+    void publicationSurvivesHaltsBeforeAndAfterReceiptCommit() throws Exception {
+        var root = temp.resolve("interrupted");
+        ForkProcess.interrupt(getClass(), root, "streaming", 71);
+        ForkProcess.interrupt(getClass(), root, "receipt", 72);
+        try (var sink = open("interrupted", PUBLICATION_ID)) {
+            var receipt = sink.receiptFor(31396).orElseThrow();
+            assertThat(receipt.rowCounts()).containsEntry("chain_transaction", 236L)
+                    .containsEntry("transaction_inputs", 236L);
+            assertThat(sink.append(denseBatch(false), NO_ARTIFACTS)).isEqualTo(receipt);
+            assertThat(count("chain_transaction")).isEqualTo(236);
+            assertThat(count("transaction_inputs")).isEqualTo(236);
+            assertThat(count("projection_receipts")).isEqualTo(1);
         }
     }
 

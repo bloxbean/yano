@@ -269,7 +269,7 @@ public final class ShadowSyncValidator implements AutoCloseable {
             }
             SyncBlock block;
             try {
-                block = SyncBlock.parse(bytes);
+                block = SyncBlock.parse(bytes, com.bloxbean.cardano.client.spec.Era.Conway);
             } catch (IllegalArgumentException e) {
                 failed(job, txCount, e.getMessage());
                 return;

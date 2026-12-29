@@ -248,10 +248,17 @@ final class TickingGate {
         }
         Set<String> candidates = new TreeSet<>();
         view.committeeCandidates().require("candidates").forEach(c -> candidates.add(c.toString()));
+        // Pre-Conway snapshots have no constitution. Compare this specific expected
+        // absence while continuing to fail on every other unavailable read.
+        var guardrail = view.guardrailScriptHash();
+        String guardrailValue = protocolParams != null && protocolParams.protocolMajorVer() < 9
+                && guardrail instanceof Lookup.Unavailable<String> unavailable
+                && unavailable.reason().contains("no constitution is stored")
+                ? "pre-Conway" : describe(guardrail, Object::toString);
         return new Values(protocolParams, view.protocolParams().require("protocol parameters"),
                 view.activeProposals().require("proposals").stream().map(TickingGate::describeProposal).toList(),
                 proposals, view.enactedRoots().require("roots"), view.committeeMembers().require("committee"),
-                byCold, byHot, candidates, describe(view.guardrailScriptHash(), Object::toString), pools, vrfs,
+                byCold, byHot, candidates, guardrailValue, pools, vrfs,
                 dreps, drepExpiries);
     }
 

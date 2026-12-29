@@ -1,5 +1,6 @@
 package org.yanoproject.runtime;
 
+import org.yanoproject.runtime.chain.DijkstraFollower;
 import com.bloxbean.cardano.yaci.core.exception.BlockParseRuntimeException;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
@@ -38,6 +39,7 @@ import org.yanoproject.p2p.peer.PeerHealth;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.yanoproject.runtime.sync.validation.BodyValidationContext;
 import org.yanoproject.runtime.sync.validation.BodyValidationException;
+import org.yanoproject.runtime.sync.validation.DijkstraBody;
 import org.yanoproject.runtime.sync.validation.BodyValidationResult;
 import org.yanoproject.runtime.sync.validation.BodyValidator;
 import lombok.extern.slf4j.Slf4j;
@@ -398,7 +400,16 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
     /**
      * Check gap and fetch bodies if needed.
      */
+    // ChainSync first rolls back to the agreed intersection. A fetch against speculative
+    // headers before that rollback forces Yaci to abandon the whole connection.
+    private volatile boolean awaitingIntersection;
+
+    void intersectionApplied() {
+        awaitingIntersection = false;
+    }
+
     private void checkAndFetchBodies() {
+        if (awaitingIntersection) return;
         if (!peerClient.isRunning()) {
             if (log.isTraceEnabled()) {
                 log.trace("PeerClient not running, skipping gap check");
@@ -662,8 +673,30 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
         applyBlock(era, block, transactions);
     }
 
+    void recordAvailabilityStored(long slot, long blockNumber) {
+        recordBodyApplied(slot, blockNumber);
+        bodiesReceived.incrementAndGet();
+        totalBlocksFetched.incrementAndGet();
+    }
+
     public BlockApplyResult applyBlock(Era era, Block block, List<Transaction> transactions) {
-        // Store complete block and update tip
+        return applyBlock(era, block, transactions, null, List.of());
+    }
+
+    private DijkstraFollower dijkstra;
+
+    public void setDijkstraFollower(DijkstraFollower follower) {
+        if (follower != null && follower.chain() != chainState) throw new IllegalArgumentException("Wrong ledger");
+        dijkstra = follower;
+        awaitingIntersection = follower != null;
+    }
+
+    DijkstraFollower dijkstraFollower() {
+        return dijkstra;
+    }
+
+    BlockApplyResult applyBlock(Era era, Block block, List<Transaction> transactions,
+                               byte[] references, List<byte[]> endorsed) {
         if (block == null || block.getHeader() == null || block.getHeader().getHeaderBody() == null) {
             throw new RuntimeException("Received null or incomplete Shelley block");
         }
@@ -693,15 +726,6 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
                 return BlockApplyResult.SKIPPED_STALE;
             }
 
-            // Publish BlockReceived before storage
-            EventMetadata recvMeta = EventMetadata.builder()
-                    .origin("runtime")
-                    .slot(slot)
-                    .blockNo(blockNumber)
-                    .blockHash(hash)
-                    .build();
-            eventBus.publish(new BlockReceivedEvent(era, slot, blockNumber, hash, block), recvMeta, PublishOptions.builder().build());
-
             // Store the complete block (header + body)
             // Require CBOR bytes for proper storage
             if (block.getCbor() == null || block.getCbor().isEmpty()) {
@@ -714,6 +738,32 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             } catch (Exception e) {
                 throw new RuntimeException("Invalid block CBOR hex format for block: " + hash + ", CBOR: " + block.getCbor(), e);
             }
+
+            var boundary = CanonicalStateGate.of(chainState).eraBoundary();
+            var ranking = era == Era.Dijkstra ? DijkstraBody.verify(blockBytes, hash) : null;
+            if (ranking == null || dijkstra == null) {
+                boundary.checkBody(era, block, blockBytes, slot);
+                if (references != null) throw new IllegalArgumentException("Unexpected endorser data");
+            } else {
+                boundary.requireReady();
+                if (block.getEra() != era || ranking.rawHeader().slot() != slot
+                        || ranking.rawHeader().blockNumber() != blockNumber)
+                    throw new IllegalArgumentException("Dijkstra delivery disagrees with ranking block");
+            }
+            EpochParamProvider params = epochParamProvider;
+            if (era == Era.Conway && params != null) {
+                int epoch = params.getEpochSlotCalc().slotToEpoch(slot);
+                boundary.checkEffectiveProtocol(params.getProtocolMajor(epoch), slot);
+            }
+
+            // Publish BlockReceived before storage
+            EventMetadata recvMeta = EventMetadata.builder()
+                    .origin("runtime")
+                    .slot(slot)
+                    .blockNo(blockNumber)
+                    .blockHash(hash)
+                    .build();
+            eventBus.publish(new BlockReceivedEvent(era, slot, blockNumber, hash, block), recvMeta, PublishOptions.builder().build());
 
             byte[] hashBytes;
             try {
@@ -742,17 +792,25 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             }
 
             canonicalWrite = CanonicalStateGate.of(chainState).enterWrite();
+            CanonicalStateGate.of(chainState).eraBoundary().requireReady();
             tipBeforeStore = chainState.getTip();
             boolean freshChain = tipBeforeStore == null;
-            chainState.storeBlock(
-                hashBytes,
-                blockNumber,
-                slot,
-                blockBytes
-            );
-            blockStored = true;
-
-            persistEraStartSlotIfNeeded(era, slot);
+            BlockAppliedEvent applied;
+            if (ranking != null && freshChain) {
+                dijkstra.storeGenesis(ranking, blockBytes, references, endorsed);
+                blockStored = true;
+                previousEpoch = epochForSlot(slot);
+                applied = new BlockAppliedEvent(era, slot, blockNumber, hash, block);
+            } else if (ranking != null) {
+                applied = dijkstra.apply(ranking, blockBytes, references, endorsed, this::publishEpochTransitionEventsIfNeeded);
+                blockStored = true;
+                previousEpoch = epochForSlot(slot);
+            } else {
+                chainState.storeBlock(hashBytes, blockNumber, slot, blockBytes);
+                blockStored = true;
+                persistEraStartSlotIfNeeded(era, slot);
+                applied = new BlockAppliedEvent(era, slot, blockNumber, hash, block);
+            }
 
             // successful store resets stale counter
             consecutiveStaleBlocks.set(0);
@@ -768,10 +826,10 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             publishGenesisBlockEventIfNeeded(freshChain, era, slot, blockNumber, hash, appMeta, appOptions);
 
             // Detect epoch transition and publish PreEpochTransitionEvent BEFORE BlockAppliedEvent
-            publishEpochTransitionEventsIfNeeded(slot, blockNumber);
+            if (ranking == null) publishEpochTransitionEventsIfNeeded(slot, blockNumber);
 
             // Publish BlockApplied after storage
-            eventBus.publish(new BlockAppliedEvent(era, slot, blockNumber, hash, block), appMeta, appOptions);
+            eventBus.publish(applied, appMeta, appOptions);
             recordBodyApplied(slot, blockNumber);
 
             // The block's canonical state is complete: publish the generation and release the gate
@@ -950,6 +1008,7 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             }
 
             canonicalWrite = CanonicalStateGate.of(chainState).enterWrite();
+            CanonicalStateGate.of(chainState).eraBoundary().requireReady();
             tipBeforeStore = chainState.getTip();
             boolean freshChain = tipBeforeStore == null;
             chainState.storeBlock(
@@ -1113,6 +1172,7 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             }
 
             canonicalWrite = CanonicalStateGate.of(chainState).enterWrite();
+            CanonicalStateGate.of(chainState).eraBoundary().requireReady();
             tipBeforeStore = chainState.getTip();
             boolean freshChain = tipBeforeStore == null;
             chainState.storeBlock(

@@ -2,7 +2,7 @@ name: Ledger Conformance
 
 # ADR-056 §8, ADR-062 D5: the conformance harness over Amaru's transaction scenarios at the pinned corpus
 # (AMARU_TAG / AMARU_REVISION in ledger-conformance/node-diversity/corpora.env), the vendored cardano-blueprint
-# vectors, the mutation matrix and strict coverage. The default build runs the same tests without the scenarios.
+# vectors, the W49 Dijkstra Imp transitions, the mutation matrix and strict coverage. The default build runs the same tests without the scenarios.
 on:
   workflow_dispatch:
   push:
@@ -14,6 +14,16 @@ on:
     paths:
       - 'ledger-conformance/**'
       - 'ledger-rules/**'
+      - 'ledger-state/**'
+      - 'qa/tools/export_dijkstra_snap.py'
+      - 'qa/haskell/w49-imp.patch'
+      - 'qa/haskell/w49-direct.patch'
+      - 'qa/tools/export_dijkstra_direct.py'
+      - 'runtime/src/test/resources/dijkstra/w49-direct.json.gz'
+      - 'runtime/src/test/java/**/DijkstraDirectTest.java'
+      - 'runtime/src/main/java/**/sync/validation/**'
+      - 'qa/tools/dijkstra_imp.py'
+      - 'qa/tools/export_dijkstra_imp.py'
       - 'scalus-bridge/**'
       - 'script-evaluators/**'
       - '.github/workflows/ledger-conformance.yml'
@@ -21,6 +31,16 @@ on:
     paths:
       - 'ledger-conformance/**'
       - 'ledger-rules/**'
+      - 'ledger-state/**'
+      - 'qa/tools/export_dijkstra_snap.py'
+      - 'qa/haskell/w49-imp.patch'
+      - 'qa/haskell/w49-direct.patch'
+      - 'qa/tools/export_dijkstra_direct.py'
+      - 'runtime/src/test/resources/dijkstra/w49-direct.json.gz'
+      - 'runtime/src/test/java/**/DijkstraDirectTest.java'
+      - 'runtime/src/main/java/**/sync/validation/**'
+      - 'qa/tools/dijkstra_imp.py'
+      - 'qa/tools/export_dijkstra_imp.py'
       - 'scalus-bridge/**'
       - 'script-evaluators/**'
       - '.github/workflows/ledger-conformance.yml'
@@ -49,6 +69,9 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
+      - name: Prepare the pinned Dijkstra dependencies
+        if: github.head_ref == 'integration/leios-dijkstra' || github.ref == 'refs/heads/integration/leios-dijkstra'
+        run: bash .github/scripts/prepare-dijkstra-snapshots.sh
       - name: Fetch Amaru's scenarios at the pinned revision
         shell: bash
         run: |
@@ -65,7 +88,7 @@ jobs:
           [[ "$actual" == "$AMARU_REVISION" ]] \
             || { echo "::error::checked out $actual, corpora.env pins $AMARU_REVISION"; exit 1; }
 
-      - name: Conformance harness (368 scenarios, blueprint vectors, mutation matrix, strict coverage)
+      - name: Conformance harness (Amaru, blueprint, Dijkstra Imp, mutation matrix, strict coverage)
         # conformance.strict is the default since the ADR-056 Phase 5 gate; it is passed explicitly so that this
         # job never runs without it: every in-scope constructor needs a @Covers test, the Java engine must match all
         # 368 scenarios (JavaEnginePhase5GateTest) and pass every blueprint vector Amaru passes
@@ -74,11 +97,11 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew :ledger-conformance:test -PskipSigning=true --stacktrace \
+          ./gradlew :ledger-conformance:test :ledger-state:test --tests '*DijkstraSnapTest' :runtime:test --tests '*DijkstraDirectTest' -PskipSigning=true --stacktrace \
             -Pconformance.strict=true \
             -PamaruScenariosDir="$RUNNER_TEMP/amaru"
 
-      - name: Upload the baseline, blueprint-vector and coverage reports
+      - name: Upload the baseline, blueprint, Dijkstra Imp and coverage reports
         if: always()
         uses: actions/upload-artifact@v4
         with:

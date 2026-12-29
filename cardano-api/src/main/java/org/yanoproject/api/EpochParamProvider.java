@@ -73,6 +73,13 @@ public interface EpochParamProvider {
 
     default BigDecimal getMinFeeRefScriptCostPerByte(long epoch) { return null; }
 
+    default Long getMaxRefScriptSizePerTx(long epoch) { return null; }
+
+    /** Enacted Dijkstra fee tiers. Earlier eras use fixed protocol constants. */
+    default Long getRefScriptCostStride(long epoch) { return null; }
+
+    default NonNegativeInterval getRefScriptCostMultiplier(long epoch) { return null; }
+
     /** Shelley epoch length in slots. Default: 432000 (5 days at 1s slots). */
     default long getEpochLength() { return 432000; }
 
@@ -130,6 +137,8 @@ public interface EpochParamProvider {
     default int getNOpt(long epoch) { return 500; }
 
     /** Minimum pool cost in lovelace. */
+    default UnitInterval getMinPoolMargin(long epoch) { return null; }
+    default NonNegativeInterval getMaxPledgeLeverage(long epoch) { return null; }
     default BigInteger getMinPoolCost(long epoch) { return new BigInteger("170000000"); }
 
     /** Protocol major version for the given epoch. */

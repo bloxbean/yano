@@ -9,6 +9,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class PeerSessionResourceProfileTest {
 
+    @Test
+    void headerBatchMustFitInTheRemainingNonceForecast() {
+        assertThat(PeerSession.canBatchHeaders(6)).isFalse(); // k=4, f=1, 12-slot forecast
+        assertThat(PeerSession.canBatchHeaders(99)).isFalse();
+        assertThat(PeerSession.canBatchHeaders(100)).isTrue();
+        assertThat(PeerSession.canBatchHeaders(3_240)).isTrue(); // Musashi
+        assertThat(PeerSession.canBatchHeaders(Long.MAX_VALUE)).isTrue();
+    }
+
     @AfterEach
     void clearProperty() {
         System.clearProperty(YanoPropertyKeys.BodyFetch.MAX_BATCH_SIZE);

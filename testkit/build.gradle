@@ -8,6 +8,13 @@ dependencies {
     implementation libs.slf4j.api
 }
 
+tasks.named('processResources') {
+    from(rootProject.file('app/config/network/devnet-dijkstra/dijkstra-genesis.json')) {
+        into 'dijkstra'
+        rename { 'genesis-11.3.0.json' }
+    }
+}
+
 publishing {
     publications {
         mavenJava(MavenPublication) {
@@ -17,4 +24,20 @@ publishing {
             }
         }
     }
+}
+
+// ADR-066 M0.1. Explicit opt-in keeps normal unit tests free of external executables.
+tasks.named('test') {
+    exclude '**/DijkstraDevnetTest.class'
+}
+tasks.register('dijkstraDevnetTest', Test) {
+    group = 'verification'
+    description = 'Produce a Conway control and a forced Conway to Dijkstra fork with cardano-node 11.3.0'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    filter { includeTestsMatching '*DijkstraDevnetTest' }
+    systemProperty 'devnet.pv10', rootProject.file('app/config/network/devnet/pv10').absolutePath
+    systemProperty 'devnet.evidence', layout.buildDirectory.dir('dijkstra').get().asFile.absolutePath
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
 }

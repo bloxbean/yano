@@ -19,20 +19,23 @@ import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * RocksDB-backed read projection for REST APIs.
+ * RocksDB-backed read projection for REST APIs and leader stake.
  *
  * <p>This class intentionally avoids write batches and rollback journals. Ledger
- * processing continues to use {@link DefaultAccountStateStore}; API-only reads
+ * processing continues to use {@link DefaultAccountStateStore}; read-only queries
  * are kept here for lower maintenance risk.
  */
 class DefaultAccountStateReadStore implements AccountStateReadStore {
+    private StakeTotals lastComplete;
     private final RocksDB db;
     private final ColumnFamilyHandle cfState;
     private final ColumnFamilyHandle cfEpochSnapshot;
@@ -69,11 +72,10 @@ class DefaultAccountStateReadStore implements AccountStateReadStore {
 
     @Override
     public Optional<BigInteger> getTotalActiveStake(int epoch) {
-        requireReadableSnapshot(epoch);
         try {
-            SnapshotScanResult scan = scanSnapshot(epoch, null);
-            return scan.seenAny() ? Optional.of(scan.total()) : Optional.empty();
-        } catch (Exception e) {
+            var stake = stakeTotals(epoch);
+            return stake.pools().isEmpty() ? Optional.empty() : Optional.of(stake.total());
+        } catch (RocksDBException e) {
             log.warn("getTotalActiveStake failed for epoch={}: {}", epoch, e.toString());
             throw new IllegalStateException("getTotalActiveStake failed", e);
         }
@@ -81,12 +83,10 @@ class DefaultAccountStateReadStore implements AccountStateReadStore {
 
     @Override
     public Optional<PoolStake> getPoolActiveStake(int epoch, String poolHash) {
-        requireReadableSnapshot(epoch);
         try {
-            SnapshotScanResult scan = scanSnapshot(epoch, poolHash);
-            if (!scan.seenAny() || !scan.seenPool()) return Optional.empty();
-            return Optional.of(new PoolStake(epoch, poolHash, scan.total()));
-        } catch (Exception e) {
+            return Optional.ofNullable(stakeTotals(epoch).pools().get(poolHash))
+                    .map(amount -> new PoolStake(epoch, poolHash, amount));
+        } catch (RocksDBException e) {
             log.warn("getPoolActiveStake failed for epoch={}, poolHash={}: {}", epoch, poolHash, e.toString());
             throw new IllegalStateException("getPoolActiveStake failed", e);
         }
@@ -256,9 +256,16 @@ class DefaultAccountStateReadStore implements AccountStateReadStore {
         }
     }
 
-    private SnapshotScanResult scanSnapshot(int epoch, String poolHash) {
-        boolean seenAny = false;
-        boolean seenPool = false;
+    // Praos reads the same frozen SET for every header in an epoch. Cache only one
+    // completed generation. Marker removal (rollback or pruning) always forces a new read.
+    synchronized void invalidateStakeTotals(int epoch) {
+        if (lastComplete != null && lastComplete.epoch() == epoch) lastComplete = null;
+    }
+
+    private synchronized StakeTotals stakeTotals(int epoch) throws RocksDBException {
+        boolean complete = requireReadableSnapshot(epoch);
+        if (complete && lastComplete != null && lastComplete.epoch() == epoch) return lastComplete;
+        Map<String, BigInteger> pools = new HashMap<>();
         BigInteger total = BigInteger.ZERO;
         byte[] epochPrefix = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(epoch).array();
 
@@ -274,19 +281,19 @@ class DefaultAccountStateReadStore implements AccountStateReadStore {
                     continue;
                 }
 
-                seenAny = true;
                 var snapshot = AccountStateCborCodec.decodeEpochDelegSnapshot(it.value());
-                if (poolHash == null || poolHash.equals(snapshot.poolHash())) {
-                    total = total.add(snapshot.amount());
-                    seenPool = true;
-                }
+                pools.merge(snapshot.poolHash(), snapshot.amount(), BigInteger::add);
+                total = total.add(snapshot.amount());
                 it.next();
             }
+            it.status();
         }
-        return new SnapshotScanResult(seenAny, seenPool, total);
+        var result = new StakeTotals(epoch, Map.copyOf(pools), total);
+        if (complete) lastComplete = result;
+        return result;
     }
 
-    private void requireReadableSnapshot(int epoch) {
+    private boolean requireReadableSnapshot(int epoch) {
         try {
             byte[] marker = db.get(cfState,
                     DefaultAccountStateStore.snapshotGenerationKey(epoch));
@@ -294,6 +301,7 @@ class DefaultAccountStateReadStore implements AccountStateReadStore {
                 throw new IllegalStateException(
                         "Epoch snapshot " + epoch + " is still BUILDING");
             }
+            return marker != null && marker[0] == 1;
         } catch (RocksDBException e) {
             throw new IllegalStateException("Failed to read snapshot generation status", e);
         }
@@ -353,5 +361,5 @@ class DefaultAccountStateReadStore implements AccountStateReadStore {
         );
     }
 
-    private record SnapshotScanResult(boolean seenAny, boolean seenPool, BigInteger total) {}
+    private record StakeTotals(int epoch, Map<String, BigInteger> pools, BigInteger total) {}
 }

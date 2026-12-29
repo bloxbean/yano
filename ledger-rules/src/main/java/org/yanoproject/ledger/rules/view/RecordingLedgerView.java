@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.view;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
@@ -11,12 +12,14 @@ import org.yanoproject.ledger.rules.view.model.EnactedRoots;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 
 import java.math.BigInteger;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
@@ -36,6 +39,7 @@ public final class RecordingLedgerView implements LedgerView {
     public static final String UTXO = "utxo";
     public static final String ACCOUNT = "account";
     public static final String POOL = "pool";
+    public static final String POOL_KEYS = "poolRegistrationKeys";
     public static final String POOL_BY_VRF = "poolByVrfKeyHash";
     public static final String DREP = "drep";
     public static final String COMMITTEE_BY_COLD = "committeeMemberByCold";
@@ -48,6 +52,7 @@ public final class RecordingLedgerView implements LedgerView {
     public static final String GUARDRAIL = "guardrailScriptHash";
     public static final String DORMANT_EPOCHS = "dormantEpochs";
     public static final String TREASURY = "treasury";
+    public static final String REFERENCE_SCRIPTS = "referenceScripts";
     public static final String PROTOCOL_PARAMS = "protocolParams";
 
     /**
@@ -102,6 +107,11 @@ public final class RecordingLedgerView implements LedgerView {
     @Override
     public Lookup<PoolState> pool(PoolId poolId) {
         return record(POOL, poolId.hashHex(), delegate.pool(poolId));
+    }
+
+    @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        return record(POOL_KEYS, "", delegate.poolRegistrationKeys());
     }
 
     @Override
@@ -162,6 +172,11 @@ public final class RecordingLedgerView implements LedgerView {
     @Override
     public Lookup<BigInteger> treasury() {
         return record(TREASURY, "", delegate.treasury());
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return record(REFERENCE_SCRIPTS, "", delegate.referenceScripts());
     }
 
     @Override

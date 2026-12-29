@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
@@ -170,6 +171,7 @@ public record ShadowDumpBundle(String txHash, byte[] txCbor, TxValidationRequest
         e.put("slotLength", env.slotConfig().getSlotLength());
         e.put("phase2EnvDigest", HexUtil.encodeHexString(env.phase2EnvDigest()));
         e.put("forecastBasisSlot", env.forecastBasisSlot());
+        if (env.dijkstraProfile() != DijkstraProfile.W49) e.put("dijkstraProfile", env.dijkstraProfile().name());
         root.set("admission", outcome(admission));
         root.set("shadow", outcome(shadow));
         ArrayNode readNodes = root.putArray("reads");
@@ -202,7 +204,8 @@ public record ShadowDumpBundle(String txHash, byte[] txCbor, TxValidationRequest
                 new SlotConfig(e.get("slotLength").asInt(), e.get("slotZero").asLong(), e.get("slotZeroTime").asLong()),
                 HexUtil.decodeHexString(e.get("phase2EnvDigest").asText()),
                 // Written since ADR-056 Phase 7a; older bundles based the horizon on the slot.
-                e.path("forecastBasisSlot").asLong(e.get("slot").asLong()));
+                e.path("forecastBasisSlot").asLong(e.get("slot").asLong()),
+                DijkstraProfile.valueOf(e.path("dijkstraProfile").asText(DijkstraProfile.W49.name())));
         List<RecordingLedgerView.Read> reads = new ArrayList<>();
         root.get("reads").forEach(r -> reads.add(ViewReadCodec.decode(r)));
         return new ShadowDumpBundle(root.get("txHash").asText(), HexUtil.decodeHexString(root.get("txCbor").asText()),

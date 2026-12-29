@@ -2,8 +2,8 @@ package org.yanoproject.runtime.wallet;
 
 import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.model.Block;
-import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
+import org.yanoproject.runtime.chain.EndorserStore;
 import org.yanoproject.api.chain.ChainPoint;
 import org.yanoproject.api.utxo.index.IndexUnavailableException;
 import org.yanoproject.api.wallet.AddressFirstSeen;
@@ -126,7 +126,7 @@ public final class WalletQueryService {
                         requireCanonicalPoint(capabilities, point);
                         byte[] body = chainState.getBlock(HexUtil.decodeHexString(point.blockHash()));
                         if (body == null) throw new IllegalStateException("Candidate block body unavailable");
-                        Block block = BlockSerializer.INSTANCE.deserialize(body);
+                        Block block = EndorserStore.decodeCompleteBlock(chainState, body);
                         if (!point.blockHash().equals(block.getHeader().getHeaderBody().getBlockHash())) {
                             throw new IllegalStateException("Candidate block hash mismatch");
                         }

@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCommittee;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.model.AccountState;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
@@ -16,6 +17,7 @@ import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.HexStrings;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -62,6 +64,7 @@ public final class InMemoryLedgerView implements LedgerView {
     private final String guardrailScriptHash;
     private final long dormantEpochs;
     private final BigInteger treasury;
+    private final ReferenceScriptParams referenceScripts;
     private final ProtocolParams protocolParams;
     private final Set<Area> unavailableAreas;
     private final Set<Object> unavailableKeys;
@@ -78,6 +81,7 @@ public final class InMemoryLedgerView implements LedgerView {
         this.guardrailScriptHash = b.guardrailScriptHash;
         this.dormantEpochs = b.dormantEpochs;
         this.treasury = b.treasury;
+        this.referenceScripts = b.referenceScripts;
         this.protocolParams = b.protocolParams;
         this.unavailableAreas = b.unavailableAreas.isEmpty() ? Set.of() : EnumSet.copyOf(b.unavailableAreas);
         this.unavailableKeys = Set.copyOf(b.unavailableKeys);
@@ -139,6 +143,15 @@ public final class InMemoryLedgerView implements LedgerView {
     @Override
     public Lookup<PoolState> pool(PoolId poolId) {
         return read(Area.POOLS, poolId, () -> pools.get(poolId));
+    }
+
+    @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        return read(Area.POOLS, null, () -> {
+            Map<PoolId, PoolKeys> keys = new HashMap<>();
+            pools.forEach((id, pool) -> keys.put(id, PoolKeys.from(pool, null)));
+            return Map.copyOf(keys);
+        });
     }
 
     @Override
@@ -214,6 +227,12 @@ public final class InMemoryLedgerView implements LedgerView {
     }
 
     @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        if (referenceScripts == null) return LedgerView.super.referenceScripts();
+        return read(Area.PARAMS, null, () -> referenceScripts);
+    }
+
+    @Override
     public Lookup<ProtocolParams> protocolParams() {
         if (protocolParams == null) {
             return Lookup.unavailable("in-memory view: no protocol parameters configured");
@@ -236,6 +255,7 @@ public final class InMemoryLedgerView implements LedgerView {
         private String guardrailScriptHash;
         private long dormantEpochs;
         private BigInteger treasury = BigInteger.ZERO;
+        private ReferenceScriptParams referenceScripts;
         private ProtocolParams protocolParams;
 
         private Builder() {
@@ -306,6 +326,11 @@ public final class InMemoryLedgerView implements LedgerView {
 
         public Builder treasury(BigInteger amount) {
             this.treasury = Objects.requireNonNull(amount, "treasury");
+            return this;
+        }
+
+        public Builder referenceScripts(ReferenceScriptParams params) {
+            this.referenceScripts = params;
             return this;
         }
 

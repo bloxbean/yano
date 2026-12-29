@@ -5,19 +5,61 @@ import co.nstant.in.cbor.model.ByteString;
 import co.nstant.in.cbor.model.UnsignedInteger;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
+import com.bloxbean.cardano.yaci.core.model.LeiosEndorserBlockRef;
+import com.bloxbean.cardano.yaci.core.model.TransactionBody;
+import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.CanonicalBlockReference;
+import org.yanoproject.api.ChainBlockReader;
+import org.yanoproject.api.util.StoredBlockUtil;
+import org.yanoproject.archive.api.ArchiveStoreException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class YaciBlockDecoderTest {
+    @Test
+    void projectionRequiresTheCompanionForTheExactSelectedPoint() throws IOException {
+        byte[] bytes = HexUtil.decodeHexString(resource("/block/musashi-dijkstra8.txt"));
+        var raw = BlockSerializer.INSTANCE.deserialize(bytes);
+        var header = raw.getHeader().getHeaderBody();
+        var point = new CanonicalBlockReference(header.getBlockNumber(), header.getSlot(),
+                HexUtil.decodeHexString(header.getBlockHash()));
+        var facts = new YaciBlockArchiveDecoder(slot -> 0, slot -> slot);
+        var utxos = new YaciUtxoHistoryDecoder(slot -> 0, slot -> slot);
+        assertThatThrownBy(() -> facts.decode(point.blockNumber(), point, bytes))
+                .hasRootCauseInstanceOf(StoredBlockUtil.IncompleteBlockException.class);
+        assertThatThrownBy(() -> utxos.decode(point.blockNumber(), point, bytes))
+                .isInstanceOf(StoredBlockUtil.IncompleteBlockException.class);
+
+        var reader = new ChainBlockReader() {
+            @Override public ChainTip getLocalTip() { return null; }
+            @Override public Era getBlockEra(long number) { return Era.Dijkstra; }
+            @Override public byte[] getBlockByNumber(long number) { return bytes; }
+            @Override public Block readCertifiedBlock(byte[] hash) {
+                assertThat(hash).isEqualTo(point.blockHash());
+                return raw.toBuilder()
+                        .leiosEndorserBlock(new LeiosEndorserBlockRef("ab".repeat(32), 1, 40, 1))
+                        .transactionBodies(List.of(TransactionBody.builder().txHash("cd".repeat(32)).build()))
+                        .build();
+            }
+        };
+        var decoder = new YaciBlockDecoder(slot -> 0, slot -> slot, reader);
+        var decoded = decoder.decode(point.blockNumber(), point, bytes);
+        assertThat(facts.project(decoded).block().transactions()).hasSize(1);
+        var fork = new CanonicalBlockReference(point.blockNumber(), point.slot(), new byte[32]);
+        assertThatThrownBy(() -> decoder.decode(point.blockNumber(), fork, bytes))
+                .isInstanceOf(ArchiveStoreException.class);
+    }
+
     @Test
     void decodesStoredByronEpochBoundaryWithoutShelleySerializer() {
         byte[] body = byronEpochBoundary(3);

@@ -3,7 +3,6 @@ package org.yanoproject.ledger.rules.conway.certs;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 
 import org.yanoproject.ledger.rules.conway.ConwayParams;
-import org.yanoproject.ledger.rules.conway.TransitionContext;
 import org.yanoproject.ledger.rules.conway.tx.RawCertificate;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.model.AccountState;
@@ -18,12 +17,12 @@ import java.util.Optional;
 /**
  * What the certificate units read (the {@code DELEG}, {@code POOL}, {@code GOVCERT} and {@code CERT} scopes of
  * {@code ConwayScopes}): one certificate, the state the earlier certificates left ({@code CERTS} threads it,
- * {@link TransitionContext#certState()}), and what its rule reads of that state up front — the account for
+ * {@link CertificateContext#certState()}), and what its rule reads of that state up front — the account for
  * {@code DELEG}, the pool for {@code POOL}, the DRep for the DRep certificates of {@code GOVCERT}.
  */
 public final class CertSubject {
 
-    private final TransitionContext ctx;
+    private final CertificateContext ctx;
     private final RawCertificate raw;
     private final Certificate certificate;
     private final LedgerView state;
@@ -33,7 +32,7 @@ public final class CertSubject {
     private final Optional<PoolState> pool;
     private final Optional<DRepState> drep;
 
-    private CertSubject(TransitionContext ctx, RawCertificate raw, Certificate certificate, LedgerView state,
+    private CertSubject(CertificateContext ctx, RawCertificate raw, Certificate certificate, LedgerView state,
                         CredentialKey credential, Optional<AccountState> account, PoolId poolId,
                         Optional<PoolState> pool, Optional<DRepState> drep) {
         this.ctx = Objects.requireNonNull(ctx, "ctx");
@@ -47,22 +46,31 @@ public final class CertSubject {
         this.drep = drep;
     }
 
+    public static CertSubject of(CertificateContext ctx, RawCertificate raw, Certificate certificate) {
+        var state = ctx.certState().current();
+        return switch (CertsRule.familyOf(raw)) {
+            case POOL -> pool(ctx, raw, certificate, state);
+            case GOVCERT -> govCert(ctx, raw, certificate, state);
+            default -> deleg(ctx, raw, certificate, state);
+        };
+    }
+
     /** A {@code DELEG} certificate: reads the credential's account. */
-    static CertSubject deleg(TransitionContext ctx, RawCertificate raw, Certificate certificate, LedgerView state) {
+    private static CertSubject deleg(CertificateContext ctx, RawCertificate raw, Certificate certificate, LedgerView state) {
         CredentialKey credential = CertState.key(raw.credential());
         Optional<AccountState> account = state.account(credential).orElseThrowUnavailable();
         return new CertSubject(ctx, raw, certificate, state, credential, account, null, null, null);
     }
 
     /** A {@code POOL} certificate: reads the pool. */
-    static CertSubject pool(TransitionContext ctx, RawCertificate raw, Certificate certificate, LedgerView state) {
+    private static CertSubject pool(CertificateContext ctx, RawCertificate raw, Certificate certificate, LedgerView state) {
         PoolId id = PoolId.of(raw.poolId());
         Optional<PoolState> registered = state.pool(id).orElseThrowUnavailable();
         return new CertSubject(ctx, raw, certificate, state, null, null, id, registered, null);
     }
 
     /** A {@code GOVCERT} certificate: reads the DRep of a DRep certificate. */
-    static CertSubject govCert(TransitionContext ctx, RawCertificate raw, Certificate certificate, LedgerView state) {
+    private static CertSubject govCert(CertificateContext ctx, RawCertificate raw, Certificate certificate, LedgerView state) {
         CredentialKey credential = CertState.key(raw.credential());
         Optional<DRepState> drep = switch (raw.tag()) {
             case RawCertificate.REG_DREP, RawCertificate.UNREG_DREP, RawCertificate.UPDATE_DREP ->
@@ -72,7 +80,7 @@ public final class CertSubject {
         return new CertSubject(ctx, raw, certificate, state, credential, null, null, null, drep);
     }
 
-    public TransitionContext ctx() {
+    public CertificateContext ctx() {
         return ctx;
     }
 

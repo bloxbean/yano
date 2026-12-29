@@ -243,6 +243,47 @@ class TickedLedgerViewTest {
     }
 
     @Test
+    void babbageProposalSuppliesHeaderFieldsWithoutExposingATransactionView() throws Exception {
+        node = new TickingTestNode(tempDir.resolve("db"),
+                TickingTestNode.baseParams(TickingTestNode.EPOCH_LENGTH, 0, 8), 2, true, true);
+        node.finalizeParams(10);
+        node.apply(slot(10) + 10, List.of(TransactionBody.builder().txHash("77".repeat(32))
+                .update(new Update(Map.of("genesis", ProtocolParamUpdate.builder()
+                        .protocolMajorVer(9).protocolMinorVer(0).maxBlockHeaderSize(1100).build()), 10))
+                .build()));
+        node.setTip(slot(10) + 100);
+        try (var base = view(); var ticked = TickedLedgerView.of(base, slot(11))) {
+            var boundary = ticked.boundaryPreview().require("Babbage update");
+            var header = boundary.headerParams().orElseThrow();
+            assertThat(header.major()).isEqualTo(9);
+            assertThat(header.maxHeaderSize()).isEqualTo(1100);
+            assertThat(reason(ticked.protocolParams())).contains("8 -> 9");
+            assertThat(node.tracker.getResolvedParams(11)).isNull();
+        }
+    }
+
+    @Test
+    void scheduledPv9IsAvailableForHeadersBeforeConwayIsObserved() throws Exception {
+        node = new TickingTestNode(tempDir.resolve("db"),
+                TickingTestNode.baseParams(TickingTestNode.EPOCH_LENGTH, 0, 9), 2, true, true);
+        EraProvider eras = new EraProvider() {
+            @Override
+            public Integer resolveFirstEpochOrNull(int eraValue) {
+                return eraValue == Era.Conway.getValue() ? null : Integer.valueOf(0);
+            }
+        };
+        node.tracker.setEraProvider(eras);
+        node.boundary.getGovernanceEpochProcessor().setEraProvider(eras);
+        node.finalizeParams(10);
+        node.setTip(slot(10) + 100);
+        try (var base = view(); var ticked = TickedLedgerView.of(base, slot(11))) {
+            var boundary = ticked.boundaryPreview().require("first Conway header");
+            assertThat(boundary.headerParams().orElseThrow().major()).isEqualTo(9);
+            assertThat(reason(ticked.protocolParams())).contains("Conway transition");
+        }
+    }
+
+    @Test
     void protocolVersionChangeByUpdateProposalIsNotDryRun() throws Exception {
         node = baseState(true, true);
         node.apply(slot(10) + 10, List.of(TransactionBody.builder()

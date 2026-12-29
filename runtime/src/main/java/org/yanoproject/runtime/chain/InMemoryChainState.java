@@ -1,7 +1,7 @@
 package org.yanoproject.runtime.chain;
 
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
-import com.bloxbean.cardano.yaci.core.storage.ChainState;
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.CanonicalBlockReference;
@@ -26,11 +26,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * non-persistent runtime profiles.
  */
 @Slf4j
-public class InMemoryChainState implements ChainState, NonceStateStore,
+public class InMemoryChainState implements EndorserStore, NonceStateStore,
         ByronEbHeaderStore, OriginRollbackCapable, PointRollbackCapable,
-        NearestPointLookup, ArchiveChainStateCapabilities, CanonicalStateGateOwner, ForgedSlotStore {
+        NearestPointLookup, CanonicalStateGateOwner, ForgedSlotStore {
     private final CanonicalStateGate canonicalStateGate = new CanonicalStateGate(this::getTip);
     // Use hex string keys instead of byte[] to ensure proper equals/hashCode behavior
+    private final Map<String, byte[]> companions = new ConcurrentHashMap<>();
     private Map<String, byte[]> blockStore = new ConcurrentHashMap<>();
     private Map<String, byte[]> blockHeaderStore = new ConcurrentHashMap<>();
     private Map<Long, byte[]> blockHashByNumber = new ConcurrentHashMap<>();
@@ -60,12 +61,33 @@ public class InMemoryChainState implements ChainState, NonceStateStore,
 
     @Override
     public void storeBlock(byte[] blockHash, Long blockNumber, Long slot, byte[] block) {
+        EndorserData.requireStandalone(block);
+        writeBlock(blockHash, blockNumber, slot, block, null);
+    }
+
+    @Override
+    public synchronized void storeCertifiedBlock(byte[] child, byte[] references, List<byte[]> transactions) {
+        byte[] raw = child.clone();
+        var header = RawBlock.of(raw).rawHeader();
+        var parent = getBlockByNumber(header.blockNumber() - 1);
+        byte[] data = EndorserData.prepare(parent, raw, references, transactions);
+        writeBlock(header.hash(), header.blockNumber(), header.slot(), raw, data);
+    }
+
+    @Override
+    public byte[] companion(byte[] hash) {
+        var data = companions.get(toHex(hash));
+        return data == null ? null : data.clone();
+    }
+
+    private void writeBlock(byte[] blockHash, Long blockNumber, Long slot, byte[] block, byte[] data) {
         boolean replaces = replacesEntry(headerHashByNumber, blockNumber, blockHash)
                 || replacesEntry(blockHashByNumber, blockNumber, blockHash);
         if (replaces) {
             mutationSequence.begin();
         }
         try {
+            if (data != null) companions.put(toHex(blockHash), data);
             storeBlockUnsequenced(blockHash, blockNumber, slot, block);
         } finally {
             if (replaces) {
@@ -188,6 +210,7 @@ public class InMemoryChainState implements ChainState, NonceStateStore,
         mutationSequence.begin();
         try {
             rollbackToUnsequenced(target);
+            canonicalStateGate.eraBoundary().rollback(target.getHash() == null ? -1 : target.getSlot());
         } finally {
             mutationSequence.end();
         }
@@ -241,6 +264,7 @@ public class InMemoryChainState implements ChainState, NonceStateStore,
         mutationSequence.begin();
         try {
             rollbackToOriginUnsequenced();
+            canonicalStateGate.eraBoundary().rollback(-1);
         } finally {
             mutationSequence.end();
         }
@@ -248,6 +272,7 @@ public class InMemoryChainState implements ChainState, NonceStateStore,
 
     private void rollbackToOriginUnsequenced() {
         blockStore.clear();
+        companions.clear();
         blockHeaderStore.clear();
         blockHashByNumber.clear();
         blockNumberBySlot.clear();
@@ -510,7 +535,10 @@ public class InMemoryChainState implements ChainState, NonceStateStore,
             long number = entry.getValue();
             byte[] hash = blockHashByNumber.get(number);
             if (!isMainAfter(slot, hash, target)) continue;
-            if (hash != null) blockStore.remove(toHex(hash));
+            if (hash != null) {
+                blockStore.remove(toHex(hash));
+                companions.remove(toHex(hash));
+            }
             blockHashByNumber.remove(number);
             blockNumberBySlot.remove(slot);
         }

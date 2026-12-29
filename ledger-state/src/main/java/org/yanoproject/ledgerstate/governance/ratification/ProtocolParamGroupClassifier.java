@@ -24,19 +24,32 @@ public class ProtocolParamGroupClassifier {
     public static List<ParamGroup> getAffectedGroups(ProtocolParamUpdate params) {
         List<ParamGroup> groups = new ArrayList<>();
 
-        if (hasAny(params.getMinFeeA(), params.getMinFeeB(), params.getKeyDeposit(), params.getPoolDeposit(),
+        // cardano-ledger 7e72138b, Dijkstra/PParams.hs. Keys 34–37 and 40–54 also require SPO approval.
+        boolean networkSecurity = hasAny(
+                params.getMaxRefScriptSizePerBlock(), params.getMaxRefScriptSizePerTx(),
+                params.getRefScriptCostStride(), params.getRefScriptCostMultiplier(),
+                params.getLeiosAnnouncementPeriodLength(), params.getLeiosVotePeriodLength(),
+                params.getLeiosDiffusionPeriodLength(), params.getLeiosCommitteeSize(),
+                params.getLeiosQuorumStakeThreshold(), params.getMaxEndorserBlockReferencesSize(),
+                params.getMaxEndorserBlockTxsSize(), params.getMaxEndorserBlockExMem(),
+                params.getMaxEndorserBlockExSteps(), params.getMaxRefScriptSizePerEndorserBlock(),
+                params.getPerasMinCandidateBlockAge(), params.getPerasHealingFactor(),
+                params.getPerasCertBoost(), params.getPerasTargetCommitteeSize(),
+                params.getPerasBootstrapRound(), params.getPerasQuorumThresholdSafetyMargin());
+        boolean byteCosts = hasAny(params.getRefInputsCostPerMultiAssetPolicy(), params.getRefInputsCostPerDatumByte());
+        if (byteCosts || hasAny(params.getMinPoolMargin(), params.getMinFeeA(), params.getMinFeeB(), params.getKeyDeposit(), params.getPoolDeposit(),
                 params.getMinPoolCost(), params.getPriceMem(), params.getPriceStep(), params.getAdaPerUtxoByte(),
                 params.getExpansionRate(), params.getTreasuryGrowthRate(), params.getMinFeeRefScriptCostPerByte())) {
             groups.add(ParamGroup.ECONOMIC);
         }
 
-        if (hasAny(params.getMaxBlockSize(), params.getMaxTxSize(), params.getMaxBlockHeaderSize(),
+        if (networkSecurity || hasAny(params.getMaxBlockSize(), params.getMaxTxSize(), params.getMaxBlockHeaderSize(),
                 params.getMaxValSize(), params.getMaxTxExMem(), params.getMaxTxExSteps(),
                 params.getMaxBlockExMem(), params.getMaxBlockExSteps(), params.getMaxCollateralInputs())) {
             groups.add(ParamGroup.NETWORK);
         }
 
-        if (hasAny(params.getNOpt(), params.getPoolPledgeInfluence(), params.getCostModels(),
+        if (hasAny(params.getMaxPledgeLeverage(), params.getNOpt(), params.getPoolPledgeInfluence(), params.getCostModels(),
                 params.getCollateralPercent(), params.getMaxEpoch())) {
             groups.add(ParamGroup.TECHNICAL);
         }
@@ -47,7 +60,7 @@ public class ProtocolParamGroupClassifier {
             groups.add(ParamGroup.GOVERNANCE);
         }
 
-        if (hasAny(params.getMaxBlockSize(), params.getMaxTxSize(), params.getMaxBlockHeaderSize(),
+        if (networkSecurity || byteCosts || hasAny(params.getMaxBlockSize(), params.getMaxTxSize(), params.getMaxBlockHeaderSize(),
                 params.getMaxValSize(), params.getMaxBlockExMem(), params.getMaxBlockExSteps(), params.getMinFeeA(),
                 params.getMinFeeB(), params.getGovActionDeposit(), params.getMinFeeRefScriptCostPerByte(),
                 params.getAdaPerUtxoByte())) {

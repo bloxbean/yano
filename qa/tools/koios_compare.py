@@ -3,7 +3,7 @@
 
 Usage:
     koios_compare.py --network preprod --yano http://localhost:7171 \\
-        [--from-epoch N] [--to-epoch M] [--drep-epochs K] [--out report.md] [--cafile ca.pem]
+        [--reward-account ADDRESS] [--from-epoch N] [--to-epoch M] [--drep-epochs K] [--out report.md] [--cafile ca.pem]
 
 Only GET requests are sent, to both sides. Exit code 0 = no mismatch, 1 = mismatches, 2 = could not run.
 
@@ -20,6 +20,8 @@ Checks (Yano REST /api/v1 vs Koios /api/v1):
   pool deposit parameter has never changed, as on mainnet, preprod and preview). The pool count is
   also shown next to Koios /pool_list (registered or retiring) for information only: Koios still lists pools
   registered and retired in the same transaction, which POOLREAP retired and refunded.
+- With --reward-account, compare spendable leader and member payouts by earned epoch, pool, role and amount.
+  Yano archives positive payments only. Report Koios zero rows separately.
 - Registered DReps at the tip: /governance/dreps?status=active vs /drep_list?registered=eq.true.
 - DRep distribution totals of the last K epochs: the sum of /governance/dreps/{id}/distribution/{epoch} vs
   /drep_epoch_summary minus the always-abstain and always-no-confidence pseudo DReps; for the latest mismatching
@@ -40,6 +42,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 KOIOS_URLS = {
@@ -290,6 +293,33 @@ def compare_proposals(koios_props, yano_props, tip):
     return rows, checked
 
 
+def compare_rewards(koios, yano, addresses, first, last):
+    """Compare multisets per credential, including duplicate payouts. Epochs are earned epochs."""
+    def payments(rows, epoch_key):
+        return Counter((int(row[epoch_key]), row["type"], row["pool_id"], int(row["amount"]))
+                       for row in rows if row["type"] in ("member", "leader") and first <= int(row[epoch_key]) <= last)
+
+    results = []
+    accounts = dict.fromkeys(addresses)
+    for i, address in enumerate(accounts, 1):
+        if not address.startswith(("stake1", "stake_test1")) or not address.replace("_", "").isalnum():
+            raise FetchError(f"Invalid reward account {address!r}")
+        rows = koios.get("account_rewards", {"_stake_addresses": "{" + address + "}"})
+        if len(rows) != 1 or rows[0]["stake_address"] != address:
+            raise FetchError(f"Koios returned no unique reward history for {address}")
+        expected = payments(rows[0]["rewards"] or [], "earned_epoch")
+        # EpochRewardCalculator.stagePoolRewardFacts records only positive payments.
+        zeros = sum(count for key, count in expected.items() if key[3] == 0)
+        expected = Counter({key: count for key, count in expected.items() if key[3] != 0})
+        actual = payments(yano.pages(f"accounts/{address}/rewards", {"order": "asc"}), "epoch")
+        log(f"  Reward account {i}/{len(accounts)}, {sum(expected.values())} Koios payouts")
+        results.append({"account": address, "checked": sum(expected.values()), "zeros": zeros,
+                        "missing": list((expected - actual).elements()), "extra": list((actual - expected).elements())})
+    if results and not any(row["checked"] or row["extra"] for row in results):
+        raise FetchError("No spendable leader or member payouts in the requested sample")
+    return results
+
+
 def compare_drep_distribution(koios, yano, first, last, workers):
     summary = {int(r["epoch_no"]): r for r in koios.get(
         "drep_epoch_summary", {"and": f"(epoch_no.gte.{first},epoch_no.lte.{last})"})}
@@ -343,6 +373,23 @@ def render(c):
          "| Check | Compared | Mismatches |", "|---|---:|---:|"]
     L += [f"| {name} | {compared} | {bad} |" for name, compared, bad in c["summary"]]
     L += ["", f"**{'PASS' if c['total_bad'] == 0 else 'FAIL'}** ({c['total_bad']} mismatching items)", ""]
+
+    if c["rewards"]:
+        L += ["## Sampled rewards", "",
+              f"Leader and member payouts earned in epochs {c['reward_first']} through {c['reward_last']}. "
+              "Koios zero rows are shown separately because Yano archives positive payments.", "",
+              "| Reward account | Koios payouts | Koios zero rows | Missing | Extra |",
+              "|---|---:|---:|---:|---:|"]
+        for row in c["rewards"]:
+            L.append(f"| `{row['account']}` | {row['checked']} | {row['zeros']} | "
+                     f"{len(row['missing'])} | {len(row['extra'])} |")
+        L.append("")
+        for row in c["rewards"]:
+            for side in ("missing", "extra"):
+                for epoch, role, pool, amount in row[side]:
+                    L.append(f"- {side.capitalize()} at epoch {epoch} for `{row['account']}`, "
+                             f"{role} at `{pool}`, {amount} lovelace")
+        L.append("")
 
     if c["gaps"]:
         L += [f"AdaPot missing in Yano at or before its tip: {ranges(c['gaps'])}", ""]
@@ -408,6 +455,8 @@ def main():
     ap.add_argument("--koios", help="Koios base URL (…/api/v1); defaults to the public one for --network")
     ap.add_argument("--from-epoch", type=int, default=0)
     ap.add_argument("--to-epoch", type=int, help="default: Koios tip")
+    ap.add_argument("--reward-account", action="append", default=[], metavar="ADDRESS",
+                    help="stake address for reward history comparison (repeatable, requires reward projection)")
     ap.add_argument("--drep-epochs", type=int, default=2, help="DRep distribution epochs to compare (0 = skip)")
     ap.add_argument("--koios-interval", type=float, default=1.0, help="minimum seconds between Koios requests")
     ap.add_argument("--yano-workers", type=int, default=4, help="parallel Yano requests for per-DRep reads")
@@ -455,6 +504,9 @@ def main():
             koios_props, yano.pages("governance/proposals", {"status": "all"}), yano_tip)
 
         drep_rows, drep_bad, drep_diff = [], 0, None
+        # db-sync can expose a payout before it becomes spendable two epochs after earning it.
+        reward_last = min(last, tip - 2)
+        rewards = compare_rewards(koios, yano, args.reward_account, first, reward_last)
         if args.drep_epochs > 0:
             drep_last = min(last, tip)
             drep_rows, drep_bad, drep_diff = compare_drep_distribution(
@@ -475,6 +527,9 @@ def main():
         ("DRep distribution totals", len(drep_rows), drep_bad),
         ("Governance proposals", props_checked, len(proposals)),
     ]
+    if rewards:
+        summary.append(("Sampled leader and member payouts", sum(r["checked"] for r in rewards),
+                        sum(len(r["missing"]) + len(r["extra"]) for r in rewards)))
     total_bad = sum(bad for _, _, bad in summary)
     report = render({
         "network": args.network, "generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
@@ -482,6 +537,7 @@ def main():
         "epochs": epochs, "not_synced": not_synced, "gaps": gaps, "yano_requests": yano.requests,
         "koios_requests": koios.requests, "summary": summary, "total_bad": total_bad, "pots": pots,
         "deposits": deposits, "legacy_deposits": legacy_deposits, "deposit_audit": audit, "drep_set": drep_set,
+        "rewards": rewards, "reward_first": first, "reward_last": reward_last,
         "drep_rows": drep_rows, "drep_diff": drep_diff, "proposals": proposals,
     })
     if args.out:

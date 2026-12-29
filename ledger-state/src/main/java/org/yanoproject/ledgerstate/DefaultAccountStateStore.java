@@ -1,6 +1,10 @@
 package org.yanoproject.ledgerstate;
 
+import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.model.ReferenceScriptParams;
+import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.api.util.StoredBlockUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;
@@ -16,6 +20,7 @@ import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.ChainBlockReader;
+import org.yanoproject.api.chain.ChainPoint;
 import org.yanoproject.api.CanonicalBlockReference;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.model.CredentialKey;
@@ -39,6 +44,7 @@ import org.yanoproject.api.genesis.ShelleyGenesisBootstrap;
 import org.yanoproject.api.utxo.StakeBalanceView;
 import org.yanoproject.api.utxo.StakeCredentialBalance;
 import org.yanoproject.api.utxo.UtxoState;
+import org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import org.rocksdb.*;
 import org.slf4j.Logger;
@@ -49,6 +55,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -174,12 +181,15 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     // through APIs, include it in retention/pruning ranges, or reuse -1 for
     // another snapshot purpose without migrating these keys.
     private static final int INITIAL_MARK_SNAPSHOT_KEY = -1;
+    // W49 resetStakeDistribution seeds set and go from the same genesis mark.
+    private static final int INITIAL_GO_SNAPSHOT_KEY = -3;
     // Epoch boundary completion tracking — stores the last completed step for crash recovery.
-    // Format: 8 bytes (epoch as int, step as int). Steps: 0=started, 1=rewards, 2=snapshot, 3=poolreap, 4=governance, 5=complete
+    // Format: 8 bytes (epoch as int, step as int). Steps: 0=started, 1=rewards, 2/3=snapshot and pool reap in era order, 4=governance, 5=complete
     static final byte[] META_BOUNDARY_STEP = "meta.boundary_step".getBytes(StandardCharsets.UTF_8);
     private static final byte[] META_BOUNDARY_COORDINATES =
             "meta.boundary.coordinates.v1".getBytes(StandardCharsets.UTF_8);
     private static final byte[] MARKER_PV10_REVERSE_REBUILD = "meta.pv10_drep_reverse_rebuild".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] META_CHECKED_HASH = "meta.checked_block_hash".getBytes(StandardCharsets.UTF_8);
     private static final byte[] META_LAST_APPLIED_SLOT = "meta.last_applied_slot".getBytes(StandardCharsets.UTF_8);
     private static final byte[] META_EPOCH_BOUNDARY_STATE_VERSION =
             "meta.epoch_boundary_state_version".getBytes(StandardCharsets.UTF_8);
@@ -233,9 +243,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     public static final byte PHASE_GOV_ENACT = 4;
     public static final byte PHASE_GOV_RATIFY = 5;
     public static final byte PHASE_POOLREAP = 6;
+    static final byte PHASE_BOUNDARY_START = 7;
 
     // Persisted phase order is declarative: phase byte values are identifiers, not ordering.
     private static final List<BoundaryPhaseDescriptor> BOUNDARY_PHASES = List.of(
+            new BoundaryPhaseDescriptor(PHASE_BOUNDARY_START, -1, "boundary-start"),
             new BoundaryPhaseDescriptor(PHASE_MIR, 0, "mir"),
             new BoundaryPhaseDescriptor(PHASE_REWARDS, 1, "rewards"),
             new BoundaryPhaseDescriptor(PHASE_POOLREAP, 2, "pool-reap"),
@@ -276,6 +288,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      */
     public static final class BatchStateOverlay {
         private final Map<ByteArrayKey, byte[]> values = new HashMap<>();
+        private PoolKeyIndex poolKeys;
 
         boolean contains(byte[] key) {
             return values.containsKey(new ByteArrayKey(key));
@@ -290,6 +303,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
 
         void clear() {
+            poolKeys = null;
             values.clear();
         }
 
@@ -317,6 +331,14 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             if (overlay != null) {
                 overlay.put(key, value);
             }
+        }
+
+        public static void deleteThrough(BatchStateOverlay overlay, WriteBatch batch, ColumnFamilyHandle cf,
+                                         List<DeltaOp> deltaOps, byte[] key, byte[] prev) throws RocksDBException {
+            if (prev == null) return;
+            deltaOps.add(new DeltaOp(OP_DELETE, key, prev));
+            batch.delete(cf, key);
+            if (overlay != null) overlay.put(key, null);
         }
     }
 
@@ -349,6 +371,16 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     private volatile UtxoState utxoState;
     private volatile ChainBlockReader chainBlockReader;
     private volatile long networkMagic;
+    private volatile DijkstraProfile dijkstraProfile = DijkstraProfile.W49;
+
+    public void setDijkstraProfile(DijkstraProfile dijkstraProfile) {
+        this.dijkstraProfile = dijkstraProfile;
+    }
+
+    public DijkstraProfile dijkstraProfile() {
+        return dijkstraProfile;
+    }
+
     private PointerAddressResolver pointerAddressResolver; // initialized after RocksDB opens
 
     // Era provider for Conway detection — uses era metadata instead of protocolMajor >= 9.
@@ -769,9 +801,14 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         this.eraProvider = eraProvider;
     }
 
-    /**
-     * Check if the given epoch is in the Conway era or later.
-     */
+    boolean isDijkstraOrLater(int epoch) {
+        return eraProvider != null && eraProvider.isEraOrLater(epoch, Era.Dijkstra.getValue());
+    }
+
+    private boolean hasDijkstraUpgrade() {
+        return paramTracker != null && paramTracker.isEnabled() && paramTracker.hasDijkstraUpgrade();
+    }
+
     boolean isConwayOrLater(int epoch) {
         return eraProvider != null && eraProvider.isConwayOrLater(epoch);
     }
@@ -1466,24 +1503,37 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      */
     public Optional<AccountStateCborCodec.PoolRegistrationData> getPoolRegistrationDataAtEpoch(
             String poolHash, int epoch) {
-        try (RocksIterator it = db.newIterator(cfState)) {
-            byte[] seekKey = poolParamsHistKey(poolHash, epoch);
-            it.seekForPrev(seekKey);
+        return snapshotPoolRegistration(poolHash, epoch).or(() -> getPoolRegistrationData(poolHash));
+    }
 
-            if (it.isValid()) {
-                byte[] foundKey = it.key();
-                // Verify the key matches: prefix + same poolHash
-                byte[] poolHashBytes = HexUtil.decodeHexString(poolHash);
-                if (foundKey.length == 1 + poolHashBytes.length + 4
-                        && foundKey[0] == PREFIX_POOL_PARAMS_HIST
-                        && Arrays.equals(poolHashBytes, 0, poolHashBytes.length,
-                                foundKey, 1, 1 + poolHashBytes.length)) {
-                    return Optional.of(AccountStateCborCodec.decodePoolRegistration(it.value()));
-                }
+    private Optional<AccountStateCborCodec.PoolRegistrationData> snapshotPoolRegistration(String pool, int epoch) {
+        // History indexes the active and pending keys separately. At the mark for E, 11.2
+        // applies the pending registration before SNAP. W49 runs POOLUPDATE after SNAP.
+        int mark = epoch - 1;
+        if (dijkstraProfile == DijkstraProfile.DIJKSTRA_11_2 && mark >= 0 && isDijkstraOrLater(mark)) {
+            return historicalPoolRegistration(pool, Math.addExact(epoch, 1));
+        }
+        return historicalPoolRegistration(pool, epoch);
+    }
+
+    private Optional<AccountStateCborCodec.PoolRegistrationData> historicalPoolRegistration(String poolHash, int epoch) {
+        try (RocksIterator it = db.newIterator(cfState)) {
+            return historicalPoolRegistration(it, poolHash, epoch);
+        }
+    }
+
+    static Optional<AccountStateCborCodec.PoolRegistrationData> historicalPoolRegistration(
+            RocksIterator it, String poolHash, int epoch) {
+        it.seekForPrev(poolParamsHistKey(poolHash, epoch));
+        if (it.isValid()) {
+            byte[] key = it.key();
+            byte[] pool = HexUtil.decodeHexString(poolHash);
+            if (key.length == 1 + pool.length + 4 && key[0] == PREFIX_POOL_PARAMS_HIST
+                    && Arrays.equals(pool, 0, pool.length, key, 1, 1 + pool.length)) {
+                return Optional.of(AccountStateCborCodec.decodePoolRegistration(it.value()));
             }
         }
-        // Fall back to current params if no history entry found (pre-existing pools before history tracking)
-        return getPoolRegistrationData(poolHash);
+        return Optional.empty();
     }
 
     @Override
@@ -1984,7 +2034,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 provider.getGovActionDeposit(epoch),
                 provider.getDRepDeposit(epoch),
                 drepActivity,
-                provider.getMinFeeRefScriptCostPerByte(epoch)
+                provider.getMinFeeRefScriptCostPerByte(epoch),
+                ReferenceScriptParams.from(provider, epoch)
         ));
     }
 
@@ -2349,8 +2400,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     /**
      * Create a {@code GovernanceEpochProcessor.RewardRestStore} adapter backed by this store.
      */
-    public org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor.RewardRestStore asRewardRestStore() {
-        return new org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor.RewardRestStore() {
+    public GovernanceEpochProcessor.RewardRestStore asRewardRestStore() {
+        return new GovernanceEpochProcessor.RewardRestStore() {
             @Override
             public boolean storeRewardRest(int spendableEpoch, byte type, String rewardAccountHex,
                                            BigInteger amount, int earnedEpoch, long slot,
@@ -2664,7 +2715,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      * @param epoch Snapshot epoch number
      * @return PoolStakeData with pool stakes and DRep delegation mapping
      */
-    public org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor.PoolStakeData
+    public GovernanceEpochProcessor.PoolStakeData
     resolvePoolStakeForEpoch(int epoch) throws RocksDBException {
         ensureSnapshotReadable(epoch);
         java.util.Map<String, BigInteger> poolStakes = new java.util.HashMap<>();
@@ -2697,6 +2748,24 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
         }
 
+        // W49 computeDRepDistr includes active deposits in pool voting power even for
+        // the PV11 fork vote. Keep reward and Leios stake snapshots unchanged.
+        var processor = governanceBlockProcessor;
+        int votingEpoch = Math.addExact(epoch, 1);
+        boolean w49Conway = isConwayOrLater(epoch) && hasDijkstraUpgrade()
+                && paramTracker.getProtocolMajor(epoch) == 11;
+        if (processor != null && (isDijkstraOrLater(votingEpoch) || w49Conway)) {
+            for (var entry : processor.getGovernanceStore().activeProposalDeposits().entrySet()) {
+                var account = entry.getKey();
+                byte[] key = epochDelegSnapshotKey(epoch, account.credType(), account.credHash());
+                byte[] value = db.get(cfEpochSnapshot, key);
+                if (value != null) {
+                    var delegation = AccountStateCborCodec.decodeEpochDelegSnapshot(value);
+                    poolStakes.merge(delegation.poolHash(), entry.getValue(), BigInteger::add);
+                }
+            }
+        }
+
         // Build pool → DRep delegation type map
         // For each pool, look up its reward account's DRep delegation
         for (String poolHash : poolStakes.keySet()) {
@@ -2724,7 +2793,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
         }
 
-        return new org.yanoproject.ledgerstate.governance.epoch.GovernanceEpochProcessor.PoolStakeData(
+        return new GovernanceEpochProcessor.PoolStakeData(
                 poolStakes, poolDRepDelegation);
     }
 
@@ -2876,6 +2945,13 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
         if (!bootstrapData.hasShelleyStaking()) {
             validateGenesisBootstrapMarkerIfPresent(bootstrapData);
+            if (event.era() == Era.Dijkstra && !bootstrapData.isEmpty()) {
+                try {
+                    seedGenesisDerivedFactsIfKnown(event, bootstrapData.shelley(), List.of(), List.of());
+                } catch (RocksDBException e) {
+                    throw new IllegalStateException("Failed to seed empty genesis committee", e);
+                }
+            }
             return;
         }
         if (db == null || cfState == null) {
@@ -2931,15 +3007,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
 
                 for (GenesisPool pool : pools) {
                     if (pool.poolHash() == null) continue;
-                    var data = new AccountStateCborCodec.PoolRegistrationData(
-                            poolDeposit,
-                            pool.marginNumerator(),
-                            pool.marginDenominator(),
-                            pool.cost(),
-                            pool.pledge(),
-                            pool.rewardAccount(),
-                            pool.owners(),
-                            pool.vrfKeyHash());
+                    var data = genesisRegistration(pool, poolDeposit);
                     byte[] encoded = AccountStateCborCodec.encodePoolRegistration(data);
                     batch.put(cfState, poolDepositKey(pool.poolHash()), encoded);
                     batch.put(cfState, poolParamsHistKey(pool.poolHash(), activeEpoch), encoded);
@@ -3045,7 +3113,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                                                List<GenesisDelegation> delegations,
                                                WriteBatch batch) throws RocksDBException {
         putGenesisProducerBlockIssuerIfKnown(event, pools, batch);
-        putGenesisStakeSnapshot(shelley, delegations, batch);
+        putGenesisStakeSnapshot(shelley, pools, delegations, event.era(), batch);
     }
 
     private void putGenesisProducerBlockIssuerIfKnown(GenesisBlockEvent event, List<GenesisPool> pools,
@@ -3068,40 +3136,62 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         batch.put(cfState, issuerKey, HexUtil.decodeHexString(producerPoolHash));
     }
 
-    private void putGenesisStakeSnapshot(ShelleyGenesisBootstrap shelley,
-                                         List<GenesisDelegation> delegations,
+    private static AccountStateCborCodec.PoolRegistrationData genesisRegistration(GenesisPool pool, BigInteger deposit) {
+        return new AccountStateCborCodec.PoolRegistrationData(deposit, pool.marginNumerator(), pool.marginDenominator(),
+                pool.cost(), pool.pledge(), pool.rewardAccount(), pool.owners(), pool.vrfKeyHash());
+    }
+
+    private void putGenesisStakeSnapshot(ShelleyGenesisBootstrap shelley, List<GenesisPool> pools,
+                                         List<GenesisDelegation> delegations, Era era,
                                          WriteBatch batch) throws RocksDBException {
-        if (delegations.isEmpty()) return;
-
-        // The -1 epoch key is a reserved cfEpochSnapshot namespace for the
-        // Haskell initial mark snapshot. It lets reward calculation consume the
-        // genesis mark via the same lookup path as regular snapshots while
-        // keeping it distinct from persisted chain epochs.
-        Map<UtxoBalanceAggregator.CredentialKey, BigInteger> stakeBalances =
-                aggregateGenesisStakeBalances(shelley.initialFunds());
-        int written = 0;
-        for (GenesisDelegation delegation : delegations) {
+        boolean dijkstra = era == Era.Dijkstra;
+        if (!dijkstra && delegations.isEmpty()) return;
+        var balances = aggregateGenesisStakeBalances(shelley.initialFunds());
+        var stakes = new HashMap<String, BigInteger>();
+        boolean w49 = dijkstra || (era == Era.Conway && hasDijkstraUpgrade());
+        int first = w49 ? INITIAL_GO_SNAPSHOT_KEY : INITIAL_MARK_SNAPSHOT_KEY;
+        for (var delegation : delegations) {
             if (delegation.stakeCredentialHash() == null || delegation.poolHash() == null) continue;
-
-            byte[] snapshotKey = epochDelegSnapshotKey(INITIAL_MARK_SNAPSHOT_KEY,
+            var credential = new UtxoBalanceAggregator.CredentialKey(
                     delegation.stakeCredentialType(), delegation.stakeCredentialHash());
-            if (db.get(cfEpochSnapshot, snapshotKey) != null) continue;
-
-            var credKey = new UtxoBalanceAggregator.CredentialKey(
-                    delegation.stakeCredentialType(), delegation.stakeCredentialHash());
-            BigInteger amount = stakeBalances.getOrDefault(credKey, BigInteger.ZERO);
-            batch.put(cfEpochSnapshot, snapshotKey,
-                    AccountStateCborCodec.encodeEpochDelegSnapshot(delegation.poolHash(), amount));
-            written++;
+            var amount = balances.getOrDefault(credential, BigInteger.ZERO);
+            if (dijkstra) stakes.merge(delegation.poolHash(), amount, BigInteger::add);
+            byte[] row = AccountStateCborCodec.encodeEpochDelegSnapshot(delegation.poolHash(), amount);
+            for (int source = first; source <= INITIAL_MARK_SNAPSHOT_KEY; source++) {
+                byte[] key = epochDelegSnapshotKey(source, delegation.stakeCredentialType(), delegation.stakeCredentialHash());
+                if (db.get(cfEpochSnapshot, key) == null) batch.put(cfEpochSnapshot, key, row);
+            }
         }
 
-        if (written > 0) {
-            log.info("Genesis initial mark snapshot seeded: snapshotKey={}, delegations={}, fundedCredentials={}",
-                    INITIAL_MARK_SNAPSHOT_KEY, written, stakeBalances.size());
+        if (!dijkstra) return;
+        // W49 seatInitialLeiosCommittee builds set from the genesis mark. They vote in
+        // epochs 0 and 1 respectively. Never reconstruct their keys from live registrations.
+        var candidates = pools.stream().map(pool -> new LeiosStakeSnapshot.Candidate(pool.poolHash(),
+                stakes.getOrDefault(pool.poolHash(), BigInteger.ZERO), genesisRegistration(pool, shelley.poolDeposit())))
+                .toList();
+        for (int epoch = 0; epoch < 2; epoch++) {
+            var key = LeiosStakeSnapshot.key(epoch - 2);
+            if (db.get(cfEpochSnapshot, key) != null) continue;
+            var snapshot = new LeiosStakeSnapshot(epoch, LeiosStakeSnapshot.maxKeyAge(epochParamProvider),
+                    committeeSize(0), candidates);
+            batch.put(cfEpochSnapshot, key, snapshot.encode());
         }
     }
 
-    private Map<UtxoBalanceAggregator.CredentialKey, BigInteger> aggregateGenesisStakeBalances(
+    /** Stake for validating the first header before GenesisBlockEvent has persisted the snapshots. */
+    public static Map<String, BigInteger> genesisPoolStake(ShelleyGenesisBootstrap genesis) {
+        var balances = aggregateGenesisStakeBalances(genesis.initialFunds());
+        var stakes = new HashMap<String, BigInteger>();
+        for (var delegation : genesis.delegations()) {
+            if (delegation.stakeCredentialHash() == null || delegation.poolHash() == null) continue;
+            var credential = new UtxoBalanceAggregator.CredentialKey(
+                    delegation.stakeCredentialType(), delegation.stakeCredentialHash());
+            stakes.merge(delegation.poolHash(), balances.getOrDefault(credential, BigInteger.ZERO), BigInteger::add);
+        }
+        return Map.copyOf(stakes);
+    }
+
+    private static Map<UtxoBalanceAggregator.CredentialKey, BigInteger> aggregateGenesisStakeBalances(
             Map<String, BigInteger> initialFunds) {
         if (initialFunds == null || initialFunds.isEmpty()) return Map.of();
 
@@ -3243,14 +3333,35 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
 
     @Override
     public void applyBlock(BlockAppliedEvent event) {
-        if (!enabled) return;
-        Block block = event.block();
-        if (block == null) return;
+        if (!enabled || event.block() == null) return;
+        try (var batch = new WriteBatch(); var options = new WriteOptions()) {
+            stageBlock(event, batch, null);
+            db.write(options, batch);
+        } catch (Exception ex) {
+            log.error("Account state apply failed for block {}: {}", event.blockNumber(), ex.toString(), ex);
+            throw new RuntimeException("Account state apply failed for block " + event.blockNumber(), ex);
+        }
+    }
 
+    /** Stage the checked transition in the same database and batch as the body and UTxO delta. */
+    public void stageDijkstraBlock(RocksDB database, WriteBatch batch, ChainPoint parent,
+                                   BlockAppliedEvent event, BigInteger fees) throws RocksDBException {
+        if (!enabled || db != database || event.era() != Era.Dijkstra || fees == null || fees.signum() < 0)
+            throw new IllegalStateException("Expected enabled Dijkstra accounts in the chain database");
+        byte[] number = db.get(cfState, META_LAST_APPLIED_BLOCK);
+        byte[] hash = db.get(cfState, META_CHECKED_HASH);
+        if (number == null || ByteBuffer.wrap(number).getLong() != parent.blockNumber()
+                || getLatestAppliedSlot() != parent.slot()
+                || hash != null && !parent.blockHash().equals(HexUtil.encodeHexString(hash)))
+            throw new IllegalStateException("Account cursor does not match the ranking block parent");
+        stageBlock(event, batch, fees);
+    }
+
+    private void stageBlock(BlockAppliedEvent event, WriteBatch batch, BigInteger checkedFees) throws RocksDBException {
+        Block block = event.block();
         long slot = event.slot();
         long blockNo = event.blockNumber();
-
-        try (WriteBatch batch = new WriteBatch(); WriteOptions wo = new WriteOptions()) {
+        try {
             int currentEpoch = epochForSlot(slot);
 
             List<DeltaOp> deltaOps = new ArrayList<>();
@@ -3271,9 +3382,19 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             batchReverseRemoved = new HashMap<>();
 
             if (txs != null) {
-                for (int txIdx = 0; txIdx < txs.size(); txIdx++) {
-                    if (invalidIdx.contains(txIdx)) continue;
-                    TransactionBody tx = txs.get(txIdx);
+                boolean dijkstra = event.era() == Era.Dijkstra;
+                int network = networkMagic == SharedPoolRewardAddresses.MAINNET_MAGIC ? 1 : 0;
+                for (var effect : BlockTransactions.effects(block, event.era())) {
+                    if (effect.invalid()) continue;
+                    int txIdx = effect.effectIndex();
+                    if (txIdx > 0xffff) throw new IllegalArgumentException("Account history index exceeds Word16");
+                    TransactionBody tx = effect.body();
+                    if (dijkstra) {
+                        DijkstraAccounts.check(effect, network, event.legacyParent(effect.parentIndex()), account -> {
+                            var raw = getStateWithOverlay(accountKey(account.type(), account.hash()), blockStateOverlay);
+                            return raw == null ? null : AccountStateCborCodec.decodeStakeAccount(raw).reward();
+                        });
+                    }
 
                     // Per Cardano ledger spec (shelley-ledger.pdf): UTXOW (withdrawals) before DELEGS (certificates).
                     // Processing withdrawals first ensures that a same-tx deregistration correctly
@@ -3285,8 +3406,12 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     Map<String, BigInteger> withdrawals = tx.getWithdrawals();
                     if (withdrawals != null) {
                         for (var entry : withdrawals.entrySet()) {
-                            processWithdrawal(entry.getKey(), entry.getValue(), batch, deltaOps,
-                                    blockStateOverlay);
+                            if (dijkstra) {
+                                changeReward(DijkstraAccounts.Account.parse(entry.getKey(), network),
+                                        entry.getValue(), true, batch, deltaOps, blockStateOverlay);
+                            } else {
+                                processWithdrawal(entry.getKey(), entry.getValue(), batch, deltaOps, blockStateOverlay);
+                            }
                         }
                     }
 
@@ -3301,14 +3426,20 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     if (certs != null) {
                         for (int certIdx = 0; certIdx < certs.size(); certIdx++) {
                             totalDepositedDelta = totalDepositedDelta.add(
-                                    processCertificate(certs.get(certIdx), slot, currentEpoch,
+                                    processCertificate(tx, certs.get(certIdx), slot, currentEpoch,
                                             txIdx, certIdx, event.era(), batch, deltaOps,
                                             blockStateOverlay));
                         }
                     }
 
+                    if (dijkstra && tx.getDirectDeposits() != null) {
+                        for (var deposit : tx.getDirectDeposits().entrySet()) {
+                            changeReward(DijkstraAccounts.Account.parse(deposit.getKey(), network),
+                                    deposit.getValue(), false, batch, deltaOps, blockStateOverlay);
+                        }
+                    }
                     // Track protocol parameter updates (persisted atomically via batch)
-                    if (paramTracker != null && paramTracker.isEnabled()) {
+                    if (effect.topLevel() && paramTracker != null && paramTracker.isEnabled()) {
                         paramTracker.processTransaction(tx, slot, txIdx, batch);
                     }
                 }
@@ -3330,7 +3461,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
 
             // Track per-pool block count and per-epoch fees
-            trackBlockCountAndFees(block, currentEpoch, slot, txs, invalidIdx, batch, deltaOps);
+            trackBlockCountAndFees(block, currentEpoch, slot, txs, invalidIdx, checkedFees, batch, deltaOps);
+            if (checkedFees != null) {
+                deltaOps.add(new DeltaOp(OP_PUT, META_CHECKED_HASH, db.get(cfState, META_CHECKED_HASH)));
+                batch.put(cfState, META_CHECKED_HASH, HexUtil.decodeHexString(event.blockHash()));
+            }
 
             // Update total deposited
             if (totalDepositedDelta.signum() != 0) {
@@ -3361,10 +3496,6 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             batch.put(cfState, META_LAST_APPLIED_SLOT,
                     ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(slot).array());
 
-            db.write(wo, batch);
-        } catch (Exception ex) {
-            log.error("Account state apply failed for block {}: {}", blockNo, ex.toString(), ex);
-            throw new RuntimeException("Account state apply failed for block " + blockNo, ex);
         } finally {
             batchForwardDeleg = null;
             batchReverseAdded = null;
@@ -3372,7 +3503,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
     }
 
-    private BigInteger processCertificate(Certificate cert, long slot, int currentEpoch,
+    private BigInteger processCertificate(TransactionBody tx, Certificate cert, long slot, int currentEpoch,
                                           int txIdx, int certIdx, Era era,
                                           WriteBatch batch, List<DeltaOp> deltaOps,
                                           BatchStateOverlay blockStateOverlay) throws RocksDBException {
@@ -3465,9 +3596,34 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 Set<String> owners = params.getPoolOwners() != null ? params.getPoolOwners() : Set.of();
                 String vrfKeyHash = params.getVrfKeyHash();
 
+                if (era == Era.Dijkstra && blockStateOverlay.poolKeys == null)
+                    blockStateOverlay.poolKeys = loadPoolKeys(currentEpoch);
+                var keys = blockStateOverlay.poolKeys;
+                var bls = era == Era.Dijkstra ? params.getBlsKey() : null;
+                Integer registeredIn = null;
+                if (bls != null) {
+                    if (bls.getPublicKey() == null || bls.getProofOfPossession() == null)
+                        throw new IllegalArgumentException("Incomplete BLS pool registration");
+                    dijkstraProfile.verifyPossession(bls.getPublicKey(), bls.getProofOfPossession());
+                    // POOLUPDATE at E+1 dates a rotated key to the mark at E+2. Replacing
+                    // pending parameters with the active key must preserve its original age.
+                    var active = keys.active(poolHash);
+                    if (active != null && bls.getPublicKey().equalsIgnoreCase(active.blsPublicKey()))
+                        registeredIn = active.blsRegisteredIn();
+                    else registeredIn = treatAsFreshRegistration ? currentEpoch : Math.addExact(currentEpoch, 2);
+                }
+                // Dijkstra compares the whole latest registration, including relay variants and metadata.
+                String original = null;
+                if (tx.getCbor() != null && (era == Era.Dijkstra || (era == Era.Conway && hasDijkstraUpgrade()))) {
+                    var certificates = CborSpan.of(HexUtil.decodeHexString(tx.getCbor())).field(4).orElseThrow();
+                    original = HexUtil.encodeHexString(certificates.untagIf(258).items().get(certIdx).bytes());
+                }
                 var data = new AccountStateCborCodec.PoolRegistrationData(
-                        lifecycleDeposit,
-                        marginNum, marginDen, cost, pledge, rewardAccount, owners, vrfKeyHash);
+                        lifecycleDeposit, marginNum, marginDen, cost, pledge, rewardAccount, owners, vrfKeyHash,
+                        bls == null ? null : bls.getPublicKey(), bls == null ? null : bls.getProofOfPossession(),
+                        registeredIn, original);
+                if (keys != null) keys.register(poolHash,
+                        prev == null ? null : AccountStateCborCodec.decodePoolRegistration(prev), data);
                 byte[] val = AccountStateCborCodec.encodePoolRegistration(data);
                 putStateWithDelta(key, val, batch, deltaOps, blockStateOverlay);
 
@@ -3523,7 +3679,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 }
                 // Governance dual-write: track deregistration for v9 bug
                 if (governanceBlockProcessor != null) {
-                    governanceBlockProcessor.processDRepDeregistration(ud, slot, batch, deltaOps,
+                    governanceBlockProcessor.processDRepDeregistration(ud, slot, era == Era.Dijkstra, batch, deltaOps,
                             blockStateOverlay);
                 }
                 // Haskell origin/master ConwayUnRegDRep (GovCert.hs) clears delegations
@@ -4251,6 +4407,17 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         if (batchForwardDeleg != null) batchForwardDeleg.put(credId, val);
     }
 
+    private void changeReward(DijkstraAccounts.Account account, BigInteger amount, boolean debit,
+                              WriteBatch batch, List<DeltaOp> deltaOps, BatchStateOverlay overlay) throws RocksDBException {
+        byte[] key = accountKey(account.type(), account.hash());
+        byte[] prev = getStateWithOverlay(key, overlay);
+        if (prev == null) throw new IllegalArgumentException("Unregistered account");
+        var state = AccountStateCborCodec.decodeStakeAccount(prev);
+        var reward = DijkstraAccounts.update(state.reward(), amount, debit);
+        putStateWithDelta(key, prev, AccountStateCborCodec.encodeStakeAccount(reward, state.deposit()),
+                batch, deltaOps, overlay);
+    }
+
     private void processWithdrawal(String rewardAddrHex, BigInteger amount,
                                    WriteBatch batch, List<DeltaOp> deltaOps,
                                    BatchStateOverlay overlay) throws RocksDBException {
@@ -4291,7 +4458,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      * boundary via {@link #aggregateBlockCounts} and {@link #aggregateEpochFees}.
      */
     private void trackBlockCountAndFees(Block block, int epoch, long slot,
-                                        List<TransactionBody> txs, Set<Integer> invalidIdx,
+                                        List<TransactionBody> txs, Set<Integer> invalidIdx, BigInteger checkedFees,
                                         WriteBatch batch, List<DeltaOp> deltaOps) throws RocksDBException {
         // Per-block issuer entry (idempotent: same slot → same poolHash)
         if (block.getHeader() != null && block.getHeader().getHeaderBody() != null) {
@@ -4308,20 +4475,21 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         }
 
         // Per-block fee entry (idempotent: same slot → same fee)
-        if (txs != null) {
+        // The checked path already resolved collateral and batch fees on the pre-block view.
+        BigInteger blockFees = checkedFees;
+        if (blockFees == null && txs != null) {
             var feeResolver = new FeeResolver(utxoState);
-            BigInteger blockFees = BigInteger.ZERO;
+            blockFees = BigInteger.ZERO;
             for (int i = 0; i < txs.size(); i++) {
                 BigInteger fee = feeResolver.resolveFee(txs.get(i), invalidIdx.contains(i));
                 if (fee != null) blockFees = blockFees.add(fee);
             }
-
-            if (blockFees.signum() > 0) {
-                byte[] feeKey = blockFeeKey(epoch, slot);
-                byte[] feePrev = db.get(cfState, feeKey);
-                batch.put(cfState, feeKey, AccountStateCborCodec.encodeEpochFees(blockFees));
-                deltaOps.add(new DeltaOp(OP_PUT, feeKey, feePrev));
-            }
+        }
+        if (blockFees != null && blockFees.signum() > 0) {
+            byte[] feeKey = blockFeeKey(epoch, slot);
+            byte[] feePrev = db.get(cfState, feeKey);
+            batch.put(cfState, feeKey, AccountStateCborCodec.encodeEpochFees(blockFees));
+            deltaOps.add(new DeltaOp(OP_PUT, feeKey, feePrev));
         }
     }
 
@@ -4625,12 +4793,16 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     org.yanoproject.api.archive.EpochArchiveStagingSink.StakeFact> archiveWriter)
             throws RocksDBException {
         byte[] epochBytes = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(epoch).array();
+        // Rows are keyed by the epoch that ended. SNAP runs under the era being entered.
+        Map<String, BigInteger> leiosStake = isDijkstraOrLater(Math.addExact(epoch, 1)) ? new HashMap<>() : null;
+        Map<RewardRestCredential, BigInteger> credits = leiosStake == null ? Map.of() : pendingGovernanceCredits();
         int count = 0;
         int skippedUnregistered = 0;
         int skippedZeroBalance = 0;
         int skippedRetiredPool = 0;
 
-        // Build set of retired pool hashes (pools with retireEpoch <= snapshot epoch).
+        // Dijkstra reaps retiring pools before SNAP. Earlier eras snapshot before the reap.
+        int retirementCutoff = leiosStake == null ? epoch : Math.addExact(epoch, 1);
         // Delegations to retired pools must be excluded from the snapshot, matching
         // yaci-store's `NOT EXISTS (... p.status = 'RETIRED')` and Haskell node behavior.
         Set<String> retiredPools = new HashSet<>();
@@ -4641,7 +4813,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 if (rk.length < 2 || rk[0] != PREFIX_POOL_RETIRE) break;
                 long retireEpoch = AccountStateCborCodec.decodePoolRetirement(retireIt.value());
                 String poolHash = HexUtil.encodeHexString(Arrays.copyOfRange(rk, 1, rk.length));
-                if (retireEpoch <= epoch) {
+                if (retireEpoch <= retirementCutoff) {
                     retiredPools.add(poolHash);
                 }
                 retireIt.next();
@@ -4800,34 +4972,24 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                     }
                 }
 
-                // Compute stake amount = UTXO balance + withdrawable rewards
-                // reward_rest (proposal refunds, treasury withdrawals) is already credited to
-                // PREFIX_ACCT.reward in PostEpochTransition, so it's included in rewardBal.
-                java.math.BigInteger stakeAmount = java.math.BigInteger.ZERO;
-                if (orderedStake != null) {
-                    byte[] credentialHash = Arrays.copyOfRange(key, 2, key.length);
-                    java.math.BigInteger utxoBal = orderedStake.balanceFor(
-                            credType, credentialHash);
+                // Pool refunds are already in the account. W49 also includes this boundary's
+                // governance credits in SNAP, before the node commits those account changes.
+                BigInteger stakeAmount = BigInteger.ZERO;
+                if (orderedStake != null || utxoBalances != null) {
+                    stakeAmount = AccountStateCborCodec.decodeStakeAccount(acctVal).reward();
+                    if (orderedStake != null) {
+                        stakeAmount = stakeAmount.add(orderedStake.balanceFor(credType, Arrays.copyOfRange(key, 2, key.length)));
+                    }
                     if (utxoBalances != null) {
                         var credKey = new UtxoBalanceAggregator.CredentialKey(credType, credHash);
-                        utxoBal = utxoBal.add(utxoBalances.getOrDefault(
-                                credKey, java.math.BigInteger.ZERO));
+                        stakeAmount = stakeAmount.add(utxoBalances.getOrDefault(credKey, BigInteger.ZERO));
                     }
-                    var acctData = AccountStateCborCodec.decodeStakeAccount(acctVal);
-                    stakeAmount = utxoBal.add(acctData.reward());
+                    if (!credits.isEmpty()) {
+                        var account = new RewardRestCredential(credType, credHash);
+                        stakeAmount = stakeAmount.add(credits.getOrDefault(account, BigInteger.ZERO));
+                    }
+                    // Keep zero-balance owners for cf-rewards.
                     if (stakeAmount.signum() == 0) skippedZeroBalance++;
-                } else if (utxoBalances != null) {
-                    var credKey = new UtxoBalanceAggregator.CredentialKey(credType, credHash);
-                    java.math.BigInteger utxoBal = utxoBalances.getOrDefault(credKey, java.math.BigInteger.ZERO);
-                    var acctData = AccountStateCborCodec.decodeStakeAccount(acctVal);
-                    java.math.BigInteger rewardBal = acctData.reward();
-                    stakeAmount = utxoBal.add(rewardBal);
-
-                    // Include zero-balance delegators in the snapshot to match yaci-store's epoch_stake.
-                    // Zero-balance delegators may be pool owners, affecting ownerActiveStake in cf-rewards.
-                    if (stakeAmount.signum() == 0) {
-                        skippedZeroBalance++;
-                    }
                 }
 
                 // Build snapshot key: [epoch(4)][credType(1)][credHash(28)]
@@ -4850,6 +5012,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 poolMajorKey[33] = (byte) credType;
                 System.arraycopy(key, 2, poolMajorKey, 34, 28);
                 writer.put(poolMajorKey, AccountStateCborCodec.encodePoolMajorStake(stakeAmount));
+                if (leiosStake != null) {
+                    if (orderedStake == null && utxoBalances == null)
+                        throw new IllegalStateException("Leios snapshot requires stake balances");
+                    leiosStake.merge(deleg.poolHash(), stakeAmount, BigInteger::add);
+                }
                 count++;
 
                 if (archiveWriter != null) archiveWriter.append(
@@ -4860,6 +5027,10 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 it.next();
             }
         }
+        if (leiosStake != null) {
+            var snapshot = leiosMark(epoch, retiredPools, leiosStake);
+            writer.put(LeiosStakeSnapshot.key(epoch), snapshot.encode());
+        }
         writer.setRowCount(count);
         log.info("Created delegation snapshot for epoch {} ({} delegations, amounts={}, skipped: {} unregistered, {} zero-balance, {} retired-pool, {} stale-delegation, {} dereg-after-deleg)",
                 epoch, count, orderedStake != null || utxoBalances != null,
@@ -4867,6 +5038,120 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 skippedStaleDelegation, skippedDeregAfterDeleg);
 
         return utxoBalances;
+    }
+
+    private void forEachRegisteredPool(BiConsumer<String, byte[]> consumer) throws RocksDBException {
+        try (var it = db.newIterator(cfState)) {
+            it.seek(new byte[]{PREFIX_POOL_DEPOSIT});
+            while (it.isValid() && it.key()[0] == PREFIX_POOL_DEPOSIT) {
+                byte[] key = it.key();
+                if (key.length != 29) throw new IllegalStateException("Invalid registered pool key");
+                consumer.accept(HexUtil.encodeHexString(Arrays.copyOfRange(key, 1, key.length)), it.value());
+                it.next();
+            }
+            it.status();
+        }
+    }
+
+    private AccountStateCborCodec.PoolRegistrationData activePoolRegistration(String pool, int votingEpoch) {
+        return historicalPoolRegistration(pool, votingEpoch).orElseThrow(
+                () -> new IllegalStateException("Missing active registration for pool " + pool));
+    }
+
+    private PoolKeyIndex loadPoolKeys(int epoch) throws RocksDBException {
+        var index = new PoolKeyIndex(dijkstraProfile.keyBytes());
+        int votingEpoch = Math.addExact(epoch, 2);
+        forEachRegisteredPool((id, latest) -> index.load(id, activePoolRegistration(id, votingEpoch),
+                AccountStateCborCodec.decodePoolRegistration(latest)));
+        return index;
+    }
+
+    private Map<RewardRestCredential, BigInteger> pendingGovernanceCredits() throws RocksDBException {
+        var processor = governanceBlockProcessor;
+        if (processor == null) return Map.of();
+        var governance = processor.getGovernanceStore();
+        var enacted = governance.getPendingEnactments();
+        var dropped = governance.getPendingDrops();
+        if (enacted.isEmpty() && dropped.isEmpty()) return Map.of();
+        var proposals = governance.getAllActiveProposals();
+        var refunds = GovernanceEpochProcessor.proposalRefunds(enacted, dropped, proposals, new HashSet<>());
+        var withdrawals = GovernanceEpochProcessor.aggregateTreasuryWithdrawals(enacted, proposals);
+        var credits = new HashMap<RewardRestCredential, BigInteger>();
+        for (var amounts : List.of(refunds, withdrawals)) {
+            amounts.forEach((address, amount) -> {
+                var credential = rewardRestCredential(address, amount);
+                if (credential != null) credits.merge(credential, amount, BigInteger::add);
+            });
+        }
+        return credits;
+    }
+
+    private LeiosStakeSnapshot leiosMark(int epoch, Set<String> retired, Map<String, BigInteger> stakes)
+            throws RocksDBException {
+        int markEpoch = Math.addExact(epoch, 1);
+        int committeeSize = committeeSize(markEpoch);
+        int votingEpoch = Math.addExact(markEpoch, 1);
+        var pools = new ArrayList<LeiosStakeSnapshot.Candidate>();
+        forEachRegisteredPool((id, latest) -> {
+            if (!retired.contains(id)) {
+                var amount = stakes.remove(id);
+                pools.add(new LeiosStakeSnapshot.Candidate(id, amount == null ? BigInteger.ZERO : amount,
+                        snapshotPoolRegistration(id, votingEpoch).orElseThrow(
+                                () -> new IllegalStateException("Missing active registration for pool " + id))));
+            }
+        });
+        if (!stakes.isEmpty()) throw new IllegalStateException("Leios stake without registered pool");
+        return new LeiosStakeSnapshot(votingEpoch, LeiosStakeSnapshot.maxKeyAge(epochParamProvider),
+                committeeSize, pools);
+    }
+
+    private int committeeSize(int markEpoch) {
+        var params = paramTracker != null && paramTracker.isEnabled() ? paramTracker.getResolvedParams(markEpoch) : null;
+        // The bootstrap event persists parameters only after the staking batch succeeds.
+        if (markEpoch == 0 && params == null && paramTracker != null && paramTracker.isEnabled())
+            params = paramTracker.previewEpochParams(paramTracker.capturePreviewBase(0), List.of());
+        if (params == null || params.getLeiosCommitteeSize() == null)
+            throw new IllegalStateException("Missing Leios parameters for epoch " + markEpoch);
+        return params.getLeiosCommitteeSize();
+    }
+
+    // Governance consumes delegation rows. Bind the enacted committee size to the frozen pool
+    // data in the same write as the boundary marker, including recovery after governance committed.
+    void completeDijkstraBoundary(int markEpoch) {
+        var snapshot = readLeiosMark(Math.addExact(markEpoch, 1));
+        int size = committeeSize(markEpoch);
+        try (var batch = new WriteBatch(); var options = new WriteOptions()) {
+            if (size != snapshot.committeeSize()) {
+                var updated = new LeiosStakeSnapshot(snapshot.votingEpoch(), snapshot.maxKeyAge(), size, snapshot.pools());
+                batch.put(cfEpochSnapshot, LeiosStakeSnapshot.key(markEpoch - 1), updated.encode());
+            }
+            setBoundaryStepBatch(markEpoch, EpochBoundaryProcessor.STEP_COMPLETE, batch);
+            db.write(options, batch);
+        } catch (RocksDBException failure) {
+            throw new IllegalStateException("Cannot complete Dijkstra boundary " + markEpoch, failure);
+        }
+    }
+
+    public LeiosStakeSnapshot leiosStakeForVotingEpoch(int votingEpoch) {
+        if (votingEpoch < 2) return readLeiosMark(votingEpoch);
+        int step = getBoundaryStep(votingEpoch - 1);
+        if (step >= EpochBoundaryProcessor.STEP_STARTED && step < EpochBoundaryProcessor.STEP_COMPLETE)
+            throw new IllegalStateException("Incomplete Leios boundary for voting epoch " + votingEpoch);
+        return readLeiosMark(votingEpoch);
+    }
+
+    private LeiosStakeSnapshot readLeiosMark(int votingEpoch) {
+        if (votingEpoch < 0) throw new IllegalArgumentException("No Leios set for epoch " + votingEpoch);
+        int sourceEpoch = votingEpoch - 2;
+        try {
+            if (sourceEpoch >= 0 && !isSnapshotGenerationComplete(sourceEpoch))
+                throw new IllegalStateException("Missing completed stake snapshot for epoch " + sourceEpoch);
+            byte[] bytes = db.get(cfEpochSnapshot, LeiosStakeSnapshot.key(sourceEpoch));
+            if (bytes == null) throw new IllegalStateException("Missing Leios mark for epoch " + sourceEpoch);
+            return LeiosStakeSnapshot.decode(bytes, votingEpoch);
+        } catch (RocksDBException failure) {
+            throw new IllegalStateException("Failed to read Leios stake snapshot", failure);
+        }
     }
 
     private boolean isSnapshotGenerationComplete(int epoch) throws RocksDBException {
@@ -4892,6 +5177,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
              WriteOptions options = new WriteOptions().setSync(true)) {
             batch.put(cfState, markerKey, SNAPSHOT_GENERATION_BUILDING);
             db.write(options, batch);
+            // A rollback can rebuild the same epoch with the same row count but different stake.
+            readStore.invalidateStakeTotals(epoch);
         }
     }
 
@@ -4902,6 +5189,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             batch.deleteRange(cfEpochSnapshot, start, end);
             db.write(options, batch);
         }
+    }
+
+    static byte[] completedGeneration(long rowCount) {
+        return ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN)
+                .put((byte) 1).put(SNAPSHOT_GENERATION_COMPLETE).putLong(rowCount).array();
     }
 
     static byte[] snapshotGenerationKey(int epoch) {
@@ -4998,10 +5290,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                         }
                     }
                 }
-                byte[] completeValue = ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN)
-                        .put((byte) 1).put(SNAPSHOT_GENERATION_COMPLETE)
-                        .putLong(rowCount).array();
-                finalBatch.put(cfState, snapshotGenerationKey(epoch), completeValue);
+                finalBatch.put(cfState, snapshotGenerationKey(epoch), completedGeneration(rowCount));
                 finalBatch.put(cfState, META_LAST_SNAPSHOT_EPOCH,
                         ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(epoch).array());
                 db.write(options, finalBatch);
@@ -5927,7 +6216,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     /**
      * Get the last completed boundary step for the given epoch.
      * Returns -1 if no boundary processing has been started for this epoch.
-     * Steps: 0=started, 1=rewards, 2=snapshot, 3=poolreap, 4=governance, 5=complete
+     * Steps: 0=started, 1=rewards, 2/3=snapshot and pool reap in era order, 4=governance, 5=complete
      */
     public int getBoundaryStep(int epoch) {
         try {
@@ -5991,6 +6280,14 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 .putLong(boundary.slot()).putLong(boundary.blockNumber()).array();
         try (WriteBatch batch = new WriteBatch();
              WriteOptions options = new WriteOptions().setSync(true)) {
+            // A checked follower needs the parent's actual completion proof after a rewind.
+            // Journal it before replacing it, and restore it last, after undoing every phase.
+            if (isDijkstraOrLater(boundary.newEpoch())
+                    && getBoundaryStep(boundary.previousEpoch()) == EpochBoundaryProcessor.STEP_COMPLETE) {
+                commitBoundaryDelta(slotForEpochStart(boundary.newEpoch()), PHASE_BOUNDARY_START, batch, List.of(
+                        new DeltaOp(OP_PUT, META_BOUNDARY_STEP, db.get(cfState, META_BOUNDARY_STEP)),
+                        new DeltaOp(OP_PUT, META_BOUNDARY_COORDINATES, db.get(cfState, META_BOUNDARY_COORDINATES))));
+            }
             setBoundaryStepBatch(boundary.newEpoch(), EpochBoundaryProcessor.STEP_STARTED, batch);
             batch.put(cfState, META_BOUNDARY_COORDINATES, coordinates);
             db.write(options, batch);
@@ -6080,8 +6377,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
 
             try {
-                Block block = com.bloxbean.cardano.yaci.core.model.serializers.BlockSerializer.INSTANCE
-                        .deserialize(blockBytes);
+                Block block = StoredBlockUtil.decodeCompleteBlock(blockBytes, chainBlocks::readCertifiedBlock);
                 long blockSlot = block.getHeader().getHeaderBody().getSlot();
                 String blockHash = block.getHeader().getHeaderBody().getBlockHash();
                 Era era = block.getEra() != null ? block.getEra() : storedEra;
@@ -6174,13 +6470,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     /** As above, with {@code prev} already read through {@link #getStateWithOverlay}. */
     void deleteStateWithDelta(byte[] key, byte[] prev, WriteBatch batch, List<DeltaOp> deltaOps,
                               BatchStateOverlay overlay) throws RocksDBException {
-        if (prev != null) {
-            deltaOps.add(new DeltaOp(OP_DELETE, key, prev));
-            batch.delete(cfState, key);
-            if (overlay != null) {
-                overlay.put(key, null);
-            }
-        }
+        BatchStateOverlay.deleteThrough(overlay, batch, cfState, deltaOps, key, prev);
     }
 
     /**

@@ -21,5 +21,14 @@ public enum LedgerRuleName {
     UTXOW,
     UTXO,
     UTXOS,
-    ENGINE
+    ENGINE,
+    SUBUTXO,
+    SUBUTXOW,
+    ENTITIES,
+    SUBENTITIES,
+    SUBDELEG,
+    SUBPOOL,
+    SUBLEDGER,
+    SUBGOV,
+    SUBGOVCERT
 }

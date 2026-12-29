@@ -7,6 +7,9 @@ conformance reports, including the Cardano node-diversity reports
 ([ADR-060](../adr/060-node-diversity-conformance-reports.md)). It is a separate module because it needs
 every engine, and `scalus-bridge` itself depends on `ledger-rules`.
 
+For PV12, see the [Dijkstra Haskell export and review procedure](docs/dijkstra-imp.md)
+and [per-step W49 replay](docs/dijkstra-imp-results.md).
+
 ## Artifact
 
 Not published: test sources only. The build removes its publication, and it is excluded from the Central
@@ -26,6 +29,7 @@ Test packages under `org.yanoproject.ledger.conformance`:
 
 Data and scripts:
 
+- [Dijkstra wire references](src/test/resources/dijkstra/README.md) for ADR-066 M0, including the Conway control and Musashi LeiosFetch replies.
 - `vectors/cardano-blueprint/` - vendored, pinned blueprint vectors ([README](vectors/cardano-blueprint/README.md)).
 - `node-diversity/` - `corpora.env` (pinned corpora), `fetch-corpora.sh`, `score-reports.sh`.
 - `docs/` - generated reports (`baseline-2026-09.md`, `blueprint-vectors-2026-09.md`); `conformanceReport`

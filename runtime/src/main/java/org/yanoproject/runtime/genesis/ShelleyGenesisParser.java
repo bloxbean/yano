@@ -48,7 +48,8 @@ public class ShelleyGenesisParser {
     }
 
     private static ShelleyGenesisData parseRoot(JsonNode root) {
-        Map<String, BigInteger> initialFunds = parseEffectiveInitialFunds(root);
+        var funds = embeddedMap(root, "initialFunds", root.path("initialFunds"), "initialFunds");
+        Map<String, BigInteger> initialFunds = parseInitialFunds(funds);
         long networkMagic = root.path("networkMagic").asLong(0);
         long epochLength = root.path("epochLength").asLong(0);
         double slotLength = root.path("slotLength").asDouble(1.0);
@@ -127,36 +128,22 @@ public class ShelleyGenesisParser {
         return Collections.unmodifiableMap(funds);
     }
 
-    private static Map<String, BigInteger> parseEffectiveInitialFunds(JsonNode root) {
-        Map<String, BigInteger> legacyInitialFunds = parseInitialFunds(root.get("initialFunds"));
-        JsonNode extraInitialFunds = root.path("extraConfig").path("initialFunds");
-        if (extraInitialFunds == null || extraInitialFunds.isMissingNode() || extraInitialFunds.isNull()) {
-            return legacyInitialFunds;
+    private static JsonNode embeddedMap(JsonNode root, String name, JsonNode legacy, String legacyName) {
+        var extra = root.path("extraConfig").path(name);
+        if (extra.isMissingNode() || extra.isNull()) return legacy;
+        String field = "Shelley genesis extraConfig." + name;
+        if (!extra.isObject()) throw new IllegalArgumentException(field + " must be an object");
+        boolean file = extra.hasNonNull("file");
+        boolean data = extra.hasNonNull("data");
+        if (file && data) throw new IllegalArgumentException(field + " cannot specify both file and data");
+        if (!file && !data) throw new IllegalArgumentException(field + " must specify data or file");
+        if (!legacy.isEmpty()) {
+            throw new IllegalArgumentException("Shelley genesis cannot specify both " + legacyName
+                    + " and extraConfig." + name);
         }
-        if (!extraInitialFunds.isObject()) {
-            throw new IllegalArgumentException("Shelley genesis extraConfig.initialFunds must be an object");
-        }
-
-        JsonNode fileNode = extraInitialFunds.get("file");
-        JsonNode dataNode = extraInitialFunds.get("data");
-        boolean hasFile = fileNode != null && !fileNode.isNull();
-        boolean hasData = dataNode != null && !dataNode.isNull();
-        if (hasFile && hasData) {
-            throw new IllegalArgumentException("Shelley genesis extraConfig.initialFunds cannot specify both file and data");
-        }
-        if (hasFile) {
-            if (!legacyInitialFunds.isEmpty()) {
-                throw new IllegalArgumentException("Shelley genesis cannot specify both initialFunds and extraConfig.initialFunds");
-            }
-            throw new IllegalArgumentException("Shelley genesis extraConfig.initialFunds file injection is not supported");
-        }
-        if (!hasData) {
-            throw new IllegalArgumentException("Shelley genesis extraConfig.initialFunds must specify data or file");
-        }
-        if (!legacyInitialFunds.isEmpty()) {
-            throw new IllegalArgumentException("Shelley genesis cannot specify both initialFunds and extraConfig.initialFunds");
-        }
-        return parseInitialFunds(dataNode);
+        if (file) throw new IllegalArgumentException(field + " file injection is not supported");
+        if (!extra.get("data").isObject()) throw new IllegalArgumentException(field + ".data must be an object");
+        return extra.get("data");
     }
 
     private static ShelleyGenesisBootstrap parseBootstrap(JsonNode root,
@@ -166,8 +153,9 @@ public class ShelleyGenesisParser {
                                                           long keyDeposit,
                                                           long poolDeposit) {
         JsonNode staking = root.path("staking");
-        List<GenesisPool> pools = parsePools(staking.path("pools"), networkMagic);
-        List<GenesisDelegation> delegations = parseDelegations(staking.path("stake"));
+        var pools = parsePools(embeddedMap(root, "stakePools", staking.path("pools"), "staking.pools"), networkMagic);
+        var delegations = parseDelegations(
+                embeddedMap(root, "stakeCredentials", staking.path("stake"), "staking.stake"));
         return new ShelleyGenesisBootstrap(initialFunds,
                 BigInteger.valueOf(maxLovelaceSupply),
                 BigInteger.valueOf(keyDeposit),

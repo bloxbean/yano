@@ -45,7 +45,7 @@ public record RawVoter(int tag, byte[] hash) implements Comparable<RawVoter> {
     }
 
     /** @return the voter that CCL's reader read, which {@link HaskellPolicy} has accepted */
-    static RawVoter of(com.bloxbean.cardano.client.transaction.raw.RawVoter voter) {
+    public static RawVoter of(com.bloxbean.cardano.client.transaction.raw.RawVoter voter) {
         int tag = switch (voter.kind()) {
             case COMMITTEE_HOT_KEY_HASH -> 0;
             case COMMITTEE_HOT_SCRIPT_HASH -> 1;

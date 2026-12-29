@@ -60,6 +60,12 @@ def main():
         shelley["slotsPerKESPeriod"] = args.slots_per_kes_period
     shelley_path.write_text(json.dumps(shelley, indent=2) + "\n")
 
+    # All eras in a single cardano-node instance must agree on k.
+    byron_path = dest / "byron-genesis.json"
+    byron = json.loads(byron_path.read_text())
+    byron["protocolConsts"]["k"] = args.security_param
+    byron_path.write_text(json.dumps(byron, indent=2) + "\n")
+
     window = 3.0 * args.security_param / args.active_slots_coeff
     result = {
         "source": str(source),

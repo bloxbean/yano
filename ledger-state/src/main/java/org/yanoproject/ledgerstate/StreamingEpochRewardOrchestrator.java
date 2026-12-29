@@ -45,6 +45,7 @@ final class StreamingEpochRewardOrchestrator {
             HashSet<String> sharedPoolRewardAddresses,
             HashSet<String> deregisteredOnBoundary,
             NetworkConfig networkConfig,
+            DijkstraPoolRewards dijkstra,
             String resumeAfterPool,
             BigInteger initialDistributed,
             BigInteger initialUnspendable,
@@ -78,13 +79,16 @@ final class StreamingEpochRewardOrchestrator {
             boolean sharedPoolWithoutReward = epoch - 2 < networkConfig.getAllegraHardforkEpoch()
                     && sharedPoolRewardAddresses.contains(pool.getPoolId());
 
-            PoolRewardCalculationResult result = PoolRewardsCalculation.calculatePoolRewardInEpoch(
-                    pool.getPoolId(), pool, effectiveBlockCount, protocolParameters,
-                    scalarBaseline.getTotalAdaInCirculation(), epochInfo.getActiveStake(),
-                    scalarBaseline.getTotalPoolRewardsPot(), pool.getOwnerActiveStake(),
-                    pool.getOwners(), poolDeregistered, sharedPoolWithoutReward,
-                    poolLateDeregistered, registeredSinceLast, networkConfig);
-
+            PoolRewardCalculationResult result = dijkstra == null
+                    ? PoolRewardsCalculation.calculatePoolRewardInEpoch(
+                            pool.getPoolId(), pool, effectiveBlockCount, protocolParameters,
+                            scalarBaseline.getTotalAdaInCirculation(), epochInfo.getActiveStake(),
+                            scalarBaseline.getTotalPoolRewardsPot(), pool.getOwnerActiveStake(),
+                            pool.getOwners(), poolDeregistered, sharedPoolWithoutReward,
+                            poolLateDeregistered, registeredSinceLast, networkConfig)
+                    : dijkstra.calculate(pool, effectiveBlockCount, scalarBaseline.getTotalAdaInCirculation(),
+                            epochInfo.getActiveStake(), scalarBaseline.getTotalPoolRewardsPot(),
+                            poolDeregistered, registeredSinceLast);
             if (!replayed) {
                 distributed = distributed.add(zeroIfNull(result.getDistributedPoolReward()));
                 unspendable = unspendable.add(zeroIfNull(result.getUnspendableEarnedRewards()));

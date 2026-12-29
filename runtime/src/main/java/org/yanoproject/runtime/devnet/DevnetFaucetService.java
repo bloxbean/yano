@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.devnet;
 
 import org.yanoproject.api.model.FundResult;
+import org.yanoproject.api.utxo.StakeCredentialExtractor;
 import org.yanoproject.runtime.utxo.UtxoStoreWriter;
 
 import java.util.Objects;
@@ -46,6 +47,9 @@ public final class DevnetFaucetService {
             throw new IllegalArgumentException("Lovelace amount must be positive");
         }
 
+        // Use the same Shelley parser as the stake index before entering the mutation section.
+        // A malformed payment address is a client error. A null result is valid for Byron.
+        StakeCredentialExtractor.parseAddressOrNull(address);
         utxoStore.requireIndexMaintenanceAllowed("Faucet injection");
         try {
             String txHash = utxoStore.injectFaucetUtxo(address, lovelace);

@@ -21,8 +21,25 @@ public interface TransactionEvaluator {
      */
     List<EvaluationResult> evaluate(byte[] txCbor, Set<Utxo> inputUtxos) throws Exception;
 
+    /** Flat evaluators cannot distinguish identical redeemer pointers in different bodies. */
+    default List<EvaluationResult> evaluateBatch(byte[] txCbor, Set<Utxo> inputUtxos) throws Exception {
+        throw new UnsupportedOperationException("This evaluator does not support Dijkstra batches");
+    }
+
     /**
-     * Result of evaluating a single redeemer.
+     * Result of evaluating a single redeemer. Batch results carry the signed body ID and a zero-based
+     * child index, or a null index for the parent.
      */
-    record EvaluationResult(String tag, int index, long memory, long steps) {}
+    record EvaluationResult(String tag, int index, long memory, long steps,
+                              String bodyId, Integer subTransactionIndex) {
+        public EvaluationResult(String tag, int index, long memory, long steps) {
+            this(tag, index, memory, steps, null, null);
+        }
+
+        public EvaluationResult {
+            if (subTransactionIndex != null && (subTransactionIndex < 0 || bodyId == null)) {
+                throw new IllegalArgumentException("Child estimates require a body ID and a nonnegative index");
+            }
+        }
+    }
 }

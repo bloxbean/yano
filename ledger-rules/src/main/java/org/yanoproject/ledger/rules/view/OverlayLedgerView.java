@@ -4,8 +4,10 @@ import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.effects.LedgerChange;
+import org.yanoproject.ledger.rules.effects.LedgerChange.AccountBalanceDelta;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountRegistered;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountUnregistered;
 import org.yanoproject.ledger.rules.effects.LedgerChange.CommitteeHotAuthorized;
@@ -35,6 +37,7 @@ import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.HexStrings;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -212,6 +215,18 @@ public final class OverlayLedgerView implements LedgerView {
     }
 
     @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        var changes = index().pools;
+        var keys = base.poolRegistrationKeys();
+        if (changes.isEmpty()) return keys;
+        return keys.map(original -> {
+            var current = new HashMap<>(original);
+            changes.forEach((id, state) -> current.put(id, PoolKeys.from(state.require("pool " + id), original.get(id))));
+            return Map.copyOf(current);
+        });
+    }
+
+    @Override
     public Lookup<PoolId> poolByVrfKeyHash(String vrfKeyHashHex) {
         String key = HexStrings.normalize(vrfKeyHashHex, "vrf key hash", HexStrings.HASH32);
         Lookup<PoolId> v = index().vrf.get(key);
@@ -364,6 +379,11 @@ public final class OverlayLedgerView implements LedgerView {
     @Override
     public Lookup<BigInteger> treasury() {
         return base.treasury();
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return base.referenceScripts();
     }
 
     @Override
@@ -589,6 +609,8 @@ public final class OverlayLedgerView implements LedgerView {
                 case AccountUnregistered c -> accounts.put(c.credential(), Lookup.absent());
                 case StakeDelegated c -> updateAccount(c.credential(), a -> a.withDelegatedPool(c.pool()));
                 case VoteDelegated c -> updateAccount(c.credential(), a -> a.withDRepDelegation(c.drep()));
+                case AccountBalanceDelta c -> updateAccount(c.credential(),
+                        a -> a.withRewardBalance(a.rewardBalance().add(c.delta())));
                 case RewardWithdrawn c -> updateAccount(c.credential(), a -> a.withRewardBalance(BigInteger.ZERO));
                 case PoolRegistered c -> registerPool(c);
                 case PoolReregistered c -> reregisterPool(c);
@@ -597,10 +619,11 @@ public final class OverlayLedgerView implements LedgerView {
                     pools.put(c.pool(), Lookup.present(pool.withRetiringEpoch(c.epoch())));
                 }
                 case DRepRegistered c -> dreps.put(c.credential(),
-                        Lookup.present(new DRepState(c.credential(), c.deposit(), c.expiryEpoch())));
+                        Lookup.present(new DRepState(c.credential(), c.deposit(), c.expiryEpoch(), c.anchor())));
                 case DRepUpdated c -> {
                     DRepState drep = readDRep(c.credential()).require("drep " + c.credential());
-                    dreps.put(c.credential(), Lookup.present(drep.withExpiryEpoch(c.expiryEpoch())));
+                    dreps.put(c.credential(), Lookup.present(
+                            new DRepState(c.credential(), drep.deposit(), c.expiryEpoch(), c.anchor())));
                 }
                 case DRepUnregistered c -> unregisterDRep(c.credential());
                 case DRepActivityUpdated c -> readDRep(c.credential()).orElseThrowUnavailable().ifPresent(d ->

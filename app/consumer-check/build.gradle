@@ -1,3 +1,5 @@
+import java.util.regex.Pattern
+import java.security.MessageDigest
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 
@@ -23,6 +25,20 @@ repositories {
             maven { url = uri(yanoStagingRepository) }
         }
         filter { includeGroup 'org.yanoproject' }
+    }
+    // Resolve only the exact local snapshot versions requested by the parent build.
+    // The downstream version selection and byte comparison must remain independent.
+    if (providers.gradleProperty('useMavenLocal').orNull == 'true') {
+        def yaci = providers.gradleProperty('localYaciVersion').orNull
+        def julc = providers.gradleProperty('localJulcVersion').orNull
+        if (yaci || julc) {
+            mavenLocal {
+                content {
+                    if (yaci) includeVersionByRegex 'com[.]bloxbean[.]cardano', 'yaci-.*', Pattern.quote(yaci)
+                    if (julc) includeVersionByRegex 'org[.]julclang', 'julc-.*', Pattern.quote(julc)
+                }
+            }
+        }
     }
     mavenCentral()
     maven { url = 'https://central.sonatype.com/repository/maven-snapshots/' }
@@ -118,4 +134,29 @@ sourceSets.test.java.srcDir('../src/configDump/java')
 test {
     systemProperty 'yano.consumer-check.fixture-plugin', fixturePluginJar
     systemProperty 'yano.consumer-check.app-effective-config', appEffectiveConfig
+}
+
+
+// ADR-066 M0.2. Compare the staged consumer's resolved bytes with the executable's.
+def verifyEraDependencies = tasks.register('verifyEraDependencies') {
+    def report = file(providers.gradleProperty('eraDependencyReport').get())
+    inputs.file(report)
+    inputs.files(configurations.runtimeClasspath)
+    doLast {
+        def jars = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts
+        def rows = report.readLines('UTF-8')
+        if (!rows) throw new GradleException("Missing era dependency evidence in ${report}")
+        rows.each { row ->
+            def (coordinate, sha) = row.split('\t')
+            def matches = jars.findAll { it.moduleVersion.id.toString() == coordinate }
+            if (matches.size() != 1 ||
+                    MessageDigest.getInstance('SHA-256').digest(matches.first().file.bytes).encodeHex().toString() != sha) {
+                throw new GradleException("Staged consumer differs from the app for ${coordinate}")
+            }
+        }
+    }
+}
+
+tasks.named('test') {
+    dependsOn verifyEraDependencies
 }

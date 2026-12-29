@@ -35,8 +35,6 @@ public final class ConwayPParamsDecoder {
     /** Number of fields in the Conway {@code PParams} record. */
     public static final int FIELDS = 31;
 
-    private static final String[] LANGUAGES = {"PlutusV1", "PlutusV2", "PlutusV3"};
-
     private ConwayPParamsDecoder() {
     }
 
@@ -63,8 +61,13 @@ public final class ConwayPParamsDecoder {
 
     /** Reads one {@code PParams} record at the reader's position; {@code notes} receives the rounded rationals. */
     public static ProtocolParams decode(CborReader r, List<String> notes) {
-        Rationals q = new Rationals(r, notes);
         r.readArray(FIELDS, "Conway PParams");
+        return readCommonFields(r, notes, 3);
+    }
+
+    // W49 Dijkstra keeps the first 31 fields in the same order and adds Plutus V4.
+    static ProtocolParams readCommonFields(CborReader r, List<String> notes, int languages) {
+        Rationals q = new Rationals(r, notes);
         ProtocolParams.ProtocolParamsBuilder b = ProtocolParams.builder();
         b.minFeeA(r.readInt());                                    // 0
         b.minFeeB(r.readInt());                                    // 1
@@ -83,7 +86,7 @@ public final class ConwayPParamsDecoder {
         b.protocolMinorVer(r.readInt());
         b.minPoolCost(r.readBigInteger().toString());              // 13
         b.coinsPerUtxoSize(r.readBigInteger().toString());         // 14
-        b.costModelsRaw(costModels(r));                            // 15
+        b.costModelsRaw(costModels(r, languages));                 // 15
         r.readArray(2, "prices");                                  // 16
         b.priceMem(r.readRationalDecimal());
         b.priceStep(r.readRationalDecimal());
@@ -136,13 +139,13 @@ public final class ConwayPParamsDecoder {
         }
     }
 
-    /** {@code CostModels}: a map from the language id (0–2) to the parameter list, in the ledger's order. */
-    private static LinkedHashMap<String, List<Long>> costModels(CborReader r) {
+    /** {@code CostModels}: a map from the language id to the parameter list, in the ledger's order. */
+    private static LinkedHashMap<String, List<Long>> costModels(CborReader r, int languages) {
         LinkedHashMap<Integer, List<Long>> byLanguage = new LinkedHashMap<>();
         long size = r.readMap();
         for (long i = 0; r.hasNext(size, i); i++) {
             int language = r.readInt();
-            if (language < 0 || language >= LANGUAGES.length) {
+            if (language < 0 || language >= languages) {
                 throw new IllegalArgumentException("cost model for unknown language " + language);
             }
             List<Long> values = new ArrayList<>();
@@ -155,10 +158,10 @@ public final class ConwayPParamsDecoder {
             }
         }
         LinkedHashMap<String, List<Long>> raw = new LinkedHashMap<>();
-        for (int language = 0; language < LANGUAGES.length; language++) {
+        for (int language = 0; language < languages; language++) {
             List<Long> values = byLanguage.get(language);
             if (values != null) {
-                raw.put(LANGUAGES[language], List.copyOf(values));
+                raw.put("PlutusV" + (language + 1), List.copyOf(values));
             }
         }
         return raw;

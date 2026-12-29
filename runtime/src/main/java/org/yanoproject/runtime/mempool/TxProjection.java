@@ -1,19 +1,27 @@
 package org.yanoproject.runtime.mempool;
 
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
+import com.bloxbean.cardano.client.transaction.spec.TransactionBody;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
+import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.util.AddressKeyUtil;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
+import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
+import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.runtime.chain.TransactionOutputProjector;
 
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -26,11 +34,12 @@ import java.util.Set;
  * @param txHash        lowercase hex transaction id
  * @param regularInputs spending inputs (normalized)
  * @param allInputs     spending, reference and collateral inputs (normalized)
- * @param outputs       outputs by outpoint, in index order
+ * @param outputs       outputs by outpoint in body and index order
+ * @param requiresDijkstra whether the encoding requires PV12 (ambiguous bytes still need validation)
  * @param subjects      address and payment-credential keys of the outputs, by address
  */
 public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpoint> allInputs,
-                           Map<Outpoint, Utxo> outputs, Map<String, SubjectKey> subjects) {
+                           Map<Outpoint, Utxo> outputs, Map<String, SubjectKey> subjects, boolean requiresDijkstra) {
 
     /** Address hash and payment credential of an output address, for subject queries. */
     public record SubjectKey(byte[] address, byte[] payment) {
@@ -45,19 +54,58 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
         if (transaction.getBody() == null) {
             throw new IllegalArgumentException("transaction body is null");
         }
-        Set<Outpoint> regular = inputs(transaction.getBody().getInputs());
-        Set<Outpoint> all = new LinkedHashSet<>(regular);
-        all.addAll(inputs(transaction.getBody().getReferenceInputs()));
-        all.addAll(inputs(transaction.getBody().getCollateral()));
+        boolean dijkstra = transaction.getEra() == Era.Dijkstra;
+        Set<Outpoint> regular;
+        Set<Outpoint> all = new LinkedHashSet<>();
         Map<Outpoint, Utxo> outputs = new LinkedHashMap<>();
-        for (Utxo output : TransactionOutputProjector.projectOutputs(txHash, txBytes, transaction)) {
-            outputs.put(output.outpoint(), output);
+        var body = transaction.getBody();
+        if (dijkstra) {
+            regular = new LinkedHashSet<>();
+            var raw = RawTx.of(txBytes);
+            HaskellPolicy.checkDijkstraTransaction(raw);
+            var ids = new HashSet<String>();
+            var children = raw.body(Era.Dijkstra).subTransactions();
+            for (int i = 0; i < children.size(); i++) {
+                projectMember(children.get(i), body.getSubTransactions().get(i).getBody(), ids, regular, all, outputs);
+            }
+            projectMember(raw, body, ids, regular, all, outputs);
+            if (all.stream().anyMatch(input -> ids.contains(input.txHash()))) {
+                throw new IllegalArgumentException("A batch cannot consume or reference its own outputs");
+            }
+        } else {
+            regular = inputs(body.getInputs());
+            all.addAll(regular);
+            all.addAll(inputs(body.getReferenceInputs()));
+            all.addAll(inputs(body.getCollateral()));
+            for (Utxo output : TransactionOutputProjector.projectOutputs(txHash, txBytes, transaction)) {
+                outputs.put(output.outpoint(), output);
+            }
         }
         Map<String, SubjectKey> subjects = new HashMap<>();
         outputs.values().forEach(output -> subjects.computeIfAbsent(output.address(), address ->
                 new SubjectKey(AddressKeyUtil.addrHash28(address), AddressKeyUtil.paymentCred28(address))));
         return new TxProjection(txHash, Collections.unmodifiableSet(regular), Collections.unmodifiableSet(all),
-                Collections.unmodifiableMap(outputs), Map.copyOf(subjects));
+                Collections.unmodifiableMap(outputs), Map.copyOf(subjects), dijkstra);
+    }
+
+    private static void projectMember(RawTx raw, TransactionBody body, Set<String> ids,
+                                      Set<Outpoint> regular, Set<Outpoint> all, Map<Outpoint, Utxo> outputs) {
+        String id = HexUtil.encodeHexString(raw.txId());
+        if (!ids.add(id)) throw new IllegalArgumentException("Duplicate batch id");
+        var member = raw.body(Era.Dijkstra);
+        for (var input : member.inputs()) {
+            var point = TxInRef.from(input).outpoint();
+            if (!regular.add(point)) throw new IllegalArgumentException("Duplicate spend " + point);
+            all.add(point);
+        }
+        member.referenceInputs().orElse(List.of()).forEach(input -> all.add(TxInRef.from(input).outpoint()));
+        member.collateral().orElse(List.of()).forEach(input -> all.add(TxInRef.from(input).outpoint()));
+        var encoded = member.outputs();
+        for (int i = 0; i < encoded.size(); i++) {
+            var output = TransactionOutputProjector.project(id, i, body.getOutputs().get(i),
+                    encoded.get(i).inlineDatumBytes().orElse(null), Era.Dijkstra);
+            outputs.put(output.outpoint(), output);
+        }
     }
 
     private static Set<Outpoint> inputs(Collection<TransactionInput> inputs) {

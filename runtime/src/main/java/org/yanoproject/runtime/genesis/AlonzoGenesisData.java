@@ -11,6 +11,7 @@ import java.util.Map;
  */
 public record AlonzoGenesisData(
         Map<String, Object> costModels,
+        Map<String, Object> extraCostModels,
         BigDecimal priceMem,
         BigDecimal priceStep,
         BigInteger maxTxExMem,

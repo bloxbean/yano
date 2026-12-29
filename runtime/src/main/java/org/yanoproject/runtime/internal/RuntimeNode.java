@@ -1,8 +1,12 @@
 package org.yanoproject.runtime.internal;
 
+import org.yanoproject.runtime.chain.DijkstraFollower;
+import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.runtime.producer.ProducerMode;
+import org.yanoproject.runtime.genesis.DijkstraGenesis;
+import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
 import com.bloxbean.cardano.yaci.core.common.Constants;
-import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import com.bloxbean.cardano.yaci.core.config.YaciConfig;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.Block;
@@ -221,6 +225,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     private final int serverPort;
 
     // Block producer (devnet, slot-leader, or time-travel strategy)
+    private DijkstraFollower dijkstraDevnet;
     private final ProducerSubsystem producerSubsystem = new ProducerSubsystem();
     private final ProducerStartupCoordinator producerStartupCoordinator;
     private final ProducerStartupPlan producerStartupPlanOverride;
@@ -416,6 +421,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         this.l1EventFanout = new org.yanoproject.runtime.events.L1EventFanout(
                 ev.enabled() ? this.eventBus : null);
         this.txSubsystem = new TxSubsystem(eventBus, scheduler, this.runtimeOptions, this::getUtxoState, log);
+        this.txSubsystem.setValidationEngines(null, () -> CanonicalStateGate.of(chainState));
         AtomicReference<Supplier<List<PeerStoreEntry>>> peerStoreSupplierRef =
                 new AtomicReference<>(List::of);
         this.relayConnectionManager = new DefaultRelayConnectionManager(
@@ -1078,6 +1084,15 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             @Override
             public void runBootstrapRecovery() {
                 loadGenesisConfigForStartup();
+                if (genesisConfig != null && (config.isEnableBlockProducer() || config.isEnableBootstrap())) {
+                    EraBoundary.requireSupportedProtocol(genesisConfig.getProtocolVersionMajor());
+                    var shelley = genesisConfig.getShelleyGenesisData();
+                    if (shelley != null && dijkstraDevnet == null)
+                        EraBoundary.requireSupportedProtocol(shelley.protocolMajor());
+                    if (dijkstraDevnet != null && (shelley == null || shelley.protocolMajor() != 12
+                            || !dijkstraDevnet.accounts().getParamTracker().startsInDijkstra()))
+                        throw new IllegalStateException("Dijkstra devnet requires PV12 Shelley genesis");
+                }
                 utxoSubsystem.initializeOrValidateFullStateGenesis(
                         genesisConfig, config.getProtocolMagic());
                 if (config.isEnableBootstrap() && config.isEnableClient()
@@ -1290,12 +1305,16 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     }
 
     private ProtocolVersionSupplier createBlockProtocolVersionSupplier() {
-        return resolveBlockProtocolVersionSupplier(
+        var supplier = resolveBlockProtocolVersionSupplier(
                 epochParamsTrackingEnabled(),
                 effectiveEpochParamProvider(),
                 getLedgerStateProvider(),
                 this::createStaticBlockProtocolVersionSupplier,
                 this::createGenesisBlockProtocolVersionSupplier);
+        return slot -> {
+            CanonicalStateGate.of(chainState).eraBoundary().requireReady();
+            return supplier.getProtocolVersion(slot);
+        };
     }
 
     public static ProtocolVersionSupplier resolveBlockProtocolVersionSupplier(boolean epochParamsTrackingEnabled,
@@ -1582,6 +1601,25 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     public void start() {
         requirePluginTeardownAllowed("start the runtime");
         requireSafeRestart(unsafeLedgerApplyShutdown);
+        if (!isRunning.get()) {
+            var upgrade = DijkstraGenesis.read(config.getDijkstraGenesisFile(), config.getDijkstraGenesisHash());
+            ledgerStateSubsystem.setDijkstraUpgrade(upgrade);
+            if (configuredDijkstra() && config.isEnableClient() && !config.isEnablePipelinedSync())
+                throw new IllegalStateException("Dijkstra requires pipelined sync");
+            var dijkstra = ledgerStateSubsystem.dijkstraFollower(validationEngines);
+            if (dijkstra != null && config.isEnableBlockProducer()) {
+                if (!config.isDevMode() || config.isEnableClient() || config.isEnableBootstrap()
+                        || producerStartupPlan().mode() != ProducerMode.DEVNET || config.getStartEpoch() != 0
+                        || !DevnetBlockBuilderFactory.hasConfiguredProducerKeys(config))
+                    throw new IllegalStateException("Dijkstra production requires a standalone signed devnet at epoch zero");
+                if (chainState.getTip() != null && dijkstra.chain().getEraStartSlot(Era.Dijkstra.value).isEmpty())
+                    throw new IllegalStateException("Use a fresh Dijkstra devnet database");
+                dijkstraDevnet = dijkstra;
+            }
+            syncSubsystem.setDijkstraFollower(dijkstra);
+            serveSubsystem.configureLeios(upgrade, this::slotToUnixTime);
+            checkStoredEra();
+        }
         try {
             kernel.start(hostLifecycle::restartReady);
         } catch (KernelLifecycleException e) {
@@ -1644,6 +1682,9 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                             + "Set a provider via setBootstrapDataProvider() before calling start().");
         }
 
+        // The legacy provider contract supplies points, but no era or protocol version.
+        log.warn("Synthetic bootstrap trusts the provider to supply a pre-Dijkstra point. "
+                + "The provider metadata cannot attest to the ledger era.");
         log.info("=== Bootstrap State Mode ===");
         log.info("Block: {}", config.getBootstrapBlockNumber() <= 0 ? "latest" : config.getBootstrapBlockNumber());
 
@@ -2106,6 +2147,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         if (nonceStore != null) {
             nonceStore.storeEpochNonce(nonceState.getCurrentEpoch(), nonceState.getEpochNonce());
         }
+        if (dijkstraDevnet != null) epochNonceState = nonceState;
     }
 
     /**
@@ -2262,14 +2304,15 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     }
 
     /**
-     * Fresh devnet shortcut: mark Conway era at slot 0 so EraProviderImpl treats the
+     * Fresh devnet shortcut: mark the initial era at slot 0 so EraProviderImpl treats the
      * devnet as Conway-or-later from genesis. This is intentional for devnets that
      * start post-bootstrap with PV10+ behavior — not generic Conway detection for synced chains.
      */
     private void setConwayEraStartIfFreshStart(boolean freshStart) {
         EraMetadataStore eraMetadataStore = eraMetadataStoreOrNull();
         if (freshStart && eraMetadataStore != null) {
-            eraMetadataStore.setEraStartSlot(Era.Conway.value, 0);
+            var era = dijkstraDevnet == null ? Era.Conway : Era.Dijkstra;
+            eraMetadataStore.setEraStartSlot(era.value, 0);
         }
     }
 
@@ -2289,7 +2332,9 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
      * Does NOT call start() — caller controls configuration and start timing.
      */
     private DevnetBlockProducer createLiveDevnetProducer(DevnetBlockBuilder blockBuilder) {
-        return devnetProducerFactory().createLive(blockBuilder, devnetProducerSettings());
+        var producer = devnetProducerFactory().createLive(blockBuilder, devnetProducerSettings());
+        if (dijkstraDevnet != null) producer.enableDijkstraDevnet(dijkstraDevnet);
+        return producer;
     }
 
     /**
@@ -2635,7 +2680,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             return null;
         }
         try {
-            return state.previewEpochNonceForSlot(slot);
+            return state.headerNonce(slot, CanonicalStateGate.of(chainState).tip().slot());
         } catch (RuntimeException e) {
             log.debug("Epoch nonce unavailable for header validation at slot {}: {}", slot, e.getMessage());
             return null;
@@ -2650,7 +2695,9 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                     .getValidation()
                     .strictOpCertCounterMode();
             return new LedgerStateHeaderValidationLedgerViewProvider(
-                    store, readStore, epochParams, strictOpCertCounter);
+                    store, readStore, epochParams, strictOpCertCounter,
+                    configuredDijkstra() ? ledgerStateSubsystem::currentGenesisBootstrapData : null,
+                    chainState, protocolMagic);
         }
         return HeaderValidationLedgerViewProvider.none();
     }
@@ -2707,9 +2754,10 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         if (!isRunning.get()) {
             throw new IllegalStateException("Cannot submit transaction while node is not running");
         }
-        return txSubsystem.submitTransaction(
-                txCbor,
-                (txHash, acceptedTxCbor) -> syncSubsystem.submitTxBytes(txHash, acceptedTxCbor, TxBodyType.CONWAY));
+        return txSubsystem.submitTransaction(txCbor, (txHash, ignored) -> {
+            var pending = txSubsystem.pendingTransaction(txHash);
+            if (pending != null) syncSubsystem.submitTxBytes(txHash, pending.txBytes(), pending.txBodyType());
+        });
     }
 
     @Override
@@ -3396,6 +3444,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
 
                     @Override
                     public void reinitializeUtxoAndReconcileAfterSnapshotRestore() {
+                        checkStoredEra();
                         utxoSubsystem.reinitializeAndReconcileAfterSnapshotRestore();
                         utxoStore = utxoSubsystem.store();
                     }
@@ -4024,7 +4073,6 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     /**
      * Notify the server about new block availability when blocks are stored in pipeline mode.
      * This is called by PipelineDataListener after blocks are successfully stored by BodyFetchManager.
-     * Only notifies during STEADY_STATE (at tip) to avoid excessive notifications during initial sync.
      */
     public void notifyServerNewBlockStored() {
         syncSubsystem.notifyServerNewBlockStored();
@@ -4082,6 +4130,11 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
     @Override
     public byte[] getBlock(byte[] blockHash) {
         return chainState.getBlock(blockHash);
+    }
+
+    @Override
+    public Block readCertifiedBlock(byte[] hash) {
+        return EndorserStore.readCertifiedBlock(chainState, hash);
     }
 
     @Override
@@ -4674,23 +4727,9 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
             log.info("   └─ Tip slot: {}", tip.getSlot());
             log.info("   └─ Tip block: {}", tip.getBlockNumber());
             log.info("   └─ Storage: {}", config.isUseRocksDB() ? "RocksDB" : "InMemory");
-        } else {
-            log.warn("   └─ ⚠️  NO BLOCKCHAIN DATA - Server cannot serve requests");
         }
-
-        // Overall status
-        boolean canServeClients = tip != null && isServerRunning();
-        log.info("🎯 READY TO SERVE: {}", canServeClients ? "YES ✅" : "NO ❌");
-
-        if (!canServeClients) {
-            log.warn("⚠️  DIAGNOSTIC: Real Cardano nodes will not connect because:");
-            if (tip == null) {
-                log.warn("   • Server has no blockchain data to serve");
-                log.warn("   • Wait for client sync to download blocks first");
-            }
-            if (!isServerRunning()) {
-                log.warn("   • Server is not running properly");
-            }
+        if (config.isEnableServer()) {
+            log.info("ChainSync ready: {}", isServerRunning());
         }
 
         log.info("═══════════════════════════════════════════════════════════");
@@ -4711,24 +4750,33 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         syncSubsystem.maybeFastTransitionToSteadyState(remoteTip);
     }
 
+    private boolean configuredDijkstra() {
+        return config.getDijkstraGenesisFile() != null && !config.getDijkstraGenesisFile().isBlank();
+    }
+
+    private void checkStoredEra() {
+        CanonicalStateGate.of(chainState).eraBoundary().checkStoredTip(chainState, configuredDijkstra());
+    }
+
     private PeerClientFactory createPeerClientFactory() {
         boolean sourcePortReuse = resolveBoolean(
                 this.runtimeOptions.globals(),
                 YanoPropertyKeys.Relay.CONNECTION_SOURCE_PORT_REUSE,
                 true);
         if (!sourcePortReuse) {
-            return DefaultPeerClientFactory.supervised();
+            return configuredDijkstra() ? DefaultPeerClientFactory.supervisedLeios() : DefaultPeerClientFactory.supervised();
         }
 
         Optional<String> bindHost = resolveSourcePortReuseBindHost();
         if (bindHost.isEmpty()) {
             log.warn("Relay outbound source-port reuse enabled, but no concrete local bind address could be resolved; using normal outbound dials");
-            return DefaultPeerClientFactory.supervised();
+            return configuredDijkstra() ? DefaultPeerClientFactory.supervisedLeios() : DefaultPeerClientFactory.supervised();
         }
 
         log.info("Relay outbound source-port reuse enabled: binding upstream dials to {}:{}",
                 bindHost.get(), serverPort);
-        return DefaultPeerClientFactory.supervisedWithLocalBind(bindHost.get(), serverPort);
+        return configuredDijkstra() ? DefaultPeerClientFactory.supervisedLeios(bindHost.get(), serverPort)
+                : DefaultPeerClientFactory.supervisedWithLocalBind(bindHost.get(), serverPort);
     }
 
     private Optional<String> resolveSourcePortReuseBindHost() {

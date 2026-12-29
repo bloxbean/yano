@@ -3,6 +3,7 @@ package org.yanoproject.runtime.ledger.canonical;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
 import org.yanoproject.api.model.ProtocolParamsSnapshot;
+import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.Lookup;
@@ -14,6 +15,7 @@ import org.yanoproject.ledger.rules.view.model.EnactedRoots;
 import org.yanoproject.ledger.rules.view.model.GovActionId;
 import org.yanoproject.ledger.rules.view.model.HexStrings;
 import org.yanoproject.ledger.rules.view.model.PoolId;
+import org.yanoproject.ledger.rules.view.model.PoolKeys;
 import org.yanoproject.ledger.rules.view.model.PoolState;
 import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -340,6 +342,18 @@ public final class TickedLedgerView implements LedgerView, AutoCloseable {
     }
 
     @Override
+    public Lookup<Map<PoolId, PoolKeys>> poolRegistrationKeys() {
+        String what = "pool registration keys";
+        return answer(what, LedgerView::poolRegistrationKeys, boundary -> {
+            if (boundary.poolsUnavailableReason() != null) {
+                return Lookup.unavailable(what + ": " + boundary.poolsUnavailableReason() + RETRY);
+            }
+            return snapshot.memoized("ticked-pool-keys:" + targetEpoch, what,
+                    state -> CanonicalLedgerView.poolKeys(state, targetEpoch, boundary.retiredPools()));
+        });
+    }
+
+    @Override
     public Lookup<PoolId> poolByVrfKeyHash(String vrfKeyHashHex) {
         String key = HexStrings.normalize(vrfKeyHashHex, "vrf key hash", HexStrings.HASH32);
         String what = "pool by VRF key hash";
@@ -531,6 +545,13 @@ public final class TickedLedgerView implements LedgerView, AutoCloseable {
         return answer("treasury", CanonicalLedgerView::treasury,
                 boundary -> Lookup.unavailable("treasury: the treasury of epoch " + targetEpoch
                         + " depends on the rewards of epoch " + (targetEpoch - 1) + ", which are not dry-run" + RETRY));
+    }
+
+    @Override
+    public Lookup<ReferenceScriptParams> referenceScripts() {
+        return answer("reference script parameters", CanonicalLedgerView::referenceScripts,
+                boundary -> boundary.protocolParams().map(ProtocolParamsSnapshot::referenceScripts)
+                        .map(Lookup::present).orElseGet(() -> LedgerView.super.referenceScripts()));
     }
 
     @Override

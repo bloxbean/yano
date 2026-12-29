@@ -1,0 +1,97 @@
+package org.yanoproject.runtime.blockproducer;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.rocksdb.RocksDB;
+import org.rocksdb.RocksDBException;
+import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
+import org.yanoproject.runtime.sync.validation.LeiosVoteFixture;
+import supranational.blst.SecretKey;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.yanoproject.runtime.sync.validation.LeiosVoteFixture.*;
+
+class LeiosVoteSignerTest {
+    private static final Instant START = Instant.EPOCH;
+    private static final Instant END = START.plusSeconds(4);
+    private static final LeiosVoteSigner.Window WINDOW = new LeiosVoteSigner.Window(START, END);
+    private final SecretKey key = secret(1);
+    private final byte[] network = new byte[32];
+
+    private LeiosCommittee committee(SecretKey active) {
+        return new LeiosCommittee(new LeiosStakeSnapshot(30, 374, 1, List.of(candidate("11", active, active))));
+    }
+
+    private LeiosCommittee.Vote vote(LeiosVoteSigner signer, SecretKey secret, LeiosCommittee committee,
+                                     List<byte[]> transactions) throws Exception {
+        return signer.vote("11".repeat(28), secret, committee, LeiosVoteFixture::musashiEpoch, WINDOW,
+                read(31395), transactions, enactedParameters());
+    }
+
+    @Test
+    void onlyAnEligibleCompleteCandidateReservesAndRotationCannotResetIt(@TempDir Path dir) throws Exception {
+        var path = dir.resolve("votes");
+        var txs = transactions31396();
+        var active = committee(key);
+        var rotated = secret(2);
+        assertThatThrownBy(() -> LeiosVoteSigner.reopen(path, network, () -> START)).isInstanceOf(RocksDBException.class);
+        try (var signer = LeiosVoteSigner.initialize(path, network, () -> START)) {
+            assertThatThrownBy(() -> LeiosVoteSigner.reopen(path, network, () -> START)).isInstanceOf(RocksDBException.class);
+            assertThatThrownBy(() -> vote(signer, rotated, active, txs)).hasMessageContaining("Ineligible");
+            assertThatThrownBy(() -> vote(signer, key, active, txs.reversed())).hasMessageContaining("announcement");
+            var signed = vote(signer, key, active, txs);
+            assertThat(signed.signature()).isEqualTo(sign(read(31395).rawHeader().hash(), key).compress());
+            assertThatThrownBy(() -> vote(signer, key, active, txs)).hasMessageContaining("already reserved");
+        }
+        assertThatThrownBy(() -> LeiosVoteSigner.initialize(path, network, () -> START)).isInstanceOf(RocksDBException.class);
+        var other = network.clone();
+        other[0] = 1;
+        assertThatThrownBy(() -> LeiosVoteSigner.reopen(path, other, () -> START)).hasMessageContaining("identity");
+        try (var signer = LeiosVoteSigner.reopen(path, network, () -> START)) {
+            assertThatThrownBy(() -> vote(signer, rotated, committee(rotated), txs)).hasMessageContaining("already reserved");
+        }
+    }
+
+    @Test
+    void corruptVoteHistoryIsNeverTreatedAsFresh(@TempDir Path dir) throws Exception {
+        var path = dir.resolve("votes");
+        var active = committee(key);
+        var txs = transactions31396();
+        try (var signer = LeiosVoteSigner.initialize(path, network, () -> START)) {
+            vote(signer, key, active, txs);
+        }
+        try (var db = RocksDB.open(path.toString())) {
+            var pool = HexFormat.of().parseHex("11".repeat(28));
+            var stored = db.get(pool);
+            assertThat(stored).endsWith(read(31395).rawHeader().hash());
+            db.put(pool, new byte[1]);
+        }
+        try (var signer = LeiosVoteSigner.reopen(path, network, () -> START)) {
+            assertThatThrownBy(() -> vote(signer, key, active, txs)).hasMessageContaining("Invalid voting history");
+        }
+    }
+
+    @Test
+    void deadlineDuringDurableWriteBurnsTheSlotWithoutReleasingAVote(@TempDir Path dir) throws Exception {
+        var path = dir.resolve("votes");
+        var txs = transactions31396();
+        var active = committee(key);
+        var reads = new AtomicInteger();
+        try (var signer = LeiosVoteSigner.initialize(path, network, () -> reads.incrementAndGet() <= 2 ? START : END)) {
+            assertThatThrownBy(() -> vote(signer, key, active, txs)).hasMessageContaining("voting window");
+        }
+        try (var signer = LeiosVoteSigner.reopen(path, network, () -> START)) {
+            assertThatThrownBy(() -> vote(signer, key, active, txs)).hasMessageContaining("already reserved");
+        }
+        assertThatThrownBy(() -> WINDOW.check(() -> START.minusMillis(1))).hasMessageContaining("voting window");
+        assertThatThrownBy(() -> WINDOW.check(() -> END)).hasMessageContaining("voting window");
+    }
+}

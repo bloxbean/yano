@@ -20,7 +20,7 @@ HTTP_A=${HTTP_A:-7171}
 N2N_A=${N2N_A:-13441}
 HTTP_B=${HTTP_B:-7172}
 N2N_B=${N2N_B:-13442}
-HS_PORT=3103
+HS_PORT=${HS_PORT:-3103}
 HS_EKG=12889
 HS_PROM=12899
 
@@ -96,16 +96,16 @@ prepare_haskell() { # <hs_dir> <yano_n2n_port> <genesis_dir>
   cp "$src/tip.sh" "$hs/"
   cp "$src/files/dijkstra-genesis.json" "$hs/files/"
   for g in shelley byron alonzo conway; do cp "$gdir/$g-genesis.json" "$hs/files/"; done
-  jq --argjson ekg $HS_EKG --argjson prom $HS_PROM \
-    '.hasEKG = $ekg | .hasPrometheus = ["127.0.0.1", $prom]' "$src/configuration.json" > "$hs/configuration.json"
+  python3 "$REPO/scripts/haskell-compatibility/prepare-instance.py" \
+    "$src/configuration.json" "$hs/configuration.json" "$HS_EKG" "$HS_PROM" || return 1
   sed "s/13337/$yport/g" "$src/files/topology.json" > "$hs/files/topology.json"
 }
 
-start_haskell() { # <hs_dir> <logfile>
+start_haskell() { # <hs_dir> <logfile> [producer options...]
   cd "$1" || return 1
   ./bin/cardano-node run --topology files/topology.json --database-path db \
     --socket-path db/node.socket --host-addr 127.0.0.1 --port $HS_PORT \
-    --config configuration.json > "$2" 2>&1 &
+    --config configuration.json "${@:3}" > "$2" 2>&1 &
   HS_PID=$!
   cd - >/dev/null
   track_pid $HS_PID "haskell-$HS_PORT"
@@ -114,3 +114,30 @@ start_haskell() { # <hs_dir> <logfile>
 
 # Relative socket path: the absolute scratchpad path exceeds macOS's 104-byte sun_path limit.
 hs_tip() { (cd "$1" && CARDANO_NODE_SOCKET_PATH=db/node.socket ./bin/cardano-cli query tip --testnet-magic 42 2>/dev/null); }
+
+# The two 11.3.0 scenarios fund an ephemeral key only on their private magic-42 chain.
+prepare_dijkstra_fixture() {
+  "$HASKELL_NODE_DIR/bin/cardano-node" --version > "$RUN/version.txt"
+  grep -q 7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917 "$RUN/version.txt" &&
+    cmp -s "$HASKELL_NODE_DIR/files/dijkstra-genesis.json" "$REPO/app/config/network/devnet-dijkstra/dijkstra-genesis.json" || {
+    echo "VERDICT: BLOCKED (requires cardano-node 11.3.0 and its genesis)"; exit 2;
+  }
+  umask 077
+  KEYS=$(mktemp -d)
+  trap 'set +e; kill_tracked; rm -rf "$KEYS"' EXIT
+  "$CLI" address key-gen --verification-key-file "$KEYS/pay.vkey" --signing-key-file "$KEYS/pay.skey"
+  PAYMENT=$("$CLI" address key-hash --payment-verification-key-file "$KEYS/pay.vkey")
+  ADDR=$("$CLI" address build --payment-verification-key-file "$KEYS/pay.vkey" --testnet-magic 42)
+}
+
+# query targets the Haskell node whose ledger is authoritative for this scenario.
+capture_dijkstra_ledger() {
+  local tag=$1
+  curl -fsS "$API/epochs/latest/parameters" > "$RUN/$tag-params.json"
+  curl -fsS "$API/node/epoch-nonce" > "$RUN/$tag-nonce.json"
+  query protocol-parameters > "$RUN/$tag-reference.json"
+  query protocol-state > "$RUN/$tag-protocol.json"
+  query ledger-state > "$RUN/$tag-ledger.json"
+  curl -fsS "$API/epochs/latest/adapot" > "$RUN/$tag-pots.json"
+  curl -fsS "$API/accounts/registrations" > "$RUN/$tag-accounts.json"
+}

@@ -1,5 +1,7 @@
 package org.yanoproject.ledger.rules.conway.tx;
 
+import com.bloxbean.cardano.client.transaction.raw.RawInput;
+import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 
@@ -24,6 +26,10 @@ public record TxInRef(String txIdHex, int index) implements Comparable<TxInRef> 
         if (index < 0) {
             throw new IllegalArgumentException("index must be >= 0: " + index);
         }
+    }
+
+    public static TxInRef from(RawInput input) {
+        return new TxInRef(HexUtil.encodeHexString(input.transactionId()), input.index());
     }
 
     /** @return the view key for this input */

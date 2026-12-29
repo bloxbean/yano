@@ -3,11 +3,10 @@ package org.yanoproject.ledgerstate.governance.epoch;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.ledgerstate.AccountStateCborCodec;
 import org.yanoproject.ledgerstate.DefaultAccountStateStore;
+import org.yanoproject.ledgerstate.DefaultAccountStateStore.RewardRestCredential;
 import org.yanoproject.ledgerstate.governance.GovernanceStateStore;
 import org.yanoproject.ledgerstate.governance.GovernanceStateStore.CredentialKey;
 import org.yanoproject.ledgerstate.governance.model.DRepStateRecord;
-import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
-import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
 import org.yanoproject.api.utxo.StakeBalanceView;
 import org.yanoproject.api.utxo.StakeCredentialBalance;
 import org.rocksdb.RocksDB;
@@ -138,7 +137,7 @@ public class DRepDistributionCalculator {
 
         // Pre-compute: proposal deposits by return address credential
         // Only includes deposits for credentials that have a DRep delegation
-        Map<String, BigInteger> proposalDepositsByCredential = computeProposalDepositsByCredential();
+        var proposalDepositsByCredential = governanceStore.activeProposalDeposits();
 
         // Diagnostic: track component totals for DRep dist debugging
         BigInteger totalUtxo = BigInteger.ZERO;
@@ -207,7 +206,7 @@ public class DRepDistributionCalculator {
 
                 // Add proposal deposits for this credential (only if they have DRep delegation,
                 // which they do since we're iterating DRep delegations)
-                String credKey = credType + ":" + credHash;
+                var credKey = new RewardRestCredential(credType, credHash);
                 BigInteger proposalDeposits = proposalDepositsByCredential.getOrDefault(credKey, BigInteger.ZERO);
                 total = total.add(proposalDeposits);
 
@@ -358,48 +357,6 @@ public class DRepDistributionCalculator {
             case DREP_NO_CONF -> new DRepDistKey(DREP_NO_CONF, NO_CONFIDENCE_HASH);
             default -> null;
         };
-    }
-
-    /**
-     * Compute proposal deposits grouped by the proposer's staking credential.
-     * The return address of each active proposal is a reward account; we extract
-     * the staking credential and sum deposits per credential.
-     */
-    private Map<String, BigInteger> computeProposalDepositsByCredential() throws RocksDBException {
-        Map<String, BigInteger> result = new HashMap<>();
-        Map<GovActionId, GovActionRecord> proposals = governanceStore.getAllActiveProposals();
-
-        for (var entry : proposals.entrySet()) {
-            GovActionRecord record = entry.getValue();
-            String returnAddr = record.returnAddress();
-            if (returnAddr == null || returnAddr.isEmpty()) continue;
-
-            // Extract credential from reward account hex
-            // Reward account format: 1-byte header + 28-byte credential hash
-            // Header: e0/e1 for mainnet key/script, f0/f1 for testnet key/script
-            String credKey = extractCredentialFromRewardAccount(returnAddr);
-            if (credKey != null) {
-                result.merge(credKey, record.deposit(), BigInteger::add);
-            }
-        }
-        return result;
-    }
-
-    /**
-     * Extract "credType:credHash" from a reward account hex string.
-     * Reward account: header(1 byte) + credential_hash(28 bytes).
-     * Header bit 4: 0=key, 1=script. Bits 0-3: network tag.
-     */
-    static String extractCredentialFromRewardAccount(String rewardAccountHex) {
-        if (rewardAccountHex == null || rewardAccountHex.length() < 58) return null; // 1+28 = 29 bytes = 58 hex
-        try {
-            int headerByte = Integer.parseInt(rewardAccountHex.substring(0, 2), 16);
-            int credType = ((headerByte & 0x10) != 0) ? 1 : 0; // bit 4: 0=key, 1=script
-            String credHash = rewardAccountHex.substring(2, 58);
-            return credType + ":" + credHash;
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     /**

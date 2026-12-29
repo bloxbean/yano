@@ -108,20 +108,9 @@ public final class LedgerStateSnapshotReader {
      *         history index existed)
      */
     public Optional<PoolRegistrationData> poolParamsHistoryAtOrBefore(String poolHash, int maxActiveEpoch) {
-        byte[] seekKey = DefaultAccountStateStore.poolParamsHistKey(poolHash, maxActiveEpoch);
-        byte[] poolHashBytes = HexUtil.decodeHexString(poolHash);
         try (RocksIterator it = db.newIterator(cfState, reads)) {
-            it.seekForPrev(seekKey);
-            if (it.isValid()) {
-                byte[] key = it.key();
-                if (key.length == 1 + poolHashBytes.length + 4
-                        && key[0] == DefaultAccountStateStore.PREFIX_POOL_PARAMS_HIST
-                        && Arrays.equals(poolHashBytes, 0, poolHashBytes.length, key, 1, 1 + poolHashBytes.length)) {
-                    return Optional.of(AccountStateCborCodec.decodePoolRegistration(it.value()));
-                }
-            }
+            return DefaultAccountStateStore.historicalPoolRegistration(it, poolHash, maxActiveEpoch);
         }
-        return Optional.empty();
     }
 
     /**

@@ -35,6 +35,15 @@ public final class UtxoSubject {
      */
     public record Collateral(Map<TxInRef, UtxoEntry> inputs, RawOutput returned, LedgerValue balance,
                              LedgerValue total, BigInteger adaBalance) {
+        public static Collateral of(Map<TxInRef, UtxoEntry> inputs, RawOutput returned) {
+            LedgerValue balance = LedgerValue.ZERO;
+            for (UtxoEntry entry : inputs.values()) {
+                balance = balance.add(LedgerValue.of(entry.output().getValue()));
+            }
+            LedgerValue total = returned == null ? balance : balance.subtract(returned.value());
+            BigInteger ada = returned == null ? balance.coin() : balance.coin().subtract(returned.value().coin());
+            return new Collateral(Collections.unmodifiableMap(inputs), returned, balance, total, ada);
+        }
     }
 
     private final TransitionContext ctx;
@@ -87,14 +96,7 @@ public final class UtxoSubject {
             for (TxInRef in : raw.collateralSet()) {
                 ctx.utxo(in).ifPresent(entry -> inputs.put(in, entry));
             }
-            RawOutput returned = raw.collateralReturn();
-            LedgerValue balance = LedgerValue.ZERO;
-            for (UtxoEntry entry : inputs.values()) {
-                balance = balance.add(LedgerValue.of(entry.output().getValue()));
-            }
-            LedgerValue total = returned == null ? balance : balance.subtract(returned.value());
-            BigInteger ada = returned == null ? balance.coin() : balance.coin().subtract(returned.value().coin());
-            collateral = new Collateral(Collections.unmodifiableMap(inputs), returned, balance, total, ada);
+            collateral = Collateral.of(inputs, raw.collateralReturn());
         }
         return collateral;
     }

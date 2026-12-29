@@ -1,0 +1,7 @@
+{
+  "alonzo-genesis.json": "2a20858ab873b23a3ae9ab984ab350631704821b055eb2fd7620f89a3c624a71",
+  "byron-genesis.json": "ec143f7dbaecde10e6dcb8213bcb04f569144ccc8f2c50158ed58a363091fbf3",
+  "conway-genesis.json": "58ee45a5cadc37d56e6890c36c314239b70bc792ca766f07b4064d524d01418a",
+  "dijkstra-genesis.json": "c7f7760ba5491cb31bff548f880410e0bf288e016e2b1646bd978d9d490a9bb7",
+  "shelley-genesis.json": "0febc0b57a4677da1bc4e01ef20c700e4a7579dbdd92a0548d5aeb2bee677ff0"
+}

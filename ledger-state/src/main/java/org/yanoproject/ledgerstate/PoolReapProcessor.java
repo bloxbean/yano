@@ -209,6 +209,7 @@ final class PoolReapProcessor {
 
     private void reapPools(int epoch, Progress initial, MutableMetrics metrics) {
         Progress progress = initial;
+        var governance = store.isDijkstraOrLater(epoch) ? store.getGovernanceBlockProcessor() : null;
         while (true) {
             PoolReapPlan remaining = buildPlan(epoch);
             String durablePoolCursor = progress.lastPoolHash();
@@ -263,6 +264,9 @@ final class PoolReapProcessor {
                     }
 
                     try {
+                        if (governance != null) {
+                            governance.getGovernanceStore().removePoolVotes(entry.poolHash(), batch, deltaOps, overlay);
+                        }
                         store.deleteStateWithDelta(
                                 DefaultAccountStateStore.poolDepositKey(entry.poolHash()),
                                 batch, deltaOps, overlay);
@@ -319,12 +323,12 @@ final class PoolReapProcessor {
 
     private PoolReapPlan buildPlan(int epoch) {
         try (ReadOptions options = new ReadOptions().setFillCache(false)) {
-            return buildPlan(epoch, () -> db.newIterator(cfState, options),
+            return buildPlan(epoch, store.isDijkstraOrLater(epoch), () -> db.newIterator(cfState, options),
                     key -> db.get(cfState, key), store::isStakeCredentialRegistered);
         }
     }
 
-    /** Point reads used by {@link #buildPlan(int, Supplier, KeyReader, RegistrationCheck)}. */
+    /** Point reads used by {@link #buildPlan(int, boolean, Supplier, KeyReader, RegistrationCheck)}. */
     @FunctionalInterface
     interface KeyReader {
         byte[] get(byte[] key) throws RocksDBException;
@@ -339,11 +343,12 @@ final class PoolReapProcessor {
     /**
      * The POOLREAP plan read through a RocksDB read snapshot, for the side-effect-free ADR-056
      * boundary preview. Every read (retirements, registrations, reward-credential registration) goes
-     * through {@code reads}; it uses the same {@link #buildPlan(int, Supplier, KeyReader,
+     * through {@code reads}; it uses the same {@link #buildPlan(int, boolean, Supplier, KeyReader,
      * RegistrationCheck)} code as the real boundary.
      */
-    static PoolReapPlan planFromSnapshot(RocksDB db, ColumnFamilyHandle cfState, ReadOptions reads, int epoch) {
-        return buildPlan(epoch, () -> db.newIterator(cfState, reads),
+    static PoolReapPlan planFromSnapshot(RocksDB db, ColumnFamilyHandle cfState, ReadOptions reads,
+                                         int epoch, boolean dijkstra) {
+        return buildPlan(epoch, dijkstra, () -> db.newIterator(cfState, reads),
                 key -> db.get(cfState, reads, key),
                 (type, hash) -> {
                     try {
@@ -356,10 +361,11 @@ final class PoolReapProcessor {
                 });
     }
 
-    private static PoolReapPlan buildPlan(int epoch, Supplier<RocksIterator> iterators,
+    private static PoolReapPlan buildPlan(int epoch, boolean dijkstra, Supplier<RocksIterator> iterators,
                                           KeyReader reader, RegistrationCheck registration) {
         List<PoolReapEntry> entries = new ArrayList<>();
-        try (RocksIterator iterator = iterators.get()) {
+        try (RocksIterator iterator = iterators.get();
+             RocksIterator history = dijkstra ? iterators.get() : null) {
             iterator.seek(new byte[]{DefaultAccountStateStore.PREFIX_POOL_RETIRE});
             while (iterator.isValid()) {
                 byte[] retirementKey = iterator.key();
@@ -382,7 +388,9 @@ final class PoolReapProcessor {
                     }
                     String poolHash = HexUtil.encodeHexString(
                             Arrays.copyOfRange(retirementKey, 1, retirementKey.length));
-                    entries.add(buildEntry(poolHash, retirementValue, reader, registration));
+                    // Dijkstra POOLREAP precedes POOLUPDATE. At the boundary into E the
+                    // active row is indexed by (E - 1) + 2, the pending update by E + 2.
+                    entries.add(buildEntry(poolHash, retirementValue, reader, registration, history, epoch));
                 }
                 iterator.next();
             }
@@ -394,7 +402,8 @@ final class PoolReapProcessor {
     }
 
     private static PoolReapEntry buildEntry(String poolHash, byte[] retirementValue,
-                                            KeyReader reader, RegistrationCheck registration) {
+                                            KeyReader reader, RegistrationCheck registration,
+                                            RocksIterator history, int epoch) {
         try {
             byte[] poolValue = reader.get(DefaultAccountStateStore.poolDepositKey(poolHash));
             if (poolValue == null) {
@@ -413,8 +422,11 @@ final class PoolReapProcessor {
                         + " has no valid lifecycle registration slot");
             }
 
+            var active = history == null ? pool : DefaultAccountStateStore.historicalPoolRegistration(
+                    history, poolHash, Math.addExact(epoch, 1)).orElseThrow(
+                    () -> new IllegalStateException("Missing active registration for retiring pool " + poolHash));
             String credential = EpochRewardCalculator.extractCredKeyFromRewardAddress(
-                    pool.rewardAccount(), null);
+                    active.rewardAccount(), null);
             Integer credentialType = null;
             String credentialHash = null;
             boolean registered = false;

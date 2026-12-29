@@ -4,6 +4,14 @@ import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.BlockHeader;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.HeaderBody;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
+import com.bloxbean.cardano.yaci.core.model.governance.actions.InfoAction;
+import org.rocksdb.WriteBatch;
+import org.rocksdb.WriteOptions;
+import org.yanoproject.ledgerstate.governance.GovernanceBlockProcessor;
+import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
+import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.account.LedgerStateProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.EpochParamProvider;
@@ -19,6 +27,7 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigInteger;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -40,6 +49,115 @@ class DefaultAccountStateStoreGenesisBootstrapTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void w49ProposalDepositAffectsForkVotingPowerOnly() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir);
+             var batch = new WriteBatch(); var options = new WriteOptions()) {
+            var store = store(rocks);
+            store.setEraProvider(new EraProvider() {
+                @Override public Integer resolveFirstConwayEpochOrNull() { return 0; }
+            });
+            var tracker = new EpochParamTracker(provider(), true);
+            store.setParamTracker(tracker);
+            store.handleGenesisBlock(new GenesisBlockEvent(Era.Conway, 0, 0, 0, "bb", payload(GENESIS_HASH)));
+            var gov = rocks.governanceStore();
+            store.setGovernanceBlockProcessor(new GovernanceBlockProcessor(gov, tracker));
+            var credential = new UtxoBalanceAggregator.CredentialKey(0, STAKE_HASH);
+            var stake = BigInteger.valueOf(1_000);
+            store.createAndCommitDelegationSnapshot(7, Map.of(credential, stake));
+            var action = new InfoAction();
+            var deposit = BigInteger.valueOf(100_000_000_000L);
+            gov.storeProposal(new GovActionId(GENESIS_HASH, 0), new GovActionRecord(deposit, "e0" + STAKE_HASH,
+                    7, 127, action.getType(), null, null, action, 1), batch, new ArrayList<>());
+            rocks.db().write(options, batch);
+
+            tracker.setDijkstraUpgrade(ProtocolParamUpdate.builder().leiosCommitteeSize(900).build());
+            tracker.applyEnactedParamChange(7, ProtocolParamUpdate.builder().protocolMajorVer(10).build());
+            assertThat(store.resolvePoolStakeForEpoch(7).poolStakes()).containsEntry(POOL_HASH, stake);
+            tracker.setDijkstraUpgrade(null);
+            tracker.applyEnactedParamChange(7, ProtocolParamUpdate.builder().protocolMajorVer(11).build());
+            assertThat(store.resolvePoolStakeForEpoch(7).poolStakes()).containsEntry(POOL_HASH, stake);
+            tracker.setDijkstraUpgrade(ProtocolParamUpdate.builder().leiosCommitteeSize(900).build());
+            assertThat(store.resolvePoolStakeForEpoch(7).poolStakes()).containsEntry(POOL_HASH, stake.add(deposit));
+            var rewards = new EpochRewardCalculator(rocks.db(), rocks.cfState(), rocks.cfSnapshot(), true);
+            assertThat(rewards.getStakeSnapshot(7).values()).singleElement()
+                    .extracting(AccountStateCborCodec.EpochDelegSnapshot::amount).isEqualTo(stake);
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(9)).hasMessageContaining("Missing Leios mark");
+        }
+    }
+
+    @Test
+    void w49ConwayBootstrapSeedsRewardsWithoutCreatingLeiosSeats() throws Exception {
+        var event = new GenesisBlockEvent(Era.Conway, 0, 0, 0, "bb", payload(GENESIS_HASH));
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = store(rocks);
+            var tracker = new EpochParamTracker(provider(), true);
+            tracker.setDijkstraUpgrade(ProtocolParamUpdate.builder().leiosCommitteeSize(900).build());
+            store.setParamTracker(tracker);
+            store.handleGenesisBlock(event);
+            var rewards = new EpochRewardCalculator(rocks.db(), rocks.cfState(), rocks.cfSnapshot(), true);
+            assertThat(rewards.getStakeSnapshot(-1)).hasSize(1);
+            assertThat(rewards.getStakeSnapshot(-2)).isEqualTo(rewards.getStakeSnapshot(-1));
+            assertThat(rewards.getStakeSnapshot(-3)).isEqualTo(rewards.getStakeSnapshot(-1));
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(0)).hasMessageContaining("Missing Leios mark");
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(1)).hasMessageContaining("Missing Leios mark");
+        }
+    }
+
+    @Test
+    void dijkstraDirectStartFreezesGenesisMarkSetAndGoAndSeatsTheFirstTwoVotingEpochs() throws Exception {
+        var event = new GenesisBlockEvent(Era.Dijkstra, 0, 0, 0, "bb", payload(GENESIS_HASH));
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = store(rocks);
+            assertThatThrownBy(() -> store.handleGenesisBlock(event)).hasMessageContaining("Missing Leios parameters");
+            assertThat(store.isPoolRegistered(POOL_HASH)).isFalse();
+            var tracker = new EpochParamTracker(provider(), true);
+            tracker.setEraProvider(new EraProvider() {
+                @Override public boolean isEraOrLater(int epoch, int era) { return true; }
+            });
+            tracker.setDijkstraUpgrade(ProtocolParamUpdate.builder().leiosCommitteeSize(1000).build());
+            store.setParamTracker(tracker);
+            store.handleGenesisBlock(event);
+            store.handleGenesisBlock(event);
+            var rewards = new EpochRewardCalculator(rocks.db(), rocks.cfState(), rocks.cfSnapshot(), true);
+            assertThat(rewards.getStakeSnapshot(-1)).hasSize(1);
+            assertThat(rewards.getStakeSnapshot(-2)).isEqualTo(rewards.getStakeSnapshot(-1));
+            assertThat(rewards.getStakeSnapshot(-3)).isEqualTo(rewards.getStakeSnapshot(-1));
+        }
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = store(rocks);
+            for (int epoch = 0; epoch < 2; epoch++) {
+                var frozen = store.leiosStakeForVotingEpoch(epoch);
+                assertThat(frozen.votingEpoch()).isEqualTo(epoch);
+                assertThat(frozen.committeeSize()).isEqualTo(1000);
+                assertThat(frozen.maxKeyAge()).isEqualTo(21);
+                assertThat(frozen.pools()).singleElement().satisfies(pool -> {
+                    assertThat(pool.poolId()).isEqualTo(POOL_HASH);
+                    assertThat(pool.stake()).isEqualTo(1000);
+                    assertThat(pool.registration().blsPublicKey()).isNull();
+                });
+            }
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(-1)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(2)).hasMessageContaining("Missing completed");
+        }
+    }
+
+    @Test
+    void emptyDijkstraStakingIsDistinctFromAnUnknownGenesis() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = store(rocks);
+            var tracker = new EpochParamTracker(provider(), true);
+            tracker.applyEnactedParamChange(0, ProtocolParamUpdate.builder().leiosCommitteeSize(1).build());
+            store.setParamTracker(tracker);
+            store.handleGenesisBlock(new GenesisBlockEvent(Era.Dijkstra, 0, 0, 0, "bb", GenesisBootstrapData.empty()));
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(0)).hasMessageContaining("Missing Leios mark");
+            store.handleGenesisBlock(new GenesisBlockEvent(Era.Dijkstra, 0, 0, 0, "bb",
+                    new GenesisBootstrapData(GENESIS_HASH, ShelleyGenesisBootstrap.empty())));
+            assertThat(store.leiosStakeForVotingEpoch(0).pools()).isEmpty();
+            assertThat(store.leiosStakeForVotingEpoch(1).pools()).isEmpty();
+        }
+    }
 
     @Test
     void genesisStakingBootstrapBooksPoolAndStakeDepositsOnce() throws Exception {
@@ -71,6 +189,11 @@ class DefaultAccountStateStoreGenesisBootstrapTest {
             assertThat(rewardCalculator.getStakeSnapshot(-1))
                     .containsEntry("0:" + STAKE_HASH,
                             new AccountStateCborCodec.EpochDelegSnapshot(POOL_HASH, BigInteger.valueOf(1_000)));
+
+            assertThat(rewardCalculator.getStakeSnapshot(-2)).isEmpty();
+            assertThat(rewardCalculator.getStakeSnapshot(-3)).isEmpty();
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(0)).hasMessageContaining("Missing Leios mark");
+            assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(1)).hasMessageContaining("Missing Leios mark");
 
             // total_dep counts the stake-key deposit only; the pool deposit is summed from the pool record
             var obligations = new LedgerStateProvider.DepositObligations(BigInteger.valueOf(2),

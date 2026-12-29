@@ -1,5 +1,8 @@
 package org.yanoproject.ledgerstate;
 
+import com.bloxbean.cardano.yaci.core.model.Era;
+import org.yanoproject.api.archive.EpochArchiveStagingSink.Boundary;
+import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 import org.yanoproject.api.account.RewardType;
 import org.junit.jupiter.api.Test;
@@ -34,11 +37,39 @@ class BoundaryDeltaV1ChunkTest {
         assertThat(ids).containsExactlyInAnyOrder(
                 DefaultAccountStateStore.PHASE_REWARDS,
                 DefaultAccountStateStore.PHASE_MIR,
+                DefaultAccountStateStore.PHASE_BOUNDARY_START,
                 DefaultAccountStateStore.PHASE_SPENDABLE_REST,
                 DefaultAccountStateStore.PHASE_GOV_ENACT,
                 DefaultAccountStateStore.PHASE_GOV_RATIFY,
                 DefaultAccountStateStore.PHASE_POOLREAP);
         assertThat(ids).hasSameSizeAs(DefaultAccountStateStore.boundaryPhaseDescriptors());
+    }
+
+    @Test
+    void dijkstraRewindRestoresOnlyRecordedParentBoundaries() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(),
+                    LoggerFactory.getLogger(getClass()), true);
+            store.setEraProvider(new EraProvider() {
+                @Override public Integer resolveFirstEpochOrNull(int era) {
+                    return era == Era.Dijkstra.getValue() ? 9 : null;
+                }
+            });
+            var parent = new Boundary(7, 8, store.slotForEpochStart(8) + 10, 100);
+            store.setBoundaryStarted(parent);
+            store.setBoundaryStep(8, EpochBoundaryProcessor.STEP_COMPLETE);
+            assertThat(store.getCommittedBoundaryPhases(store.slotForEpochStart(8))).isEmpty();
+            for (int epoch = 9; epoch <= 10; epoch++) {
+                store.setBoundaryStarted(new Boundary(epoch - 1, epoch, store.slotForEpochStart(epoch) + 5, epoch * 20));
+                store.setBoundaryStep(epoch, EpochBoundaryProcessor.STEP_COMPLETE);
+            }
+            store.rollbackToSlot(store.slotForEpochStart(9) - 1);
+            assertThat(store.getBoundaryStep(8)).isEqualTo(EpochBoundaryProcessor.STEP_COMPLETE);
+            assertThat(store.getBoundaryCoordinates(8)).contains(parent);
+            store.rollbackToSlot(store.slotForEpochStart(8) - 1);
+            assertThat(store.getLastBoundaryState()).isNull();
+            assertThat(store.getBoundaryCoordinates(8)).isEmpty();
+        }
     }
 
     @Test

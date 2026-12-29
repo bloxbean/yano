@@ -3,6 +3,7 @@ package org.yanoproject.ledgerstate;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.PoolParams;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.certs.Certificate;
 import com.bloxbean.cardano.yaci.core.model.certs.PoolRegistration;
@@ -14,15 +15,23 @@ import com.bloxbean.cardano.yaci.core.model.certs.StakePoolId;
 import com.bloxbean.cardano.yaci.core.model.certs.StakeRegistration;
 import com.bloxbean.cardano.yaci.core.model.certs.VoteDelegCert;
 import com.bloxbean.cardano.yaci.core.model.governance.Drep;
+import com.bloxbean.cardano.yaci.core.model.governance.GovActionId;
+import com.bloxbean.cardano.yaci.core.model.governance.GovActionType;
+import com.bloxbean.cardano.yaci.core.model.governance.VoterType;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.archive.EpochArchiveStagingSink;
 import org.yanoproject.api.config.YanoPropertyKeys;
+import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
+import org.yanoproject.ledgerstate.governance.GovernanceBlockProcessor;
+import org.yanoproject.ledgerstate.governance.GovernanceStateStore.VoterKey;
+import org.yanoproject.ledgerstate.governance.model.GovActionRecord;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.rocksdb.ReadOptions;
 import org.rocksdb.RocksIterator;
 import org.rocksdb.WriteBatch;
 import org.rocksdb.WriteOptions;
@@ -232,6 +241,101 @@ class DefaultAccountStateStorePoolLifecycleTest {
         store.processPoolReap(12, epochStartSlot(12), calculator);
         assertThat(store.getRewardBalance(0, CREDENTIAL_HASHES.getFirst()))
                 .contains(expectedRefund);
+    }
+
+    @Test
+    void dijkstraReapRemovesOnlyTheRetiringPoolsVotesAndRollbackRestoresThem() throws Exception {
+        configureDijkstra();
+        prepareRetiringPool();
+        var governance = rocks.governanceStore();
+        store.setGovernanceBlockProcessor(new GovernanceBlockProcessor(governance, epochParams()));
+        var retiring = new VoterKey(VoterType.STAKING_POOL_KEY_HASH.ordinal(), POOL_HASH);
+        var staying = new VoterKey(VoterType.STAKING_POOL_KEY_HASH.ordinal(), "cc".repeat(28));
+        var drep = new VoterKey(VoterType.DREP_KEY_HASH.ordinal(), POOL_HASH);
+        String id = "99".repeat(32);
+        var proposal = new GovActionRecord(BigInteger.ONE, REWARD_ACCOUNT, 10, 20,
+                GovActionType.INFO_ACTION, null, null, null, 10L);
+        try (var batch = new WriteBatch(); var options = new WriteOptions()) {
+            for (int index = 0; index < 2; index++) {
+                governance.storeProposal(new GovActionId(id, index), proposal, batch, new ArrayList<>());
+                for (var voter : List.of(retiring, staying, drep)) {
+                    governance.storeVote(id, index, voter.voterType(), voter.voterHash(), 1,
+                            batch, new ArrayList<>(), null);
+                }
+            }
+            rocks.db().write(options, batch);
+        }
+        store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        for (int index = 0; index < 2; index++) {
+            assertThat(governance.getVotesForProposal(id, index)).containsOnlyKeys(staying, drep);
+        }
+        applyBlockWithCerts(3, epochStartSlot(12) + 1, poolRegistration());
+        assertThat(governance.getVotesForProposal(id, 0)).doesNotContainKey(retiring);
+        store.rollbackToSlot(epochStartSlot(12) - 1);
+        for (int index = 0; index < 2; index++) {
+            assertThat(governance.getVotesForProposal(id, index)).containsOnlyKeys(retiring, staying, drep);
+        }
+        applyBlockWithCerts(3, epochStartSlot(11) + 1, poolRegistration());
+        store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        assertThat(governance.getVotesForProposal(id, 0)).containsKey(retiring);
+    }
+
+    @Test
+    void dijkstraRefundsActiveAccountBeforePendingPoolUpdateAndRollsBack() {
+        configureDijkstra();
+        String active = CREDENTIAL_HASHES.getFirst();
+        String pending = CREDENTIAL_HASHES.get(1);
+        applyBlockWithCerts(1, epochStartSlot(10), poolRegistration(),
+                StakeRegistration.builder().stakeCredential(stakeCredential(active)).build(),
+                StakeRegistration.builder().stakeCredential(stakeCredential(pending)).build());
+        updateAndRetire(pending);
+
+        var snapshot = rocks.db().getSnapshot();
+        try (var reads = new ReadOptions().setSnapshot(snapshot)) {
+            var preview = PoolReapProcessor.planFromSnapshot(rocks.db(), rocks.cfState(), reads, 12, true);
+            assertThat(preview.entries()).singleElement().satisfies(entry -> {
+                assertThat(entry.rewardCredentialHash()).isEqualTo(active);
+                assertThat(entry.deposit()).isEqualTo(epochParams().getPoolDeposit(10));
+            });
+        } finally {
+            rocks.db().releaseSnapshot(snapshot);
+        }
+        var before = poolReapRelevantState();
+        var result = store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        assertThat(result.registeredRefunds()).isOne();
+        assertThat(store.getRewardBalance(0, active)).contains(epochParams().getPoolDeposit(10));
+        assertThat(store.getRewardBalance(0, pending)).contains(BigInteger.ZERO);
+        store.rollbackToSlot(epochStartSlot(12) - 1);
+        assertThat(poolReapRelevantState()).isEqualTo(before);
+    }
+
+    @Test
+    void dijkstraUnregisteredActiveAccountCannotRedirectDepositToPendingAccount() {
+        configureDijkstra();
+        String pending = CREDENTIAL_HASHES.get(1);
+        applyBlockWithCerts(1, epochStartSlot(10), poolRegistration(),
+                StakeRegistration.builder().stakeCredential(stakeCredential(pending)).build());
+        updateAndRetire(pending);
+
+        var result = store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        assertThat(result.unclaimedDepositAmount()).isEqualTo(epochParams().getPoolDeposit(10));
+        assertThat(store.getRewardBalance(0, pending)).contains(BigInteger.ZERO);
+    }
+
+    @Test
+    void conwayStillAppliesThePoolUpdateBeforeRetirement() {
+        String pending = CREDENTIAL_HASHES.get(1);
+        applyBlockWithCerts(1, epochStartSlot(10), poolRegistration(),
+                StakeRegistration.builder().stakeCredential(stakeCredential(pending)).build());
+        updateAndRetire(pending);
+        store.processPoolReap(12, epochStartSlot(12), rewardCalculator());
+        assertThat(store.getRewardBalance(0, pending)).contains(epochParams().getPoolDeposit(10));
+    }
+
+    private void updateAndRetire(String pending) {
+        var update = poolRegistration(BigInteger.valueOf(1_000_000_000L), "e0" + pending);
+        applyBlockWithCerts(2, epochStartSlot(11), update,
+                PoolRetirement.builder().poolKeyHash(POOL_HASH).epoch(12).build());
     }
 
     @Test
@@ -503,6 +607,44 @@ class DefaultAccountStateStorePoolLifecycleTest {
     }
 
     @Test
+    void dijkstraResumesInterruptedReapBeforePublishingTheNextVotingSet() {
+        prepareRetiringPool();
+        configureDijkstra();
+        long slot = epochStartSlot(12);
+        store.setBoundaryStarted(new EpochArchiveStagingSink.Boundary(11, 12, slot, 3));
+        store.setBoundaryStep(12, EpochBoundaryProcessor.STEP_REWARDS);
+        store.setPoolReapCommitHook(checkpoint -> {
+            if (checkpoint.sequence() == 0 && checkpoint.moment() == PoolReapProcessor.CommitMoment.AFTER)
+                throw new SimulatedCrash();
+        });
+        assertThatThrownBy(() -> boundaryProcessor(rewardCalculator()).recoverInterruptedBoundary())
+                .isInstanceOf(SimulatedCrash.class);
+        assertThat(store.getBoundaryStep(12)).isEqualTo(EpochBoundaryProcessor.STEP_REWARDS);
+        assertThatThrownBy(() -> store.leiosStakeForVotingEpoch(13)).hasMessageContaining("Incomplete Leios boundary");
+
+        store = restartedStore();
+        configureDijkstra();
+        var processor = boundaryProcessor(rewardCalculator());
+        processor.recoverInterruptedBoundary();
+        assertThat(store.getBoundaryStep(12)).isEqualTo(EpochBoundaryProcessor.STEP_COMPLETE);
+        assertThat(store.leiosStakeForVotingEpoch(13).pools()).isEmpty();
+        assertPoolReapedExactlyOnce();
+        processor.recoverInterruptedBoundary();
+        assertPoolReapedExactlyOnce();
+    }
+
+    private void configureDijkstra() {
+        store.setEraProvider(new EraProvider() {
+            @Override public Integer resolveFirstEpochOrNull(int era) {
+                return era == Era.Dijkstra.getValue() ? 11 : 0;
+            }
+        });
+        var tracker = new EpochParamTracker(epochParams(), true);
+        tracker.applyEnactedParamChange(12, ProtocolParamUpdate.builder().leiosCommitteeSize(10).build());
+        store.setParamTracker(tracker);
+    }
+
+    @Test
     void startupRecoveryCompletesPoolReapBeforeReturningReady() {
         prepareRetiringPool();
         long boundarySlot = epochStartSlot(12);
@@ -646,13 +788,17 @@ class DefaultAccountStateStorePoolLifecycleTest {
     }
 
     private static PoolRegistration poolRegistration(BigInteger pledge) {
+        return poolRegistration(pledge, REWARD_ACCOUNT);
+    }
+
+    private static PoolRegistration poolRegistration(BigInteger pledge, String account) {
         return PoolRegistration.builder()
                 .poolParams(PoolParams.builder()
                         .operator(POOL_HASH)
                         .vrfKeyHash(VRF_HASH)
                         .pledge(pledge)
                         .cost(BigInteger.valueOf(340_000_000L))
-                        .rewardAccount(REWARD_ACCOUNT)
+                        .rewardAccount(account)
                         .poolOwners(Set.of(CREDENTIAL_HASHES.getFirst()))
                         .build())
                 .build();

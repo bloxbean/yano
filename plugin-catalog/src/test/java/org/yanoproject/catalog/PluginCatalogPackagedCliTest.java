@@ -144,14 +144,15 @@ class PluginCatalogPackagedCliTest {
         builder.environment().put(INITIALIZED_SENTINEL_ENV, initialized.toString());
         builder.environment().put(CONSTRUCTED_SENTINEL_ENV, constructed.toString());
 
-        Process process = builder.start();
+        // The inspect JSON can fill a pipe before waitFor returns.
+        Path stdout = temporary.resolve("cli.stdout");
+        Path stderr = temporary.resolve("cli.stderr");
+        Process process = builder.redirectOutput(stdout.toFile()).redirectError(stderr.toFile()).start();
         if (!process.waitFor(PROCESS_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
             process.destroyForcibly();
             fail("Packaged yano-plugins process exceeded " + PROCESS_TIMEOUT);
         }
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        String error = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-        return new Result(process.exitValue(), output, error);
+        return new Result(process.exitValue(), Files.readString(stdout), Files.readString(stderr));
     }
 
     private Path pluginArtifact(String name, boolean manifested) throws IOException {

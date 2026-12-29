@@ -4,6 +4,7 @@ import com.bloxbean.cardano.yaci.core.network.NodeClientConfig;
 import com.bloxbean.cardano.yaci.core.network.SocketAddressFamily;
 import com.bloxbean.cardano.yaci.core.network.SocketAddressResolutionMode;
 import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
+import com.bloxbean.cardano.yaci.core.protocol.handshake.util.N2NVersionTableConstant;
 import com.bloxbean.cardano.yaci.helper.PeerClient;
 
 import java.util.Objects;
@@ -22,6 +23,16 @@ public final class DefaultPeerClientFactory implements PeerClientFactory {
 
     public static DefaultPeerClientFactory supervised() {
         return new DefaultPeerClientFactory(supervisedNodeClientConfig());
+    }
+
+    public static PeerClientFactory supervisedLeios() {
+        return supervisedLeios(null, 0);
+    }
+
+    public static PeerClientFactory supervisedLeios(String localBindHost, int localBindPort) {
+        var config = supervisedNodeClientConfig(localBindHost, localBindPort);
+        return (peer, point) -> new PeerClient(peer.host(), peer.port(), point,
+                N2NVersionTableConstant.forLeiosFetch(peer.protocolMagic()), config);
     }
 
     public static DefaultPeerClientFactory supervisedWithLocalBind(String localBindHost, int localBindPort) {

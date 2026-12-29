@@ -53,7 +53,7 @@ import java.util.Optional;
  */
 public final class PlutusScriptDecoder {
 
-    private static final int MAX_BUILTIN = 100;
+    private static final int MAX_BUILTIN = 105;
     private static final BigInteger QUANTITY_MAX = BigInteger.ONE.shiftLeft(127).subtract(BigInteger.ONE);
     private static final BigInteger QUANTITY_MIN = BigInteger.ONE.shiftLeft(127).negate();
 
@@ -61,7 +61,7 @@ public final class PlutusScriptDecoder {
     }
 
     /**
-     * @param language      1 PlutusV1, 2 PlutusV2, 3 PlutusV3
+     * @param language      1 PlutusV1, 2 PlutusV2, 3 PlutusV3, 4 PlutusV4
      * @param script        the {@code PlutusBinary}
      * @param protocolMajor the protocol major version
      * @return why Haskell would not deserialise the script, or empty when it would
@@ -112,11 +112,14 @@ public final class PlutusScriptDecoder {
     // ------------------------------------------------------------------ CBOR envelope
 
     private static void decode(int language, byte[] script, int pv) {
-        if (language < 1 || language > 3) {
+        if (language < 1 || language > 4) {
             throw new IllegalArgumentException("not a Plutus language: " + language);
         }
+        if (pv > 12 || language == 4 && pv < 12) {
+            throw new Malformed("Unsupported PlutusV" + language + " protocol version " + pv);
+        }
         CborSpan envelope = envelope(script);
-        if (language == 3 && envelope.length() != script.length) {
+        if (language >= 3 && envelope.length() != script.length) {
             throw new Malformed("RemainderError: " + (script.length - envelope.length()) + " bytes after the script");
         }
         new Program(envelope.byteString(), language, pv).decode();
@@ -342,13 +345,16 @@ public final class PlutusScriptDecoder {
      * {@code builtinsAvailableIn ll pv} (Versions.hs:320-330): PlutusV1 has batch 1 (tags 0–50) from protocol version
      * 5 and everything from 11; PlutusV2 batches 1–2 (0–51) from 7, batch 3 (52–53) from 8, batch 4b (73–74) from
      * 10, and batches 4a (54–72), 5 (75–86) and 6 (87–100) from 11; PlutusV3 batches 1–4 (0–74) from 9, batch 5
-     * from 10 and batch 6 from 11.
+     * from 10 and batch 6 from 11. At PV12 V1 through V4 have every tag through 105
+     * (Plutus 59be1926, Common/Versions.hs, batch 7).
      */
     static boolean builtinAvailable(int language, int pv, int tag) {
-        if (tag < 0 || tag > MAX_BUILTIN) {
+        if (language < 1 || language > 4 || tag < 0 || tag > MAX_BUILTIN || pv > 12) {
             return false;
         }
-        if (pv >= 11) {
+        if (pv == 12) return true;
+        if (language == 4 || tag > 100) return false;
+        if (pv == 11) {
             return true;
         }
         return switch (language) {

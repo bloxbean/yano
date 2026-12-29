@@ -95,6 +95,7 @@ class DefaultRelayConnectionManagerTest {
         assertEquals(1, manager.snapshot().connectingConnectionCount());
 
         client.connect(new BlockChainDataListener() { }, (TxSubmissionListener) null);
+        assertEquals(Optional.of(ACCEPT_VERSION), client.getProtocolVersion());
 
         assertEquals(1, manager.snapshot().outboundConnectionCount());
         assertEquals(1, manager.snapshot().establishedConnectionCount());

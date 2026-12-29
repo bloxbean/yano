@@ -416,6 +416,9 @@ public final class YanoBackendService implements BackendService {
     }
 
     private static EvaluationResult toCclEvaluationResult(TxEvaluationResult source) {
+        if (source.subTransactionIndex() != null) {
+            throw new UnsupportedOperationException("CCL EvaluationResult cannot represent child redeemers");
+        }
         RedeemerTag tag = RedeemerTag.convert(source.tag());
         if (tag == null) {
             throw new IllegalArgumentException("Unsupported redeemer tag: " + source.tag());

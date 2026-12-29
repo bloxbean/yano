@@ -3,16 +3,21 @@ package org.yanoproject.runtime.blockproducer;
 import co.nstant.in.cbor.model.*;
 import com.bloxbean.cardano.client.crypto.BlockProducerKeys;
 import com.bloxbean.cardano.client.crypto.kes.OpCert;
+import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
 import com.bloxbean.cardano.client.transaction.raw.RawBlockBody;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
+import org.yanoproject.runtime.sync.validation.LeiosCommittee;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.LongToIntFunction;
 
 /**
- * Block builder that produces cryptographically valid Conway-era blocks
+ * Block builder that produces signed blocks
  * with real VRF proofs, KES signatures, and operational certificates.
  * <p>
  * Extends {@link DevnetBlockBuilder} to reuse its block body (each transaction as submitted) and block assembly.
@@ -30,6 +35,19 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     private final long slotsPerKESPeriod;
     private final long maxKESEvolutions;
     private PendingNonceCommit pendingNonceCommit;
+    private boolean dijkstraDevnet;
+
+    void enableDijkstraDevnet() {
+        dijkstraDevnet = true;
+    }
+
+    @Override
+    protected ProtocolVersion resolveProtocolVersion(long slot) {
+        if (!dijkstraDevnet) return super.resolveProtocolVersion(slot);
+        var version = protocolVersionSupplier.getProtocolVersion(slot);
+        if (version.major() != 12) throw new IllegalStateException("Expected PV12 on Dijkstra devnet");
+        return version;
+    }
 
     // Derived from keys
     private final byte[] issuerVkey;   // 32 bytes — cold verification key from opcert
@@ -87,13 +105,16 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     public BlockBuildResult buildBlock(long blockNumber, long slot, byte[] prevHash,
                                        List<byte[]> transactions) {
         ensureNoPendingNonceCommit();
-        // Preview without mutating; the mutation is applied when the stored block is committed.
+        var version = resolveProtocolVersion(slot);
+        return buildBlockInternal(blockNumber, slot, prevHash, transactions, previewVrf(slot), version);
+    }
+
+    private BlockSigner.VrfSignResult previewVrf(long slot) {
         byte[] epochNonce = epochNonceState.previewEpochNonceForSlot(slot);
         if (epochNonce == null) {
             throw new IllegalStateException("Epoch nonce not available for slot " + slot);
         }
-        BlockSigner.VrfSignResult vrfResult = blockSigner.computeVrf(keys.getVrfSkey(), slot, epochNonce);
-        return buildBlockInternal(blockNumber, slot, prevHash, transactions, vrfResult);
+        return blockSigner.computeVrf(keys.getVrfSkey(), slot, epochNonce);
     }
 
     /**
@@ -111,19 +132,45 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
                                        List<byte[]> transactions,
                                        BlockSigner.VrfSignResult precomputedVrf) {
         ensureNoPendingNonceCommit();
-        return buildBlockInternal(blockNumber, slot, prevHash, transactions, precomputedVrf);
+        return buildBlockInternal(blockNumber, slot, prevHash, transactions, precomputedVrf, resolveProtocolVersion(slot));
     }
 
     private BlockBuildResult buildBlockInternal(long blockNumber, long slot, byte[] prevHash,
                                                  List<byte[]> transactions,
-                                                 BlockSigner.VrfSignResult vrfResult) {
+                                                 BlockSigner.VrfSignResult vrfResult, ProtocolVersion protocolVersion) {
         // 1. Compute block body
-        RawBlockBody body = computeBlockBody(transactions);
-        enforceBlockBodySize(slot, body.size());
+        RawBlockBody body = computeBlockBody(protocolVersion, transactions);
+        if (body.era() == Era.Dijkstra) {
+            enforceBlockLimits(slot, body, transactions);
+        } else {
+            enforceBlockBodySize(slot, body.size());
+        }
 
+        return signBlock(blockNumber, slot, prevHash, body, transactions == null ? 0 : transactions.size(),
+                false, vrfResult, protocolVersion);
+    }
+
+    /** W49 certifiers carry the aggregate alone. The parent determines the point, height and vote message. */
+    public BlockBuildResult buildCertifyingBlock(RawBlock parent, long slot, LeiosCommittee committee,
+                                                  List<LeiosCommittee.Vote> votes, ProtocolParamUpdate params,
+                                                  long slotMs, LongToIntFunction epochAt) {
+        ensureNoPendingNonceCommit();
+        var version = resolveProtocolVersion(slot);
+        if (version.major() != 12) throw new IllegalStateException("A certifier requires Dijkstra");
+        var certificate = committee.certify(parent, slot, votes, params, slotMs, epochAt);
+        var body = RawBlockBody.dijkstra(List.of(), certificate, null);
+        enforceBlockBodySize(slot, body.size());
+        var header = parent.rawHeader();
+        return signBlock(Math.addExact(header.blockNumber(), 1), slot, header.hash(), body, 0,
+                true, previewVrf(slot), version);
+    }
+
+    private BlockBuildResult signBlock(long blockNumber, long slot, byte[] prevHash, RawBlockBody body,
+                                        int txCount, boolean certifies, BlockSigner.VrfSignResult vrfResult,
+                                        ProtocolVersion protocolVersion) {
         // 2. Build header body CBOR array
         Array headerBody = buildSignedHeaderBody(blockNumber, slot, prevHash,
-                body.size(), body.hash(), vrfResult);
+                body.size(), body.hash(), vrfResult, protocolVersion, certifies);
 
         // 3. Serialize header body for KES signing
         byte[] headerBodyCborBytes = CborSerializationUtil.serialize(headerBody);
@@ -147,8 +194,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         headerArray.add(new ByteString(kesSig));
 
         // 6. Compute block hash, assemble full block and wrapped header
-        BlockBuildResult result = assembleBlock(headerArray, body, blockNumber, slot,
-                transactions != null ? transactions.size() : 0);
+        BlockBuildResult result = assembleBlock(headerArray, body, blockNumber, slot, txCount);
 
         // 7. Stage the nonce evolution. The producer commits it after the block is stored, inside the write section
         // that orders it with synced blocks and rollbacks; a block discarded before that leaves the state untouched.
@@ -240,11 +286,11 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     }
 
     /**
-     * Build the signed header body as a 10-element CBOR array.
+     * Build the signed header body in the selected era.
      */
     private Array buildSignedHeaderBody(long blockNumber, long slot, byte[] prevHash,
                                          long bodySize, byte[] bodyHash,
-                                         BlockSigner.VrfSignResult vrfResult) {
+                                         BlockSigner.VrfSignResult vrfResult, ProtocolVersion protocolVersion, boolean certifies) {
         OpCert opCert = keys.getOpCert();
         Array headerBody = new Array();
 
@@ -278,13 +324,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         opCertArray.add(new UnsignedInteger(opCert.getKesPeriod()));
         opCertArray.add(new ByteString(opCert.getColdSignature()));
         headerBody.add(opCertArray);
-        // 9: protocolVersion [major, minor]
-        ProtocolVersion protocolVersion = resolveProtocolVersion(slot);
-        Array protoVersion = new Array();
-        protoVersion.add(new UnsignedInteger(protocolVersion.major()));
-        protoVersion.add(new UnsignedInteger(protocolVersion.minor()));
-        headerBody.add(protoVersion);
-
+        appendHeaderTail(headerBody, protocolVersion, certifies);
         return headerBody;
     }
 }

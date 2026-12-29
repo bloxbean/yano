@@ -264,11 +264,15 @@ public class VoteTallyCalculator {
     /**
      * Check if DRep vote passes the threshold.
      * Formula: yes / (yes + no) >= threshold
-     * Special: if (yes + no) == 0, auto-passes.
+     * Conway auto-passes an empty denominator. In W49 the ratio is zero.
      */
     public static boolean drepThresholdMet(DRepTally tally, BigDecimal threshold) {
+        return drepThresholdMet(tally, threshold, false);
+    }
+
+    static boolean drepThresholdMet(DRepTally tally, BigDecimal threshold, boolean dijkstra) {
         BigInteger denominator = tally.yesStake.add(tally.noStake);
-        if (denominator.signum() == 0) return true; // No votes → passes
+        if (denominator.signum() == 0) return !dijkstra || threshold.signum() == 0;
         if (threshold.compareTo(BigDecimal.ZERO) == 0) return true; // Threshold 0 → always passes (bootstrap)
 
         BigDecimal ratio = new BigDecimal(tally.yesStake)
@@ -279,11 +283,15 @@ public class VoteTallyCalculator {
     /**
      * Check if SPO vote passes the threshold.
      * Formula: yes / (total - abstain) >= threshold
-     * Special: if total == 0 or abstain == total, auto-passes.
+     * Conway auto-passes an empty denominator. In W49 the ratio is zero.
      */
     public static boolean spoThresholdMet(SPOTally tally, BigDecimal threshold) {
+        return spoThresholdMet(tally, threshold, false);
+    }
+
+    static boolean spoThresholdMet(SPOTally tally, BigDecimal threshold, boolean dijkstra) {
         BigInteger denominator = tally.totalStake.subtract(tally.abstainStake);
-        if (denominator.signum() <= 0) return true;
+        if (denominator.signum() <= 0) return !dijkstra || threshold.signum() == 0;
 
         BigDecimal ratio = new BigDecimal(tally.yesStake)
                 .divide(new BigDecimal(denominator), MathContext.DECIMAL128);

@@ -1,0 +1,5 @@
+{
+  "type": "Tx DijkstraEra",
+  "description": "Devnet fixture",
+  "cborHex": "83a300818258205bcc3b8aeeadc34dd88de8f11af926c63f970d72da194ea9e66a5a8da43f4ab000018182581d70d441227553a0f1a965fee7d60a0f724b368dd1bddbc208730fccebcf1a00895440021a000f4240a10181820180f6"
+}

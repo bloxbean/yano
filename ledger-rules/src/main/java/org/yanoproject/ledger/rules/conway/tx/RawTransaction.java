@@ -3,11 +3,9 @@ package org.yanoproject.ledger.rules.conway.tx;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import com.bloxbean.cardano.client.exception.CborRuntimeException;
 import com.bloxbean.cardano.client.spec.Era;
-import com.bloxbean.cardano.client.transaction.raw.RawExUnits;
 import com.bloxbean.cardano.client.transaction.raw.RawInput;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
-import com.bloxbean.cardano.client.transaction.raw.RawVotingProcedures;
 import com.bloxbean.cardano.client.transaction.raw.RawWitnessSet;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.util.HexUtil;
@@ -88,7 +86,6 @@ public final class RawTransaction {
     private final BigInteger totalCollateral;
     private final BigInteger currentTreasuryValue;
     private final BigInteger donation;
-    private final int proposalCount;
     private final List<RawRedeemer> redeemers;
     private final List<VKeyWitness> vkeyWitnesses;
     private final List<BootstrapWitness> bootstrapWitnesses;
@@ -96,8 +93,7 @@ public final class RawTransaction {
     private final List<byte[]> datumHashes;
     private final List<RawCertificate> certificates;
     private final List<RawVoter> voters;
-    private final Map<RawVoter, SortedMap<GovActionId, Integer>> votes;
-    private final List<RawProposal> proposals;
+    private final RawGovernance governance;
     private final List<byte[]> requiredSigners;
     private final byte[] auxDataHash;
     private final byte[] scriptDataHash;
@@ -122,16 +118,14 @@ public final class RawTransaction {
         this.totalCollateral = b.totalCollateral;
         this.currentTreasuryValue = b.currentTreasuryValue;
         this.donation = b.donation;
-        this.proposalCount = b.proposalCount;
         this.redeemers = List.copyOf(b.redeemers);
         this.vkeyWitnesses = List.copyOf(b.vkeyWitnesses);
         this.bootstrapWitnesses = List.copyOf(b.bootstrapWitnesses);
         this.witnessScripts = List.copyOf(b.witnessScripts);
         this.datumHashes = List.copyOf(b.datumHashes);
         this.certificates = List.copyOf(b.certificates);
-        this.voters = List.copyOf(b.voters);
-        this.votes = Collections.unmodifiableMap(new TreeMap<>(b.votes));
-        this.proposals = List.copyOf(b.proposals);
+        this.governance = b.governance;
+        this.voters = List.copyOf(governance.votes().keySet());
         this.requiredSigners = List.copyOf(b.requiredSigners);
         this.auxDataHash = b.auxDataHash;
         this.scriptDataHash = b.scriptDataHash;
@@ -208,8 +202,12 @@ public final class RawTransaction {
      * (scalus-bridge).
      */
     public int size() {
-        CborSpan auxData = auxData();
-        return 1 + body().length() + witnessSet().length() + (auxData == null ? 1 : auxData.length());
+        return sizeForFee(tx);
+    }
+
+    /** The three-item size encoding shared by Conway and Dijkstra omits the phase-2 validity flag. */
+    public static int sizeForFee(RawTx tx) {
+        return 1 + tx.body().length() + tx.witnessSet().length() + tx.auxData().map(CborSpan::length).orElse(1);
     }
 
     /** @return the spending inputs, in encoded order */
@@ -309,7 +307,7 @@ public final class RawTransaction {
     }
 
     public int proposalCount() {
-        return proposalCount;
+        return governance.proposals().size();
     }
 
     /**
@@ -362,12 +360,16 @@ public final class RawTransaction {
      *         id bytes, then index)
      */
     public Map<RawVoter, SortedMap<GovActionId, Integer>> votes() {
-        return votes;
+        return governance.votes();
     }
 
     /** @return the proposal procedures (body key 20), in order */
     public List<RawProposal> proposals() {
-        return proposals;
+        return governance.proposals();
+    }
+
+    public RawGovernance governance() {
+        return governance;
     }
 
     /** @return the required signers (body key 14), in encoded order */
@@ -412,16 +414,13 @@ public final class RawTransaction {
         private BigInteger totalCollateral;
         private BigInteger currentTreasuryValue;
         private BigInteger donation = BigInteger.ZERO;
-        private int proposalCount;
         private final List<RawRedeemer> redeemers = new ArrayList<>();
         private final List<VKeyWitness> vkeyWitnesses = new ArrayList<>();
         private final List<BootstrapWitness> bootstrapWitnesses = new ArrayList<>();
         private final List<RawScript> witnessScripts = new ArrayList<>();
         private final List<byte[]> datumHashes = new ArrayList<>();
         private final List<RawCertificate> certificates = new ArrayList<>();
-        private final List<RawVoter> voters = new ArrayList<>();
-        private final Map<RawVoter, SortedMap<GovActionId, Integer>> votes = new TreeMap<>();
-        private final List<RawProposal> proposals = new ArrayList<>();
+        private RawGovernance governance;
         private final List<byte[]> requiredSigners = new ArrayList<>();
         private final List<RawScript> auxScripts = new ArrayList<>();
         private byte[] auxDataHash;
@@ -475,10 +474,7 @@ public final class RawTransaction {
             for (var certificate : body.certificates()) {
                 certificates.add(RawCertificate.accepted(certificate, certificates.size()));
             }
-            body.votingProcedures().ifPresent(this::readVotes);
-            body.proposalProcedures().ifPresent(views -> views
-                    .forEach(view -> proposals.add(RawProposal.accepted(view, proposals.size()))));
-            proposalCount = proposals.size();
+            governance = RawGovernance.accepted(body);
         }
 
         private static BigInteger unsigned(OptionalLong value) {
@@ -488,19 +484,9 @@ public final class RawTransaction {
         private static List<TxInRef> inputs(List<RawInput> views) {
             List<TxInRef> result = new ArrayList<>(views.size());
             for (RawInput input : views) {
-                result.add(new TxInRef(HexUtil.encodeHexString(input.transactionId()), input.index()));
+                result.add(TxInRef.from(input));
             }
             return result;
-        }
-
-        /** Each voter's votes, voters in {@code Ord Voter} order and each one's actions in {@code Ord GovActionId}. */
-        private void readVotes(RawVotingProcedures view) {
-            for (RawVotingProcedures.Votes voter : view.voters()) {
-                TreeMap<GovActionId, Integer> ids = new TreeMap<>(GOV_ACTION_ID_ORDER);
-                voter.votes().forEach(vote -> ids.put(RawProposal.govActionId(vote.getKey()), vote.getValue().vote()));
-                votes.put(RawVoter.of(voter.voter()), Collections.unmodifiableSortedMap(ids));
-            }
-            voters.addAll(votes.keySet());
         }
 
         /**
@@ -526,9 +512,7 @@ public final class RawTransaction {
         private void readRedeemers(List<com.bloxbean.cardano.client.transaction.raw.RawRedeemer> views) {
             TreeMap<Long, RawRedeemer> byKey = new TreeMap<>();
             for (var view : views) {
-                RawExUnits units = view.units();
-                RawRedeemer redeemer = new RawRedeemer(view.tag(), view.index(), units.mem(), units.steps(),
-                        view.data());
+                RawRedeemer redeemer = RawRedeemer.from(view);
                 byKey.put(redeemer.key(), redeemer);
             }
             redeemers.addAll(byKey.values());
