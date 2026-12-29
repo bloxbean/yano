@@ -388,8 +388,6 @@ final class PoolReapProcessor {
                     }
                     String poolHash = HexUtil.encodeHexString(
                             Arrays.copyOfRange(retirementKey, 1, retirementKey.length));
-                    // Dijkstra POOLREAP precedes POOLUPDATE. At the boundary into E the
-                    // active row is indexed by (E - 1) + 2, the pending update by E + 2.
                     entries.add(buildEntry(poolHash, retirementValue, reader, registration, history, epoch));
                 }
                 iterator.next();
@@ -399,6 +397,15 @@ final class PoolReapProcessor {
         Set<String> hashes = new HashSet<>();
         for (PoolReapEntry entry : entries) hashes.add(entry.poolHash());
         return new PoolReapPlan(List.copyOf(entries), Set.copyOf(hashes));
+    }
+
+    // Dijkstra POOLREAP precedes POOLUPDATE. At the boundary into E the active
+    // row is indexed by E + 1, the pending update by E + 2. The treasury and
+    // the account refund must both use this same active registration.
+    static String activeRewardAccount(RocksIterator history, String poolHash, int epoch) {
+        return DefaultAccountStateStore.historicalPoolRegistration(history, poolHash, Math.addExact(epoch, 1))
+                .orElseThrow(() -> new IllegalStateException("Missing active registration for retiring pool " + poolHash))
+                .rewardAccount();
     }
 
     private static PoolReapEntry buildEntry(String poolHash, byte[] retirementValue,
@@ -422,11 +429,8 @@ final class PoolReapProcessor {
                         + " has no valid lifecycle registration slot");
             }
 
-            var active = history == null ? pool : DefaultAccountStateStore.historicalPoolRegistration(
-                    history, poolHash, Math.addExact(epoch, 1)).orElseThrow(
-                    () -> new IllegalStateException("Missing active registration for retiring pool " + poolHash));
-            String credential = EpochRewardCalculator.extractCredKeyFromRewardAddress(
-                    active.rewardAccount(), null);
+            String rewardAccount = history == null ? pool.rewardAccount() : activeRewardAccount(history, poolHash, epoch);
+            String credential = EpochRewardCalculator.extractCredKeyFromRewardAddress(rewardAccount, null);
             Integer credentialType = null;
             String credentialHash = null;
             boolean registered = false;

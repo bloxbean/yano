@@ -3,7 +3,9 @@ package org.yanoproject.ledgerstate;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
 import org.yanoproject.api.chain.BlockTransactions;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.model.DijkstraProtocolParams;
 import org.yanoproject.api.model.ReferenceScriptParams;
+import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.api.util.StoredBlockUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
@@ -1935,7 +1937,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
 
     @Override
     public Optional<ProtocolParamsSnapshot> getProtocolParameters(int epoch) {
-        return protocolParamsSnapshot(paramTracker, epochParamProvider, epoch);
+        return protocolParamsSnapshot(paramTracker, epochParamProvider, epoch, dijkstraProfile);
     }
 
     /**
@@ -1950,6 +1952,12 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     public static Optional<ProtocolParamsSnapshot> protocolParamsSnapshot(EpochParamTracker paramTracker,
                                                                          EpochParamProvider epochParamProvider,
                                                                          int epoch) {
+        return protocolParamsSnapshot(paramTracker, epochParamProvider, epoch, DijkstraProfile.CURRENT);
+    }
+
+    private static Optional<ProtocolParamsSnapshot> protocolParamsSnapshot(EpochParamTracker paramTracker,
+                                                                          EpochParamProvider epochParamProvider,
+                                                                          int epoch, DijkstraProfile profile) {
         if (epoch < 0) return Optional.empty();
         if (paramTracker != null && paramTracker.isEnabled()
                 && paramTracker.getResolvedParams(epoch) == null) {
@@ -2035,8 +2043,33 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 provider.getDRepDeposit(epoch),
                 drepActivity,
                 provider.getMinFeeRefScriptCostPerByte(epoch),
-                ReferenceScriptParams.from(provider, epoch)
+                ReferenceScriptParams.from(provider, epoch),
+                provider.getProtocolMajor(epoch) >= 12 ? dijkstraParams(provider, trackedParams, epoch, profile) : null
         ));
+    }
+
+    private static DijkstraProtocolParams dijkstraParams(EpochParamProvider provider, ProtocolParamUpdate tracked,
+                                                          int epoch, DijkstraProfile profile) {
+        var params = tracked != null ? tracked : ProtocolParamUpdate.builder().build();
+        var age = params.getPerasMinCandidateBlockAge();
+        // Yaci retains the 11.2 name for key 55. Only the original testnet charged per policy.
+        var multiAssetCost = params.getRefInputsCostPerMultiAssetPolicy();
+        boolean perPolicy = profile == DijkstraProfile.DIJKSTRA_11_2;
+        return new DijkstraProtocolParams(
+                params.getMaxRefScriptSizePerBlock(), provider.getMaxRefScriptSizePerTx(epoch),
+                provider.getRefScriptCostStride(epoch), ratio(provider.getRefScriptCostMultiplier(epoch)),
+                ratio(provider.getMaxPledgeLeverage(epoch)), ratio(provider.getMinPoolMargin(epoch)),
+                params.getLeiosAnnouncementPeriodLength(), params.getLeiosVotePeriodLength(),
+                params.getLeiosDiffusionPeriodLength(), params.getLeiosCommitteeSize(),
+                ratio(params.getLeiosQuorumStakeThreshold()), params.getMaxEndorserBlockReferencesSize(),
+                params.getMaxEndorserBlockTxsSize(), params.getMaxEndorserBlockExMem(),
+                params.getMaxEndorserBlockExSteps(), params.getMaxRefScriptSizePerEndorserBlock(),
+                age == null ? null : new BigInteger(Long.toUnsignedString(age)),
+                ratio(params.getPerasHealingFactor()), params.getPerasCertBoost(),
+                params.getPerasTargetCommitteeSize(),
+                params.getPerasBootstrapRound() == null ? null : params.getPerasBootstrapRound().orElse(null),
+                ratio(params.getPerasQuorumThresholdSafetyMargin()),
+                perPolicy ? null : multiAssetCost, perPolicy ? multiAssetCost : null, params.getRefInputsCostPerDatumByte());
     }
 
     private static BigDecimal ratio(UnitInterval interval) {
