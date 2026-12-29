@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "75e5480d84a8aa5e319ad110ff2f07a732053716",
+  "sourceRevision": "a69d872dd8d23e2574b0d6ee9a734e009f3f68cb",
   "version": "0.1.0-pre23-SNAPSHOT",
   "note": "Active packaged YAML values by source file, not resolved runtime defaults. Declared keys may require feature-specific validation. Comments and commented examples are excluded.",
   "configuration": [
@@ -2385,6 +2385,7 @@
     "yano.auto-sync-start",
     "yano.block-producer.backfill-block-interval-slots",
     "yano.block-producer.block-time-millis",
+    "yano.block-producer.bls-skey-file",
     "yano.block-producer.enabled",
     "yano.block-producer.genesis-timestamp",
     "yano.block-producer.initial-epoch",

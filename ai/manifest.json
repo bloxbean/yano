@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "site": "https://getyano.dev",
   "version": "0.1.0-pre23-SNAPSHOT",
-  "sourceRevision": "75e5480d84a8aa5e319ad110ff2f07a732053716",
+  "sourceRevision": "a69d872dd8d23e2574b0d6ee9a734e009f3f68cb",
   "sourceRepository": "https://github.com/bloxbean/yano",
   "note": "Source revision at build time. Page and artifact hashes describe the generated content, including local edits. Not a release publication claim.",
   "pages": [
@@ -186,7 +186,7 @@
       "description": "Active packaged configuration values and declared property keys, generated from source.",
       "url": "https://getyano.dev/reference/configuration-catalog/",
       "markdown": "https://getyano.dev/ai/pages/reference/configuration-catalog.md",
-      "sha256": "f59a2fc8db8a31ce5640f3ceef368c730b97e2d494a4178645e00bc672b27ef1"
+      "sha256": "4d184858aacd699abb92f75c83cbc2f3d5637d66020456aa875ea8817b7a1ea7"
     },
     {
       "title": "Configuration guide",
@@ -200,7 +200,7 @@
       "description": "Discover release-matched OpenAPI schemas and the main API groups.",
       "url": "https://getyano.dev/reference/http-api/",
       "markdown": "https://getyano.dev/ai/pages/reference/http-api.md",
-      "sha256": "438f6cd9089a2238c3cd074f387592377e4df7b50435ddc368ad773a690f6bac"
+      "sha256": "c2d44d83cb0ade71e78a0df82cd2ce2889bd0b8a20df752612d1c07e11205932"
     },
     {
       "title": "JavaScript testkit reference",
@@ -266,7 +266,7 @@
     },
     {
       "url": "https://getyano.dev/llms-full.txt",
-      "sha256": "f9ede4c24678fa7e4bffd6bd326edd08ea8f848c1f45c8fa991b6480482efef8"
+      "sha256": "0cc4fdf751825922d2f057b87b15dd73354731da29646b766ce1396bee23697e"
     },
     {
       "url": "https://getyano.dev/ai/agent-instructions.md",
@@ -274,11 +274,11 @@
     },
     {
       "url": "https://getyano.dev/ai/configuration.json",
-      "sha256": "503abe3ca27b6f47ad5c022be36171e78610480914ab5f7759bd2eaa346ed319"
+      "sha256": "169f1296f5a2dc13f2c31471b8f35218fb55915df602653d665213ac36273aac"
     },
     {
       "url": "https://getyano.dev/ai/routes.json",
-      "sha256": "9dc5e3b123e55f4c8a141031ffb16ce72b8f4eae0d03890047ab689ea422ea64"
+      "sha256": "f4f79710e61935d5050c5a77ee79460a5405d5b1e6d009a03fb5eadc855b23c0"
     }
   ]
 }
