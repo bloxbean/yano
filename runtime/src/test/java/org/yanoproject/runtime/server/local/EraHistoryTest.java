@@ -81,6 +81,21 @@ class EraHistoryTest {
         assertThat(EraHistory.build(preview(Map.of(Era.Byron, 0L)), 3456)).containsExactly(byron);
     }
 
+    /* An empty chain's tip is slot -1: the safe zone counts from slot 0, so Byron can end no earlier than epoch 1. */
+    @Test
+    void emptyChainIsByronBoundedBySafeZoneFromSlotZero() {
+        EraSummary byron = new EraSummary(bound("0", 0, 0), bound("86400000000000000", 4320, 1), PREVIEW_BYRON);
+
+        assertThat(EraHistory.build(preview(Map.of(Era.Byron, 0L)), -1)).containsExactly(byron);
+    }
+
+    @Test
+    void rejectsAnEmptyChainInAnEraThatStartsLater() {
+        assertThatThrownBy(() -> EraHistory.build(preview(Map.of(Era.Shelley, 4320L)), -1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("before its era's start 4320");
+    }
+
     /* Mainnet's Byron era: 208 epochs of 21600 slots of 20 s, then Shelley at slot 4492800. */
     @Test
     void byronHistoryEndsAtTheFirstShelleySlot() {

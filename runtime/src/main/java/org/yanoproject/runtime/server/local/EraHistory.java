@@ -63,7 +63,7 @@ public final class EraHistory {
 
     /**
      * @param in      the genesis values and recorded era starts
-     * @param tipSlot slot of the ledger tip, in the latest recorded era
+     * @param tipSlot slot of the ledger tip, in the latest recorded era, or -1 for an empty chain
      * @return the summaries of Byron up to the tip's era, the last one closed by the safe zone
      * @throws IllegalArgumentException when an era starts before the previous one, off an epoch boundary, or after
      *                                  the tip
@@ -113,7 +113,8 @@ public final class EraHistory {
 
     /** {@code slotToEpochBound} after {@code applySafeZone}: the first epoch the next era could start in. */
     private static long firstEpochAtOrAfter(EraParams params, Bound start, long tipSlot) {
-        if (tipSlot < start.slot()) {
+        boolean emptyChain = tipSlot == -1 && start.slot() == 0;
+        if (tipSlot < start.slot() && !emptyChain) {
             throw new IllegalArgumentException("tip slot " + tipSlot + " is before its era's start " + start.slot());
         }
         long slots = tipSlot + 1 + params.safeZone().orElseThrow() - start.slot();
