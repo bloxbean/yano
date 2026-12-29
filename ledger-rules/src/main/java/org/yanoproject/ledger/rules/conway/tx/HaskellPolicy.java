@@ -45,8 +45,11 @@ import java.util.Set;
 public final class HaskellPolicy implements FormatPolicy {
 
     /** Conway's decoder version: {@code eraProtVerLow ConwayEra} (Era.hs:132). */
-    public static final HaskellPolicy CONWAY = new HaskellPolicy(false);
-    private static final HaskellPolicy CURRENT_DIJKSTRA = new HaskellPolicy(true);
+    public static final HaskellPolicy CONWAY = new HaskellPolicy(false, true);
+    private static final HaskellPolicy W51 = new HaskellPolicy(true, true);
+    private static final HaskellPolicy CURRENT_DIJKSTRA = new HaskellPolicy(true, false);
+    private static final HaskellPolicy DIJKSTRA_PROJECTION = new HaskellPolicy(false, false);
+    private final boolean requireCompactMultiAsset;
     private final boolean requireDefiniteNativeKeys;
 
     private static final int KEY_HASH_LENGTH = 28;
@@ -99,7 +102,8 @@ public final class HaskellPolicy implements FormatPolicy {
     /** A map's head with an 8-byte length, which cborg reports as {@code TypeMapLen64}. */
     private static final int MAP_HEAD_8_BYTES = 0xbb;
 
-    private HaskellPolicy(boolean requireDefiniteNativeKeys) {
+    private HaskellPolicy(boolean requireDefiniteNativeKeys, boolean requireCompactMultiAsset) {
+        this.requireCompactMultiAsset = requireCompactMultiAsset;
         this.requireDefiniteNativeKeys = requireDefiniteNativeKeys;
     }
 
@@ -116,11 +120,15 @@ public final class HaskellPolicy implements FormatPolicy {
     public static void checkDijkstraTransaction(RawTx tx) {
         // Projection can read retained transactions from any PV12 chain. Admission and block
         // validation additionally enforce the network-specific encoding in DijkstraChecks.
-        RawTx.walk(tx.span(), Era.Dijkstra, CONWAY);
+        RawTx.walk(tx.span(), Era.Dijkstra, DIJKSTRA_PROJECTION);
     }
 
     public static void checkDijkstraTransaction(RawTx tx, DijkstraProfile profile) {
-        RawTx.walk(tx.span(), Era.Dijkstra, profile == DijkstraProfile.CURRENT ? CURRENT_DIJKSTRA : CONWAY);
+        RawTx.walk(tx.span(), Era.Dijkstra, switch (profile) {
+            case CURRENT -> CURRENT_DIJKSTRA;
+            case W51 -> W51;
+            case W49, DIJKSTRA_11_2 -> CONWAY;
+        });
     }
 
     /**
@@ -171,15 +179,15 @@ public final class HaskellPolicy implements FormatPolicy {
     /**
      * A record is in no tag, as Haskell does not look through one, or in its own: the aux data map's 259
      * ({@code TagD 259}, Alonzo/TxAuxData.hs:269-271). A proposal procedure, an item of a set, is a {@code RecD}
-     * record (Procedures.hs:559-570). A multi-asset, of a value or of mint, is small enough to compact, at every
-     * decoder version ({@code decodeMultiAsset}, Mary/Value.hs:327-337).
+     * record (Procedures.hs:559-570). Node 12 drops the compact representation bound on values and mint from
+     * Dijkstra onwards (cardano-ledger #6391). Ledger size limits still apply.
      */
     @Override
     public void enter(RecordSpec record, CborSpan container, Era era) {
         if (record == PROPOSAL) {
             definite(container, record.name() + " is a RecD record");
         }
-        if (isMultiAsset(record)) {
+        if (requireCompactMultiAsset && isMultiAsset(record)) {
             smallEnoughToCompact(container);
         }
         CborSpan content = container;

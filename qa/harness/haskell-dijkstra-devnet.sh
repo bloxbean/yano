@@ -1,5 +1,5 @@
 #!/bin/bash
-# Direct PV12 producers and voters, with cardano-node 11.3.0 validating from origin.
+# Direct PV12 producers and voters, with cardano-node 12.0.1 validating from origin.
 source "$(dirname "$0")/common.sh"
 source "$(dirname "$0")/leios-common.sh"
 set -eo pipefail
@@ -73,7 +73,7 @@ prepare_leios_pool() {
       # At f=1 Praos elects even an unstaked issuer. Use nontrivial VRF elections and enough slots for 10k/f.
       jq '.activeSlotsCoeff=0.9 | .epochLength=300' "$G/shelley-genesis.json" > "$G/elections.json"
       mv "$G/elections.json" "$G/shelley-genesis.json"
-      # 11.3.0 reads BLS keys only with leader credentials. The original devnet issuer has
+      # 12.0.1 reads BLS keys only with leader credentials. The original devnet issuer has
       # no stake in this replacement genesis, so the Haskell node can vote without racing the RB issuer.
       cp "$BASE/devnet/vrf.skey" "$KEYS/receiver.vrf"
       chmod 600 "$KEYS/receiver.vrf"
@@ -194,14 +194,15 @@ checkpoint() {
   python3 "$REPO/qa/tools/check_dijkstra_fork.py" "$RUN" "$tag" Dijkstra "$epoch" 12 direct
 }
 capture_committee() {
-  # 11.3.0 reports zero pool IDs in leios-committee. Match the keys against pool-state.
+  # Node 12 reports the pool identity for each seat. Verify ownership as well as membership.
   local flags=(--socket-path db/node.socket --testnet-magic 42 --output-json)
   (cd "$HS" && "$CLI" dijkstra query pool-state --all-stake-pools "${flags[@]}") > "$RUN/pools-$1.json"
   (cd "$HS" && "$CLI" dijkstra query leios-committee "${flags[@]}") > "$RUN/committee-$1.json"
   jq -e --slurpfile pools "$RUN/pools-$1.json" '
     .currentLeiosCommittee | length==2 and
     all(.[]; .vKey!=null and .weight.numerator*4 < .weight.denominator*3) and
-    (map(.vKey)|sort)==($pools[0]|map(.blsKey.key)|sort)' "$RUN/committee-$1.json"
+    all(.[]; .vKey == $pools[0][.poolId].blsKey.key) and
+    (map(.poolId)|sort)==($pools[0]|keys)' "$RUN/committee-$1.json"
 }
 checkpoint 0
 INPUT=$(query utxo --address "$ADDR" --output-json | jq -er 'keys[0]')

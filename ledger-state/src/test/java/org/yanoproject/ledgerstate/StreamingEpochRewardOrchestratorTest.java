@@ -1,7 +1,6 @@
 package org.yanoproject.ledgerstate;
 
-import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
-import com.bloxbean.cardano.yaci.core.types.UnitInterval;
+import org.cardanofoundation.rewards.calculation.DijkstraPoolRewards;
 import org.cardanofoundation.rewards.calculation.EpochCalculation;
 import org.cardanofoundation.rewards.calculation.config.NetworkConfig;
 import org.cardanofoundation.rewards.calculation.domain.Delegator;
@@ -9,6 +8,7 @@ import org.cardanofoundation.rewards.calculation.domain.Epoch;
 import org.cardanofoundation.rewards.calculation.domain.PoolRewardCalculationResult;
 import org.cardanofoundation.rewards.calculation.domain.PoolState;
 import org.cardanofoundation.rewards.calculation.domain.ProtocolParameters;
+import org.cardanofoundation.rewards.calculation.util.Ratio;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -214,9 +214,9 @@ class StreamingEpochRewardOrchestratorTest {
                 .optimalPoolCount(500).poolOwnerInfluence(new BigDecimal("0.3")).build();
         var info = Epoch.builder().number(8).fees(BigInteger.valueOf(1_000_000L))
                 .blockCount(10).nonOBFTBlockCount(10).activeStake(pool.getActiveStake()).build();
-        var policy = new DijkstraPoolRewards(500, new NonNegativeInterval(BigInteger.valueOf(3), BigInteger.TEN),
-                new NonNegativeInterval(BigInteger.TWO, BigInteger.ONE), UnitInterval.fromString("1/10"),
-                ignored -> UnitInterval.fromString("1/20"));
+        var policy = new DijkstraPoolRewards(12, 500, Ratio.of(BigInteger.valueOf(3), BigInteger.TEN),
+                Ratio.of(BigInteger.TWO), BigInteger.ZERO, Ratio.of(BigInteger.ONE, BigInteger.TEN),
+                ignored -> Ratio.of(BigInteger.ONE, BigInteger.valueOf(20)));
         var reserves = BigInteger.valueOf(10_000_000_000_000_000L);
         var registered = new HashSet<>(Set.of(pool.getRewardAddress()));
         var retired = new HashSet<>(Set.of(credential("12")));
@@ -224,10 +224,21 @@ class StreamingEpochRewardOrchestratorTest {
         var materialized = StreamingEpochRewardOrchestrator.PoolRewardInput.fromLegacy(pool);
         var streaming = new StreamingEpochRewardOrchestrator.PoolRewardInput(pool, retired, empty);
         List<StreamingEpochRewardOrchestrator.RunningTotals> totals = new ArrayList<>();
+        List<PoolRewardCalculationResult> payouts = new ArrayList<>();
         var baseline = StreamingEpochRewardOrchestrator.calculate(
                 10, reserves, BigInteger.ZERO, parameters, info, Set.of(), retired, List.of(),
                 List.of(materialized).iterator(), empty, registered, registered, empty, retired, postVasilNetwork(),
-                policy, null, BigInteger.ZERO, BigInteger.ZERO, (input, result, running, replayed) -> totals.add(running));
+                policy, null, BigInteger.ZERO, BigInteger.ZERO, (input, result, running, replayed) -> {
+                    totals.add(running);
+                    payouts.add(result);
+                });
+        var expected = EpochCalculation.calculateEpochRewardPots(
+                10, reserves, BigInteger.ZERO, parameters, info, Set.of(), retired, List.of(),
+                List.of(pool.getPoolId()), List.of(pool), empty, registered, registered, empty, retired,
+                postVasilNetwork(), policy);
+        assertThat(payouts).usingRecursiveComparison().isEqualTo(expected.getPoolRewardCalculationResults());
+        assertThat(baseline).usingRecursiveComparison()
+                .ignoringFields("PoolRewardCalculationResults").isEqualTo(expected);
         assertThat(totals.getFirst().distributed()).isPositive();
         assertThat(totals.getFirst().unspendable()).isPositive();
         for (boolean resume : List.of(false, true)) {

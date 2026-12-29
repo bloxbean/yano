@@ -1,14 +1,14 @@
 ---
 name: test-leios-partition
-description: Exercise a live private Leios partition with two Yano and two cardano-node 11.3.0 instances. Use for competing payments, healing during voting, certified block rollback and recovery after restart.
+description: Exercise a live private Leios partition with two Yano and two cardano-node 12.0.1 instances. Use for competing payments, healing during voting, certified block rollback and recovery after restart.
 ---
 
 # Leios partition and recovery
 
 From the repository root check `qa/README.md` for build prerequisites and
-`qa/dijkstra.md` for the private 11.3.0 fixture and dependency pins.
+`qa/dijkstra.md` for the private 12.0.1 fixture and dependency pins.
 Use a prepared `HASKELL_NODE_DIR` or install it with
-`HASKELL_NODE_VERSION=11.3.0 bash scripts/haskell-compatibility/setup-haskell-test-node.sh`.
+`HASKELL_NODE_VERSION=12.0.1 bash scripts/haskell-compatibility/setup-haskell-test-node.sh`.
 For native set `QA_GRAALVM_HOME` to the matching native toolchain.
 Run one command at a time because the jobs share ports and cached builds.
 

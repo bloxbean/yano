@@ -10,7 +10,6 @@ import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
 import com.bloxbean.cardano.client.transaction.spec.cert.Certificate;
 import com.bloxbean.cardano.client.transaction.spec.governance.VotingProcedures;
 import com.bloxbean.cardano.client.util.HexUtil;
-import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.ValidationEnv;
@@ -112,7 +111,7 @@ final class DijkstraEntities implements CertificateContext {
         var currentMissing = new TreeMap<String, String>();
         var amountMismatch = new TreeMap<String, String>();
         // cardano-ledger df89a0763f, nonZeroWithdrawalsThatDoNotDrainAccounts.
-        boolean allowZero = env.dijkstraProfile() == DijkstraProfile.CURRENT;
+        boolean allowZero = env.dijkstraProfile().supportsNode11_3Rules();
         boolean legacyParent = legacy && !child;
         for (var item : body.withdrawals()) {
             byte[] address = item.rewardAccount();

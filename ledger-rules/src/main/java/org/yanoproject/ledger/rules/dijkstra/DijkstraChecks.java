@@ -221,7 +221,7 @@ public final class DijkstraChecks {
             if (task.child().isEmpty() && task.redeemer().tag() == WitnessNeeds.GUARDING) parentGuard = true;
         }
         var failures = new ArrayList<LedgerFailure>();
-        if (profile == DijkstraProfile.CURRENT) {
+        if (profile.supportsNode11_3Rules()) {
             for (int index : executing) {
                 var upper = batch.get(index).body(Era.Dijkstra).ttl();
                 if (upper.isPresent() && Long.compareUnsigned(upper.getAsLong(), horizon) >= 0) {

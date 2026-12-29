@@ -63,7 +63,7 @@ public final class LeiosVoter implements AutoCloseable {
         this.slotMs = slots.slotMillis();
         this.key = LeiosVoteSigner.readKey(keyFile);
         publicKey = new P2(key).serialize();
-        signer = LeiosVoteSigner.open(ledger.chain(), journal, genesisHash, InstantSource.system());
+        signer = LeiosVoteSigner.open(ledger.chain(), journal, genesisHash, slots, InstantSource.system());
         try {
             subscription = events.subscribe(BlockAppliedEvent.class, ctx -> onBlock(ctx.event()),
                     SubscriptionOptions.builder().build());

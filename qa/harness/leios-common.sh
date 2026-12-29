@@ -30,7 +30,8 @@ untrack_pid() {
 
 require_certificate() {
   grep -F "$1" "$RUN/receiver.log" | jq -e -s --arg hash "$1" \
-    'any(.[] | select(.data.kind=="AddedToCurrentChain") | .data.leiosBlocks[]?; .certifies and .block.hash==$hash)'
+    'any(.[] | select(.ns=="ChainDB.AddBlockEvent.AddedToCurrentChain" or
+                      .ns=="ChainDB.AddBlockEvent.SwitchedToAFork") | .data.leiosBlocks[]?; .certifies and .block.hash==$hash)'
 }
 
 submit() {

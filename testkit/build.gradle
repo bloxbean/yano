@@ -11,16 +11,12 @@ dependencies {
 
 tasks.named('processResources') {
     from(rootProject.file('app/config/network/devnet-dijkstra')) {
-        include 'shelley-genesis.json', 'byron-genesis.json'
+        include 'shelley-genesis.json', 'byron-genesis.json', 'dijkstra-genesis.json'
         into 'genesis/devnet-dijkstra'
     }
     from(rootProject.file('app/config/network/devnet/pv10')) {
         include 'alonzo-genesis.json', 'conway-genesis.json'
         into 'genesis/devnet-dijkstra'
-    }
-    from(rootProject.file('app/config/network/devnet-dijkstra/dijkstra-genesis.json')) {
-        into 'dijkstra'
-        rename { 'genesis-11.3.0.json' }
     }
 }
 
@@ -41,7 +37,7 @@ tasks.named('test') {
 }
 tasks.register('dijkstraDevnetTest', Test) {
     group = 'verification'
-    description = 'Produce a Conway control and a forced Conway to Dijkstra fork with cardano-node 11.3.0'
+    description = 'Produce a Conway control and a forced Conway to Dijkstra fork with cardano-node 12.0.1'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     filter { includeTestsMatching '*DijkstraDevnetTest' }

@@ -360,7 +360,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         opCertArray.add(new UnsignedInteger(opCert.getKesPeriod()));
         opCertArray.add(new ByteString(opCert.getColdSignature()));
         headerBody.add(opCertArray);
-        appendHeaderTail(headerBody, protocolVersion, certifies, announcement);
+        appendHeaderTail(headerBody, protocolVersion, certifies, announcement, dijkstraEnabled);
         return headerBody;
     }
 }

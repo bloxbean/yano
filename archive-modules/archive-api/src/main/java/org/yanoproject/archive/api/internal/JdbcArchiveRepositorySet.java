@@ -105,8 +105,10 @@ public final class JdbcArchiveRepositorySet implements ArchiveRepositorySet {
             }
             appendFilters(sql, parameters, query.filters(), columnNames);
             query.cursor().ifPresent(cursor -> appendCursor(sql, parameters, cursor, ordering, columns));
-            sql.append(" ORDER BY ").append(String.join(",", ordering)).append(' ')
-                    .append(query.order().name()).append(" LIMIT ?");
+            // SQL direction is per column. Match the entire tuple used by appendCursor.
+            String direction = " " + query.order().name();
+            sql.append(" ORDER BY ").append(String.join(direction + ",", ordering))
+                    .append(direction).append(" LIMIT ?");
             parameters.add(query.limit() + 1);
             long offset = offset(query.filters());
             if (offset > 0) {

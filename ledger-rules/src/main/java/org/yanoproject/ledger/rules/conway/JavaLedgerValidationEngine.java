@@ -117,7 +117,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
 
     /** Permit LEDGER revalidation of admitted wire transactions for PV12 production. */
     public void enableDijkstraBlockSelection() {
-        if (admissionProfile != DijkstraProfile.CURRENT)
+        if (admissionProfile == null || !admissionProfile.supportsNode11_3Rules())
             throw new IllegalStateException("Block selection requires current Dijkstra admission");
         dijkstraBlockSelection = true;
     }

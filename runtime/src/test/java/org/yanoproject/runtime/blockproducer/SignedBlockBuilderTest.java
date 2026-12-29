@@ -299,6 +299,18 @@ class SignedBlockBuilderTest {
     }
 
     @Test
+    void upgradedProducerSignalsPv12WithoutChangingTheConwayEnvelope() {
+        var producer = createFreshBuilder(null, ProtocolVersionSupplier.fixed(11, 2));
+        producer.enableDijkstra();
+        var result = producer.buildBlock(1, 77, new byte[32], List.of());
+        var header = RawBlock.of(result.blockCbor(), Era.Conway).rawHeader();
+        assertThat(header.protocolMajor()).isEqualTo(12);
+        assertThat(header.protocolMinor()).isZero();
+        assertThat(header.leiosCertInBody()).isEmpty();
+        producer.rollbackPendingNonceState();
+    }
+
+    @Test
     void buildBlock_usesProtocolVersionSupplierForHeader() {
         AtomicLong requestedSlot = new AtomicLong(-1);
         SignedBlockBuilder freshBuilder = createFreshBuilder(null, slot -> {

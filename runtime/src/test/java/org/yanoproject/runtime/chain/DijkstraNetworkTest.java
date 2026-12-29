@@ -67,6 +67,25 @@ class DijkstraNetworkTest {
     }
 
     @Test
+    void publishedGenesisSelectsCurrentRulesWithoutForcingAnEra() {
+        var root = Path.of("../app/config/network");
+        for (String network : List.of("mainnet", "preprod", "preview")) {
+            var upgrade = DijkstraGenesis.read(root.resolve(network + "/dijkstra-genesis.json").toString(),
+                    "f1d98b8cc0e1f7bbd628c5cb5f7accf8f3c6496027d4d71e5d85374cbdd15ee3");
+            assertThat(upgrade.dijkstraProfile(164)).isEqualTo(DijkstraProfile.CURRENT);
+            assertThat(upgrade.parameters().getProtocolMajorVer()).isNull();
+            assertThat(upgrade.parameters().getLeiosCommitteeSize()).isEqualTo(600);
+            assertThat(upgrade.parameters().getMinPoolMargin().safeRatio()).isZero();
+        }
+        var devnet = DijkstraGenesis.load(root.resolve("devnet-dijkstra/dijkstra-genesis.json").toString());
+        assertThat(devnet.getMinPoolMargin().safeRatio()).isZero();
+        var original = DijkstraGenesis.read(root.resolve("musashi/dijkstra-genesis.json").toString(), null);
+        assertThat(original.parameters().getMinPoolMargin().safeRatio()).isEqualByComparingTo("0.015");
+        assertThat(original.dijkstraProfile(164)).isEqualTo(DijkstraProfile.W51);
+        assertThat(original.dijkstraProfile(2)).isEqualTo(DijkstraProfile.CURRENT);
+    }
+
+    @Test
     void registrationProofDependsOnTheOriginalGenesisAndNetwork(@TempDir Path dir) throws Exception {
         var file = Path.of(getClass().getResource("/dijkstra/testnet-genesis.json").toURI());
         var source = DijkstraGenesis.read(file.toString(), null);

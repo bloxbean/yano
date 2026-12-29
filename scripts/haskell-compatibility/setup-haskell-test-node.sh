@@ -8,8 +8,8 @@
 #   <project-root>/test-data-dir/haskell-node/
 #
 # Usage:
-#   bash scripts/setup-haskell-test-node.sh                   # uses default version 11.0.1
-#   HASKELL_NODE_VERSION=11.1.0 bash scripts/setup-haskell-test-node.sh
+#   bash scripts/haskell-compatibility/setup-haskell-test-node.sh                   # uses default version 12.0.1
+#   HASKELL_NODE_VERSION=11.1.0 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
 #
 # After this script:
 #   test-data-dir/haskell-node/bin/cardano-node          (executable)
@@ -21,7 +21,7 @@
 
 set -euo pipefail
 
-HASKELL_NODE_VERSION="${HASKELL_NODE_VERSION:-11.0.1}"
+HASKELL_NODE_VERSION="${HASKELL_NODE_VERSION:-12.0.1}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # This script lives at <project-root>/scripts/haskell-compatibility/, so the
@@ -38,8 +38,7 @@ case "$UNAME_S" in
   Linux)  ASSET_OS="linux" ;;
   *) echo "ERROR: unsupported OS: $UNAME_S" >&2; exit 1 ;;
 esac
-# On macOS, prefer the amd64 build (runs under Rosetta 2): the arm64 release
-# has known compatibility issues for these tests. On Linux, follow native arch.
+# Keep the macOS amd64 default for older releases. Linux uses the host architecture.
 if [ "$ASSET_OS" = "macos" ]; then
   ASSET_ARCH="amd64"
 else
@@ -168,8 +167,14 @@ ${DIJKSTRA_LINE:+$DIJKSTRA_LINE
   "TestAlonzoHardForkAtEpoch": 0,
   "TestBabbageHardForkAtEpoch": 0,
   "TestConwayHardForkAtEpoch": 0,
+EOF
+if ! version_ge "$(current_version)" "12.0.0"; then
+  cat >> "$HASKELL_NODE_DIR/configuration.json" <<'EOF'
   "ExperimentalHardForksEnabled": true,
   "ExperimentalProtocolsEnabled": true,
+EOF
+fi
+cat >> "$HASKELL_NODE_DIR/configuration.json" <<'EOF'
   "TargetNumberOfActivePeers": 20,
   "TargetNumberOfEstablishedPeers": 40,
   "TargetNumberOfKnownPeers": 100,

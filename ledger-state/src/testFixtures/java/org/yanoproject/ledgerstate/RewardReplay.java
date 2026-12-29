@@ -1,8 +1,8 @@
 package org.yanoproject.ledgerstate;
 
-import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import org.cardanofoundation.rewards.calculation.DijkstraPoolRewards;
 import org.cardanofoundation.rewards.calculation.config.NetworkConfig;
 import org.cardanofoundation.rewards.calculation.domain.Delegator;
 import org.cardanofoundation.rewards.calculation.domain.Epoch;
@@ -38,19 +38,21 @@ public record RewardReplay(BigInteger treasury, BigInteger reserves, BigInteger 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     public record Ratio(BigInteger numerator, BigInteger denominator) {
         UnitInterval unit() { return new UnitInterval(numerator, denominator); }
-        NonNegativeInterval nonNegative() { return new NonNegativeInterval(numerator, denominator); }
+        org.cardanofoundation.rewards.calculation.util.Ratio exact() {
+            return org.cardanofoundation.rewards.calculation.util.Ratio.of(numerator, denominator);
+        }
         BigDecimal decimal() { return new BigDecimal(numerator).divide(new BigDecimal(denominator)); }
     }
 
     public record Pool(String id, int blocks, Set<String> owners, BigInteger pledge, BigInteger cost, Ratio margin,
                 String reward, Map<String, BigInteger> members) {
-        PoolState state(int epoch, BigInteger minCost) {
+        PoolState state(int epoch) {
             var delegators = new HashSet<Delegator>();
             members.forEach((key, amount) -> delegators.add(Delegator.builder()
                     .stakeAddress(key).activeStake(amount).build()));
             var self = owners.stream().map(key -> members.getOrDefault(key, ZERO)).reduce(ZERO, BigInteger::add);
             return PoolState.builder().epoch(epoch).poolId(id).blockCount(blocks).rewardAddress(reward)
-                    .owners(new HashSet<>(owners)).pledge(pledge).fixedCost(cost.max(minCost))
+                    .owners(new HashSet<>(owners)).pledge(pledge).fixedCost(cost)
                     .ownerActiveStake(self).activeStake(members.values().stream().reduce(ZERO, BigInteger::add))
                     .margin(margin.unit().safeRatio()).delegators(delegators).poolFees(ZERO).build();
         }
@@ -70,14 +72,14 @@ public record RewardReplay(BigInteger treasury, BigInteger reserves, BigInteger 
         var info = Epoch.builder().number(stakeEpoch).fees(fees).blockCount(totalBlocks)
                 .nonOBFTBlockCount(totalBlocks).activeStake(active).build();
         var inputs = new ArrayList<PoolRewardInput>();
-        var margins = new HashMap<String, UnitInterval>();
+        var margins = new HashMap<String, Ratio>();
         for (var pool : pools) {
-            inputs.add(PoolRewardInput.fromLegacy(pool.state(stakeEpoch, minCost)));
-            margins.put(pool.id(), pool.margin().unit());
+            inputs.add(PoolRewardInput.fromLegacy(pool.state(stakeEpoch)));
+            margins.put(pool.id(), pool.margin());
             registered.add(pool.reward());
         }
-        var policy = major < 12 ? null : new DijkstraPoolRewards(nOpt, influence.nonNegative(),
-                cap == null ? null : cap.nonNegative(), floor.unit(), pool -> margins.get(pool.getPoolId()));
+        var policy = major < 12 ? null : new DijkstraPoolRewards(major, nOpt, influence.exact(),
+                cap == null ? null : cap.exact(), minCost, floor.exact(), pool -> margins.get(pool.getPoolId()).exact());
         var empty = new HashSet<String>();
         var credits = new HashMap<String, BigInteger>();
         // The node includes unclaimed pool deposits in the treasury before governance.

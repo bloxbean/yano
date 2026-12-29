@@ -382,7 +382,7 @@ public class DevnetBlockBuilder {
         opCert.add(new UnsignedInteger(0));
         opCert.add(new ByteString(new byte[OPCERT_SIGMA_LENGTH]));
         headerBody.add(opCert);
-        appendHeaderTail(headerBody, protocolVersion, false, null);
+        appendHeaderTail(headerBody, protocolVersion, false, null, false);
 
         // Header array: [header_body, signature]
         Array headerArray = new Array();
@@ -394,12 +394,14 @@ public class DevnetBlockBuilder {
 
     /** Append the complete tail before KES signing. */
     protected static void appendHeaderTail(Array headerBody, ProtocolVersion version, boolean certifies,
-                                           RawEbReferences announcement) {
+                                           RawEbReferences announcement, boolean dijkstraEnabled) {
         boolean dijkstra = writerEra(version) == Era.Dijkstra;
         var info = new Array();
-        info.add(new UnsignedInteger(version.major()));
-        // W49 header_version_info reports highest supported major and software tag.
-        info.add(new UnsignedInteger(dijkstra ? 0 : version.minor()));
+        // At PV11 an upgraded producer can signal readiness while still writing Conway blocks.
+        // CIP-0203 reserves software tag zero for implementations without a registered ID.
+        boolean signalUpgrade = dijkstraEnabled && version.major() == 11;
+        info.add(new UnsignedInteger(signalUpgrade ? 12 : version.major()));
+        info.add(new UnsignedInteger(dijkstra || dijkstraEnabled ? 0 : version.minor()));
         headerBody.add(info);
         if (dijkstra) {
             headerBody.add(certifies ? SimpleValue.TRUE : SimpleValue.FALSE);
