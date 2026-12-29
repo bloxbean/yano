@@ -6,7 +6,6 @@ import com.bloxbean.cardano.yaci.core.protocol.chainsync.messages.Point;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.yanoproject.api.events.RollbackEvent;
-import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.runtime.sync.validation.BodyValidationException;
 
 import java.nio.file.Files;
@@ -33,7 +32,6 @@ class DirectDijkstraTest {
             assertThat(node.applyDijkstra(Files.readAllBytes(root().resolve("w51-0.cbor")), null)).isZero();
             assertThat(node.chain.getTip().getSlot()).isOne();
             assertThat(node.chain.getEraStartSlot(Era.Dijkstra.getValue())).hasValue(0);
-            assertThat(node.accounts.dijkstraProfile()).isEqualTo(DijkstraProfile.W51);
             var params = node.accounts.getParamTracker().getResolvedParams(0);
             assertThat(params.getProtocolMajorVer()).isEqualTo(12);
             assertThat(params.getMaxEndorserBlockTxsSize().longValue()).isEqualTo(2_600_000);

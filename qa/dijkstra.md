@@ -13,6 +13,12 @@ for independent rule execution. These are distinct checks.
 
 ## Node 12.0.1
 
+Yano now uses a single Dijkstra ruleset. W49, W49a, W51 and the 11.2 testnet
+are historical fixtures. Instructions for those networks below describe the
+original builds. Current distributions omit both temporary profiles. Use the
+governance fork harness and `devnet-dijkstra` for release qualification.
+
+
 Use [12.0.1](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.1)
 and [ledger 89d02d31](https://github.com/IntersectMBO/cardano-ledger/tree/89d02d31f78cb8116866d10683f08e78c8d40e59)
 for new testnet checks. Historical runs below retain their original pins.
@@ -1347,19 +1353,9 @@ for Peras. The four-field Musashi proposal was refused. The client removed
 V16 from that peer's offer and retried once. No protocol 19 request can
 be made over V15. An unexpected certificate ends that range.
 
-Download the [Dijkstra testnet files](https://book.play.dev.cardano.org/adv-dijkstra.html)
-and set `YANO_DIJKSTRA_TESTNET` to the directory containing the Shelley and
-Dijkstra genesis files. Run from the Yano checkout with the local builds.
-
-```sh
-./gradlew --offline -PuseMavenLocal=true \
-  -PlocalCclVersion=0.8.0-pre9-dijkstra-guards-SNAPSHOT \
-  -PlocalYaciVersion=0.5.0-pre18-a8d746e-SNAPSHOT \
-  -PlocalJulcVersion=0.1.0-pre22-dijkstra-ref-4380d2ff-SNAPSHOT \
-  -Dyano.musashi=true -Dyano.qualifyJulcDijkstra=true \
-  :runtime:test --tests '*DijkstraNetworkTest' \
-  --tests '*MusashiSyncTest.supervisedPeerRestartAndReplay'
-```
+The former live magic-6 and Musashi probes required the corresponding
+historical builds. For current offline coverage run
+`./gradlew :runtime:test --tests '*DijkstraNetworkTest' --tests '*DirectDijkstraTest'`.
 
 The `testnet-*.cbor` fixtures are original BlockFetch bytes from
 `dijkstra-node.play.dev.cardano.org:3001`. Block 246,059 is a range anchor.
@@ -1394,32 +1390,14 @@ Both verify the compressed public key with BLST. Re-encoding a proof
 does not change its domain. Never retry a failed proof under another
 profile. The historical testnet format does not authorize Leios voting.
 
-Run `DijkstraNetworkTest.registrationProofDependsOnTheOriginalGenesisAndNetwork`
-offline. It exercises the original registration, the network and raw
-genesis identity, an invalid proof and a re-encoded cross-domain proof.
-This proof format applies to registration and state indexing only.
-Musashi committee selection continues to require W49 proofs.
+`DijkstraNetworkTest.rejectsObsoleteGenesisAndCompressedPoolRegistration`
+checks rejection of the old genesis, compressed keys and re-encoded proof
+under the current rules.
 
 ### Dijkstra testnet ledger replay
 
-The reference is the public Dijkstra network, magic 6. Use a stopped
-11.2.0 node with a copy of the four genesis files from the
-[Operations Book](https://book.play.dev.cardano.org/adv-dijkstra.html).
-Point `YANO_DIJKSTRA_HISTORY` at the directory containing
-`shelley-genesis.json`, `alonzo-genesis.json`, `conway-genesis.json`,
-`dijkstra-genesis.json` and `db/{immutable,volatile}`. The database
-must include the reference block. It can be newer if the block is
-immutable or still available on the volatile chain.
-
-With the local snapshots from [network negotiation](#network-negotiation),
-run `:runtime:test --tests '*DijkstraNetworkTest.replayTestnet'` with
-`-PjunitTaskTimeoutMinutes=105`. The test reads the secondary indexes
-and follows the volatile blocks back from the exact Haskell hash.
-Yano builds a separate empty ledger and derives slot timing, epoch
-length, magic and the phase-two forecast window from Shelley genesis.
-The ledger uses Conway through 64,738 and PV12 from 64,739. The wire
-scan verifies the same public history independently. This test relies
-on the reference node for chain selection and header consensus.
+The historical replay used a stopped 11.2.0 node with the magic-6 genesis
+and database. It is no longer a supported target.
 
 The registered margin for pool
 `7aeb13126bd3767babd0cf62718b0c4e8359f1b1f6eee4724fcaff6b`
@@ -1941,9 +1919,9 @@ disk writes and process restart. Use it to reproduce the workload only.
 ### Direct Dijkstra genesis
 
 The [Musashi W51 reset](https://github.com/input-output-hk/ouroboros-leios/releases/tag/rc-2026w51)
-on 18 December 2026 starts in PV12. Run `./yano.sh start:musashi` in a
-fresh distribution directory. The network magic is still 164. Keep any
-W49a database and its configuration in a separate directory.
+on 18 December 2026 started in PV12. Only the offline genesis and block
+fixtures are retained. Use `./yano.sh start:devnet-dijkstra` for a current
+single-node producer.
 
 For a custom follower, configure the Shelley start at slot zero, Shelley
 protocol major 12 and the Dijkstra genesis upgrade. The selected block zero
@@ -1959,5 +1937,4 @@ negative PV11 and successor checks. The first point is slot 1,
 The live genesis replay on 19 December reached block 4,574 at slot 94,308
 after crossing the first endorsement at 2,178 and four epoch boundaries.
 The W51 decoder follows [ledger #6326](https://github.com/IntersectMBO/cardano-ledger/pull/6326)
-for native key hashes. The historical W49 profile still accepts the chunked
-encoding in the archived chain.
+for native key hashes. Current transaction validation rejects the historical chunked encoding.

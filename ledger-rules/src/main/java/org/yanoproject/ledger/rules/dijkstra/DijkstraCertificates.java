@@ -2,6 +2,7 @@ package org.yanoproject.ledger.rules.dijkstra;
 
 import com.bloxbean.cardano.client.transaction.spec.cert.PoolRegistration;
 import com.bloxbean.cardano.client.util.HexUtil;
+import org.yanoproject.api.util.BlsProof;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.conway.certs.CertSubject;
@@ -39,7 +40,7 @@ final class DijkstraCertificates {
             publicKey = HexUtil.encodeHexString(bls.getPublicKey());
             proof = HexUtil.encodeHexString(bls.getProofOfPossession());
             try {
-                subject.ctx().env().dijkstraProfile().verifyPossession(publicKey, proof);
+                BlsProof.verifyPossession(publicKey, proof);
             } catch (IllegalArgumentException e) {
                 failures.add(blsFailure("BlsKeyInvalidProofOfPossession", subject, publicKey, proof, child));
             }

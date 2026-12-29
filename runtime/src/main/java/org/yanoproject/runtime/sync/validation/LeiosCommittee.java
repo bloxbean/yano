@@ -12,7 +12,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawLeiosCertificate;
 import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.ledgerstate.AccountStateCborCodec.PoolRegistrationData;
-import org.yanoproject.api.util.DijkstraProfile;
+import org.yanoproject.api.util.BlsProof;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot;
 import org.yanoproject.ledgerstate.LeiosStakeSnapshot.Candidate;
 import supranational.blst.BLST_ERROR;
@@ -77,7 +77,7 @@ public final class LeiosCommittee {
         var since = pool.blsRegisteredIn();
         if (since == null || since < 0 || since > epoch) throw new IllegalArgumentException("Invalid key epoch");
         if (epoch - since >= maxAge) return null;
-        return DijkstraProfile.W49.verifyPossession(pool.blsPublicKey(), pool.blsProof());
+        return BlsProof.verifyPossession(pool.blsPublicKey(), pool.blsProof());
     }
 
     /** Match a local voting key to its eligible seat, including registration age and proof checks. */

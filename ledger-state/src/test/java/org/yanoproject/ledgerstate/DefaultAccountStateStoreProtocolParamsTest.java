@@ -11,7 +11,6 @@ import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import com.bloxbean.cardano.yaci.core.model.PoolVotingThresholds;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
-import org.yanoproject.api.util.DijkstraProfile;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
 import com.bloxbean.cardano.yaci.core.types.UnitInterval;
@@ -194,7 +193,7 @@ class DefaultAccountStateStoreProtocolParamsTest {
     }
 
     @Test
-    void onlyHistoricalDijkstraExposesKey55AsAPerPolicyCost() throws Exception {
+    void dijkstraExposesKey55AsAPerByteCost() throws Exception {
         try (var rocks = TestRocksDBHelper.create(tempDir)) {
             var provider = provider();
             var tracker = new EpochParamTracker(provider, true, rocks.db(), rocks.cf(AccountStateCfNames.EPOCH_PARAMS));
@@ -205,14 +204,7 @@ class DefaultAccountStateStoreProtocolParamsTest {
             tracker.applyEnactedParamChange(42, ProtocolParamUpdate.builder().protocolMajorVer(12)
                     .refInputsCostPerMultiAssetPolicy(BigInteger.TEN).build());
 
-            store.setDijkstraProfile(DijkstraProfile.DIJKSTRA_11_2);
-            var historical = store.getProtocolParameters(42).orElseThrow().dijkstra();
-            assertThat(historical.refInputsCostPerMultiAssetPolicy()).isEqualTo(BigInteger.TEN);
-            assertThat(historical.refInputsCostPerMultiAssetByte()).isNull();
-
-            store.setDijkstraProfile(DijkstraProfile.CURRENT);
             var current = store.getProtocolParameters(42).orElseThrow().dijkstra();
-            assertThat(current.refInputsCostPerMultiAssetPolicy()).isNull();
             assertThat(current.refInputsCostPerMultiAssetByte()).isEqualTo(BigInteger.TEN);
         }
     }

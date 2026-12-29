@@ -22,7 +22,7 @@ public record DijkstraBody(RawHeader header, int size, byte[] hash) {
 
     static RawHeader readHeader(CborSpan span) {
         // Reuse the existing strict binary field checks with the Dijkstra layout table.
-        RawHeader.walk(span, Era.Dijkstra, HaskellPolicy.CONWAY);
+        RawHeader.walk(span, Era.Dijkstra, HaskellPolicy.INSTANCE);
         RawHeader header = RawHeader.of(span, Era.Dijkstra);
         header.ebReferencesAnnouncement().ifPresent(announcement -> {
             if (announcement.hash().length != 32 || announcement.size() < 0 || announcement.size() > 0xffff_ffffL) {

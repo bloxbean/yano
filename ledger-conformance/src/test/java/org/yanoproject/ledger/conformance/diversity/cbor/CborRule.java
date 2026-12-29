@@ -230,7 +230,7 @@ record CborRule(String name, boolean exact, Decoder strict, Decoder library, Enc
     /** The reader of a rule that is one type: {@link HaskellPolicy} on CCL's walk of it. */
     static Decoder reads(FieldType type) {
         return cbor -> {
-            HaskellPolicy.CONWAY.walk(type, CborSpan.of(cbor));
+            HaskellPolicy.INSTANCE.walk(type, CborSpan.of(cbor));
             return null;
         };
     }
@@ -238,14 +238,14 @@ record CborRule(String name, boolean exact, Decoder strict, Decoder library, Enc
     /** The reader of a rule that is one record of CCL's tables. */
     static Decoder reads(RecordSpec record) {
         return cbor -> {
-            HaskellPolicy.CONWAY.walk(record, CborSpan.of(cbor));
+            HaskellPolicy.INSTANCE.walk(record, CborSpan.of(cbor));
             return null;
         };
     }
 
     /** A script as the policy reads one: in an output's reference script, {@code #6.24(bytes .cbor script)}. */
     static Object script(byte[] script) throws Exception {
-        HaskellPolicy.CONWAY.walk(FieldType.SCRIPT_REF, CborSpan.of(cat(hex("d818"), wrapped(script))));
+        HaskellPolicy.INSTANCE.walk(FieldType.SCRIPT_REF, CborSpan.of(cat(hex("d818"), wrapped(script))));
         return null;
     }
 

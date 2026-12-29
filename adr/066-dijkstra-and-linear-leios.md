@@ -36,9 +36,12 @@ signal zero under [CIP-0203](https://cips.cardano.org/cip/CIP-0203).
 * [Ledger #6391](https://github.com/IntersectMBO/cardano-ledger/pull/6391)
   removes the compact representation bound from PV12 mint and outputs.
   Enforce the ledger's value and transaction size limits separately.
-* Retain the 11.3.0 behavior for the exact Musashi W51 genesis on magic 164.
-  Use a fresh database after a respin. Historic 11.3.0 results below are
-  separate from the 12.0.1 release checks.
+* Use one production Dijkstra ruleset. Retire the temporary W49, W49a, W51 and
+  11.2 network profiles. Historical results below describe their original builds.
+  Archive old databases separately. Keep wire fixtures in test resources.
+* Freeze the Dijkstra default SPO vote using the reward account active at the
+  mark before POOLUPDATE. The registration history for a snapshot at the end of
+  epoch E is indexed at E+2. A pending update submitted in E is indexed at E+3.
 
 - [x] Compile JuLC batch and CCL native evaluation and block writing into ordinary builds.
 - [x] Compare Dijkstra pool refunds and retired voter removal with EpochSpec.
@@ -155,18 +158,12 @@ in a header enacts a fork. Derive the effective era from the ticked ledger
 or a configured direct-start test schedule. Check the body envelope against
 that era. Restore the same decision on restart and recompute it on rollback.
 
-Pin incompatible development ledger rules to the original genesis identity.
-The [11.2 Dijkstra testnet registration](../qa/dijkstra.md#dijkstra-testnet-registration-proofs)
-uses compressed BLS keys and a different proof domain. Select it only
-for the observed file digest on magic 6. Carry that decision through
-transaction checks, shadow replay and active and pending pool indexes.
-Keep W49 committee verification separate. Never infer a proof scheme
-from the incoming key length or retry a proof using a second scheme.
-The same identity selects [pool activation before SNAP](../qa/dijkstra.md#dijkstra-testnet-ledger-replay)
-when the mark is taken in Dijkstra. Preserve the underlying history of
-active and pending keys. Use the Shelley reward update selected by 11.2,
-including the registered pool margin. W49 updates pools after SNAP and
-applies floors at reward time. Conway keeps its existing ordering.
+Use a single BLST proof check across registration, indexing and voting.
+The registered G2 key and G1 proof are 192 and 96 bytes respectively.
+The proof covers the compressed public key using the proof-of-possession
+domain. Reject compressed historical registrations and never retry with a
+second scheme. Preserve active and pending keys separately until POOLUPDATE.
+Conway keeps its existing ordering.
 
 In the checked ledger path, preview the pending enactment from the
 canonical parent before setting the first Dijkstra slot. Require a
@@ -220,8 +217,8 @@ before each half of the offer, including after a rollback. On pipelined Quit,
 answer or cancel each outstanding request once before Done. Bound the
 window to 1,000 credits and keep at most one tip lookup in flight. Discard late
 work. The Fetch and Notify responders share the negotiated V16 gate from [Yaci #286](https://github.com/bloxbean/yaci/pull/286). Register
-both on the same listener as TxSubmission2 only for a checked W49
-upgrade. Public Conway and historical 11.2 retain the V15 ceiling.
+both on the same listener as TxSubmission2 with a configured Dijkstra upgrade.
+Keep V15 available for peers that do not negotiate V16.
 [Two-way tests](../qa/dijkstra.md#v16-transaction-interoperability)
 exercise both directions against an isolated W49a reference.
 
@@ -254,15 +251,15 @@ Check required spending datums against the using member’s witness data. Inline
 
 Compute the signed net value of each member in child-first order. Track pool registrations across the batch so that only the first new registration pays its deposit. In a phase-two valid batch require the aggregate net to be zero. If the parent uses V1–V3, additionally require its own net to be zero, using pool state after the children. Check both lovelace and every native asset. A phase-two invalid batch follows collateral rules and skips both balance tests.
 
-For a phase-two-valid batch, keep the original accounts alongside the evolving view. Run children in sequence and the parent last. Check exact balances and half-open intervals against the requested view. Limit withdrawals across members to the original balance. In legacy mode only the children share that cap. For each registered account, the parent may withdraw zero or drain its entire current balance. The [historical profiles](../ledger-rules/README.md#haskell-ledger-revisions) require an exact drain even for zero. Pass the legacy decision from LEDGER to the account stores by parent transaction index. The first child triggers the starting-balance checks for the entire batch, including the parent's starting intervals. Apply withdrawals before certificates and direct deposits after them. Require a registered destination at the point of deposit.
+For a phase-two-valid batch, keep the original accounts alongside the evolving view. Run children in sequence and the parent last. Check exact balances and half-open intervals against the requested view. Limit withdrawals across members to the original balance. In legacy mode only the children share that cap. For each registered account, the parent may withdraw zero or drain its entire current balance. Pass the legacy decision from LEDGER to the account stores by parent transaction index. The first child triggers the starting-balance checks for the entire batch, including the parent's starting intervals. Apply withdrawals before certificates and direct deposits after them. Require a registered destination at the point of deposit.
 
-Share the delegation and governance certificate predicates with Conway. Use the Dijkstra pool rules for cost and VRF ownership. This validation overlay is private to the transaction. Verify each W49 BLS proof over the compressed public key with the same BLST verifier used by storage and committee validation. Reject another pool’s active or pending keys, even after the BLS voting term expires. Replacing pending parameters releases only keys no longer held. A view without complete ownership data must decline validation. Durable application and parity at epoch boundaries still require independent evidence.
+Share the delegation and governance certificate predicates with Conway. Use the Dijkstra pool rules for cost and VRF ownership. This validation overlay is private to the transaction. Verify each Dijkstra BLS proof over the compressed public key with the same BLST verifier used by storage and committee validation. Reject another pool’s active or pending keys, even after the BLS voting term expires. Replacing pending parameters releases only keys no longer held. A view without complete ownership data must decline validation. Durable application and parity at epoch boundaries still require independent evidence.
 
 Check the current treasury on every member, including a phase-two-invalid batch. Only a phase-two-valid batch advances governance. Use the shared governance predicates against each member’s post-certificate view and one proposal set in child-to-parent order. Derive each action ID from its own body. Apply the Dijkstra parameter table and security group to both new and stored proposals. Preserve the distinction between `GOV` and `SUBGOV`.
 
 Use `TxValidationRequest.dijkstraSync` for the follower and differential replay. The Java engine requires a SYNC origin and an explicit PV12 request with matching ticked protocol parameters. Run the complete batch checks on every call, including after rollback. Return the original bytes and parent ID with one atomic batch of effects, net fees, donations and reference-script usage. Child outputs keep their original body IDs and inline datum bytes. A confirmed phase-two failure consumes only parent collateral and creates only the collateral return. The resulting sync verdict has no reusable input digest. Block production remains gated separately.
 
-After the Dijkstra startup checks, enable MEMPOOL only for local or peer requests with matching enacted PV12 parameters. Apply the network's genesis profile and rerun all checks on each rebuild. Preserve the original signed body, witness and auxiliary spans. [W49 MempoolTx](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs) has three fields. Only the producer supplies the fourth, phase-2 validity flag. Reject incoming block envelopes at the mempool boundary. Keep the sync-only receipt out of admission results.
+After the Dijkstra startup checks, enable MEMPOOL only for local or peer requests with matching enacted PV12 parameters. Use the effective parameters and rerun all checks on each rebuild. Preserve the original signed body, witness and auxiliary spans. [W49 MempoolTx](https://github.com/IntersectMBO/cardano-ledger/blob/7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/Tx.hs) has three fields. Only the producer supplies the fourth, phase-2 validity flag. Reject incoming block envelopes at the mempool boundary. Keep the sync-only receipt out of admission results.
 
 Check each body’s auxiliary hash against the original auxiliary bytes of that same member. A semantically equivalent re-encoding can have a different hash. Keep child signature, key, native script, guard datum and metadata failures under `SUBUTXOW`. Report missing script witnesses at the batch level because the batch shares its script set. Preserve engine capability failures unchanged.
 

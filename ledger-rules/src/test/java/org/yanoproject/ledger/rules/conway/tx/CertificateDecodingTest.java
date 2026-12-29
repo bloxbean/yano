@@ -27,7 +27,7 @@ class CertificateDecodingTest {
 
     private static RawCertificate read(String certificate) {
         CborSpan item = StrictCbor.span(HexUtil.decodeHexString(certificate));
-        HaskellPolicy.CONWAY.walk(CertKind.RECORD, item);
+        HaskellPolicy.INSTANCE.walk(CertKind.RECORD, item);
         return RawCertificate.accepted(com.bloxbean.cardano.client.transaction.raw.RawCertificate.of(item), 0);
     }
 

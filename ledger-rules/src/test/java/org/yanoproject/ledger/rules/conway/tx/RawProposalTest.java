@@ -37,14 +37,14 @@ class RawProposalTest {
     /** A parameter update as the walk of a proposal reads it: the policy decides, CCL's view is read. */
     private static RawParamUpdate update(String hex) {
         CborSpan item = StrictCbor.span(HexUtil.decodeHexString(hex));
-        HaskellPolicy.CONWAY.walk(FieldType.PROTOCOL_PARAM_UPDATE, item);
+        HaskellPolicy.INSTANCE.walk(FieldType.PROTOCOL_PARAM_UPDATE, item);
         return RawParamUpdate.accepted(RawProtocolParamUpdate.of(item, Era.Conway));
     }
 
     /** A proposal procedure as the walk of a transaction reads one. */
     private static RawProposal read(String hex) {
         CborSpan item = StrictCbor.span(HexUtil.decodeHexString(hex));
-        HaskellPolicy.CONWAY.walk(TxBodyField.PROPOSAL_PROCEDURES.spec().record(), item);
+        HaskellPolicy.INSTANCE.walk(TxBodyField.PROPOSAL_PROCEDURES.spec().record(), item);
         return RawProposal.accepted(com.bloxbean.cardano.client.transaction.raw.RawProposal.of(item, Era.Conway), 0);
     }
 

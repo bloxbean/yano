@@ -15,8 +15,6 @@ import com.bloxbean.cardano.client.transaction.raw.TxBodyField;
 import com.bloxbean.cardano.client.transaction.raw.WitnessSetField;
 import com.bloxbean.cardano.client.util.HexUtil;
 
-import org.yanoproject.api.util.DijkstraProfile;
-
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.HashSet;
@@ -36,21 +34,15 @@ import java.util.Set;
  * Procedures.hs:181-190, 487-497, 559-570, 1036-1046). Haskell decodes an era's blocks, headers and transactions with
  * {@code eraDecoder}, at the era's lowest major version ({@code eraProtVerLow}, cardano-ledger Core/Era.hs:259-260;
  * ouroboros-consensus Shelley/Ledger/Block.hs:352, Mempool.hs:294), not at the ledger's current protocol version, so a
- * Conway transaction decodes at 9 at protocol versions 9 to 11. A later era's decoder version (Dijkstra's 12) needs its
- * own policy.
+ * Conway transaction decodes at 9 at protocol versions 9 to 11. Dijkstra uses decoder version 12.
  *
- * <p>A type this class does not name has no rule yet: its values are read by {@link RawTransaction}. Its rules stand
- * for Conway transactions. Header checks use the enclosing era, including the PV12 rules for CertifiedVRF.
+ * <p>A type this class does not name has no rule yet: its values are read by {@link RawTransaction}. The enclosing
+ * era selects the transaction and header rules, including the PV12 rules for CertifiedVRF.
  */
 public final class HaskellPolicy implements FormatPolicy {
 
-    /** Conway's decoder version: {@code eraProtVerLow ConwayEra} (Era.hs:132). */
-    public static final HaskellPolicy CONWAY = new HaskellPolicy(false, true);
-    private static final HaskellPolicy W51 = new HaskellPolicy(true, true);
-    private static final HaskellPolicy CURRENT_DIJKSTRA = new HaskellPolicy(true, false);
-    private static final HaskellPolicy DIJKSTRA_PROJECTION = new HaskellPolicy(false, false);
-    private final boolean requireCompactMultiAsset;
-    private final boolean requireDefiniteNativeKeys;
+    /** Stateless policy shared by the era-aware CCL walks. */
+    public static final HaskellPolicy INSTANCE = new HaskellPolicy();
 
     private static final int KEY_HASH_LENGTH = 28;
     private static final int HASH32_LENGTH = 32;
@@ -103,10 +95,7 @@ public final class HaskellPolicy implements FormatPolicy {
     /** A map's head with an 8-byte length, which cborg reports as {@code TypeMapLen64}. */
     private static final int MAP_HEAD_8_BYTES = 0xbb;
 
-    private HaskellPolicy(boolean requireDefiniteNativeKeys, boolean requireCompactMultiAsset) {
-        this.requireCompactMultiAsset = requireCompactMultiAsset;
-        this.requireDefiniteNativeKeys = requireDefiniteNativeKeys;
-    }
+    private HaskellPolicy() {}
 
     /** Walks a Conway transaction with this policy: its array, body, witness set, validity flag and aux data. */
     void walk(RawTx tx) {
@@ -119,17 +108,7 @@ public final class HaskellPolicy implements FormatPolicy {
 
     /** Walk the original parent and child records with the PV12 schema, before using typed accessors. */
     public static void checkDijkstraTransaction(RawTx tx) {
-        // Projection can read retained transactions from any PV12 chain. Admission and block
-        // validation additionally enforce the network-specific encoding in DijkstraChecks.
-        RawTx.walk(tx.span(), Era.Dijkstra, DIJKSTRA_PROJECTION);
-    }
-
-    public static void checkDijkstraTransaction(RawTx tx, DijkstraProfile profile) {
-        RawTx.walk(tx.span(), Era.Dijkstra, switch (profile) {
-            case CURRENT -> CURRENT_DIJKSTRA;
-            case W51 -> W51;
-            case W49, DIJKSTRA_11_2 -> CONWAY;
-        });
+        RawTx.walk(tx.span(), Era.Dijkstra, INSTANCE);
     }
 
     /**
@@ -170,7 +149,7 @@ public final class HaskellPolicy implements FormatPolicy {
      */
     public static RawHeader header(CborSpan header) {
         try {
-            RawHeader.walk(header, CONWAY);
+            RawHeader.walk(header, INSTANCE);
             RawHeader raw = RawHeader.of(header);
             if (raw.bodySpan().size() == 10) {
                 definite(header, "HeaderRaw");
@@ -193,7 +172,7 @@ public final class HaskellPolicy implements FormatPolicy {
         if (record == PROPOSAL) {
             definite(container, record.name() + " is a RecD record");
         }
-        if (requireCompactMultiAsset && isMultiAsset(record)) {
+        if (era.getValue() < Era.Dijkstra.getValue() && isMultiAsset(record)) {
             smallEnoughToCompact(container);
         }
         CborSpan content = container;
@@ -383,13 +362,13 @@ public final class HaskellPolicy implements FormatPolicy {
             case SCRIPT_REF -> {
                 var script = RawScript.readScript(StrictCbor.span(embedded(value, "a script reference")), era);
                 if (era != Era.Dijkstra) script.requireConwayTypes();
-                else if (requireDefiniteNativeKeys) script.requireDefiniteNativeKeys();
+                else script.requireDefiniteNativeKeys();
             }
             case PLUTUS_DATA -> PlutusData.validate(value);
             case NATIVE_SCRIPT -> {
                 var script = RawScript.of(RawScript.NATIVE, value, era);
                 if (era != Era.Dijkstra) script.requireConwayTypes();
-                else if (requireDefiniteNativeKeys) script.requireDefiniteNativeKeys();
+                else script.requireDefiniteNativeKeys();
             }
             case PLUTUS_SCRIPT, BYTES -> StrictCbor.definiteLength(value);
             case METADATA -> Metadata.validate(value);

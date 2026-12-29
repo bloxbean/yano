@@ -6,7 +6,7 @@ import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.model.DijkstraProtocolParams;
 import org.yanoproject.api.model.ReferenceScriptParams;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
-import org.yanoproject.api.util.DijkstraProfile;
+import org.yanoproject.api.util.BlsProof;
 import org.yanoproject.api.util.StoredBlockUtil;
 import com.bloxbean.cardano.yaci.core.model.Block;
 import com.bloxbean.cardano.yaci.core.model.DrepVoteThresholds;
@@ -373,16 +373,6 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     private volatile UtxoState utxoState;
     private volatile ChainBlockReader chainBlockReader;
     private volatile long networkMagic;
-    private volatile DijkstraProfile dijkstraProfile = DijkstraProfile.W49;
-
-    public void setDijkstraProfile(DijkstraProfile dijkstraProfile) {
-        this.dijkstraProfile = dijkstraProfile;
-    }
-
-    public DijkstraProfile dijkstraProfile() {
-        return dijkstraProfile;
-    }
-
     private PointerAddressResolver pointerAddressResolver; // initialized after RocksDB opens
 
     // Era provider for Conway detection — uses era metadata instead of protocolMajor >= 9.
@@ -1505,17 +1495,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      */
     public Optional<AccountStateCborCodec.PoolRegistrationData> getPoolRegistrationDataAtEpoch(
             String poolHash, int epoch) {
-        return snapshotPoolRegistration(poolHash, epoch).or(() -> getPoolRegistrationData(poolHash));
-    }
-
-    private Optional<AccountStateCborCodec.PoolRegistrationData> snapshotPoolRegistration(String pool, int epoch) {
-        // History indexes the active and pending keys separately. At the mark for E, 11.2
-        // applies the pending registration before SNAP. W49 runs POOLUPDATE after SNAP.
-        int mark = epoch - 1;
-        if (dijkstraProfile == DijkstraProfile.DIJKSTRA_11_2 && mark >= 0 && isDijkstraOrLater(mark)) {
-            return historicalPoolRegistration(pool, Math.addExact(epoch, 1));
-        }
-        return historicalPoolRegistration(pool, epoch);
+        return historicalPoolRegistration(poolHash, epoch).or(() -> getPoolRegistrationData(poolHash));
     }
 
     private Optional<AccountStateCborCodec.PoolRegistrationData> historicalPoolRegistration(String poolHash, int epoch) {
@@ -1937,7 +1917,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
 
     @Override
     public Optional<ProtocolParamsSnapshot> getProtocolParameters(int epoch) {
-        return protocolParamsSnapshot(paramTracker, epochParamProvider, epoch, dijkstraProfile);
+        return protocolParamsSnapshot(paramTracker, epochParamProvider, epoch);
     }
 
     /**
@@ -1952,12 +1932,6 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     public static Optional<ProtocolParamsSnapshot> protocolParamsSnapshot(EpochParamTracker paramTracker,
                                                                          EpochParamProvider epochParamProvider,
                                                                          int epoch) {
-        return protocolParamsSnapshot(paramTracker, epochParamProvider, epoch, DijkstraProfile.CURRENT);
-    }
-
-    private static Optional<ProtocolParamsSnapshot> protocolParamsSnapshot(EpochParamTracker paramTracker,
-                                                                          EpochParamProvider epochParamProvider,
-                                                                          int epoch, DijkstraProfile profile) {
         if (epoch < 0) return Optional.empty();
         if (paramTracker != null && paramTracker.isEnabled()
                 && paramTracker.getResolvedParams(epoch) == null) {
@@ -2044,17 +2018,16 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 drepActivity,
                 provider.getMinFeeRefScriptCostPerByte(epoch),
                 ReferenceScriptParams.from(provider, epoch),
-                provider.getProtocolMajor(epoch) >= 12 ? dijkstraParams(provider, trackedParams, epoch, profile) : null
+                provider.getProtocolMajor(epoch) >= 12 ? dijkstraParams(provider, trackedParams, epoch) : null
         ));
     }
 
     private static DijkstraProtocolParams dijkstraParams(EpochParamProvider provider, ProtocolParamUpdate tracked,
-                                                          int epoch, DijkstraProfile profile) {
+                                                          int epoch) {
         var params = tracked != null ? tracked : ProtocolParamUpdate.builder().build();
         var age = params.getPerasMinCandidateBlockAge();
         // Yaci retains the 11.2 name for key 55. Only the original testnet charged per policy.
         var multiAssetCost = params.getRefInputsCostPerMultiAssetPolicy();
-        boolean perPolicy = profile == DijkstraProfile.DIJKSTRA_11_2;
         return new DijkstraProtocolParams(
                 params.getMaxRefScriptSizePerBlock(), provider.getMaxRefScriptSizePerTx(epoch),
                 provider.getRefScriptCostStride(epoch), ratio(provider.getRefScriptCostMultiplier(epoch)),
@@ -2069,7 +2042,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 params.getPerasTargetCommitteeSize(),
                 params.getPerasBootstrapRound() == null ? null : params.getPerasBootstrapRound().orElse(null),
                 ratio(params.getPerasQuorumThresholdSafetyMargin()),
-                perPolicy ? null : multiAssetCost, perPolicy ? multiAssetCost : null, params.getRefInputsCostPerDatumByte());
+                multiAssetCost, params.getRefInputsCostPerDatumByte());
     }
 
     private static BigDecimal ratio(UnitInterval interval) {
@@ -2373,7 +2346,11 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
      *         positive ({@link #storeRewardRest} then stores nothing and returns false)
      */
     public static RewardRestCredential rewardRestCredential(String rewardAccountHex, BigInteger amount) {
-        if (rewardAccountHex == null || rewardAccountHex.length() < 58 || amount.signum() <= 0) {
+        return amount.signum() > 0 ? rewardCredential(rewardAccountHex) : null;
+    }
+
+    private static RewardRestCredential rewardCredential(String rewardAccountHex) {
+        if (rewardAccountHex == null || rewardAccountHex.length() < 58) {
             return null;
         }
         int headerByte;
@@ -2710,21 +2687,9 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     public boolean creditRewardAccount(String rewardAccountHex, BigInteger amount,
                                        org.rocksdb.WriteBatch batch,
                                        java.util.List<DeltaOp> deltaOps) throws RocksDBException {
-        if (rewardAccountHex == null || rewardAccountHex.length() < 58 || amount.signum() <= 0) {
-            return false;
-        }
-
-        // Parse reward account: header(1 byte) + credential_hash(28 bytes)
-        int headerByte;
-        try {
-            headerByte = Integer.parseInt(rewardAccountHex.substring(0, 2), 16);
-        } catch (NumberFormatException e) {
-            return false;
-        }
-        int credType = ((headerByte & 0x10) != 0) ? 1 : 0; // bit 4: 0=key, 1=script
-        String credHash = rewardAccountHex.substring(2, 58);
-
-        byte[] key = accountKey(credType, credHash);
+        var credential = rewardRestCredential(rewardAccountHex, amount);
+        if (credential == null) return false;
+        byte[] key = accountKey(credential.credType(), credential.credHash());
         byte[] prev = db.get(cfState, key);
         if (prev == null) {
             // Account not registered — unclaimed
@@ -2785,9 +2750,10 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         // the PV11 fork vote. Keep reward and Leios stake snapshots unchanged.
         var processor = governanceBlockProcessor;
         int votingEpoch = Math.addExact(epoch, 1);
-        boolean w49Conway = isConwayOrLater(epoch) && hasDijkstraUpgrade()
+        boolean dijkstra = isDijkstraOrLater(votingEpoch);
+        boolean forkVote = isConwayOrLater(epoch) && hasDijkstraUpgrade()
                 && paramTracker.getProtocolMajor(epoch) == 11;
-        if (processor != null && (isDijkstraOrLater(votingEpoch) || w49Conway)) {
+        if (processor != null && (dijkstra || forkVote)) {
             for (var entry : processor.getGovernanceStore().activeProposalDeposits().entrySet()) {
                 var account = entry.getKey();
                 byte[] key = epochDelegSnapshotKey(epoch, account.credType(), account.credHash());
@@ -2799,31 +2765,17 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             }
         }
 
-        // Build pool → DRep delegation type map
-        // For each pool, look up its reward account's DRep delegation
+        // Dijkstra Epoch.hs (89d02d31) starts the pulser before POOLUPDATE. The mark
+        // taken at the end of E uses the registration indexed at E+2, as in leiosMark.
         for (String poolHash : poolStakes.keySet()) {
-            try {
-                byte[] poolDepositKey = poolDepositKey(poolHash);
-                byte[] poolVal = db.get(cfState, poolDepositKey);
-                if (poolVal != null) {
-                    var poolData = AccountStateCborCodec.decodePoolRegistration(poolVal);
-                    String rewardAccount = poolData.rewardAccount();
-                    if (rewardAccount != null && rewardAccount.length() >= 58) {
-                        // Extract credential from pool reward account
-                        int hdr = Integer.parseInt(rewardAccount.substring(0, 2), 16);
-                        int ct = ((hdr & 0x10) != 0) ? 1 : 0;
-                        String ch = rewardAccount.substring(2, 58);
-                        byte[] drepDelegKey = drepDelegKey(ct, ch);
-                        byte[] drepVal = db.get(cfState, drepDelegKey);
-                        if (drepVal != null) {
-                            var deleg = AccountStateCborCodec.decodeDRepDelegation(drepVal);
-                            poolDRepDelegation.put(poolHash, deleg.drepType());
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                // Skip this pool's DRep delegation lookup on error
-            }
+            var registration = dijkstra
+                    ? historicalPoolRegistration(poolHash, Math.addExact(epoch, 2))
+                    : getPoolRegistrationData(poolHash);
+            if (registration.isEmpty()) continue;
+            var credential = rewardCredential(registration.get().rewardAccount());
+            if (credential == null) continue;
+            getDRepDelegation(credential.credType(), credential.credHash())
+                    .ifPresent(delegation -> poolDRepDelegation.put(poolHash, delegation.drepType()));
         }
 
         return new GovernanceEpochProcessor.PoolStakeData(
@@ -3182,8 +3134,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         if (!dijkstra && delegations.isEmpty()) return;
         var balances = aggregateGenesisStakeBalances(shelley.initialFunds());
         var stakes = new HashMap<String, BigInteger>();
-        boolean w49 = dijkstra || (era == Era.Conway && hasDijkstraUpgrade());
-        int first = w49 ? INITIAL_GO_SNAPSHOT_KEY : INITIAL_MARK_SNAPSHOT_KEY;
+        boolean seedAllSnapshots = dijkstra || (era == Era.Conway && hasDijkstraUpgrade());
+        int first = seedAllSnapshots ? INITIAL_GO_SNAPSHOT_KEY : INITIAL_MARK_SNAPSHOT_KEY;
         for (var delegation : delegations) {
             if (delegation.stakeCredentialHash() == null || delegation.poolHash() == null) continue;
             var credential = new UtxoBalanceAggregator.CredentialKey(
@@ -3201,7 +3153,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
         // seatInitialLeiosCommittee builds set from the genesis mark. They vote in
         // epochs 0 and 1 respectively. Never reconstruct their keys from live registrations.
         var candidates = pools.stream()
-                .filter(pool -> dijkstraProfile != DijkstraProfile.CURRENT || stakes.containsKey(pool.poolHash()))
+                .filter(pool -> stakes.containsKey(pool.poolHash()))
                 .map(pool -> new LeiosStakeSnapshot.Candidate(pool.poolHash(),
                 stakes.getOrDefault(pool.poolHash(), BigInteger.ZERO), genesisRegistration(pool, shelley.poolDeposit())))
                 .toList();
@@ -3640,7 +3592,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 if (bls != null) {
                     if (bls.getPublicKey() == null || bls.getProofOfPossession() == null)
                         throw new IllegalArgumentException("Incomplete BLS pool registration");
-                    dijkstraProfile.verifyPossession(bls.getPublicKey(), bls.getProofOfPossession());
+                    BlsProof.verifyPossession(bls.getPublicKey(), bls.getProofOfPossession());
                     // POOLUPDATE at E+1 dates a rotated key to the mark at E+2. Replacing
                     // pending parameters with the active key must preserve its original age.
                     var active = keys.active(poolHash);
@@ -5096,7 +5048,7 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     }
 
     private PoolKeyIndex loadPoolKeys(int epoch) throws RocksDBException {
-        var index = new PoolKeyIndex(dijkstraProfile.keyBytes());
+        var index = new PoolKeyIndex();
         int votingEpoch = Math.addExact(epoch, 2);
         forEachRegisteredPool((id, latest) -> index.load(id, activePoolRegistration(id, votingEpoch),
                 AccountStateCborCodec.decodePoolRegistration(latest)));
@@ -5133,10 +5085,9 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             if (!retired.contains(id)) {
                 var amount = stakes.remove(id);
                 // cardano-ledger #6381 uses PoolDistr. A zero-balance delegator still counts.
-                if (amount == null && dijkstraProfile == DijkstraProfile.CURRENT) return;
-                pools.add(new LeiosStakeSnapshot.Candidate(id, amount == null ? BigInteger.ZERO : amount,
-                        snapshotPoolRegistration(id, votingEpoch).orElseThrow(
-                                () -> new IllegalStateException("Missing active registration for pool " + id))));
+                if (amount == null) return;
+                pools.add(new LeiosStakeSnapshot.Candidate(id, amount,
+                        activePoolRegistration(id, votingEpoch)));
             }
         });
         if (!stakes.isEmpty()) throw new IllegalStateException("Leios stake without registered pool");

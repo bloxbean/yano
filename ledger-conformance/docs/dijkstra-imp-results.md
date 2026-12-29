@@ -2,14 +2,14 @@
 
 Pinned ledger `7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f`, seed 490012. See [scope and regeneration](dijkstra-imp.md).
 Counts include setup. Applied and rejected count LEDGER matches. Epoch counts independent
-projections. Boundaries include engine and wire exclusions. Formal differences are
+projections. Boundaries include engine, wire and ledger-version differences. Formal differences are
 upstream results and can overlap any column. Implementation suites have no formal hook.
 
 | Suite | Examples | Applied | Rejected | Epoch | Boundaries | Differences | Formal differences |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Imp/CERT | 2 | 17 | 2 | 2 | 0 | 0 | 0 |
-| Imp/ConwayCERTS | 1 | 9 | 2 | 8 | 0 | 0 | 0 |
-| Imp/ENTITIES | 28 | 219 | 46 | 0 | 0 | 0 | 0 |
+| Imp/ConwayCERTS | 1 | 9 | 0 | 8 | 2 | 0 | 0 |
+| Imp/ENTITIES | 28 | 219 | 41 | 0 | 5 | 0 | 0 |
 | Imp/ShelleyDELEG | 11 | 41 | 4 | 3 | 0 | 0 | 0 |
 | Imp/ConwayDELEG | 21 | 133 | 6 | 61 | 15 | 0 | 2 |
 | Imp/SUBDELEG | 9 | 24 | 9 | 32 | 0 | 0 | 0 |
@@ -57,7 +57,7 @@ upstream results and can overlap any column. Implementation suites have no forma
 | Implementation/SNAP | 10 | 91 | 0 | 30 | 0 | 0 | 0 |
 | Implementation/UTXOS | 4 | 12 | 0 | 0 | 0 | 0 | 0 |
 | Implementation/POOL | 2 | 4 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1040 | 9859 | 560 | 946 | 16 | 0 | 112 |
+| Total | 1040 | 9859 | 553 | 946 | 23 | 0 | 112 |
 
 The step trace is in `ledger-conformance/build/conformance/dijkstra-imp.tsv`.
 

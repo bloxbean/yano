@@ -240,7 +240,12 @@ class DijkstraSnapTest {
         assertThat(mark.maxKeyAge()).isEqualTo(row.age());
         var totals = new HashMap<String, BigInteger>();
         for (var candidate : mark.pools()) assertThat(totals.put(candidate.poolId(), candidate.stake())).isNull();
-        assertThat(totals).isEqualTo(row.totals());
+        // The W49 export includes every registered pool. Ledger #6381 limits the mark
+        // to pools with a delegator, even when that delegator has zero stake.
+        var expected = new HashMap<>(row.totals());
+        var delegates = row.accounts().stream().map(Account::pool).toList();
+        expected.entrySet().removeIf(entry -> entry.getValue().signum() == 0 && !delegates.contains(entry.getKey()));
+        assertThat(totals).isEqualTo(expected);
         var page = store.readEpochDelegSnapshotPage(row.epoch(), null, row.accounts().size() + 1);
         assertThat(page.nextKey()).isNull();
         var active = new HashMap<String, Delegation>();

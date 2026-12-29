@@ -18,6 +18,7 @@ import org.yanoproject.ledger.rules.view.model.CredentialType;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import org.yanoproject.ledger.rules.view.model.Voter;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
+import org.yanoproject.ledger.scripteval.phase2.JulcScriptPhaseEvaluator;
 import org.yanoproject.ledger.scripteval.phase2.W49Plutus;
 
 import java.io.BufferedInputStream;
@@ -43,6 +44,7 @@ class DijkstraImpTest {
 
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String LEGACY_ZERO = "Imp-ConwayCERTS/1/19";
     private static final String OUT_OF_ERA = "ENGINE.EraNotSupported PV12 required";
     private static final String BAD_METADATA = "ENGINE.DecodingFailure bytes .size (0..64): bytestring exceeds 64 bytes";
 
@@ -73,6 +75,8 @@ class DijkstraImpTest {
             gaps.put("Imp-ConwayDELEG/15/" + index, OUT_OF_ERA);
         // Shelley submits oversized metadata in memory. Yano must reject the corresponding wire bytes.
         gaps.put("Imp-ShelleyUTXOW/9/1", BAD_METADATA);
+        // Ledger #6362 permits this zero withdrawal from a funded legacy account.
+        gaps.put(LEGACY_ZERO, "apply");
         return gaps;
     }
 
@@ -116,12 +120,21 @@ class DijkstraImpTest {
                         String actual;
                         try {
                             plutus.begin(id, fields.get("signal"));
-                            actual = replay(step, fields, plutus);
+                            // W49 rejected before phase two, so there is no reference trace for this script.
+                            actual = replay(step, fields, id.equals(LEGACY_ZERO) ? new JulcScriptPhaseEvaluator() : plutus);
                             plutus.end();
                         } catch (RuntimeException problem) {
                             throw new IllegalStateException(id + " " + name, problem);
                         }
-                        report.record(id, name, step, step.expected(fields.get("failures")), actual, gaps.remove(id));
+                        String expected = step.expected(fields.get("failures"));
+                        String boundary = gaps.remove(id);
+                        // The remaining positive withdrawals still fail. Ledger #6362
+                        // renamed the predicate and retained its tag and mismatch payload.
+                        if (expected.startsWith("ENTITIES.WithdrawalAmountsInexactInLegacyMode ") && boundary == null) {
+                            boundary = expected.replace("WithdrawalAmountsInexactInLegacyMode",
+                                    "WithdrawalPositiveNonDrainingAmountsInLegacyMode");
+                        }
+                        report.record(id, name, step, expected, actual, boundary);
                     }
                 }
                 assertThat(in.read()).isEqualTo(-1);

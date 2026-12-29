@@ -117,8 +117,7 @@ public final class DijkstraBlockTransition {
                 || !Integer.valueOf(env.protocolMinor()).equals(limits.getProtocolMinorVer()))
             throw new LedgerStateUnavailableException("Missing enacted PV12 parameters for epoch " + epoch);
         var committee = companion == null ? null : new LeiosCommittee(accounts.leiosStakeForVotingEpoch(epoch));
-        var network = env.withDijkstraProfile(accounts.dijkstraProfile());
-        return check(parent, bytes, companion, before, network, limits, committee);
+        return check(parent, bytes, companion, before, env, limits, committee);
     }
 
     /**
@@ -228,7 +227,7 @@ public final class DijkstraBlockTransition {
         }
         // The announcing slot is the EB's LEDGER slot. LEIOSCERT requires both headers in the same epoch.
         var txEnv = new ValidationEnv(certified ? parent.slot() : header.slot(), env.currentEpoch(), 12,
-                env.protocolMinor(), env.networkId(), env.slotConfig(), env.phase2EnvDigest(), parent.slot() + 1, env.dijkstraProfile());
+                env.protocolMinor(), env.networkId(), env.slotConfig(), env.phase2EnvDigest(), parent.slot() + 1);
         var endorsed = certified ? eb.transactions() : List.<byte[]>of();
         var block = certified ? eb.assemble(bytes) : BlockSerializer.INSTANCE.deserialize(bytes);
         return validateTransactions(block, header.blockNumber(), before, txEnv, limits, certified,
@@ -255,7 +254,7 @@ public final class DijkstraBlockTransition {
                 throw new LedgerStateUnavailableException("Unexpected voting ledger point");
             EndorserLimits.checkTransactions(transactions, limits);
             var txEnv = new ValidationEnv(parent.slot(), epoch, 12, env.protocolMinor(), env.networkId(),
-                    env.slotConfig(), env.phase2EnvDigest(), Math.addExact(parent.slot(), 1), accounts.dijkstraProfile());
+                    env.slotConfig(), env.phase2EnvDigest(), Math.addExact(parent.slot(), 1));
             validateTransactions(null, parent.blockNumber() + 1, OverlayLedgerView.over(ledger), txEnv, limits,
                     true, transactions.size(), transactions::get);
         }

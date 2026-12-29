@@ -9,7 +9,6 @@ import com.bloxbean.cardano.client.transaction.raw.RawCredential;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.raw.RawTxBody;
 import com.bloxbean.cardano.client.util.HexUtil;
-import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.api.util.StrictEd25519;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
@@ -103,7 +102,7 @@ public final class DijkstraChecks {
         var pp = new ConwayParams(params);
         try {
             var tx = RawTx.of(bytes);
-            HaskellPolicy.checkDijkstraTransaction(tx, env.dijkstraProfile());
+            HaskellPolicy.checkDijkstraTransaction(tx);
             var parent = tx.body(Era.Dijkstra);
             // Dijkstra/Rules/Mempool.hs checks only parent spending inputs before invoking LEDGER.
             if (rule == Rule.MEMPOOL && !MempoolRule.anySpendingInputUnspent(
@@ -190,8 +189,7 @@ public final class DijkstraChecks {
             if (!programs.isEmpty() && evaluator == null)
                 return new Rejected(LedgerFailure.eraNotSupported("PV12 evaluator unavailable"));
             if (!programs.isEmpty()) {
-                var forecast = checkForecast(batch, programs, evaluator.forecastHorizonSlot(env.forecastBasisSlot()),
-                        env.dijkstraProfile());
+                var forecast = checkForecast(batch, programs, evaluator.forecastHorizonSlot(env.forecastBasisSlot()));
                 if (forecast != null) return forecast;
             }
             var result = programs.isEmpty() ? new ScriptPhaseResult.Passed(List.of())
@@ -210,8 +208,7 @@ public final class DijkstraChecks {
 
     // Ledger 3fba3781, Imp/{UtxoSpec,SubUtxoSpec}. A member with redeemers first
     // fails its own upper-bound rule. Guard translation can also reach script-free children.
-    static Rejected checkForecast(List<RawTx> batch, List<DijkstraScript> programs, long horizon,
-                                  DijkstraProfile profile) {
+    static Rejected checkForecast(List<RawTx> batch, List<DijkstraScript> programs, long horizon) {
         if (horizon < 0) return null;
         int parent = batch.size() - 1;
         var executing = new LinkedHashSet<Integer>();
@@ -221,13 +218,11 @@ public final class DijkstraChecks {
             if (task.child().isEmpty() && task.redeemer().tag() == WitnessNeeds.GUARDING) parentGuard = true;
         }
         var failures = new ArrayList<LedgerFailure>();
-        if (profile.supportsNode11_3Rules()) {
-            for (int index : executing) {
-                var upper = batch.get(index).body(Era.Dijkstra).ttl();
-                if (upper.isPresent() && Long.compareUnsigned(upper.getAsLong(), horizon) >= 0) {
-                    failures.add(BatchLimits.failure(index < parent, "OutsideForecast",
-                            Long.toUnsignedString(upper.getAsLong())));
-                }
+        for (int index : executing) {
+            var upper = batch.get(index).body(Era.Dijkstra).ttl();
+            if (upper.isPresent() && Long.compareUnsigned(upper.getAsLong(), horizon) >= 0) {
+                failures.add(BatchLimits.failure(index < parent, "OutsideForecast",
+                        Long.toUnsignedString(upper.getAsLong())));
             }
         }
         if (parentGuard) {

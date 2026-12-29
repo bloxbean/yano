@@ -38,17 +38,17 @@ class CborKeyedWalkDiversityReportTest {
     private static final FormatPolicy STRUCTURE = new FormatPolicy() {
         @Override
         public void enter(RecordSpec record, CborSpan container, Era era) {
-            HaskellPolicy.CONWAY.enter(record, container, era);
+            HaskellPolicy.INSTANCE.enter(record, container, era);
         }
 
         @Override
         public void entry(RecordSpec record, FieldSpec field, CborSpan key, CborSpan value, int occurrence, Era era) {
-            HaskellPolicy.CONWAY.entry(record, field, key, value, occurrence, era);
+            HaskellPolicy.INSTANCE.entry(record, field, key, value, occurrence, era);
         }
 
         @Override
         public void missing(RecordSpec record, FieldSpec field, CborSpan container, Era era) {
-            HaskellPolicy.CONWAY.missing(record, field, container, era);
+            HaskellPolicy.INSTANCE.missing(record, field, container, era);
         }
     };
 
@@ -76,7 +76,7 @@ class CborKeyedWalkDiversityReportTest {
             total++;
             String readerRejects = rejection(CborRule::transaction, tx);
             boolean structureRejects = rejection(cbor -> RawTx.walk(cbor, Era.Conway, STRUCTURE), tx) != null;
-            boolean walkRejects = rejection(cbor -> RawTx.walk(cbor, Era.Conway, HaskellPolicy.CONWAY), tx) != null;
+            boolean walkRejects = rejection(cbor -> RawTx.walk(cbor, Era.Conway, HaskellPolicy.INSTANCE), tx) != null;
             reader += readerRejects != null ? 1 : 0;
             structure += structureRejects ? 1 : 0;
             walk += walkRejects ? 1 : 0;

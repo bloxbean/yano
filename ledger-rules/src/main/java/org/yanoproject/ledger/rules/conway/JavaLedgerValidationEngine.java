@@ -5,7 +5,6 @@ import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.util.HexUtil;
 
-import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.LedgerValidationEngine;
@@ -73,7 +72,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
     public static final PvRange SUPPORTED = ConwayRuleSets.SUPPORTED;
 
     private final String name;
-    private volatile DijkstraProfile admissionProfile;
+    private volatile boolean dijkstraAdmission;
     private volatile boolean dijkstraBlockSelection;
 
     private final ScriptPhaseEvaluator evaluator;
@@ -111,13 +110,13 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
     }
 
     /** Called during node startup only after the configured genesis and ledger prerequisites have been checked. */
-    public void enableDijkstraAdmission(DijkstraProfile profile) {
-        admissionProfile = Objects.requireNonNull(profile);
+    public void enableDijkstraAdmission() {
+        dijkstraAdmission = true;
     }
 
     /** Permit LEDGER revalidation of admitted wire transactions for PV12 production. */
     public void enableDijkstraBlockSelection() {
-        if (admissionProfile == null || !admissionProfile.supportsNode11_3Rules())
+        if (!dijkstraAdmission)
             throw new IllegalStateException("Block selection requires current Dijkstra admission");
         dijkstraBlockSelection = true;
     }
@@ -159,8 +158,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         ProtocolParams params = view.protocolParams().require("protocol parameters");
         int major = env.ledgerProtocolMajor(params);
         boolean follower = request.rule() == TxValidationRequest.Rule.DIJKSTRA_LEDGER;
-        var profile = admissionProfile;
-        boolean admission = major == 12 && profile != null && request.rule() == TxValidationRequest.Rule.MEMPOOL
+        boolean admission = major == 12 && dijkstraAdmission && request.rule() == TxValidationRequest.Rule.MEMPOOL
                 && (request.origin() == TxValidationRequest.Origin.LOCAL || request.origin() == TxValidationRequest.Origin.PEER);
         boolean selection = major == 12 && dijkstraBlockSelection && request.rule() == TxValidationRequest.Rule.LEDGER
                 && request.origin() == TxValidationRequest.Origin.BLOCK_BUILD;
@@ -175,7 +173,6 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
             if (admission || selection) {
                 if (RawTx.of(txCbor).span().size() != 3)
                     return engine(DECODING_FAILURE, "Dijkstra mempool transactions omit the block validity flag");
-                env = env.withDijkstraProfile(profile);
             }
             var result = DijkstraChecks.assess(txCbor, env, view, params, evaluator, request.rule());
             if (result instanceof DijkstraChecks.Rejected rejected) return new TxValidationOutcome.Invalid(rejected.failures());
