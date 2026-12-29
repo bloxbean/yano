@@ -448,6 +448,12 @@ The follow-up change keeps Yaci auto-reconnect disabled in Yano, but lets
 The supervisor then requests clean session replacement without waiting for the
 next scheduled tick.
 
+A queued block can finish applying after the disconnect. Only a later
+header, body receipt or keepalive response supersedes the disconnect
+signal. Local ledger progress still counts for ordinary stall detection.
+Pause new body requests on disconnect until header flow resumes or
+the supervisor replaces the session.
+
 To avoid a tight reconnect loop against unhealthy public relays:
 
 - the first two explicit-disconnect recoveries in a burst bypass the normal

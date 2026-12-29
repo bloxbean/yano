@@ -172,7 +172,7 @@ public class DevnetBlockProducer implements BlockProducerService {
         var identity = genesisHash.clone();
         var voters = List.copyOf(peers);
         openLeios = () -> new LeiosProducer(dijkstraDevnet, (SignedBlockBuilder) blockBuilder, key, journal,
-                identity, genesisTimestamp, slotLengthMillis, InstantSource.system(), voters);
+                identity, SlotClock.shelleyOnly(genesisTimestamp, slotLengthMillis), InstantSource.system(), voters);
     }
 
     /**

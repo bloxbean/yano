@@ -1,5 +1,6 @@
 package org.yanoproject.ledgerstate;
 
+import org.cardanofoundation.rewards.calculation.DijkstraPoolRewards;
 import org.cardanofoundation.rewards.calculation.EpochCalculation;
 import org.cardanofoundation.rewards.calculation.PoolRewardsCalculation;
 import org.cardanofoundation.rewards.calculation.config.NetworkConfig;
@@ -86,9 +87,10 @@ final class StreamingEpochRewardOrchestrator {
                             scalarBaseline.getTotalPoolRewardsPot(), pool.getOwnerActiveStake(),
                             pool.getOwners(), poolDeregistered, sharedPoolWithoutReward,
                             poolLateDeregistered, registeredSinceLast, networkConfig)
-                    : dijkstra.calculate(pool, effectiveBlockCount, scalarBaseline.getTotalAdaInCirculation(),
+                    : dijkstra.calculatePoolRewardInEpoch(pool, effectiveBlockCount,
+                            scalarBaseline.getTotalAdaInCirculation(),
                             epochInfo.getActiveStake(), scalarBaseline.getTotalPoolRewardsPot(),
-                            poolDeregistered, registeredSinceLast);
+                            registeredSinceLast, poolDeregistered, poolLateDeregistered);
             if (!replayed) {
                 distributed = distributed.add(zeroIfNull(result.getDistributedPoolReward()));
                 unspendable = unspendable.add(zeroIfNull(result.getUnspendableEarnedRewards()));

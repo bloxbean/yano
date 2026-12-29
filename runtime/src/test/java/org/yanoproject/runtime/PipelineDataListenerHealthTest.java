@@ -21,6 +21,9 @@ import org.yanoproject.runtime.events.PropagatingEventBus;
 import org.yanoproject.p2p.peer.PeerHealth;
 import org.yanoproject.p2p.peer.PeerRecoveryReason;
 import org.yanoproject.runtime.peer.PeerSessionCallbacks;
+import org.yanoproject.runtime.sync.validation.HeaderValidationResult;
+import org.yanoproject.runtime.sync.validation.HeaderValidationSnapshot;
+import org.yanoproject.runtime.sync.validation.HeaderValidator;
 import org.yanoproject.p2p.peer.PeerSessionState;
 import org.yanoproject.p2p.peer.PeerSessionStatus;
 import com.bloxbean.cardano.yaci.helper.model.Transaction;
@@ -32,6 +35,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -68,6 +72,52 @@ class PipelineDataListenerHealthTest {
                 syncTipContext);
         bodyFetchManager.setPeerHealth(peerHealth);
         listener = new PipelineDataListener(headerSyncManager, bodyFetchManager, new NoopCallbacks(), peerHealth);
+    }
+
+    @Test
+    void inFlightHeadersWaitForTheNonceForecastAndFollowRollback() throws Exception {
+        var hold = new AtomicBoolean(true);
+        var resumed = new CountDownLatch(1);
+        var peer = new MockPeerClient() {
+            @Override
+            public void pauseChainSync() {}
+
+            @Override
+            public void resumeChainSync() {
+                resumed.countDown();
+            }
+        };
+        var validated = new CopyOnWriteArrayList<Long>();
+        var validator = new HeaderValidator() {
+            @Override
+            public HeaderValidationResult validateShelley(BlockHeader header, byte[] bytes) {
+                validated.add(header.getHeaderBody().getSlot());
+                return HeaderValidationResult.accepted("praos-ledger");
+            }
+
+            @Override
+            public HeaderValidationSnapshot snapshot() {
+                return new HeaderValidationSnapshot("praos-ledger", validated.size(), 0, null, null);
+            }
+        };
+        var headers = new HeaderSyncManager(peer, chainState, 50000, null, null, null, validator);
+        headers.setEpochBoundaryHold(hold::get);
+        var bodies = epochBoundaryTestManager(null, null, null, null);
+        var pipeline = new PipelineDataListener(headers, bodies, new NoopCallbacks(), peerHealth);
+        var tip = new Tip(new Point(110, "ff".repeat(32)), 4L);
+        pipeline.rollforward(tip, createSimpleShelleyHeader(90, 1, "aa".repeat(32)), new byte[]{1});
+        assertTrue(headers.isPaused());
+        pipeline.rollforward(tip, createSimpleShelleyHeader(101, 2, "bb".repeat(32)), new byte[]{2});
+        pipeline.rollforward(tip, createSimpleShelleyHeader(103, 3, "cc".repeat(32)), new byte[]{3});
+        assertEquals(List.of(90L), validated);
+        assertEquals(1L, chainState.getHeaderTip().getBlockNumber());
+        pipeline.onRollback(new Point(101, "bb".repeat(32)));
+        pipeline.rollforward(tip, createSimpleShelleyHeader(104, 3, "dd".repeat(32)), new byte[]{4});
+        hold.set(false);
+        assertTrue(resumed.await(3, TimeUnit.SECONDS));
+        assertEquals(List.of(90L, 101L, 104L), validated);
+        assertEquals(3L, chainState.getHeaderTip().getBlockNumber());
+        assertEquals(104L, peerHealth.snapshot(System.currentTimeMillis()).lastHeaderSlot());
     }
 
     @Test
@@ -1318,6 +1368,44 @@ class PipelineDataListenerHealthTest {
         } finally {
             processor.close();
             propagatingBus.close();
+        }
+    }
+
+    @Test
+    void leiosRollbackKeepsRangeReservedUntilCompletionOrDisconnect() throws Exception {
+        var fetching = new Semaphore(0);
+        var peer = new MockPeerClient() {
+            @Override public void fetch(Point from, Point to) {
+                fetching.release();
+            }
+        };
+        var bodies = new BodyFetchManager(peer, chainState, new SimpleEventBus(), 1, 5, 100, 1000);
+        var pipeline = new PipelineDataListener(new HeaderSyncManager(peer, chainState), bodies,
+                new NoopCallbacks(), peerHealth, null, 0, chainState);
+        assertNotNull(pipeline.leiosParentLookup());
+        var point = new Point(39, "aa".repeat(32));
+        chainState.storeBlock(hexToBytes(point.getHash()), 22L, 39L, new byte[]{0});
+        pipeline.onRollback(point);
+        assertFalse(bodies.getStatus().batchInProgress);
+
+        try {
+            bodies.start();
+            for (Runnable terminal : List.<Runnable>of(pipeline::batchDone,
+                    () -> pipeline.noBlockFound(point, point), pipeline::onDisconnect)) {
+                chainState.storeBlockHeader(hexToBytes("bb".repeat(32)), 23L, 41L, new byte[]{1});
+                bodies.resume();
+                assertTrue(fetching.tryAcquire(3, TimeUnit.SECONDS));
+                pipeline.batchStarted();
+                pipeline.onRollback(point);
+                bodies.resume();
+                assertTrue(bodies.getStatus().batchInProgress);
+                assertTrue(peerHealth.snapshot(System.currentTimeMillis()).bodyFetchInProgress());
+                terminal.run();
+                assertFalse(bodies.getStatus().batchInProgress);
+                assertFalse(peerHealth.snapshot(System.currentTimeMillis()).bodyFetchInProgress());
+            }
+        } finally {
+            bodies.stop();
         }
     }
 

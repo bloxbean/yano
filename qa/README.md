@@ -27,13 +27,14 @@ qa/release-qa.sh --render qa/results/<run-id> # re-render after adding triage no
 | `load` (opt-in) | `load-jvm` | `compat-tests/` load and chained-transaction cases on a fresh node |
 | `docker` | `docker-dist` | Compose bundle on devnet: launcher, read-only config and writable network mounts, API sweep, snapshot restore, edited and new profiles, instance ownership, older `config/env`, projection history, in-place upgrade from the unnamed-project layout |
 | `docker-public` (opt-in) | `docker-public` | Compose bundle syncing preprod (`wallet,small`), preview (`small`) and mainnet (`wallet,medium`) to a target epoch; needs internet |
-| `dijkstra` (opt-in) | `haskell-dijkstra-sync-{jvm,native}` | A private Haskell 11.3.0 producer enacts PV12 and a second Haskell node follows Yano across the fork and two further epochs |
+| `dijkstra` (opt-in) | `haskell-dijkstra-sync-{jvm,native}` | A private Haskell 12.0.1 producer enacts PV12 and a second Haskell node follows Yano across the fork and two further epochs |
 | | `haskell-dijkstra-fork-issuer-jvm` | Haskell relay adopts Yano blocks in Conway and Dijkstra without a producer restart |
 | | `haskell-dijkstra-fork-batch-{jvm,native}` | Two batches with signed children submitted through Haskell and Yano after enactment, with UTxO, proposal, reward and Ada pot comparisons |
 | | `haskell-dijkstra-devnet-{jvm,native}` | Yano produces PV12 from genesis, processes a payment, rejects a replay and restarts with a Haskell follower |
 | | `haskell-dijkstra-{leios,multi,mixed}-{jvm,native}` | [Private Leios production](dijkstra.md#leios-production-on-a-private-network) with one pool, two Yano voters or a Haskell voter |
 | | `haskell-dijkstra-{live,dual,cross}-{jvm,native}` | Slot leader handover, two Yano issuers, or Yano and Haskell issuers on the same chain |
 | | `haskell-dijkstra-fork-leios-{jvm,native}` | Two-pool certification after governance activation of PV12 |
+| | `haskell-dijkstra-fork-enroll-{jvm,native}` | First BLS activation on an existing PV12 database followed by two-pool certification |
 | | `haskell-dijkstra-partition-{jvm,native}` | [Live rollback](dijkstra.md#partition-and-rollback) during voting, conflicting payments and issuer restart |
 | | `dijkstra-reference-jvm` | Forced epoch transition, Conway control and offline Musashi replay |
 | `ledger-rules` (opt-in) | `ledger-rules-native` | ADR-056 Phase 7c: the same transaction workload (`NativeParityWorkloadTest`) against a JVM and a native devnet producer with `engine: java-julc` (the default, julc phase 2; admission shadow `scalus`, shadow sync `java-julc,java-scalus` on the producer and a follower), with `engine: java-scalus` (Scalus phase 2), and with the legacy `scalus` path, at protocol versions 9, 10 and 11; every verdict, shadow counter and dump must be identical, and native dumps must replay on the JVM. |
@@ -47,8 +48,8 @@ A full default run takes about 2-3 hours, most of it in the Haskell tests.
 - A Haskell cardano-node in `test-data-dir/haskell-node/bin` for the Haskell and
   sparse-backfill tests: `scripts/haskell-compatibility/setup-haskell-test-node.sh`.
   Override the location with `HASKELL_NODE_DIR` (the sparse-backfill runner always uses
-  `test-data-dir/haskell-node`). On macOS the setup script uses the `macos-amd64` asset;
-  the arm64 build is broken.
+  `test-data-dir/haskell-node`). On macOS the setup script uses the `macos-amd64` asset.
+  This needs Rosetta 2 on Apple silicon.
 - Docker with Compose v2 for the `docker` categories. They build `bloxbean/yano:qa-local-jvm`
   from the working tree (your own image tags are untouched) and reuse it while the commit
   and uncommitted changes stay the same.
@@ -157,11 +158,11 @@ to the ledger rules or the ledger state.
 ## Dijkstra reference checks
 
 Use the `test-haskell-dijkstra-sync` skill or run the following from the checkout
-with the [upstream build pins](dijkstra.md#node-1130). The sync and producer jobs
-require the exact 11.3.0 release, including the bundled CLI and Dijkstra genesis.
+with the [upstream build pins](dijkstra.md#node-1201). The sync and producer jobs
+require the exact 12.0.1 release, including the bundled CLI and Dijkstra genesis.
 
 ```bash
-HASKELL_NODE_VERSION=11.3.0 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
+HASKELL_NODE_VERSION=12.0.1 bash scripts/haskell-compatibility/setup-haskell-test-node.sh
 qa/release-qa.sh --only haskell-dijkstra-sync-jvm,haskell-dijkstra-sync-native
 ```
 

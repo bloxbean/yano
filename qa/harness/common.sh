@@ -116,12 +116,16 @@ start_haskell() { # <hs_dir> <logfile> [producer options...]
 # Relative socket path: the absolute scratchpad path exceeds macOS's 104-byte sun_path limit.
 hs_tip() { (cd "$1" && CARDANO_NODE_SOCKET_PATH=db/node.socket ./bin/cardano-cli query tip --testnet-magic "$QA_MAGIC" 2>/dev/null); }
 
-# The two 11.3.0 scenarios fund an ephemeral key only on their private chain.
+# The 12.0.1 scenarios fund an ephemeral key only on their private chain.
 prepare_dijkstra_fixture() {
   "$HASKELL_NODE_DIR/bin/cardano-node" --version > "$RUN/version.txt"
-  grep -q 7dbbe7a9217ba3a7f8d1c1cbc7aad7e66f0ee917 "$RUN/version.txt" &&
+  "$CLI" --version > "$RUN/cli-version.txt"
+  local revision=3d11801b2dbec354dfcd66943981f553a6b0093b
+  grep -qx "git rev $revision" "$RUN/version.txt" &&
+    grep -qx "git rev $revision" "$RUN/cli-version.txt" &&
+    grep -qx 'software tag 0x000c0110 - 786704' "$RUN/version.txt" &&
     cmp -s "$HASKELL_NODE_DIR/files/dijkstra-genesis.json" "$REPO/app/config/network/devnet-dijkstra/dijkstra-genesis.json" || {
-    echo "VERDICT: BLOCKED (requires cardano-node 11.3.0 and its genesis)"; exit 2;
+    echo "VERDICT: BLOCKED (requires cardano-node 12.0.1 and its genesis)"; exit 2;
   }
   umask 077
   KEYS=$(mktemp -d)

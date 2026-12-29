@@ -10,6 +10,7 @@ import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 import org.cardanofoundation.rewards.calculation.config.NetworkConfig;
 import org.cardanofoundation.rewards.calculation.domain.ProtocolParameters;
+import org.cardanofoundation.rewards.calculation.util.Ratio;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
@@ -30,29 +31,33 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EpochRewardCalculatorTest {
     @Test
-    void sharedPoolFloorsOnlyApplyAtPv12AndNeverApproximateLeverage() {
+    void usesPreviousMajorWithTranslatedParametersAndPreservesExactRatios() {
         EpochParamProvider params = new EpochParamProvider() {
             @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
             @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
             @Override public int getProtocolMajor(long epoch) { return epoch < 3 ? 11 : 12; }
             @Override public UnitInterval getMinPoolMargin(long epoch) {
+                // Start with the 12.0.1 genesis, then enact a higher minimum.
+                if (epoch == 3) return new UnitInterval(BigInteger.ZERO, BigInteger.ONE);
                 return new UnitInterval(BigInteger.valueOf(3), BigInteger.valueOf(200));
             }
             @Override public NonNegativeInterval getMaxPledgeLeverage(long epoch) {
-                return epoch < 4 ? null : new NonNegativeInterval(BigInteger.TEN, BigInteger.ONE);
+                return epoch < 3 ? null : new NonNegativeInterval(BigInteger.TEN, BigInteger.valueOf(3));
             }
         };
-        assertThat(EpochRewardCalculator.PoolFloors.from(params, 1).cost()).isZero();
-        // Previous PParams gain the extension at the fork but retain PV11 for the reward split.
-        var translated = EpochRewardCalculator.PoolFloors.from(params, 2);
-        assertThat(translated.cost()).isZero();
-        assertThat(translated.margin()).isZero();
-        assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 2)).isEqualTo(3);
-        assertThat(EpochRewardCalculator.PoolFloors.extensionEpoch(params, 3)).isEqualTo(3);
-        var floors = EpochRewardCalculator.PoolFloors.from(params, 3);
-        assertThat(floors.margin()).isEqualByComparingTo("0.015");
-        assertThat(floors.cost()).isEqualTo(params.getMinPoolCost(3));
-        assertThat(EpochRewardCalculator.PoolFloors.from(params, 4)).isEqualTo(floors);
+        assertThat(EpochRewardCalculator.dijkstraRewards(params, 1, null)).isNull();
+        var translated = EpochRewardCalculator.dijkstraRewards(params, 2, null);
+        assertThat(translated.protocolMajor()).isEqualTo(11);
+        assertThat(translated.maxPledgeLeverage().compareTo(Ratio.of(BigInteger.TEN, BigInteger.valueOf(3)))).isZero();
+        assertThat(translated.minPoolMargin().compareTo(Ratio.ZERO)).isZero();
+        var initial = EpochRewardCalculator.dijkstraRewards(params, 3, null);
+        assertThat(initial.protocolMajor()).isEqualTo(12);
+        assertThat(initial.minPoolCost()).isEqualTo(params.getMinPoolCost(3));
+        assertThat(initial.minPoolMargin().compareTo(Ratio.ZERO)).isZero();
+        var updated = EpochRewardCalculator.dijkstraRewards(params, 4, null);
+        assertThat(updated.minPoolMargin().compareTo(Ratio.of(BigInteger.valueOf(3), BigInteger.valueOf(200)))).isZero();
+        assertThat(updated.maxPledgeLeverage().compareTo(translated.maxPledgeLeverage())).isZero();
+        assertThat(updated.minPoolCost()).isEqualTo(initial.minPoolCost());
     }
 
     private static final int SNAPSHOT_EPOCH = 9;

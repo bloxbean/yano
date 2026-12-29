@@ -44,9 +44,9 @@ final class LeiosProducer implements AutoCloseable {
                  LeiosCommittee committee, LeiosVoteSigner.Window window, long firstSlot) {}
 
     LeiosProducer(DijkstraFollower ledger, SignedBlockBuilder writer, Path keyFile, Path journal, byte[] genesisHash,
-                  long genesisMs, long slotMs, InstantSource clock, List<PeerEndpoint> peers) {
-        this(ledger, writer, SlotClock.shelleyOnly(genesisMs, slotMs), clock, peers, LeiosVoteSigner.readKey(keyFile),
-                LeiosVoteSigner.open(ledger.chain(), journal, genesisHash, clock));
+                  SlotClock slots, InstantSource clock, List<PeerEndpoint> peers) {
+        this(ledger, writer, slots, clock, peers, LeiosVoteSigner.readKey(keyFile),
+                LeiosVoteSigner.open(ledger.chain(), journal, genesisHash, slots, clock));
     }
 
     LeiosProducer(DijkstraFollower ledger, SignedBlockBuilder writer, SlotClock slots, InstantSource clock,

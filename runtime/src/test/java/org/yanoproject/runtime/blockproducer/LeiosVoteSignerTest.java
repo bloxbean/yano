@@ -1,5 +1,7 @@
 package org.yanoproject.runtime.blockproducer;
 
+import com.bloxbean.cardano.client.transaction.raw.RawBlock;
+import com.bloxbean.cardano.yaci.core.model.Era;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.rocksdb.RocksDB;
@@ -13,6 +15,7 @@ import supranational.blst.SecretKey;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -22,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.yanoproject.runtime.sync.validation.LeiosVoteFixture.*;
 
 class LeiosVoteSignerTest {
+    private static final SlotClock SLOTS = SlotClock.shelleyOnly(0, 1000);
     private static final Instant START = Instant.EPOCH;
     private static final Instant END = START.plusSeconds(4);
     private static final LeiosVoteSigner.Window WINDOW = new LeiosVoteSigner.Window(START, END);
@@ -46,24 +50,142 @@ class LeiosVoteSignerTest {
             chain.forceStoreBlockHeader(network, 0L, 1L, new byte[]{1});
             chain.forceStoreBlock(network, 0L, 1L, Files.readAllBytes(
                     Path.of(getClass().getResource("/dijkstra/testnet-64738.cbor").toURI())));
-            LeiosVoteSigner.open(chain, votes, network, () -> START).close();
+            LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START).close();
             chain.rollbackToOrigin();
         }
         try (var chain = new DirectRocksDBChainState(db)) {
-            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("missing"), network, () -> START))
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("missing"), network, SLOTS, () -> START))
                     .hasMessageContaining("Cannot open Leios voting journal");
-            LeiosVoteSigner.open(chain, votes, network, () -> START).close();
+            LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START).close();
         }
     }
 
     @Test
-    void cannotInitializeMissingHistoryOnDijkstra(@TempDir Path dir) throws Exception {
+    void directDijkstraGenesisCanEnrollOnlyOnceBeforeBlockZero(@TempDir Path dir) throws Exception {
+        var db = dir.resolve("chain").toString();
+        var votes = dir.resolve("votes");
+        try (var chain = new DirectRocksDBChainState(db)) {
+            chain.setEraStartSlot(Era.Dijkstra.value, 0);
+            LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START).close();
+        }
+        try (var chain = new DirectRocksDBChainState(db)) {
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("missing"), network, SLOTS, () -> START))
+                    .hasMessageContaining("Cannot open Leios voting journal");
+            LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START).close();
+        }
+    }
+
+    @Test
+    void dijkstraMetadataWithHistoryCannotEnrollAsGenesis(@TempDir Path dir) throws Exception {
+        try (var chain = new DirectRocksDBChainState(dir.resolve("transition").toString())) {
+            chain.setEraStartSlot(Era.Dijkstra.value, 10);
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("votes"), network, SLOTS, () -> START))
+                    .hasMessageContaining("Conway tip");
+        }
+        try (var chain = new DirectRocksDBChainState(dir.resolve("headers").toString())) {
+            chain.setEraStartSlot(Era.Dijkstra.value, 0);
+            chain.forceStoreBlockHeader(network, 0L, 1L, new byte[]{1});
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("votes"), network, SLOTS, () -> START))
+                    .hasMessageContaining("Conway tip");
+        }
+    }
+
+    @Test
+    void dijkstraBodyWithoutEraStartCannotEnroll(@TempDir Path dir) throws Exception {
         try (var chain = new DirectRocksDBChainState(dir.resolve("chain").toString())) {
             chain.forceStoreBlockHeader(network, 0L, 1L, new byte[]{1});
             chain.forceStoreBlock(network, 0L, 1L, Files.readAllBytes(
                     Path.of(getClass().getResource("/dijkstra/testnet-64739.cbor").toURI())));
-            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("votes"), network, () -> START))
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("votes"), network, SLOTS, () -> START))
                     .hasMessageContaining("Conway tip");
+        }
+    }
+
+    private void storeDijkstraTip(DirectRocksDBChainState chain, byte[] body) {
+        var block = RawBlock.of(body);
+        var header = block.rawHeader();
+        chain.setEraStartSlot(Era.Dijkstra.value, 0);
+        chain.forceStoreBlockHeader(header.hash(), header.blockNumber(), header.slot(), block.header().bytes());
+        chain.forceStoreBlock(header.hash(), header.blockNumber(), header.slot(), body);
+    }
+
+    @Test
+    void dijkstraEnrollmentAllowsFutureVoteOnceAndNeverReplacesLostHistory(@TempDir Path dir) throws Exception {
+        var votes = dir.resolve("votes");
+        var db = dir.resolve("chain").toString();
+        var txs = transactions31396();
+        try (var chain = new DirectRocksDBChainState(db)) {
+            storeDijkstraTip(chain, bytes(9727));
+            try (var signer = LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START)) {
+                assertThat(vote(signer, key, committee(key), txs)).isNotNull();
+            }
+            chain.rollbackToOrigin();
+        }
+        try (var chain = new DirectRocksDBChainState(db)) {
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, dir.resolve("missing"), network, SLOTS, () -> START))
+                    .hasMessageContaining("Cannot open Leios voting journal");
+            var rotated = secret(2);
+            try (var signer = LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START)) {
+                assertThatThrownBy(() -> vote(signer, rotated, committee(rotated), txs))
+                        .hasMessageContaining("already reserved");
+            }
+        }
+    }
+
+    @Test
+    void enrollmentExcludesExistingTipEvenAfterRollbackAndRestart(@TempDir Path dir) throws Exception {
+        var votes = dir.resolve("votes");
+        var db = dir.resolve("chain").toString();
+        try (var chain = new DirectRocksDBChainState(db)) {
+            storeDijkstraTip(chain, Files.readAllBytes(
+                    Path.of(getClass().getResource("/dijkstra/testnet-64739.cbor").toURI())));
+            LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START).close();
+            chain.rollbackToOrigin();
+        }
+        try (var chain = new DirectRocksDBChainState(db);
+             var signer = LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START)) {
+            assertThatThrownBy(() -> vote(signer, key, committee(key), transactions31396()))
+                    .hasMessageContaining("enrollment");
+        }
+    }
+
+    @Test
+    void laggingProducerExcludesTheCurrentSlotEvenAfterClockCorrection(@TempDir Path dir) throws Exception {
+        var votes = dir.resolve("votes");
+        var atAnnouncement = START.plusSeconds(read(31395).rawHeader().slot());
+        try (var chain = new DirectRocksDBChainState(dir.resolve("chain").toString())) {
+            storeDijkstraTip(chain, bytes(9727));
+            LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> atAnnouncement).close();
+            try (var signer = LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START)) {
+                assertThatThrownBy(() -> vote(signer, key, committee(key), transactions31396()))
+                        .hasMessageContaining("enrollment");
+            }
+        }
+    }
+
+    @Test
+    void headerAheadOfBodyAlsoExcludesItsSlotAndCorruptIdentityFailsClosed(@TempDir Path dir) throws Exception {
+        var votes = dir.resolve("votes");
+        try (var chain = new DirectRocksDBChainState(dir.resolve("chain").toString())) {
+            storeDijkstraTip(chain, bytes(9727));
+            var block = read(31395);
+            var header = block.rawHeader();
+            chain.forceStoreBlockHeader(header.hash(), header.blockNumber(), header.slot(), block.header().bytes());
+            try (var signer = LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START)) {
+                assertThatThrownBy(() -> vote(signer, key, committee(key), transactions31396()))
+                        .hasMessageContaining("enrollment");
+            }
+            var other = network.clone();
+            other[0] = 1;
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, votes, other, SLOTS, () -> START))
+                    .hasMessageContaining("identity");
+            try (var db = RocksDB.open(votes.toString())) {
+                byte[] id = {1};
+                var record = db.get(id);
+                db.put(id, Arrays.copyOf(record, record.length - 1));
+            }
+            assertThatThrownBy(() -> LeiosVoteSigner.open(chain, votes, network, SLOTS, () -> START))
+                    .hasMessageContaining("identity");
         }
     }
 

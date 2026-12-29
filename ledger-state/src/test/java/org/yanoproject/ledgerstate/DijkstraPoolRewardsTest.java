@@ -1,10 +1,10 @@
 package org.yanoproject.ledgerstate;
 
-import com.bloxbean.cardano.yaci.core.types.NonNegativeInterval;
-import com.bloxbean.cardano.yaci.core.types.UnitInterval;
+import org.cardanofoundation.rewards.calculation.DijkstraPoolRewards;
 import org.cardanofoundation.rewards.calculation.domain.Delegator;
 import org.cardanofoundation.rewards.calculation.domain.PoolRewardCalculationResult;
 import org.cardanofoundation.rewards.calculation.domain.PoolState;
+import org.cardanofoundation.rewards.calculation.util.Ratio;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
@@ -22,10 +22,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DijkstraPoolRewardsTest {
-    private static final NonNegativeInterval INFLUENCE = new NonNegativeInterval(valueOf(3), BigInteger.TEN);
-    private static final NonNegativeInterval CAP = new NonNegativeInterval(valueOf(3), BigInteger.TWO);
-    private static final UnitInterval THIRD = new UnitInterval(ONE, valueOf(3));
-    private static final UnitInterval NONE = new UnitInterval(ZERO, ONE);
+    private static final Ratio INFLUENCE = Ratio.of(valueOf(3), BigInteger.TEN);
+    private static final Ratio CAP = Ratio.of(valueOf(3), BigInteger.TWO);
+    private static final Ratio THIRD = Ratio.of(ONE, valueOf(3));
+    private static final Ratio NONE = Ratio.of(ZERO, ONE);
 
     @Test
     void matchesW49HaskellAndFormalMaxPoolWithAndWithoutLeverage() throws Exception {
@@ -42,12 +42,12 @@ class DijkstraPoolRewardsTest {
         for (var row : cases) {
             var values = Arrays.stream(row.split(" ")).map(BigInteger::new).toArray(BigInteger[]::new);
             assertThat(values).hasSize(10);
-            var influence = new NonNegativeInterval(values[1], values[2]);
-            var leverage = values[4].signum() == 0 ? null : new NonNegativeInterval(values[3], values[4]);
+            var influence = Ratio.of(values[1], values[2]);
+            var leverage = values[4].signum() == 0 ? null : Ratio.of(values[3], values[4]);
             if (leverage != null) capped++;
-            var rewards = new DijkstraPoolRewards(values[0].intValueExact(), influence, leverage, NONE, pool -> NONE);
+            var rewards = new DijkstraPoolRewards(12, values[0].intValueExact(), influence, leverage, ZERO, NONE, pool -> NONE);
             // Both rational inputs share the same exact supply. All calculations remain integral.
-            assertThat(rewards.maximum(values[5], values[6], values[7], values[8])).as(row).isEqualTo(values[9]);
+            assertThat(maximum(rewards, values[5], values[6], values[7], values[8])).as(row).isEqualTo(values[9]);
         }
         assertThat(capped).isEqualTo(100);
     }
@@ -79,32 +79,40 @@ class DijkstraPoolRewardsTest {
 
     @Test
     void absentAndNonBindingCapsPreserveSaturationAndFullPrecision() {
-        var large = new NonNegativeInterval(valueOf(100), ONE);
-        for (var cap : new NonNegativeInterval[]{null, large}) {
-            var rewards = new DijkstraPoolRewards(2, INFLUENCE, cap, NONE, pool -> THIRD);
-            assertThat(rewards.maximum(valueOf(130000), valueOf(1000), valueOf(400), valueOf(50)))
+        var large = Ratio.of(valueOf(100), ONE);
+        for (var cap : new Ratio[]{null, large}) {
+            var rewards = new DijkstraPoolRewards(12, 2, INFLUENCE, cap, ZERO, NONE, pool -> THIRD);
+            assertThat(maximum(rewards, valueOf(130000), valueOf(1000), valueOf(400), valueOf(50)))
                     .isEqualTo(41170);
             var quantity = BigInteger.TEN.pow(21);
-            assertThat(rewards.maximum(quantity, quantity, quantity, quantity))
+            assertThat(maximum(rewards, quantity, quantity, quantity, quantity))
                     .isEqualTo(quantity.divide(BigInteger.TWO));
         }
-        assertThatThrownBy(() -> new DijkstraPoolRewards(2, INFLUENCE, INFLUENCE, NONE, pool -> THIRD))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("below one");
-        assertThatThrownBy(() -> new DijkstraPoolRewards(2, INFLUENCE,
-                new NonNegativeInterval(ONE, ZERO), NONE, pool -> THIRD))
+        assertThatThrownBy(() -> new DijkstraPoolRewards(12, 2, INFLUENCE, INFLUENCE, ZERO, NONE, pool -> THIRD))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Ratio.of(ONE, ZERO)).isInstanceOf(IllegalArgumentException.class);
     }
 
-    private static PoolRewardCalculationResult reward(int pledge, UnitInterval floor,
-                                                      UnitInterval margin, Set<String> deregistered) {
+    // Exercise the public CF entry point with a producing pool that meets its pledge.
+    private static BigInteger maximum(DijkstraPoolRewards rewards, BigInteger pot, BigInteger circulation,
+                                      BigInteger stake, BigInteger pledge) {
+        var pool = PoolState.builder().blockCount(1).activeStake(stake).ownerActiveStake(pledge)
+                .pledge(pledge).fixedCost(ZERO).rewardAddress("owner")
+                .delegators(new HashSet<>()).owners(new HashSet<>()).build();
+        return rewards.calculatePoolRewardInEpoch(pool, 1, circulation, stake, pot,
+                Set.of("owner"), Set.of(), Set.of()).getOptimalPoolReward();
+    }
+
+    private static PoolRewardCalculationResult reward(int pledge, Ratio floor,
+                                                      Ratio margin, Set<String> deregistered) {
         var pool = PoolState.builder().poolId("pool").epoch(8).blockCount(2)
                 .activeStake(valueOf(400)).ownerActiveStake(valueOf(100)).pledge(valueOf(pledge))
                 .fixedCost(valueOf(198)).owners(new HashSet<>(Set.of("owner"))).rewardAddress("owner")
                 .delegators(new HashSet<>(Set.of(
                         Delegator.builder().stakeAddress("owner").activeStake(valueOf(100)).build(),
                         Delegator.builder().stakeAddress("member").activeStake(valueOf(300)).build()))).build();
-        return new DijkstraPoolRewards(2, INFLUENCE, CAP, floor, ignored -> margin)
-                .calculate(pool, 5, valueOf(1000), valueOf(500), valueOf(130000),
-                        deregistered, Set.of("owner"));
+        return new DijkstraPoolRewards(12, 2, INFLUENCE, CAP, ZERO, floor, ignored -> margin)
+                .calculatePoolRewardInEpoch(pool, 5, valueOf(1000), valueOf(500), valueOf(130000),
+                        Set.of("owner"), deregistered, Set.of());
     }
 }

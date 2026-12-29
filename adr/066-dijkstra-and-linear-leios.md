@@ -6,15 +6,39 @@
 - **Tracks** — [Yano #239](https://github.com/bloxbean/yano/issues/239) and the node work following the [cross-repository codec rollout](https://github.com/bloxbean/yano/pull/243).
 - **Related** — [Ordered apply](network/005-yaci-yano-data-flow-and-ordered-ledger-apply.md), [chain selection](consensus/002-validation-aware-chain-selection-and-praos-readiness.md), [ledger rules](056-conway-java-ledger-rules-with-state-overlays.md), [conformance](060-node-diversity-conformance-reports.md), [dependency pins](065-consume-yaci-app-message-throughput.md).
 
-## Node 11.3.0 qualification
+## Node 12.0.1 qualification
 
-New work targets [cardano-node 11.3.0](https://github.com/IntersectMBO/cardano-node/releases/tag/11.3.0),
-ledger `3fba378154ad704ad9988594c4bc4427b65a6d5b` and Plutus 1.73.0.0.
-See [current build pins](../qa/dijkstra.md#node-1130). Older qualification
+New work targets [cardano-node 12.0.1](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.1),
+ledger `89d02d31f78cb8116866d10683f08e78c8d40e59` and Plutus 1.73.0.0.
+See [current build pins](../qa/dijkstra.md#node-1201). Older qualification
 results below describe their respective builds. Use the same binary across
 eras. Resolve script eligibility from the ledger environment and transport
 capabilities from negotiation. Release with published upstream artifacts
 after the testnet and public-network regressions pass.
+
+The [12.0.1 correction](https://github.com/IntersectMBO/cardano-node/compare/12.0.0...12.0.1)
+sets the initial `minPoolMargin` to zero in the public Dijkstra genesis
+and private template. Pin the new genesis hash with each public profile.
+Keep the floor network-specific and read it from the effective epoch
+parameters so later governance updates apply. Preserve historical fixtures
+and the existing Conway reward rules.
+
+Use [ledger 0.6.0.1](https://github.com/IntersectMBO/cardano-ledger/tree/89d02d31f78cb8116866d10683f08e78c8d40e59)
+and consensus 6.1.0.0 for new comparisons. The public profiles pin the
+published Dijkstra genesis. The enacted protocol controls the writer era.
+An upgraded PV11 producer can advertise support for 12 before enactment
+while retaining Conway encoding. Yano uses the unassigned implementation
+signal zero under [CIP-0203](https://cips.cardano.org/cip/CIP-0203).
+
+* [Ledger #6381](https://github.com/IntersectMBO/cardano-ledger/pull/6381)
+  selects seats from pools with at least one delegator, including a zero
+  balance. Freeze this membership at the mark, including initial snapshots.
+* [Ledger #6391](https://github.com/IntersectMBO/cardano-ledger/pull/6391)
+  removes the compact representation bound from PV12 mint and outputs.
+  Enforce the ledger's value and transaction size limits separately.
+* Retain the 11.3.0 behavior for the exact Musashi W51 genesis on magic 164.
+  Use a fresh database after a respin. Historic 11.3.0 results below are
+  separate from the 12.0.1 release checks.
 
 - [x] Compile JuLC batch and CCL native evaluation and block writing into ordinary builds.
 - [x] Compare Dijkstra pool refunds and retired voter removal with EpochSpec.
@@ -322,6 +346,16 @@ announcing slot and header hash for the pool before using the key.
 Never lower that slot on rollback, restart, key rotation or a missed
 deadline. Check the deadline again after storage and before returning
 the signature. A crash can lose a vote. It must never allow a second vote.
+
+First-time BLS enrollment is also allowed on a selected Dijkstra body
+with a consistent era start. Before the first vote, persist the highest
+of the body slot, selected header slot and network slot at startup
+alongside the network identity in one synchronous write. Only later
+announcements are eligible. This cutoff applies across pools and key
+rotations. Existing genesis-only identities remain valid. The extended
+identity fails closed on older readers. Enroll once per chain database.
+A missing journal after enrollment still requires recovery of the
+original voting history, even after rolling the chain back to origin.
 
 The isolated signer uses generated keys and a supplied window. Enabling
 voting still requires verified ledger eligibility, selected chain checks,

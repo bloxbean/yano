@@ -33,7 +33,7 @@ class DirectDijkstraTest {
             assertThat(node.applyDijkstra(Files.readAllBytes(root().resolve("w51-0.cbor")), null)).isZero();
             assertThat(node.chain.getTip().getSlot()).isOne();
             assertThat(node.chain.getEraStartSlot(Era.Dijkstra.getValue())).hasValue(0);
-            assertThat(node.accounts.dijkstraProfile()).isEqualTo(DijkstraProfile.CURRENT);
+            assertThat(node.accounts.dijkstraProfile()).isEqualTo(DijkstraProfile.W51);
             var params = node.accounts.getParamTracker().getResolvedParams(0);
             assertThat(params.getProtocolMajorVer()).isEqualTo(12);
             assertThat(params.getMaxEndorserBlockTxsSize().longValue()).isEqualTo(2_600_000);

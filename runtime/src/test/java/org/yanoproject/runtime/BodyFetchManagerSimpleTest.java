@@ -234,6 +234,15 @@ class BodyFetchManagerSimpleTest {
     }
 
     @Test
+    void disconnectPausesNewRangesEvenWhenABatchWasInFlight() throws Exception {
+        forceBatchInProgress();
+        bodyFetchManager.onDisconnect();
+
+        assertTrue(bodyFetchManager.isPaused());
+        assertFalse(bodyFetchManager.getStatus().batchInProgress);
+    }
+
+    @Test
     @DisplayName("Rollback clears in-progress batch state")
     void rollbackClearsInProgressBatchState() throws Exception {
         forceBatchInProgress();

@@ -134,6 +134,33 @@ class PeerSessionSupervisorTest {
     }
 
     @Test
+    void queuedBodyAppliedAfterDisconnectCannotSuppressExplicitRecovery() {
+        PeerHealth health = runningHealth();
+        health.recordBodyReceived(100, 10, now.get() - 2);
+        health.recordDisconnect(now.get() - 1);
+        health.recordBodyApplied(100, 10, now.get());
+        TestPeerSession session = new TestPeerSession(health, now);
+        List<PeerRecoveryReason> recoveries = new CopyOnWriteArrayList<>();
+
+        supervisor(session, recoveries).notifyDisconnect();
+
+        assertEquals(List.of(PeerRecoveryReason.DISCONNECT_STALE), recoveries);
+    }
+
+    @Test
+    void queuedApplyCannotHideDisconnectAfterGraceExpires() {
+        PeerHealth health = runningHealth();
+        health.recordDisconnect(now.get() - 2_000);
+        health.recordBodyApplied(100, 10, now.get());
+        TestPeerSession session = new TestPeerSession(health, now);
+        List<PeerRecoveryReason> recoveries = new CopyOnWriteArrayList<>();
+
+        supervisor(session, recoveries).checkNow();
+
+        assertEquals(List.of(PeerRecoveryReason.DISCONNECT_STALE), recoveries);
+    }
+
+    @Test
     void progressAfterDisconnectSuppressesStaleDisconnectRecovery() {
         PeerHealth health = runningHealth();
         health.recordDisconnect(now.get() - 2_000);

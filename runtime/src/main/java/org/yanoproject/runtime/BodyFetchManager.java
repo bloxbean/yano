@@ -578,9 +578,13 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             fromPoint = nextPoint;
         }
 
-        // Find the end point by getting the last point after maxBatchSize blocks
-        // This automatically handles the fact that not every slot has a block in Cardano
-        Point toPoint = chainState.findLastPointAfterNBlocks(fromPoint, maxBatchSize);
+        int batchSize = syncTipContext == null ? maxBatchSize : syncTipContext.bodyBatch(maxBatchSize);
+        Point toPoint = chainState.findLastPointAfterNBlocks(fromPoint, batchSize);
+        // The first Dijkstra header could have been stored while we selected the range.
+        if (syncTipContext != null && syncTipContext.bodyBatch(batchSize) < batchSize) {
+            batchSize = syncTipContext.bodyBatch(batchSize);
+            toPoint = chainState.findLastPointAfterNBlocks(fromPoint, batchSize);
+        }
         int rangeSize;
         if (toPoint == null) {
             // Fallback: if we couldn't find an end point beyond fromPoint,
@@ -592,10 +596,7 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             toPoint = fromPoint;
             rangeSize = 1;
         } else {
-            // The range size is based on the actual number of blocks found, not slot difference
-            // Since findLastPointAfterNBlocks returns after maxBatchSize blocks, the size is at most maxBatchSize
-            // The server will return what's available within this range
-            rangeSize = maxBatchSize;
+            rangeSize = batchSize;
         }
 
         toPoint = fenceRangeAtNextEpoch(fromPoint, toPoint);
@@ -1292,15 +1293,23 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
 
     @Override
     public void onRollback(Point point) {
+        onRollback(point, false);
+    }
+
+    void onRollback(Point point, boolean leiosDelivery) {
         log.info("🔄 Rollback detected to point: {}", point);
         paused.set(true);
         // Store the rollback point to prevent storing stale blocks
         lastRollbackPoint = point;
-        // Reset any in-progress batch
-        batchInProgress = false;
-        currentBatchFrom = null;
-        currentBatchTo = null;
-        currentBatchSize = 0;
+        // Yaci's Leios delivery retires the connection when rolling back an active range.
+        // Only batchDone, noBlockFound or disconnect can release that range. The socket
+        // may still report running until the rollback callback returns.
+        if (!leiosDelivery) {
+            batchInProgress = false;
+            currentBatchFrom = null;
+            currentBatchTo = null;
+            currentBatchSize = 0;
+        }
         clearEpochBoundaryFence();
         consecutiveStaleBlocks.set(0);
         resetAppliedBodySlotAfterRollback(point);
@@ -1309,7 +1318,8 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
     @Override
     public void onDisconnect() {
         log.info("💔 Connection lost - pausing body fetch until reconnection");
-        batchInProgress = false; // Reset state on disconnect
+        pause();
+        batchInProgress = false;
         clearEpochBoundaryFence();
     }
 

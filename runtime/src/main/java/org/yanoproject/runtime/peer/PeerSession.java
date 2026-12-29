@@ -30,6 +30,7 @@ import org.yanoproject.runtime.SyncTipContext;
 import org.yanoproject.runtime.apply.LedgerApplyProcessor;
 import org.yanoproject.runtime.blockproducer.BackfillPolicy;
 import org.yanoproject.runtime.chain.EndorserStore;
+import org.yanoproject.runtime.chain.ShelleyHeaderEnvelope;
 import org.yanoproject.runtime.config.ResourceProfile;
 import org.yanoproject.runtime.sync.validation.BodyValidator;
 import org.yanoproject.runtime.sync.validation.DijkstraBody;
@@ -166,7 +167,7 @@ public class PeerSession {
         peerHealth.markState(PeerSessionState.STARTING);
         try {
             ensurePeerClient(startPoint);
-            long forecastLead = initializePipelineManagers(pipelineConfig, availability != null || dijkstra != null);
+            long forecastLead = initializePipelineManagers(pipelineConfig, availability != null);
 
             initializeLedgerApplyProcessor();
             pipelineDataListener = new PipelineDataListener(
@@ -376,19 +377,33 @@ public class PeerSession {
         return forecastLead >= 100;
     }
 
-    private long initializePipelineManagers(PipelineConfig pipelineConfig, boolean availability) {
+    private long initializePipelineManagers(PipelineConfig pipelineConfig, boolean availabilityOnly) {
         stopExistingBodyFetchManager();
         closeHeaderAppliedEventPublisher();
 
         SyncTipContext syncTipContext = new SyncTipContext();
+        if (availabilityOnly) {
+            syncTipContext.observeDijkstra();
+        } else if (dijkstra != null) {
+            // A restart can retain selected headers beyond the applied Conway tip.
+            var head = chainState.getHeaderTip();
+            if (head != null) {
+                var bytes = chainState.getBlockHeader(head.getBlockHash());
+                if (bytes == null || ShelleyHeaderEnvelope.isType(bytes, TxBodyType.DIJKSTRA))
+                    syncTipContext.observeDijkstra();
+            }
+        }
 
         boolean praos = headerValidator.requiresNonceForecast() && epochParamProvider != null;
-        long gapThreshold = availability || praos ? 1 : Math.max(pipelineConfig.getBodyBatchSize() / 10, 100);
+        boolean supervised = availabilityOnly || dijkstra != null;
+        long gapThreshold = supervised || praos ? 1 : Math.max(pipelineConfig.getBodyBatchSize() / 10, 100);
 
         // Preserve the current throughput default while allowing the explicit
         // low-memory profile to retain fewer decoded blocks per range.
         ResourceProfile resourceProfile = ResourceProfile.current();
-        int maxBatchSize = availability ? 32 : configuredBodyFetchBatchSize(resourceProfile);
+        // Even before the fork, supervised Yaci delivery has a queue of 512 callbacks / 64 MiB.
+        int configured = configuredBodyFetchBatchSize(resourceProfile);
+        int maxBatchSize = supervised ? Math.min(configured, 256) : configured;
 
         bodyFetchManager = new BodyFetchManager(
                 peerClient,
@@ -408,7 +423,7 @@ public class PeerSession {
                 resourceProfile.externalName(), gapThreshold, maxBatchSize);
 
         headerAppliedEventPublisher = new HeaderAppliedEventPublisher(eventBus);
-        int headerWindow = availability ? 128 : 50000;
+        int headerWindow = 50000;
         headerSyncManager = new HeaderSyncManager(peerClient, chainState, headerWindow, syncTipContext,
                 bodyFetchManager, headerAppliedEventPublisher, headerValidator);
         // Leave room for ChainSync responses already in flight when pause takes effect.
@@ -423,7 +438,7 @@ public class PeerSession {
             var body = chainState.getTip();
             var head = chainState.getHeaderTip();
             if (head == null) return false;
-            if (body == null && head.getBlockNumber() >= headerWindow) return true;
+            if (body == null && head.getBlockNumber() >= syncTipContext.headerWindow(headerWindow)) return true;
             if (!praos || body != null && head.getBlockNumber() <= body.getBlockNumber()) return false;
             long applied = body == null ? 0 : body.getSlot();
             // Allow the first next-epoch header through so BlockFetch can trigger the tick.

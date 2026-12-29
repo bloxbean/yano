@@ -259,9 +259,13 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
         }
         var current = active.require("active pool parameters");
         Long retiring = ledger.poolRetirementEpoch(hash).orElse(null);
+        boolean pending = ledger.hasPoolParamsHistoryAfter(hash, epoch + 2);
+        if (pending && live.get().certificateCbor() == null && current.certificateCbor() != null) {
+            // A pruned update must never make the previous certificate look like the latest one.
+            return Lookup.unavailable("missing pending registration certificate for " + hash);
+        }
         var params = registration(current);
-        var future = live.get().certificateCbor() != null && ledger.hasPoolParamsHistoryAfter(hash, epoch + 2)
-                ? registration(live.get()) : null;
+        var future = pending ? registration(live.get()) : null;
         return Lookup.present(new PoolState(poolId, live.get().deposit(), current.vrfKeyHash(), retiring, params, future));
     }
 

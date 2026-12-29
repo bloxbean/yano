@@ -13,7 +13,13 @@ public enum DijkstraProfile {
     // cardano-crypto-class 2.6.0.0 minSigPoPDST, only for the pinned 11.2 testnet.
     DIJKSTRA_11_2(96, "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_"),
     // cardano-ledger #6362 retains the W49 proof format and permits legacy zero withdrawals.
+    W51(W49.keyBytes, W49.domain),
     CURRENT(W49.keyBytes, W49.domain);
+
+    /** Node 11.3 and later use definite native keys, the forecast check and legacy zero withdrawals. */
+    public boolean supportsNode11_3Rules() {
+        return this == W51 || this == CURRENT;
+    }
 
     private final int keyBytes;
     private final String domain;

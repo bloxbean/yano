@@ -47,6 +47,7 @@ import org.yanoproject.archive.core.projection.ProjectionRestartReconciler;
 import org.yanoproject.archive.core.source.DurableEpochFileSource;
 import org.yanoproject.archive.core.source.EpochArchiveJob;
 import org.yanoproject.runtime.assembly.Yano;
+import org.yanoproject.runtime.kernel.KernelState;
 import org.yanoproject.runtime.maintenance.RuntimeMaintenanceGate;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -1283,6 +1284,12 @@ public class ProjectionHistoryService implements AutoCloseable {
                 // DefaultUtxoStore then refreshes the contributor/outbox before the exclusive
                 // maintenance lease is released.
                 try (readLease) {
+                    // A failed start closes RocksDB under the maintenance write lease before
+                    // Quarkus shutdown. Never enter the native outbox again after that close.
+                    if (runtimeYano.kernel().filter(kernel -> kernel.state() == KernelState.FAILED).isPresent()) {
+                        drainControl.stop();
+                        return;
+                    }
                     // Genesis must be durable before any block range is committed, or the archive
                     // would hold blocks against a distribution it never captured.
                     captureGenesisIfPossible();

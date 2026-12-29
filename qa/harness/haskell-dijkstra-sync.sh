@@ -5,7 +5,11 @@ source "$(dirname "$0")/leios-common.sh"
 MODE=${1:-jvm}
 set -eo pipefail
 SCENARIO=${2:-sync}
-case "$SCENARIO" in sync|fork-issuer|fork-leios|fork-batch) ;; *) exit 2 ;; esac
+case "$SCENARIO" in
+  fork-leios|fork-enroll) leios=true ;;
+  sync|fork-issuer|fork-batch) leios=false ;;
+  *) exit 2 ;;
+esac
 RUN=$SP/runs/haskell-dijkstra-$SCENARIO-$MODE
 HS=$RUN/producer
 RECEIVER=$RUN/receiver
@@ -15,7 +19,7 @@ CLI=$HASKELL_NODE_DIR/bin/cardano-cli
 assert_ports_free "$HTTP_A" "$N2N_A" "$N2N_B" "$HS_PORT" || exit 2
 mkdir -p "$RUN"
 # Exercise the same era-based validation start as public producers on a distinct private network.
-if [ "$SCENARIO" = fork-leios ]; then QA_MAGIC=4242; fi
+if "$leios"; then QA_MAGIC=4242; fi
 prepare_dijkstra_fixture
 mkdir "$G"
 cp "$SOURCE/alonzo-genesis.json" "$G/"
@@ -32,7 +36,7 @@ jq --argjson magic "$QA_MAGIC" --argjson start "$START" '.protocolConsts.protoco
 issuer=()
 certificates=()
 witnesses=()
-if [ "$SCENARIO" = fork-leios ]; then
+if "$leios"; then
   # Use a temporary first issuer so both pools can register voting keys after the fork.
   pool_keys "$KEYS/first"
   jq --arg pool "$POOL" --arg vrf "$VRF" '
@@ -50,7 +54,7 @@ if [ "$SCENARIO" != sync ]; then
   jq '.protocolConsts.k=18' "$G/byron-genesis.json" > "$G/pools.json"
   mv "$G/pools.json" "$G/byron-genesis.json"
   funds=60000000000
-  if [ "$SCENARIO" = fork-leios ]; then
+  if "$leios"; then
     funds=300000000000
     pool_certificate "$KEYS"
   fi
@@ -62,9 +66,9 @@ if [ "$SCENARIO" != sync ]; then
   issuer=(-Dyano.block-producer.enabled=true -Dyano.block-producer.slot-leader-mode=true
     -Dyano.block-producer.vrf-skey-file="$KEYS/VRF.skey" -Dyano.block-producer.kes-skey-file="$KEYS/KES.skey"
     -Dyano.block-producer.opcert-file="$KEYS/op.cert")
-  if [ "$SCENARIO" = fork-leios ]; then
-    issuer+=(-Dyano.upstream.validation.start.mode=era -Dyano.upstream.validation.start.era=conway
-      -Dyano.block-producer.bls-skey-file="$KEYS/BLS.skey")
+  if "$leios"; then
+    issuer+=(-Dyano.upstream.validation.start.mode=era -Dyano.upstream.validation.start.era=conway)
+    if [ "$SCENARIO" = fork-leios ]; then issuer+=(-Dyano.block-producer.bls-skey-file="$KEYS/BLS.skey"); fi
   fi
 fi
 # For all issuers exercise an actual front relay in both directions.
@@ -84,7 +88,7 @@ cp "$SOURCE/vrf.skey" "$KEYS/haskell-vrf.skey"
 chmod 600 "$KEYS/haskell-vrf.skey"
 original=(--shelley-kes-key "$SOURCE/kes.skey" --shelley-vrf-key "$KEYS/haskell-vrf.skey"
   --shelley-operational-certificate "$SOURCE/opcert.cert")
-if [ "$SCENARIO" = fork-leios ]; then
+if "$leios"; then
   HS_PORT=$N2N_B start_haskell "$HS" "$RUN/producer.log" --shelley-kes-key "$KEYS/first/KES.skey" \
     --shelley-vrf-key "$KEYS/first/VRF.skey" --shelley-operational-certificate "$KEYS/first/op.cert" \
     --shelley-bls-key "$KEYS/first/BLS.skey"
@@ -218,6 +222,22 @@ else
   grep -q AllInputsAreSpent "$RUN/replay.txt"
 fi
 checkpoint Dijkstra 3 12 stable
+issuer_logs=("$RUN/yano.log")
+if [ "$SCENARIO" = fork-enroll ]; then
+  # The pool registered on chain at PV12 without loading its BLS signing key into Yano.
+  stop_tracked "$YANO_PID"
+  cp "$RUN/chainstate/IDENTITY" "$RUN/original-chain-id"
+  test ! -e "$RUN/chainstate-votes"
+  mv "$RUN/yano.log" "$RUN/before-enrollment.log"
+  issuer_logs=("$RUN/before-enrollment.log" "$RUN/yano.log")
+  start_dijkstra_relay "$RUN" "$HTTP_A" "$N2N_A" "$upstream" "${issuer[@]}" \
+    -Dyano.block-producer.bls-skey-file="$KEYS/BLS.skey"
+  wait_ready "$HTTP_A" 45
+  cmp "$RUN/original-chain-id" "$RUN/chainstate/IDENTITY"
+  test -f "$RUN/chainstate-votes/CURRENT"
+  cutoff=$(sed -nE 's/.*Leios voting journal excludes announcement slots through ([0-9]+)$/\1/p' "$RUN/yano.log")
+  test "$cutoff" -ge "$(jq -er .slot "$RUN/stable-block.json")"
+fi
 checkpoint Dijkstra 4 12 floors
 if [ "$SCENARIO" = fork-batch ]; then
   jq -e '.fees=="2000000"' "$RUN/stable-pots.json"
@@ -227,7 +247,7 @@ if [ "$SCENARIO" != sync ]; then
   first_slot=$((2 * $(jq -er .epochLength "$G/shelley-genesis.json")))
   # The same producer must issue on both sides of the on-chain transition.
   for node in receiver producer; do
-    grep -F '"ns":"ChainDB.AddBlockEvent.AddedToCurrentChain"' "$RUN/$node.log" |
+    grep -E '"ns":"ChainDB[.]AddBlockEvent[.](AddedToCurrentChain|SwitchedToAFork)"' "$RUN/$node.log" |
       jq -r '.data.newtip' > "$RUN/$node-adopted.txt"
   done
   awk -v hf="$first_slot" '
@@ -243,20 +263,20 @@ if [ "$SCENARIO" != sync ]; then
     }
     /Leios vote signed for slot/ {split($0, vote, "slot "); if (vote[2]+0<hf) exit 1}
     END {if (!conway || !dijkstra) exit 1}
-  ' "$RUN/receiver-adopted.txt" "$RUN/yano.log"
+  ' "$RUN/receiver-adopted.txt" "${issuer_logs[@]}"
   # Also prove propagation upstream after activation.
   awk -v hf="$first_slot" -F@ '$2>=hf' "$RUN/producer-adopted.txt" |
-    grep -Fxf <(sed -nE 's/.*Block #[0-9]+ produced: slot=([0-9]+), txs=[0-9]+, hash=([0-9a-f]+).*/\2@\1/p' "$RUN/yano.log")
+    grep -Fxf <(sed -nE 's/.*Block #[0-9]+ produced: slot=([0-9]+), txs=[0-9]+, hash=([0-9a-f]+).*/\2@\1/p' "${issuer_logs[@]}")
 fi
 amount=3998000000
-if [ "$SCENARIO" = fork-leios ]; then
+if "$leios"; then
   # Keep the first pool voting while Yano is the sole staked ranking issuer.
-  before_stop=$(wc -l < "$RUN/yano.log")
+  before_stop=$(awk 'END {print NR}' "${issuer_logs[@]}")
   stop_tracked "$PRODUCER"
   HS_PORT=$N2N_B start_haskell "$HS" "$RUN/voter.log" "${original[@]}" --shelley-bls-key "$KEYS/first/BLS.skey"
   PRODUCER=$HS_PID
   checkpoint Dijkstra 5 12 committee
-  after_stop=$(wc -l < "$RUN/yano.log")
+  after_stop=$(awk 'END {print NR}' "${issuer_logs[@]}")
   certificates=()
   witnesses=()
   amount=3997000000
@@ -303,7 +323,7 @@ if ! awk -v low="${before_stop:-0}" -v high="${after_stop:-0}" -v native_errors=
     pending==2 && /Header intersection found at: .*slot=[0-9]+, hash=.[0-9a-f]{64}./ { pending=0; print }
     / ERROR / || $0 ~ native_errors { bad=1; print }
     END { exit (bad || pending) }
-  ' "$RUN/yano.log" ||
+  ' "${issuer_logs[@]}" ||
     grep -E 'ExnLeios|InvalidBlock|ChainValidationFailure|CandidateTooSparse' "$RUN/receiver.log"; then
   echo "VERDICT: FAIL (node errors)"
   exit 1

@@ -389,10 +389,11 @@ public final class PeerSessionSupervisor implements AutoCloseable {
             return false;
         }
 
-        long lastActivity = Math.max(status.lastKeepAliveResponseAtMillis(),
-                Math.max(status.lastHeaderReceivedAtMillis(),
-                        Math.max(status.lastBodyReceivedAtMillis(), status.lastBodyAppliedAtMillis())));
-        return status.lastDisconnectAtMillis() >= lastActivity;
+        // The ledger can finish applying queued bodies after the socket closes. Only a new
+        // message from the peer can supersede the disconnect.
+        long lastMessage = Math.max(status.lastKeepAliveResponseAtMillis(),
+                Math.max(status.lastHeaderReceivedAtMillis(), status.lastBodyReceivedAtMillis()));
+        return status.lastDisconnectAtMillis() >= lastMessage;
     }
 
     private long ageSinceCreated(PeerSessionStatus status, long now) {
