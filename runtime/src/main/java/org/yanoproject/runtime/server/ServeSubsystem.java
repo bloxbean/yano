@@ -12,7 +12,6 @@ import com.bloxbean.cardano.yaci.core.storage.ChainState;
 import com.bloxbean.cardano.yaci.core.storage.ChainTip;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.slf4j.Logger;
-import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.p2p.connection.RelayConnectionInfo;
 import org.yanoproject.p2p.connection.RelayConnectionManager;
 import org.yanoproject.p2p.governor.PeerStoreEntry;
@@ -20,7 +19,6 @@ import org.yanoproject.p2p.peersharing.RelayPeerSharingProvider;
 import org.yanoproject.p2p.tx.diffusion.TxDiffusion;
 import org.yanoproject.runtime.chain.EndorserStore;
 import org.yanoproject.runtime.era.EraBoundary;
-import org.yanoproject.runtime.genesis.DijkstraGenesis;
 import org.yanoproject.runtime.handlers.YaciTxSubmissionHandler;
 import org.yanoproject.runtime.kernel.Subsystem;
 import org.yanoproject.runtime.kernel.SubsystemHealth;
@@ -165,11 +163,10 @@ public final class ServeSubsystem implements Subsystem {
     }
 
     /** Install only after checking genesis, storage and the validation engine, before opening the listener. */
-    public synchronized void configureLeios(DijkstraGenesis.Upgrade upgrade, LongUnaryOperator slotToUnixTime) {
+    public synchronized void configureLeios(ProtocolParamUpdate upgrade, LongUnaryOperator slotToUnixTime) {
         if (running.get()) throw new IllegalStateException("Configure Leios before server startup");
         this.slotToUnixTime = Objects.requireNonNull(slotToUnixTime);
-        leios = !appOnly && upgrade.dijkstraProfile(protocolMagic) != DijkstraProfile.DIJKSTRA_11_2
-                ? upgrade.parameters() : null;
+        leios = appOnly ? null : upgrade;
     }
 
     static VersionTable supportedVersions(long magic, int peerSharing, boolean app) {

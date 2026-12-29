@@ -394,7 +394,7 @@ public final class RawTransaction {
 
     /** Parser state. */
     private static final class Builder {
-        /** The era the transaction is read in: its decoder ({@link HaskellPolicy#CONWAY}) and CCL's views. */
+        /** The era the transaction is read in: its decoder ({@link HaskellPolicy#INSTANCE}) and CCL's views. */
         private static final Era ERA = Era.Conway;
 
         private final byte[] txCbor;
@@ -437,7 +437,7 @@ public final class RawTransaction {
                 throw new TxDecodingException("empty transaction bytes");
             }
             tx = RawTx.of(txCbor);
-            HaskellPolicy.CONWAY.walk(tx);
+            HaskellPolicy.INSTANCE.walk(tx);
             readBody();
             readWitnessSet();
             tx.auxData(ERA).ifPresent(auxData -> auxData.scripts()

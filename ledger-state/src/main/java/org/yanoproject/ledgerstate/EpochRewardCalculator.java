@@ -6,7 +6,6 @@ import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.account.LedgerStateProvider;
 import org.yanoproject.api.account.RewardType;
 import org.yanoproject.api.era.EraProvider;
-import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.api.archive.EpochArchiveStagingSink;
 import com.bloxbean.cardano.yaci.core.model.Era;
 import org.cardanofoundation.rewards.calculation.DijkstraPoolRewards;
@@ -991,8 +990,6 @@ public class EpochRewardCalculator {
     }
 
     static DijkstraPoolRewards dijkstraRewards(EpochParamProvider params, int epoch, DefaultAccountStateStore store) {
-        // The historical 11.2 Dijkstra ledger still uses Shelley.RUPD.
-        if (store != null && store.dijkstraProfile() == DijkstraProfile.DIJKSTRA_11_2) return null;
 
         // At the fork, previous parameters gain the Dijkstra extension but retain PV11.
         // CF uses that original major to apply the leverage cap before the cost and margin floors.

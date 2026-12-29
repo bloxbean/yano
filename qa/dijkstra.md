@@ -13,6 +13,12 @@ for independent rule execution. These are distinct checks.
 
 ## Node 12.0.1
 
+Yano now uses a single Dijkstra ruleset. W49, W49a, W51 and the 11.2 testnet
+are historical fixtures. Instructions for those networks below describe the
+original builds. Current distributions omit both temporary profiles. Use the
+governance fork harness and `devnet-dijkstra` for release qualification.
+
+
 Use [12.0.1](https://github.com/IntersectMBO/cardano-node/releases/tag/12.0.1)
 and [ledger 89d02d31](https://github.com/IntersectMBO/cardano-ledger/tree/89d02d31f78cb8116866d10683f08e78c8d40e59)
 for new testnet checks. Historical runs below retain their original pins.

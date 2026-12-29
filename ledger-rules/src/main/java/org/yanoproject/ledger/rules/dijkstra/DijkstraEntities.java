@@ -111,7 +111,6 @@ final class DijkstraEntities implements CertificateContext {
         var currentMissing = new TreeMap<String, String>();
         var amountMismatch = new TreeMap<String, String>();
         // cardano-ledger df89a0763f, nonZeroWithdrawalsThatDoNotDrainAccounts.
-        boolean allowZero = env.dijkstraProfile().supportsNode11_3Rules();
         boolean legacyParent = legacy && !child;
         for (var item : body.withdrawals()) {
             byte[] address = item.rewardAccount();
@@ -129,7 +128,7 @@ final class DijkstraEntities implements CertificateContext {
             }
             if (wrongNetwork(address) || current.isEmpty()) {
                 currentMissing.put(HexUtil.encodeHexString(address), "Coin " + item.coin());
-            } else if (legacyParent && (!allowZero || item.coin().signum() != 0)
+            } else if (legacyParent && item.coin().signum() != 0
                     && !item.coin().equals(current.get().rewardBalance())) {
                 amountMismatch.put(HexUtil.encodeHexString(address),
                         "Coin " + item.coin() + " expected Coin " + current.get().rewardBalance());
@@ -142,8 +141,7 @@ final class DijkstraEntities implements CertificateContext {
         if (!child) report(false, "WithdrawalAmountsExceedingOriginalBalance", excess, failures);
         if (child || failures.isEmpty()) {
             report(child, "WithdrawalAccountsMissing", currentMissing, failures);
-            report(child, allowZero ? "WithdrawalPositiveNonDrainingAmountsInLegacyMode"
-                    : "WithdrawalAmountsInexactInLegacyMode", amountMismatch, failures);
+            report(child, "WithdrawalPositiveNonDrainingAmountsInLegacyMode", amountMismatch, failures);
         }
     }
 

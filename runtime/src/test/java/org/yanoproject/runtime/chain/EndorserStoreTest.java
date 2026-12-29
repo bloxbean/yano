@@ -872,7 +872,7 @@ class EndorserStoreTest {
             seedParent(db);
             apply(db);
             var server = new ServeSubsystem(port, 164, db, admission, false, LoggerFactory.getLogger(getClass()));
-            server.configureLeios(DijkstraGenesis.read(Path.of(getClass()
+            server.configureLeios(DijkstraGenesis.load(Path.of(getClass()
                     .getResource("/dijkstra/musashi-w49a-genesis.json").toURI()).toString(), null),
                     slot -> Instant.now().getEpochSecond() - 10);
             try {

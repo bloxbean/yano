@@ -6,7 +6,6 @@ import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.junit.jupiter.api.Test;
-import org.yanoproject.api.util.DijkstraProfile;
 
 import java.math.BigInteger;
 import java.util.List;
@@ -73,16 +72,14 @@ class WitnessDecodingTest {
     }
 
     @Test
-    void dijkstraJoinsNativeKeyHashChunksAndHashesTheOriginalEncoding() {
+    void dijkstraRejectsChunkedNativeKeysEvenWhenTheRawReaderCanHashThem() {
         // Musashi 18,049, transaction 914 uses chunked hashes in auxiliary native scripts.
         String key = "82005f4e" + KEY.substring(0, 28) + "4e" + KEY.substring(28) + "ff";
         String nested = "820181" + key;
         String body = "a3008001800200";
         for (String suffix : List.of("a10181" + nested + "f6f5", "a082a081" + nested + "f5")) {
             var tx = RawTx.of(HexUtil.decodeHexString("84" + body + suffix));
-            assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx, DijkstraProfile.W49))
-                    .doesNotThrowAnyException();
-            assertThatThrownBy(() -> HaskellPolicy.checkDijkstraTransaction(tx, DijkstraProfile.CURRENT))
+            assertThatThrownBy(() -> HaskellPolicy.checkDijkstraTransaction(tx))
                     .isInstanceOf(TxDecodingException.class).hasMessageContaining("indefinite-length byte string");
         }
         byte[] ref = HexUtil.decodeHexString("8200" + nested);
@@ -139,7 +136,7 @@ class WitnessDecodingTest {
     }
 
     private static void validate(String hex) {
-        HaskellPolicy.CONWAY.walk(FieldType.OPTIONAL_AUXILIARY_DATA, StrictCbor.span(HexUtil.decodeHexString(hex)));
+        HaskellPolicy.INSTANCE.walk(FieldType.OPTIONAL_AUXILIARY_DATA, StrictCbor.span(HexUtil.decodeHexString(hex)));
     }
 
     private static void assertDecodingFailure(String hex, String message) {
@@ -155,11 +152,11 @@ class WitnessDecodingTest {
         // Conway's policy refuses it alone and nested in all, any and at-least, at any depth
         for (String script : List.of(guard, "820181" + guard, "820281" + guard, "83030181" + guard,
                 "820181" + "820181" + "820281" + guard)) {
-            assertThatThrownBy(() -> HaskellPolicy.CONWAY.walk(FieldType.NATIVE_SCRIPT,
+            assertThatThrownBy(() -> HaskellPolicy.INSTANCE.walk(FieldType.NATIVE_SCRIPT,
                     StrictCbor.span(HexUtil.decodeHexString(script)))).as(script)
                     .isInstanceOf(TxDecodingException.class).hasMessageContaining("type 6");
         }
-        assertThatThrownBy(() -> HaskellPolicy.CONWAY.walk(FieldType.SCRIPT_REF,
+        assertThatThrownBy(() -> HaskellPolicy.INSTANCE.walk(FieldType.SCRIPT_REF,
                 StrictCbor.span(HexUtil.decodeHexString(scriptRef))))
                 .isInstanceOf(TxDecodingException.class).hasMessageContaining("type 6");
         // in a transaction's witness set, its auxiliary data (both forms), and an output's reference script
@@ -177,7 +174,7 @@ class WitnessDecodingTest {
         assertThatCode(() -> script(guard)).doesNotThrowAnyException();
         assertThat(RawScript.fromScriptRef(HexUtil.decodeHexString(scriptRef)).hash()).hasSize(28);
         // types 0 to 5 are unchanged
-        assertThatCode(() -> HaskellPolicy.CONWAY.walk(FieldType.NATIVE_SCRIPT,
+        assertThatCode(() -> HaskellPolicy.INSTANCE.walk(FieldType.NATIVE_SCRIPT,
                 StrictCbor.span(HexUtil.decodeHexString("820181" + "8200581c" + KEY)))).doesNotThrowAnyException();
         assertThatCode(() -> RawTransaction.parse(HexUtil.decodeHexString("84" + body + "a1" + "0181" + "8200581c"
                 + KEY + "f5f6"), null)).doesNotThrowAnyException();

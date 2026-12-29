@@ -8,7 +8,6 @@ import com.bloxbean.cardano.client.crypto.config.CryptoConfiguration;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import org.yanoproject.api.model.ReferenceScriptParams;
-import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledger.rules.fixtures.tx.TestKey;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
@@ -344,7 +343,7 @@ class JavaEngineFactoriesTest {
         var wire = HexFormat.of().parseHex("83" + body + witness(body) + "f6");
         assertMempool(base, wire, "ENGINE.EraNotSupported");
         var engine = new JavaLedgerValidationEngine(null);
-        engine.enableDijkstraAdmission(DijkstraProfile.W49);
+        engine.enableDijkstraAdmission();
         for (var origin : List.of(TxValidationRequest.Origin.PEER, TxValidationRequest.Origin.LOCAL)) {
             var request = new TxValidationRequest(wire, base, MutationWorld.env(12),
                     TxValidationRequest.Rule.MEMPOOL, origin, null);
@@ -784,7 +783,7 @@ class JavaEngineFactoriesTest {
         var after = OverlayLedgerView.over(base).apply(valid.effects());
         assertThat(after.account(account).require("account").rewardBalance()).isEqualTo(expectedBalance);
 
-        engine.enableDijkstraAdmission(DijkstraProfile.CURRENT);
+        engine.enableDijkstraAdmission();
         var wire = HexFormat.of().parseHex("83" + signed + "f6");
         for (var origin : List.of(TxValidationRequest.Origin.LOCAL, TxValidationRequest.Origin.PEER)) {
             var admission = new TxValidationRequest(wire, base, env, TxValidationRequest.Rule.MEMPOOL, origin, null);
@@ -797,15 +796,6 @@ class JavaEngineFactoriesTest {
         assertThat(engine.validate(candidate)).isInstanceOf(TxValidationOutcome.Valid.class);
         assertThat(engine.validate(new TxValidationRequest(bytes, base, env, candidate.rule(),
                 candidate.origin(), null)).isValid()).isFalse();
-        for (var historical : List.of(DijkstraProfile.W49, DijkstraProfile.DIJKSTRA_11_2)) {
-            var request = TxValidationRequest.dijkstraSync(bytes, base, env.withDijkstraProfile(historical));
-            var replay = engine.validate(request);
-            if (expectedBalance == 0) {
-                assertThat(replay).isInstanceOf(TxValidationOutcome.Valid.class);
-            } else {
-                assertThat(EngineTestSupport.names(replay)).containsExactly("ENTITIES.WithdrawalAmountsInexactInLegacyMode");
-            }
-        }
     }
 
     @Test

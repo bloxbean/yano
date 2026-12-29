@@ -7,7 +7,6 @@ import com.bloxbean.cardano.client.transaction.raw.FieldType;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.junit.jupiter.api.Test;
-import org.yanoproject.api.util.DijkstraProfile;
 
 import java.util.function.Consumer;
 
@@ -50,14 +49,14 @@ class HaskellPolicyTest {
 
     private static void bothReject(byte[] tx, String walkReason) {
         assertThat(rejects(raw -> RawTransaction.parse(raw, null), tx)).as("the reader").isTrue();
-        assertThatThrownBy(() -> RawTx.walk(tx, Era.Conway, HaskellPolicy.CONWAY))
+        assertThatThrownBy(() -> RawTx.walk(tx, Era.Conway, HaskellPolicy.INSTANCE))
                 .isInstanceOf(TxDecodingException.class).hasMessageContaining(walkReason);
     }
 
     private static void bothAccept(String body, String witnesses) {
         byte[] tx = tx(body, witnesses);
         assertThatCode(() -> RawTransaction.parse(tx, null)).doesNotThrowAnyException();
-        assertThatCode(() -> RawTx.walk(tx, Era.Conway, HaskellPolicy.CONWAY)).doesNotThrowAnyException();
+        assertThatCode(() -> RawTx.walk(tx, Era.Conway, HaskellPolicy.INSTANCE)).doesNotThrowAnyException();
     }
 
     @Test
@@ -175,12 +174,6 @@ class HaskellPolicyTest {
                 "a3" + INPUTS + "0181" + output + FEE}) {
             var tx = RawTx.of(HexUtil.decodeHexString("84" + body + "a0f6f5"));
             assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx)).doesNotThrowAnyException();
-            assertThatCode(() -> HaskellPolicy.checkDijkstraTransaction(tx, DijkstraProfile.CURRENT))
-                    .doesNotThrowAnyException();
-            for (var profile : new DijkstraProfile[]{DijkstraProfile.W49, DijkstraProfile.DIJKSTRA_11_2, DijkstraProfile.W51}) {
-                assertThatThrownBy(() -> HaskellPolicy.checkDijkstraTransaction(tx, profile))
-                        .hasMessageContaining("too big to compact");
-            }
         }
     }
 
@@ -225,7 +218,7 @@ class HaskellPolicyTest {
     void aTransactionWithoutItsValidityFlagIsValid() {
         for (String aux : new String[]{"f6", "a0", "d90103a0"}) {
             byte[] tx = HexUtil.decodeHexString("83" + BODY + "a0" + aux);
-            assertThatCode(() -> RawTx.walk(tx, Era.Conway, HaskellPolicy.CONWAY)).doesNotThrowAnyException();
+            assertThatCode(() -> RawTx.walk(tx, Era.Conway, HaskellPolicy.INSTANCE)).doesNotThrowAnyException();
             RawTransaction raw = RawTransaction.parse(tx, null);
             assertThat(raw.isValid()).isTrue();
             assertThat(raw.size()).isEqualTo(tx.length);
@@ -258,7 +251,7 @@ class HaskellPolicyTest {
     }
 
     private static void certificate(String certificate) {
-        HaskellPolicy.CONWAY.walk(CertKind.RECORD, StrictCbor.span(HexUtil.decodeHexString(certificate)));
+        HaskellPolicy.INSTANCE.walk(CertKind.RECORD, StrictCbor.span(HexUtil.decodeHexString(certificate)));
     }
 
     @Test
@@ -514,9 +507,9 @@ class HaskellPolicyTest {
     void aConwayTransactionDecodesAtItsEraVersionWhereAuxDataIsDefinite() {
         CborSpan definite = StrictCbor.span(HexUtil.decodeHexString("82" + "a0" + "80"));
         CborSpan indefinite = StrictCbor.span(HexUtil.decodeHexString("9f" + "a0" + "80" + "ff"));
-        assertThatCode(() -> HaskellPolicy.CONWAY.walk(FieldType.OPTIONAL_AUXILIARY_DATA, definite))
+        assertThatCode(() -> HaskellPolicy.INSTANCE.walk(FieldType.OPTIONAL_AUXILIARY_DATA, definite))
                 .doesNotThrowAnyException();
-        assertThatThrownBy(() -> HaskellPolicy.CONWAY.walk(FieldType.OPTIONAL_AUXILIARY_DATA, indefinite))
+        assertThatThrownBy(() -> HaskellPolicy.INSTANCE.walk(FieldType.OPTIONAL_AUXILIARY_DATA, indefinite))
                 .isInstanceOf(TxDecodingException.class).hasMessageContaining("auxiliary data [metadata, scripts]");
 
         byte[] tx = HexUtil.decodeHexString("84" + BODY + "a0" + "f5" + "9f" + "a0" + "80" + "ff");

@@ -222,7 +222,6 @@ class EpochParamTrackerTest {
         assertThat(enacted.leiosCommitteeSize()).isEqualTo(900);
         assertThat(enacted.maxEndorserBlockExSteps()).isEqualTo(200000000000L);
         assertThat(enacted.refInputsCostPerMultiAssetByte()).isEqualTo(BigInteger.ONE);
-        assertThat(enacted.refInputsCostPerMultiAssetPolicy()).isNull();
         var after = updated.getResolvedParams(6);
         assertThat(after.getMaxPledgeLeverage()).isEmpty();
         assertThat(after.getPerasBootstrapRound()).isEmpty();

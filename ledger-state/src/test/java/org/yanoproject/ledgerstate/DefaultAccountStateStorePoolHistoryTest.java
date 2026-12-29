@@ -14,7 +14,6 @@ import org.yanoproject.api.ChainBlockReader;
 import org.yanoproject.api.era.EraProvider;
 import org.yanoproject.api.util.EpochSlotCalc;
 import org.yanoproject.api.events.BlockAppliedEvent;
-import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -106,7 +105,7 @@ class DefaultAccountStateStorePoolHistoryTest {
     }
 
     @Test
-    void dijkstraRegistrationMovesIntoTheMarkBeforeOrAfterSnapAccordingToTheGenesis() throws Exception {
+    void dijkstraRegistrationEntersTheMarkAfterThePendingUpdateIsAdopted() throws Exception {
         try (var rocks = TestRocksDBHelper.create(tempDir)) {
             var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(), LoggerFactory.getLogger(getClass()), true);
             store.setEraProvider(new EraProvider() {
@@ -119,13 +118,10 @@ class DefaultAccountStateStorePoolHistoryTest {
             assertThat(store.getPoolParams(POOL_HASH, 49).orElseThrow().vrfKeyHash()).isEqualTo(FIRST_VRF);
             assertThat(store.getPoolParams(POOL_HASH, 50).orElseThrow().vrfKeyHash()).isEqualTo(SECOND_VRF);
 
-            store.setDijkstraProfile(DijkstraProfile.DIJKSTRA_11_2);
-            assertThat(store.getPoolParams(POOL_HASH, 48).orElseThrow().vrfKeyHash()).isEqualTo(FIRST_VRF);
-            assertThat(store.getPoolParams(POOL_HASH, 49).orElseThrow().vrfKeyHash()).isEqualTo(SECOND_VRF);
             // The pending pair still reserves its key and cannot release the active pair mid-epoch.
             assertThatThrownBy(() -> applyDijkstra(store, 3, 47, registration("33".repeat(28), FIRST_VRF, null)))
                     .hasRootCauseMessage("Pool key already registered by another pool");
-            applyDijkstra(store, 4, 48, registration("33".repeat(28), FIRST_VRF, null));
+            applyDijkstra(store, 4, 49, registration("33".repeat(28), FIRST_VRF, null));
         }
     }
 

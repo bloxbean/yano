@@ -364,7 +364,6 @@ public class ProtocolParamsMapper {
                 longValue(root, "perasBootstrapRound", "peras_bootstrap_round"),
                 dijkstraRatio(root, "perasQuorumThresholdSafetyMargin", "peras_quorum_threshold_safety_margin"),
                 bigIntegerValue(root, "refInputsCostPerMultiAssetByte", "ref_inputs_cost_per_multi_asset_byte"),
-                bigIntegerValue(root, "refInputsCostPerMultiAssetPolicy", "ref_inputs_cost_per_multi_asset_policy"),
                 bigIntegerValue(root, "refInputsCostPerDatumByte", "ref_inputs_cost_per_datum_byte"));
     }
 

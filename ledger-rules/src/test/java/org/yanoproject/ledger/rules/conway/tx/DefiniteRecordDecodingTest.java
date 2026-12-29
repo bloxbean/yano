@@ -6,7 +6,6 @@ import com.bloxbean.cardano.client.transaction.raw.TxBodyField;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.junit.jupiter.api.Test;
 
-
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -36,7 +35,7 @@ class DefiniteRecordDecodingTest {
     }
 
     private static void auxData(CborSpan auxData) {
-        HaskellPolicy.CONWAY.walk(FieldType.OPTIONAL_AUXILIARY_DATA, auxData);
+        HaskellPolicy.INSTANCE.walk(FieldType.OPTIONAL_AUXILIARY_DATA, auxData);
     }
 
     private static void decodes(Runnable read) {
@@ -61,7 +60,7 @@ class DefiniteRecordDecodingTest {
     }
 
     private static void proposal(String procedure) {
-        HaskellPolicy.CONWAY.walk(TxBodyField.PROPOSAL_PROCEDURES.spec().record(), span(procedure));
+        HaskellPolicy.INSTANCE.walk(TxBodyField.PROPOSAL_PROCEDURES.spec().record(), span(procedure));
     }
 
     private static void action(String action) {
@@ -69,22 +68,22 @@ class DefiniteRecordDecodingTest {
     }
 
     private static void update(String update) {
-        HaskellPolicy.CONWAY.walk(FieldType.PROTOCOL_PARAM_UPDATE, span(update));
+        HaskellPolicy.INSTANCE.walk(FieldType.PROTOCOL_PARAM_UPDATE, span(update));
     }
 
     private static void output(String output) {
-        HaskellPolicy.CONWAY.walk(FieldType.TRANSACTION_OUTPUT, span(output));
+        HaskellPolicy.INSTANCE.walk(FieldType.TRANSACTION_OUTPUT, span(output));
     }
 
     private static void value(String value) {
-        HaskellPolicy.CONWAY.walk(FieldType.VALUE, span(value));
+        HaskellPolicy.INSTANCE.walk(FieldType.VALUE, span(value));
     }
 
     @Test
     void anAnchorIsARecD() {
         // RecD Anchor (BaseTypes.hs:995-1003)
-        decodes(() -> HaskellPolicy.CONWAY.walk(FieldType.ANCHOR, span(ANCHOR)));
-        refuses(() -> HaskellPolicy.CONWAY.walk(FieldType.ANCHOR, span(INDEFINITE_ANCHOR)));
+        decodes(() -> HaskellPolicy.INSTANCE.walk(FieldType.ANCHOR, span(ANCHOR)));
+        refuses(() -> HaskellPolicy.INSTANCE.walk(FieldType.ANCHOR, span(INDEFINITE_ANCHOR)));
     }
 
     @Test
