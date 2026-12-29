@@ -35,6 +35,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1367,6 +1368,44 @@ class PipelineDataListenerHealthTest {
         } finally {
             processor.close();
             propagatingBus.close();
+        }
+    }
+
+    @Test
+    void leiosRollbackKeepsRangeReservedUntilCompletionOrDisconnect() throws Exception {
+        var fetching = new Semaphore(0);
+        var peer = new MockPeerClient() {
+            @Override public void fetch(Point from, Point to) {
+                fetching.release();
+            }
+        };
+        var bodies = new BodyFetchManager(peer, chainState, new SimpleEventBus(), 1, 5, 100, 1000);
+        var pipeline = new PipelineDataListener(new HeaderSyncManager(peer, chainState), bodies,
+                new NoopCallbacks(), peerHealth, null, 0, chainState);
+        assertNotNull(pipeline.leiosParentLookup());
+        var point = new Point(39, "aa".repeat(32));
+        chainState.storeBlock(hexToBytes(point.getHash()), 22L, 39L, new byte[]{0});
+        pipeline.onRollback(point);
+        assertFalse(bodies.getStatus().batchInProgress);
+
+        try {
+            bodies.start();
+            for (Runnable terminal : List.<Runnable>of(pipeline::batchDone,
+                    () -> pipeline.noBlockFound(point, point), pipeline::onDisconnect)) {
+                chainState.storeBlockHeader(hexToBytes("bb".repeat(32)), 23L, 41L, new byte[]{1});
+                bodies.resume();
+                assertTrue(fetching.tryAcquire(3, TimeUnit.SECONDS));
+                pipeline.batchStarted();
+                pipeline.onRollback(point);
+                bodies.resume();
+                assertTrue(bodies.getStatus().batchInProgress);
+                assertTrue(peerHealth.snapshot(System.currentTimeMillis()).bodyFetchInProgress());
+                terminal.run();
+                assertFalse(bodies.getStatus().batchInProgress);
+                assertFalse(peerHealth.snapshot(System.currentTimeMillis()).bodyFetchInProgress());
+            }
+        } finally {
+            bodies.stop();
         }
     }
 

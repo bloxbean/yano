@@ -515,10 +515,10 @@ public class PipelineDataListener implements BlockChainDataListener {
         try {
             lastAdmittedTransitionEpoch.set(-1);
             Runnable work = () -> {
-                if (peerHealth != null) {
+                if (peerHealth != null && !completionRegistered) {
                     peerHealth.markBodyFetchCompleted();
                 }
-                bodyFetchManager.onRollback(point);
+                bodyFetchManager.onRollback(point, completionRegistered);
                 if (availability != null) {
                     if (point.getHash() == null) throw new IllegalStateException("Lost Dijkstra bootstrap point");
                     availability.rollbackTo(point);

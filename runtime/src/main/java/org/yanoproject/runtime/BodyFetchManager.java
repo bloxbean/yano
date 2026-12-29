@@ -1293,15 +1293,23 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
 
     @Override
     public void onRollback(Point point) {
+        onRollback(point, false);
+    }
+
+    void onRollback(Point point, boolean leiosDelivery) {
         log.info("🔄 Rollback detected to point: {}", point);
         paused.set(true);
         // Store the rollback point to prevent storing stale blocks
         lastRollbackPoint = point;
-        // Reset any in-progress batch
-        batchInProgress = false;
-        currentBatchFrom = null;
-        currentBatchTo = null;
-        currentBatchSize = 0;
+        // Yaci's Leios delivery retires the connection when rolling back an active range.
+        // Only batchDone, noBlockFound or disconnect can release that range. The socket
+        // may still report running until the rollback callback returns.
+        if (!leiosDelivery) {
+            batchInProgress = false;
+            currentBatchFrom = null;
+            currentBatchTo = null;
+            currentBatchSize = 0;
+        }
         clearEpochBoundaryFence();
         consecutiveStaleBlocks.set(0);
         resetAppliedBodySlotAfterRollback(point);
