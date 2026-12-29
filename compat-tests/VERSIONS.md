@@ -8,21 +8,19 @@ snapshot no dApp author has.
 
 | Stack | Artifact | Version | Where pinned |
 | --- | --- | --- | --- |
-| CCL | `com.bloxbean.cardano:cardano-client-lib` | `0.8.0-pre5` | `ccl/build.gradle` (`cclVersion`) |
-| CCL | `com.bloxbean.cardano:cardano-client-backend-blockfrost` | `0.8.0-pre5` | same |
+| CCL | `com.bloxbean.cardano:cardano-client-lib` | `0.8.0-pre9` | `ccl/build.gradle` (`cclVersion`) |
+| CCL | `com.bloxbean.cardano:cardano-client-backend-blockfrost` | `0.8.0-pre9` | same |
 | MeshJS | `@meshsdk/core`, `@meshsdk/core-csl` | `1.9.1` | `mesh/package.json` + lockfile |
 | Evolution | `@evolution-sdk/lucid` | `2.0.1` | `evolution/package.json` + lockfile |
-| BLS contract | `org.julclang:julc-*` | `0.1.0-pre17` | `contracts/bls/build.gradle` |
+| BLS contract | `org.julclang:julc-*` | `0.1.0-pre24` | `contracts/bls/build.gradle` |
 
 Notes:
 
-- The repo catalog currently carries `cardano-client-lib = 0.8.0-pre5-dev1`. The
-  trailing `-dev1` is a snapshot Yano compiles against; this suite deliberately uses
-  the released `0.8.0-pre5`.
+- CCL and JuLC use the same published versions as the node in this run. Their
+  independent pins let the suite continue to test released artifacts during development.
 - Both npm lockfiles are committed. Without them "SDK compatibility" would mean
   something different on every run as transitive dependencies drift.
-- Java toolchain is 25, matching the repo. `contracts/bls` requires it regardless:
-  julc `0.1.0-pre17` is Java-25-only.
+- The CCL probes and the BLS validator build use Java 25.
 
 ## Bumping a version
 
