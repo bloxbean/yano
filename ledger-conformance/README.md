@@ -10,6 +10,23 @@ every engine, and `scalus-bridge` itself depends on `ledger-rules`.
 For PV12, see the [Dijkstra Haskell export and review procedure](docs/dijkstra-imp.md)
 and [per-step W49 replay](docs/dijkstra-imp-results.md).
 
+## Current corpus pins
+
+The [pins](node-diversity/corpora.env) select two different sets of ledger cases.
+[Amaru v10.11.20261224](https://github.com/pragma-org/amaru/releases/tag/v10.11.20261224)
+has 419 transactions. CI checks 19 at PV9, 394 at PV10, 5 at PV11 and 1 at PV12.
+The Java engines send PV12 transactions to the Dijkstra follower. Case `00424` checks
+withdrawal without DRep delegation. Keep running the Dijkstra Imp tests for broader coverage.
+
+The [Pragma report](https://github.com/pragma-org/node-diversity-conformance/tree/03e2ce3a189f702796518987c33a61c91f1c03f5/scenarios/ledger-rules)
+uses its own 408 Conway fixtures. Its CBOR report covers the 50,644 Conway samples
+at [a5ce5c28](https://github.com/r2rationality/cardano-cbor-dataset/tree/a5ce5c28c8933ba85233d4989c0e3fe51a1d9d17/dataset/conway).
+It does not score Dijkstra CBOR. The [rejection baseline](src/test/resources/org/yanoproject/ledger/conformance/diversity/cbor/decoding-baseline.txt)
+lists the 65 known valid-sample differences. All invalid samples must be rejected.
+
+When updating the pins, fetch into a fresh directory and run both suites. Compare the
+per-version counts and the report with the previous results before changing the baseline.
+
 ## Artifact
 
 Not published: test sources only. The build removes its publication, and it is excluded from the Central
@@ -51,6 +68,7 @@ Data and scripts:
 ./gradlew :ledger-conformance:conformanceReport -PamaruScenariosDir=<dir>
 ledger-conformance/node-diversity/fetch-corpora.sh <dir>
 ./gradlew :ledger-conformance:nodeDiversityReports -PnodeDiversityCorpora=<dir>
+ledger-conformance/node-diversity/score-reports.sh ledger-conformance/build/node-diversity <dir>/node-diversity-conformance
 ```
 
 Other switches (`-Pconformance.strict=false`, `-PblueprintVectors=<dir>`, `-PengineBenchmark=true`) are
