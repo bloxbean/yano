@@ -61,6 +61,9 @@ class YanoDijkstraTest {
                     state.getUtxo(HexUtil.encodeHexString(childId), 0).orElseThrow().lovelace());
             assertTrue(state.getUtxo(parentInput.txHash(), parentInput.index()).isEmpty());
             assertTrue(state.getUtxo(childInput.txHash(), childInput.index()).isEmpty());
+            // Outputs can become visible before the mempool publishes the committed block.
+            // While the batch is still pending, submitting it again is an idempotent duplicate.
+            kit.await().until(() -> kit.queries().status().getMempoolSize() == 0, "confirmed batch to leave the mempool");
             var replay = assertThrows(TransactionValidationException.class, () -> kit.transactions().submit(bytes));
             assertTrue(replay.getErrors().stream().anyMatch(error -> "AllInputsAreSpent".equals(error.rule())));
         }
