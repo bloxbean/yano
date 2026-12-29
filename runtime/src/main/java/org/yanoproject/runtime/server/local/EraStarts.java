@@ -16,6 +16,9 @@ import java.util.Map;
  * any other network the recorded starts are used; a missing one is taken only when the recorded starts around it
  * are equal (the eras between are then zero-length, as on a devnet that starts in Conway); otherwise it is an error,
  * never a guess.
+ * <p>
+ * Dijkstra starts at the epoch boundary before its recorded block: Yano enters it only by applying the fork's boundary
+ * itself, and the first block usually comes some slots later.
  */
 final class EraStarts {
     private static final long MAINNET = 764824073;
@@ -37,12 +40,15 @@ final class EraStarts {
     /**
      * @param protocolMagic the network
      * @param recorded      the era starts the node recorded
-     * @param tipSlot       the ledger tip's slot, or -1 for an empty chain
-     * @return the start of each era from Byron to the latest recorded one
+     * @param tipSlot       the ledger tip's slot, or -1 for an empty chain; an era recorded after it is left out
+     * @param epochLength   slots per epoch from Shelley on
+     * @return the start of each era from Byron to the tip's
      * @throws IllegalStateException when the chain has blocks but no era is recorded, or a start cannot be told
      */
-    static Map<Era, Long> resolve(long protocolMagic, Map<Era, Long> recorded, long tipSlot) {
-        Era current = recorded.keySet().stream().max(Comparator.naturalOrder()).orElse(null);
+    static Map<Era, Long> resolve(long protocolMagic, Map<Era, Long> recorded, long tipSlot, long epochLength) {
+        Era current = recorded.keySet().stream()
+                .filter(era -> recorded.get(era) <= Math.max(tipSlot, 0))
+                .max(Comparator.naturalOrder()).orElse(null);
         if (current == null) {
             if (tipSlot > 0) {
                 throw new IllegalStateException("no era start is recorded for a chain at slot " + tipSlot);
@@ -62,6 +68,8 @@ final class EraStarts {
             }
             starts.put(era, start);
         }
+        starts.computeIfPresent(Era.Dijkstra,
+                (era, firstBlock) -> firstBlock - (firstBlock - starts.get(Era.Conway)) % epochLength);
         return starts;
     }
 

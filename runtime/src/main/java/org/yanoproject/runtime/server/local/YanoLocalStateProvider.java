@@ -56,8 +56,8 @@ public final class YanoLocalStateProvider implements LocalStateProvider {
     static final int MAX_SESSIONS = 16;
 
     /**
-     * What a snapshot answers from besides the canonical state; each supplier is read when a query needs it, since
-     * the genesis and the stores are loaded after the provider is built.
+     * What a snapshot answers from besides the canonical state; each supplier is read at acquire or when a
+     * query needs it, since the genesis and the stores are loaded after the provider is built.
      *
      * @param protocolMagic the network's protocol magic
      * @param systemStart   the chain's system start
@@ -133,7 +133,7 @@ public final class YanoLocalStateProvider implements LocalStateProvider {
                 return failure(MsgFailure.Reason.ACQUIRE_FAILURE_POINT_TOO_OLD);
             }
             AcquireResult result = new AcquireResult.Acquired(new YanoLedgerSnapshot(snapshot, point, blockNo,
-                    PParamsMapper.toLedger(tracked), sources, () -> release(snapshot)));
+                    PParamsMapper.toLedger(tracked), sources.eraBounds().get(), sources, () -> release(snapshot)));
             handedOver = true;
             return result;
         } finally {

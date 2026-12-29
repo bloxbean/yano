@@ -50,7 +50,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class YanoLocalStateProviderTest {
-    private static final long PREVIEW = 2;
+    private static final long DEVNET = 42;
     private static final long EPOCH_LENGTH = 100;
     private static final String TX = "ab".repeat(32);
     private static final String POLICY = "cd".repeat(28);
@@ -64,6 +64,7 @@ class YanoLocalStateProviderTest {
     private final AtomicBoolean asyncUtxoApply = new AtomicBoolean();
     private final List<Integer> paramEpochs = new ArrayList<>();
     private final Map<Integer, ProtocolParamUpdate> tracked = new ConcurrentHashMap<>();
+    private final Map<Era, Long> eraStarts = new ConcurrentHashMap<>(Map.of(Era.Conway, 0L));
     private DirectRocksDBChainState rocks;
     private DefaultUtxoStore utxos;
     private CanonicalStateGate gate;
@@ -91,10 +92,9 @@ class YanoLocalStateProviderTest {
         Arrays.fill(enterprise, 1, 29, (byte) 7);
         address = AddressUtil.bytesToAddress(enterprise);
 
-        sources = new YanoLocalStateProvider.Sources(PREVIEW,
+        sources = new YanoLocalStateProvider.Sources(DEVNET,
                 () -> Instant.parse("2022-10-25T00:00:00Z"),
-                () -> new EraBoundsInput(4320, 20000, 432, 86400, 1000, 432, 0.05,
-                        Map.of(Era.Alonzo, 0L, Era.Babbage, 259200L, Era.Conway, 55814400L)),
+                () -> new EraBoundsInput(4320, 20000, 432, 86400, 1000, 432, 0.05, eraStarts),
                 epoch -> {
                     paramEpochs.add(epoch);
                     return tracked.get(epoch);
@@ -154,7 +154,7 @@ class YanoLocalStateProviderTest {
         CanonicalSnapshot canonical = gate.acquireSnapshot(SnapshotPurpose.LOCAL_STATE_QUERY).require("snapshot");
         canonical.retain();
         YanoLedgerSnapshot snapshot = new YanoLedgerSnapshot(canonical, Point.ORIGIN, OptionalLong.empty(),
-                params(44), sources, canonical::release);
+                params(44), sources.eraBounds().get(), sources, canonical::release);
 
         snapshot.close();
         snapshot.close();
@@ -213,6 +213,32 @@ class YanoLocalStateProviderTest {
                     .isEqualTo(com.bloxbean.cardano.yaci.core.protocol.localstate.api.Era.Conway);
             assertThat(snapshot.currentPParams().getMinFeeA()).isEqualTo(44);
             assertThat(paramEpochs).containsExactly(2); // the epoch of slot 220
+        }
+    }
+
+    @Test
+    void aForkAfterTheAcquiredTipIsNotInItsEras() {
+        try (LedgerSnapshot before = acquired(provider.acquire(new AcquireTarget.VolatileTip()))) {
+            eraStarts.put(Era.Dijkstra, 300L); // the tip is at slot 220
+            // the start is recorded before the boundary runs, so a state acquired meanwhile is still Conway's
+            try (LedgerSnapshot during = acquired(provider.acquire(new AcquireTarget.VolatileTip()))) {
+                for (LedgerSnapshot snapshot : List.of(before, during)) {
+                    assertThat(snapshot.currentEra())
+                            .isEqualTo(com.bloxbean.cardano.yaci.core.protocol.localstate.api.Era.Conway);
+                    assertThat(snapshot.interpreter()).hasSize(Era.Conway.ordinal() + 1);
+                }
+            }
+        }
+    }
+
+    @Test
+    void erasAreCapturedAtAcquire() {
+        eraStarts.put(Era.Dijkstra, 210L);
+        try (LedgerSnapshot snapshot = acquired(provider.acquire(new AcquireTarget.VolatileTip()))) {
+            eraStarts.remove(Era.Dijkstra); // a rollback past the fork
+            assertThat(snapshot.currentEra())
+                    .isEqualTo(com.bloxbean.cardano.yaci.core.protocol.localstate.api.Era.Dijkstra);
+            assertThat(snapshot.interpreter()).hasSize(Era.Dijkstra.ordinal() + 1);
         }
     }
 

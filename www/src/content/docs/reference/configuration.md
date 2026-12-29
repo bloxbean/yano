@@ -62,7 +62,7 @@ The server runs whether or not `yano.server.enabled` is set. On macOS, Docker De
 **What a query reads.** Queries answer from the snapshot taken at acquire, with two exceptions:
 
 - `GetUTxOByAddress` reads the live UTxO store, so it can already reflect blocks applied after the acquire. It returns every output at the address, as cardano-node does.
-- The era history (`GetInterpreter`) and the current era come from the era starts Yano has recorded. A hard fork that is scheduled but not yet enacted is not reflected: the tip's era keeps the safe-zone bound it has while no transition is known, where cardano-node already ends it at the fork's epoch. The new era appears once its first block is stored.
+- The era history (`GetInterpreter`) and the current era come from the era starts Yano has recorded, up to the acquired state. A hard fork that is scheduled but not yet enacted is not reflected: the tip's era keeps the safe-zone bound it has while no transition is known, where cardano-node already ends it at the fork's epoch. The new era appears once its first block is stored.
 
 **Pruned block bodies.** With `yano.chain.block-body-prune-depth` set, a point whose block body has been pruned is not offered to chain-sync clients: finding an intersection at it answers `IntersectNotFound`. A client that follows the chain must start from a point whose body Yano still stores, such as the tip.
 

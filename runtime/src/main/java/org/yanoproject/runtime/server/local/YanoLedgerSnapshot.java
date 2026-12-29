@@ -50,20 +50,23 @@ final class YanoLedgerSnapshot implements LedgerSnapshot {
     private final Point point;
     private final OptionalLong blockNo;
     private final ProtocolParamUpdate pparams;
+    private final EraBoundsInput eraBounds;
     private final Sources sources;
     private final Runnable release;
     private final AtomicBoolean closed = new AtomicBoolean();
 
     /**
-     * @param pparams the Conway protocol parameters of the tip's epoch, resolved when the snapshot was acquired
-     * @param release releases the caller's reference to {@code snapshot}; {@link #close()} runs it once
+     * @param pparams   the Conway protocol parameters of the tip's epoch, resolved when the snapshot was acquired
+     * @param eraBounds the genesis era parameters and the era starts recorded when the snapshot was acquired
+     * @param release   releases the caller's reference to {@code snapshot}; {@link #close()} runs it once
      */
     YanoLedgerSnapshot(CanonicalSnapshot snapshot, Point point, OptionalLong blockNo, ProtocolParamUpdate pparams,
-                       Sources sources, Runnable release) {
+                       EraBoundsInput eraBounds, Sources sources, Runnable release) {
         this.snapshot = Objects.requireNonNull(snapshot, "snapshot");
         this.point = Objects.requireNonNull(point, "point");
         this.blockNo = Objects.requireNonNull(blockNo, "blockNo");
         this.pparams = Objects.requireNonNull(pparams, "pparams");
+        this.eraBounds = Objects.requireNonNull(eraBounds, "eraBounds");
         this.sources = Objects.requireNonNull(sources, "sources");
         this.release = Objects.requireNonNull(release, "release");
     }
@@ -87,25 +90,25 @@ final class YanoLedgerSnapshot implements LedgerSnapshot {
 
     @Override
     public Era currentEra() {
-        Map<com.bloxbean.cardano.yaci.core.model.Era, Long> starts = eraStarts(sources.eraBounds().get());
+        Map<com.bloxbean.cardano.yaci.core.model.Era, Long> starts = eraStarts();
         return Era.valueOf(Collections.max(starts.keySet()).name());
     }
 
     /**
-     * From the era starts recorded so far: a hard fork scheduled but not yet enacted is not modelled, so the tip's era
-     * keeps its safe-zone bound until the new era's first block is stored.
+     * From the era starts recorded up to the acquired tip: a hard fork scheduled but not yet enacted is not modelled,
+     * so the tip's era keeps its safe-zone bound until the new era's first block is stored.
      */
     @Override
     public List<EraSummary> interpreter() {
-        EraBoundsInput genesis = sources.eraBounds().get();
-        EraBoundsInput bounds = new EraBoundsInput(genesis.byronEpochLength(), genesis.byronSlotLengthMs(),
-                genesis.byronSecurityParam(), genesis.shelleyEpochLength(), genesis.shelleySlotLengthMs(),
-                genesis.shelleySecurityParam(), genesis.activeSlotsCoeff(), eraStarts(genesis));
+        EraBoundsInput bounds = new EraBoundsInput(eraBounds.byronEpochLength(), eraBounds.byronSlotLengthMs(),
+                eraBounds.byronSecurityParam(), eraBounds.shelleyEpochLength(), eraBounds.shelleySlotLengthMs(),
+                eraBounds.shelleySecurityParam(), eraBounds.activeSlotsCoeff(), eraStarts());
         return EraHistory.build(bounds, snapshot.tip().slot());
     }
 
-    private Map<com.bloxbean.cardano.yaci.core.model.Era, Long> eraStarts(EraBoundsInput recorded) {
-        return EraStarts.resolve(sources.protocolMagic(), recorded.eraStartSlots(), snapshot.tip().slot());
+    private Map<com.bloxbean.cardano.yaci.core.model.Era, Long> eraStarts() {
+        return EraStarts.resolve(sources.protocolMagic(), eraBounds.eraStartSlots(), snapshot.tip().slot(),
+                eraBounds.shelleyEpochLength());
     }
 
     /** The parameters of the tip's epoch, as the ledger tracked them when the snapshot was acquired. */
