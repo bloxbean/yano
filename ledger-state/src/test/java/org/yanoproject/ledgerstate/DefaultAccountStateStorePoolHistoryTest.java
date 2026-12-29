@@ -8,7 +8,11 @@ import com.bloxbean.cardano.yaci.core.model.TransactionBody;
 import com.bloxbean.cardano.yaci.core.model.certs.Certificate;
 import com.bloxbean.cardano.yaci.core.model.certs.PoolRegistration;
 import com.bloxbean.cardano.yaci.core.model.certs.PoolRetirement;
+import com.bloxbean.cardano.yaci.core.storage.ChainTip;
+import org.yanoproject.api.CanonicalBlockReference;
+import org.yanoproject.api.ChainBlockReader;
 import org.yanoproject.api.era.EraProvider;
+import org.yanoproject.api.util.EpochSlotCalc;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.util.DijkstraProfile;
 import org.yanoproject.ledgerstate.test.TestRocksDBHelper;
@@ -24,6 +28,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -38,6 +43,67 @@ class DefaultAccountStateStorePoolHistoryTest {
 
     @TempDir
     Path tempDir;
+
+    private static String legacyCertificate(String vrf) {
+        return "8a03581c" + POOL_HASH + "5820" + vrf + "0000d81e820001581de0" + "00".repeat(28) + "8080f6";
+    }
+
+    @Test
+    void aBabbageRegistrationIsPreservedEvenWithoutDijkstraGenesis() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(), LoggerFactory.getLogger(getClass()), true);
+            String original = legacyCertificate(FIRST_VRF);
+            var tx = TransactionBody.builder().certificates(Arrays.asList(registration(POOL_HASH, FIRST_VRF, null)))
+                    .cbor("a10481" + original).build();
+            var block = Block.builder().era(Era.Babbage).transactionBodies(Arrays.asList(tx)).build();
+            store.applyBlock(new BlockAppliedEvent(Era.Babbage, epochStartSlot(10), 1, "hash1", block));
+
+            assertThat(store.getPoolRegistrationData(POOL_HASH).orElseThrow().certificateCbor()).isEqualTo(original);
+            assertThat(store.getPoolRegistrationDataAtEpoch(POOL_HASH, 12).orElseThrow().certificateCbor()).isEqualTo(original);
+        }
+    }
+
+    @Test
+    void restoresActiveAndPendingCertificatesWithoutReadingPastMissingOrInvalidUpdates() throws Exception {
+        try (var rocks = TestRocksDBHelper.create(tempDir)) {
+            var log = LoggerFactory.getLogger(getClass());
+            var store = new DefaultAccountStateStore(rocks.db(), rocks.cfSupplier(), log, true);
+            applyBlockWithCerts(store, 1, epochStartSlot(10), registration(POOL_HASH, FIRST_VRF, null));
+            applyBlockWithCerts(store, 2, epochStartSlot(11), registration(POOL_HASH, SECOND_VRF, null));
+            String first = legacyCertificate(FIRST_VRF);
+            String second = legacyCertificate(SECOND_VRF);
+            var chain = new ChainBlockReader() {
+                boolean pruned = true;
+                int reads;
+
+                public ChainTip getLocalTip() { return new ChainTip(epochStartSlot(11) + 1, new byte[32], 3); }
+                public Era getBlockEra(long height) { return Era.Babbage; }
+                public Optional<CanonicalBlockReference> getCanonicalBlockReference(long height) {
+                    long slot = height == 1 ? epochStartSlot(10) : epochStartSlot(11) + height - 2;
+                    return Optional.of(new CanonicalBlockReference(height, slot, new byte[32]));
+                }
+                public byte[] getBlockByNumber(long height) {
+                    reads++;
+                    if (height == 3 && pruned) return null;
+                    // Two registrations in one valid transaction followed by an invalid update.
+                    String last = height == 1 ? first : second;
+                    return HexFormat.of().parseHex("8206858082a10482" + first + last + "a10481" + first
+                            + "82a0a0a08101");
+                }
+            };
+            var epochs = new EpochSlotCalc(EPOCH_LENGTH, 21600, 0);
+            PoolCertificateBackfill.restore(rocks.db(), rocks.cfState(), chain, chain.getLocalTip(), epochs, log);
+            assertThat(store.getPoolRegistrationDataAtEpoch(POOL_HASH, 13).orElseThrow().certificateCbor()).isEqualTo(first);
+            assertThat(store.getPoolRegistrationData(POOL_HASH).orElseThrow().certificateCbor()).isNull();
+            chain.pruned = false;
+            PoolCertificateBackfill.restore(rocks.db(), rocks.cfState(), chain, chain.getLocalTip(), epochs, log);
+            assertThat(store.getPoolRegistrationData(POOL_HASH).orElseThrow().certificateCbor()).isEqualTo(second);
+            assertThat(store.getPoolRegistrationDataAtEpoch(POOL_HASH, 14).orElseThrow().certificateCbor()).isEqualTo(second);
+            chain.reads = 0;
+            PoolCertificateBackfill.restore(rocks.db(), rocks.cfState(), chain, chain.getLocalTip(), epochs, log);
+            assertThat(chain.reads).isZero();
+        }
+    }
 
     @Test
     void dijkstraRegistrationMovesIntoTheMarkBeforeOrAfterSnapAccordingToTheGenesis() throws Exception {

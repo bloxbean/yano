@@ -122,6 +122,16 @@ class CanonicalLedgerViewLookupTest {
         assertThat(promoted.futureParams()).isNull();
     }
 
+    @Test
+    void aMissingPendingCertificateCannotExposeTheActiveCertificateAsLatest() {
+        open(true);
+        setTip(11);
+        applyRegistration(10, VRF_1, "61");
+        apply(slot(11), poolRegistration(VRF_2));
+
+        assertThat(read(v -> v.pool(new PoolId(POOL)))).isInstanceOf(Lookup.Unavailable.class);
+    }
+
     private void applyRegistration(int epoch, String vrf, String url) {
         long number = ++blockNumber;
         String cert = "8b03581c" + POOL + "5820" + vrf + "f6011a1443fd00d81e820001581de0" + CRED

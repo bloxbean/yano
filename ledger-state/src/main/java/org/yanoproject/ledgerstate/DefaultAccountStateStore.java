@@ -3650,7 +3650,8 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
                 }
                 // Dijkstra compares the whole latest registration, including relay variants and metadata.
                 String original = null;
-                if (tx.getCbor() != null && (era == Era.Dijkstra || (era == Era.Conway && hasDijkstraUpgrade()))) {
+                // An unchanged Shelley or Babbage registration may still be live after the fork.
+                if (tx.getCbor() != null) {
                     var certificates = CborSpan.of(HexUtil.decodeHexString(tx.getCbor())).field(4).orElseThrow();
                     original = HexUtil.encodeHexString(certificates.untagIf(258).items().get(certIdx).bytes());
                 }
@@ -6361,7 +6362,19 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
     @Override
     public void reconcile(ChainBlockReader chainBlocks) {
         if (!enabled || chainBlocks == null) return;
+        ChainTip tip = chainBlocks.getLocalTip();
+        if (tip == null) return;
+        reconcileBlocks(chainBlocks, tip);
+        if (hasDijkstraUpgrade()) {
+            try {
+                PoolCertificateBackfill.restore(db, cfState, chainBlocks, tip, epochParamProvider.getEpochSlotCalc(), log);
+            } catch (RocksDBException e) {
+                throw new IllegalStateException("Cannot restore historical pool certificates", e);
+            }
+        }
+    }
 
+    private void reconcileBlocks(ChainBlockReader chainBlocks, ChainTip tip) {
         long lastAppliedBlock = 0L;
         try {
             byte[] b = db.get(cfState, META_LAST_APPLIED_BLOCK);
@@ -6375,8 +6388,6 @@ public class DefaultAccountStateStore implements AccountStateStore, AccountState
             throw new RuntimeException("Failed to read account state last applied block", e);
         }
 
-        ChainTip tip = chainBlocks.getLocalTip();
-        if (tip == null) return;
         long tipBlock = tip.getBlockNumber();
 
         if (lastAppliedBlock == tipBlock) return;
