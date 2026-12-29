@@ -24,31 +24,15 @@ experimental flags. A 12.0.1 reference node can reject historic Musashi
 certificates from 11.3.0 because committee membership changed. Keep the
 original matching reference node for historical replays.
 
-The standard build now includes the CCL pre9 native evaluator and unified
-writer, JuLC batch evaluation and the full offline W49 script replay.
-No evaluator qualification switches are required. Until publication, build
-[JuLC #409](https://github.com/bloxbean/julc/pull/409) at `76b2f170` with
-`-Pversion=0.1.0-pre23-SNAPSHOT -PcardanoClientLibVersion=0.8.0-pre9`
-and [Yaci #293](https://github.com/bloxbean/yaci/pull/293) at `a1148cc`
-with their Gradle `publishToMavenLocal` tasks from normal Git clones.
-The integration PR builds these exact revisions locally on each CI runner.
-To reproduce those builds from Yano with JDK 25, run the following in Bash.
-
-```bash
-env_file=$(mktemp)
-GITHUB_ENV="$env_file" bash .github/scripts/prepare-dijkstra-snapshots.sh
-set -a
-source "$env_file"
-set +a
-rm "$env_file"
-```
-
-The environment also applies to the downstream consumer check. For a
-single Gradle invocation, use the equivalent explicit properties.
+The standard build and CI resolve Yaci `0.5.0-pre18`, JuLC `0.1.0-pre24`,
+CCL `0.8.0-pre9` and CF rewards `1.1.0` from Maven Central. Use JDK 25.
+Yano selects the reward epoch and supplies exact registration fractions.
+CF calculates the pledge leverage cap and applies minimum cost and margin
+according to the previous parameters' protocol version. The translated PV11
+update can already carry the cap. Floors start with PV12 reward parameters.
 
 ```sh
-./gradlew -PuseMavenLocal=true -PlocalJulcVersion=0.1.0-pre23-76b2f17-SNAPSHOT \
-  -PlocalYaciVersion=0.5.0-pre18-a1148cc-SNAPSHOT :script-evaluators:test \
+./gradlew :script-evaluators:test :ledger-state:test --tests '*DijkstraPoolRewardsTest' \
   :ledger-conformance:test --tests '*DijkstraImpTest' :runtime:test --tests '*MusashiDijkstraTest'
 ```
 
@@ -499,8 +483,7 @@ branches and public block production are outside these checks.
 
 ## Daemon qualification
 
-Use the local dependencies below with [Yaci #293](https://github.com/bloxbean/yaci/pull/293)
-(`0.5.0-pre18-a1148cc-SNAPSHOT`) for the combined peer. Keep pipelining,
+Use the [published dependencies](#node-1201) for the combined peer. Keep pipelining,
 RocksDB, UTxO, accounts, rewards, stake snapshot amounts, governance,
 AdaPot and protocol tracking enabled. Select `java-julc` and supply the
 network's Dijkstra genesis and expected hash. Leave the file unset on
@@ -631,16 +614,13 @@ public relay submission and production readiness require separate evidence.
 
 ### V16 transaction interoperability
 
-Use the [current pins](#node-1130). The TCP sessions now run by default
+Use the [current pins](#node-1201). The TCP sessions now run by default
 and in `dijkstra-reference-jvm`. Only target an isolated, disconnected
 Haskell node for the external historical transaction test. The evidence
 below from 18 December 2026 used the W49a build.
 
 ```sh
-./gradlew -PuseMavenLocal=true \
-  -PlocalJulcVersion=0.1.0-pre23-76b2f17-SNAPSHOT \
-  -PlocalYaciVersion=0.5.0-pre18-390a34e-SNAPSHOT \
-  :ledger-rules:test --tests '*JavaEngineFactoriesTest' \
+./gradlew :ledger-rules:test --tests '*JavaEngineFactoriesTest' \
   :runtime:test --tests '*EndorserStoreTest' --tests '*ServeSubsystemTest' \
   --tests '*Leios*' --tests '*YaciTxSubmissionHandlerTest'
 ```
