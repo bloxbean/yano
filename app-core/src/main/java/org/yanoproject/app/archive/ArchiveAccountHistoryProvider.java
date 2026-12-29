@@ -16,6 +16,7 @@ import org.yanoproject.archive.api.ArchiveRecord;
 import org.yanoproject.archive.api.BlockRange;
 import org.yanoproject.archive.api.EpochRange;
 import org.yanoproject.archive.api.SourceKind;
+import org.yanoproject.archive.api.internal.JdbcArchiveRepositorySet;
 import org.yanoproject.archive.core.address.AddressKeyCodec;
 
 import java.math.BigDecimal;
@@ -160,10 +161,19 @@ final class ArchiveAccountHistoryProvider implements AccountHistoryProvider {
                 }
                 ArchiveRange range = newRange(dataset, coverage.completeRanges().getFirst().startInclusive(),
                         coverage.completeRanges().getLast().endInclusive());
-                Comparator<ArchiveRecord> comparator = comparator(dataset);
-                if (!"asc".equalsIgnoreCase(order)) comparator = comparator.reversed();
                 ArchivePageCursor.Order selectedOrder = "asc".equalsIgnoreCase(order)
                         ? ArchivePageCursor.Order.ASC : ArchivePageCursor.Order.DESC;
+                // With a fixed stake credential the reward primary key gives exactly the REST
+                // order and identity. Fetch the requested page once instead of rereading every
+                // earlier page from the archive. Account events still need the merge below.
+                if (dataset == ArchiveDatasetId.REWARD) {
+                    var pageFilters = new LinkedHashMap<>(filters);
+                    pageFilters.put(JdbcArchiveRepositorySet.OFFSET_FILTER, offset);
+                    var result = backend.repositories().records(dataset).query(read,
+                            new ArchiveQuery(range, pageFilters, selectedOrder, count, Optional.empty()));
+                    if (!result.complete()) throw new IllegalStateException("history coverage is incomplete");
+                    return result.rows();
+                }
                 int coldTarget = Math.toIntExact(Math.min(Integer.MAX_VALUE, target));
                 List<ArchiveRecord> merged = new ArrayList<>();
                 Optional<ArchivePageCursor> cursor = Optional.empty();
@@ -176,6 +186,8 @@ final class ArchiveAccountHistoryProvider implements AccountHistoryProvider {
                     merged.addAll(result.rows());
                     cursor = result.nextCursor();
                 } while (cursor.isPresent());
+                Comparator<ArchiveRecord> comparator = comparator(dataset);
+                if (!"asc".equalsIgnoreCase(order)) comparator = comparator.reversed();
                 merged.sort(comparator);
                 LinkedHashMap<String, ArchiveRecord> unique = new LinkedHashMap<>();
                 for (ArchiveRecord row : merged) unique.putIfAbsent(identity(dataset, row), row);
@@ -186,9 +198,6 @@ final class ArchiveAccountHistoryProvider implements AccountHistoryProvider {
 
     private static Comparator<ArchiveRecord> comparator(ArchiveDatasetId dataset) {
         return switch (dataset) {
-            case REWARD -> Comparator.comparingLong((ArchiveRecord row) -> number(row, "epoch"))
-                    .thenComparing(row -> Objects.toString(row.value("reward_type")))
-                    .thenComparing(row -> Objects.toString(row.value("source_id")));
             case ACCOUNT_EVENT -> Comparator.comparingLong((ArchiveRecord row) -> number(row, "block_number"))
                     .thenComparingLong(row -> number(row, "tx_index"))
                     .thenComparingLong(row -> number(row, "event_index"));
@@ -203,8 +212,6 @@ final class ArchiveAccountHistoryProvider implements AccountHistoryProvider {
             case ADDRESS_TRANSACTION -> hex(row, "tx_hash") + ':' + row.value("subject_type") + ':'
                     + HexUtil.encodeHexString((byte[]) row.value("subject_key"));
             case ACCOUNT_EVENT -> hex(row, "tx_hash") + ':' + number(row, "event_index") + ':' + row.value("event_type");
-            case REWARD -> hex(row, "stake_credential") + ':' + number(row, "epoch") + ':'
-                    + row.value("reward_type") + ':' + row.value("source_id");
             default -> row.toString();
         };
     }
