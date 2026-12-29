@@ -159,9 +159,9 @@ public final class HaskellPolicy implements FormatPolicy {
     }
 
     /**
-     * Whether a block header decodes, in either layout. No decoder version below 12 changes a header's rules, so they
-     * are read at Conway's. A header and its body may be of either length: {@code decodeRecordNamed} at the dataset's
-     * cardano-ledger {@code 6176e413} (Praos/BlockHeader.hs:204-226), later than the {@code RecD} of {@code f649f975}.
+     * Checks a pre-Dijkstra header. The flat TPraos layout uses decodeRecordNamed. For the ten-field
+     * Praos layout, both records use RecD until PV12 (cardano-ledger 1f5b5e7b, Praos/BlockHeader.hs:207-248).
+     * The era selects the decoder even if the header advertises the next protocol version.
      *
      * @param header a header as encoded
      * @return CCL's view of it
@@ -170,7 +170,12 @@ public final class HaskellPolicy implements FormatPolicy {
     public static RawHeader header(CborSpan header) {
         try {
             RawHeader.walk(header, CONWAY);
-            return RawHeader.of(header);
+            RawHeader raw = RawHeader.of(header);
+            if (raw.bodySpan().size() == 10) {
+                definite(header, "HeaderRaw");
+                definite(raw.bodySpan(), "HeaderBody");
+            }
+            return raw;
         } catch (CborRuntimeException e) {
             throw new TxDecodingException(e.getMessage(), e);
         }

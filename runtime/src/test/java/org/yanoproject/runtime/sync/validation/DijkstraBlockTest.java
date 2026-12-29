@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.yanoproject.runtime.validation.shadowsync.SyncBlock;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -97,6 +98,27 @@ class DijkstraBlockTest {
         assertThat(validate(signatures, dijkstra, 7).accepted()).isTrue();
         assertThat(validate(protocolView(12, 0), dijkstra, 7).accepted()).isTrue();
         assertThat(validate(protocolView(11, 0), dijkstra, 7).accepted()).isFalse();
+    }
+
+    @Test
+    void onlyDijkstraAcceptsIndefinitePraosRecordsAcrossTheFork() throws IOException {
+        // Both sides advertise PV12. The enclosing era chooses the decoder.
+        for (String name : List.of("testnet-64738", "testnet-64973")) {
+            var header = RawBlock.of(fixture(name)).header();
+            var body = header.get(0);
+            var indefiniteBody = header.replacing(List.of(body), List.of(indefiniteArray(body)));
+            for (byte[] encoded : List.of(indefiniteArray(header), indefiniteBody)) {
+                assertThat(validate(protocolView(11, 0), encoded, 6).accepted()).isFalse();
+                assertThat(validate(protocolView(12, 0), encoded, 7).accepted()).isTrue();
+            }
+        }
+    }
+
+    private static byte[] indefiniteArray(CborSpan array) {
+        byte[] encoded = Arrays.copyOf(array.bytes(), array.length() + 1);
+        encoded[0] = (byte) 0x9f;
+        encoded[encoded.length - 1] = (byte) 0xff;
+        return encoded;
     }
 
     @Test
