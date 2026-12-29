@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "a865adec3da0d7c88fcaff6ad8193d1ecbf9339c",
+  "sourceRevision": "75e5480d84a8aa5e319ad110ff2f07a732053716",
   "version": "0.1.0-pre23-SNAPSHOT",
   "note": "Active packaged YAML values by source file, not resolved runtime defaults. Declared keys may require feature-specific validation. Comments and commented examples are excluded.",
   "configuration": [
@@ -1046,6 +1046,120 @@
       ]
     },
     {
+      "source": "app/config/application-devnet-dijkstra.yml",
+      "profile": null,
+      "values": [
+        {
+          "key": "yano.network",
+          "value": "devnet-dijkstra"
+        },
+        {
+          "key": "yano.storage.path",
+          "value": "./chainstate-devnet-dijkstra"
+        },
+        {
+          "key": "yano.history.dir",
+          "value": "./history-devnet-dijkstra"
+        },
+        {
+          "key": "yano.validation.engine",
+          "value": "java-julc"
+        },
+        {
+          "key": "yano.auto-sync-start",
+          "value": true
+        },
+        {
+          "key": "yano.dev-mode",
+          "value": true
+        },
+        {
+          "key": "yano.client.enabled",
+          "value": false
+        },
+        {
+          "key": "yano.remote.protocol-magic",
+          "value": 42
+        },
+        {
+          "key": "yano.genesis.shelley-genesis-file",
+          "value": "config/network/devnet-dijkstra/shelley-genesis.json"
+        },
+        {
+          "key": "yano.genesis.shelley-genesis-hash",
+          "value": ""
+        },
+        {
+          "key": "yano.genesis.byron-genesis-file",
+          "value": "config/network/devnet-dijkstra/byron-genesis.json"
+        },
+        {
+          "key": "yano.genesis.alonzo-genesis-file",
+          "value": "config/network/devnet/pv10/alonzo-genesis.json"
+        },
+        {
+          "key": "yano.genesis.conway-genesis-file",
+          "value": "config/network/devnet/pv10/conway-genesis.json"
+        },
+        {
+          "key": "yano.genesis.dijkstra-genesis-file",
+          "value": "config/network/devnet-dijkstra/dijkstra-genesis.json"
+        },
+        {
+          "key": "yano.genesis.protocol-parameters-file",
+          "value": ""
+        },
+        {
+          "key": "yano.account-state.enabled",
+          "value": true
+        },
+        {
+          "key": "yano.epoch-snapshot.amounts-enabled",
+          "value": true
+        },
+        {
+          "key": "yano.adapot.enabled",
+          "value": true
+        },
+        {
+          "key": "yano.rewards.enabled",
+          "value": true
+        },
+        {
+          "key": "yano.epoch-params.tracking-enabled",
+          "value": true
+        },
+        {
+          "key": "yano.governance.enabled",
+          "value": true
+        },
+        {
+          "key": "yano.utxo.enabled",
+          "value": true
+        },
+        {
+          "key": "yano.block-producer.enabled",
+          "value": true
+        },
+        {
+          "key": "yano.block-producer.vrf-skey-file",
+          "value": "config/network/devnet/vrf.skey"
+        },
+        {
+          "key": "yano.block-producer.kes-skey-file",
+          "value": "config/network/devnet/kes.skey"
+        },
+        {
+          "key": "yano.block-producer.opcert-file",
+          "value": "config/network/devnet/opcert.cert"
+        },
+        {
+          "key": "yano.block-producer.past-time-travel-slot-leader-mode",
+          "value": false
+        }
+      ]
+    },
+    {
       "source": "app/config/application-devnet.yml",
       "profile": null,
       "values": [
@@ -1140,6 +1254,92 @@
         {
           "key": "yano.block-producer.past-time-travel-slot-leader-mode",
           "value": false
+        }
+      ]
+    },
+    {
+      "source": "app/config/application-dijkstra.yml",
+      "profile": null,
+      "values": [
+        {
+          "key": "yano.network",
+          "value": "dijkstra"
+        },
+        {
+          "key": "yano.storage.path",
+          "value": "./chainstate-dijkstra"
+        },
+        {
+          "key": "yano.server.enabled",
+          "value": false
+        },
+        {
+          "key": "yano.remote.host",
+          "value": "dijkstra-node.play.dev.cardano.org"
+        },
+        {
+          "key": "yano.remote.port",
+          "value": 3001
+        },
+        {
+          "key": "yano.remote.protocol-magic",
+          "value": 6
+        },
+        {
+          "key": "yano.relay.connection.source-port-reuse",
+          "value": false
+        },
+        {
+          "key": "yano.genesis.byron-genesis-file",
+          "value": "config/network/dijkstra/byron-genesis.json"
+        },
+        {
+          "key": "yano.genesis.shelley-genesis-file",
+          "value": "config/network/dijkstra/shelley-genesis.json"
+        },
+        {
+          "key": "yano.genesis.shelley-genesis-hash",
+          "value": "b47eb627b52bf9cfe5ffd865658b47b5747a088d150a9c27216de374e836c385"
+        },
+        {
+          "key": "yano.genesis.alonzo-genesis-file",
+          "value": "config/network/dijkstra/alonzo-genesis.json"
+        },
+        {
+          "key": "yano.genesis.conway-genesis-file",
+          "value": "config/network/dijkstra/conway-genesis.json"
+        },
+        {
+          "key": "yano.genesis.dijkstra-genesis-file",
+          "value": "config/network/dijkstra/dijkstra-genesis.json"
+        },
+        {
+          "key": "yano.genesis.dijkstra-genesis-hash",
+          "value": "ad58e282eff1f48c241faf6319f88ed54843821627a6be69470f05d7904e4601"
+        },
+        {
+          "key": "yano.genesis.protocol-parameters-file",
+          "value": ""
+        },
+        {
+          "key": "yano.upstream.validation.level",
+          "value": "praos-ledger"
+        },
+        {
+          "key": "yano.upstream.validation.opcert-counter-mode",
+          "value": "strict"
+        },
+        {
+          "key": "yano.upstream.validation.start.mode",
+          "value": "immediate"
+        },
+        {
+          "key": "yano.upstream.validation.start.slot",
+          "value": -1
+        },
+        {
+          "key": "yano.upstream.validation.start.hash",
+          "value": ""
         }
       ]
     },
@@ -1294,6 +1494,92 @@
         {
           "key": "yano.rocksdb.write-buffer-allow-stall",
           "value": false
+        }
+      ]
+    },
+    {
+      "source": "app/config/application-musashi.yml",
+      "profile": null,
+      "values": [
+        {
+          "key": "yano.network",
+          "value": "musashi"
+        },
+        {
+          "key": "yano.storage.path",
+          "value": "./chainstate-musashi"
+        },
+        {
+          "key": "yano.server.enabled",
+          "value": false
+        },
+        {
+          "key": "yano.remote.host",
+          "value": "leios-node.play.dev.cardano.org"
+        },
+        {
+          "key": "yano.remote.port",
+          "value": 3001
+        },
+        {
+          "key": "yano.remote.protocol-magic",
+          "value": 164
+        },
+        {
+          "key": "yano.relay.connection.source-port-reuse",
+          "value": false
+        },
+        {
+          "key": "yano.genesis.byron-genesis-file",
+          "value": "config/network/musashi/byron-genesis.json"
+        },
+        {
+          "key": "yano.genesis.shelley-genesis-file",
+          "value": "config/network/musashi/shelley-genesis.json"
+        },
+        {
+          "key": "yano.genesis.shelley-genesis-hash",
+          "value": "58871f6880daafd25c786bb39cf837d44ea7f51947684e8740dc1b6cd94a8fec"
+        },
+        {
+          "key": "yano.genesis.alonzo-genesis-file",
+          "value": "config/network/musashi/alonzo-genesis.json"
+        },
+        {
+          "key": "yano.genesis.conway-genesis-file",
+          "value": "config/network/musashi/conway-genesis.json"
+        },
+        {
+          "key": "yano.genesis.dijkstra-genesis-file",
+          "value": "config/network/musashi/dijkstra-genesis.json"
+        },
+        {
+          "key": "yano.genesis.dijkstra-genesis-hash",
+          "value": "9b64ab35e5d86db3b367cb30e95fa8833f9392dd3eecd3039da07d8d3e247b7e"
+        },
+        {
+          "key": "yano.genesis.protocol-parameters-file",
+          "value": ""
+        },
+        {
+          "key": "yano.upstream.validation.level",
+          "value": "praos-ledger"
+        },
+        {
+          "key": "yano.upstream.validation.opcert-counter-mode",
+          "value": "strict"
+        },
+        {
+          "key": "yano.upstream.validation.start.mode",
+          "value": "immediate"
+        },
+        {
+          "key": "yano.upstream.validation.start.slot",
+          "value": -1
+        },
+        {
+          "key": "yano.upstream.validation.start.hash",
+          "value": ""
         }
       ]
     },
@@ -2150,6 +2436,8 @@
     "yano.genesis.alonzo-genesis-file",
     "yano.genesis.byron-genesis-file",
     "yano.genesis.conway-genesis-file",
+    "yano.genesis.dijkstra-genesis-file",
+    "yano.genesis.dijkstra-genesis-hash",
     "yano.genesis.protocol-parameters-file",
     "yano.genesis.shelley-genesis-file",
     "yano.genesis.shelley-genesis-hash",
