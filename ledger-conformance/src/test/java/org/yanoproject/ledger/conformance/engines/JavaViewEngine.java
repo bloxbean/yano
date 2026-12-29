@@ -24,7 +24,8 @@ import java.util.function.Supplier;
 
 /**
  * The {@code java-julc} engine ({@link JavaLedgerValidationEngine}, ADR-056 Phases 3-5b) over the case's view: rule
- * {@code LEDGER}, origin {@code SYNC}, created through {@link JavaJulcEngineFactory}, and
+ * {@code LEDGER} through Conway or {@code DIJKSTRA_LEDGER} for PV12, origin {@code SYNC}, created through
+ * {@link JavaJulcEngineFactory}, and
  * with the julc {@code ScriptPhaseEvaluator} for Plutus; {@link #scalus()} is engine {@code java-scalus}, the same rules
  * with the Scalus evaluator ({@link JavaScalusEngineFactory}).
  *
@@ -37,8 +38,8 @@ import java.util.function.Supplier;
 public final class JavaViewEngine implements ConformanceEngine {
 
     private static final String DESCRIPTION = "JavaLedgerValidationEngine (ADR-056 Phases 3–5b: every Conway rule "
-            + "family, LEDGER, GOV, CERTS, DELEG, POOL, GOVCERT, UTXOW, UTXO, UTXOS, protocol versions 9–11, PV12 Dijkstra follower) over the "
-            + "LedgerView, ";
+            + "family, LEDGER, GOV, CERTS, DELEG, POOL, GOVCERT, UTXOW, UTXO, UTXOS, protocol versions 9–11, "
+            + "PV12 Dijkstra follower) over the LedgerView, ";
 
     private final TxValidationRequest.Rule rule;
     private final String name;
@@ -88,11 +89,14 @@ public final class JavaViewEngine implements ConformanceEngine {
         if (!testCase.constants().isNone()) {
             engine = engine.withConstants(constants(testCase.constants()));
         }
-        TxValidationRequest request = rule == TxValidationRequest.Rule.LEDGER && testCase.env().protocolMajor() == 12
+        return Observation.of(engine.validate(request(testCase, rule)));
+    }
+
+    static TxValidationRequest request(ConformanceCase testCase, TxValidationRequest.Rule rule) {
+        return rule == TxValidationRequest.Rule.LEDGER && testCase.env().protocolMajor() == 12
                 ? TxValidationRequest.dijkstraSync(testCase.txCbor(), testCase.view(), testCase.env())
                 : new TxValidationRequest(testCase.txCbor(), testCase.view(), testCase.env(), rule,
                         TxValidationRequest.Origin.SYNC, null);
-        return Observation.of(engine.validate(request));
     }
 
     /** @return engine {@code java-julc} as the node would create it, with {@code julc} */

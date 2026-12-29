@@ -213,8 +213,7 @@ class EngineLatencyBenchmarkTest {
                         return testCase.constants().isNone() ? created
                                 : created.withConstants(JavaViewEngine.constants(testCase.constants()));
                     });
-            return Observation.of(engine.validate(new TxValidationRequest(testCase.txCbor(), testCase.view(),
-                    testCase.env(), TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null)));
+            return Observation.of(engine.validate(JavaViewEngine.request(testCase, TxValidationRequest.Rule.LEDGER)));
         }
     }
 }
