@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "site": "https://getyano.dev",
   "version": "0.1.0-pre23-SNAPSHOT",
-  "sourceRevision": "a69d872dd8d23e2574b0d6ee9a734e009f3f68cb",
+  "sourceRevision": "d1e7986f6b5d97a529dd76ffc68c982d827b4f20",
   "sourceRepository": "https://github.com/bloxbean/yano",
   "note": "Source revision at build time. Page and artifact hashes describe the generated content, including local edits. Not a release publication claim.",
   "pages": [
@@ -123,7 +123,7 @@
       "description": "Configure public-network profiles and upstream peers.",
       "url": "https://getyano.dev/node/networks/",
       "markdown": "https://getyano.dev/ai/pages/node/networks.md",
-      "sha256": "9e0e3e39ac4533b52d4a18d8d73073c6453edd1b6ab537f5c8703c2aa4b1594e"
+      "sha256": "29a666ffefa4628b9992deea3cbcaa84a64b259073815ee60ea9d934963f8190"
     },
     {
       "title": "Upstream peers and validation",
@@ -186,7 +186,7 @@
       "description": "Active packaged configuration values and declared property keys, generated from source.",
       "url": "https://getyano.dev/reference/configuration-catalog/",
       "markdown": "https://getyano.dev/ai/pages/reference/configuration-catalog.md",
-      "sha256": "4d184858aacd699abb92f75c83cbc2f3d5637d66020456aa875ea8817b7a1ea7"
+      "sha256": "8c1d17e237abe288cf9333eabc479980d0e21b17608d095af12c834c2a17f79a"
     },
     {
       "title": "Configuration guide",
@@ -266,7 +266,7 @@
     },
     {
       "url": "https://getyano.dev/llms-full.txt",
-      "sha256": "0cc4fdf751825922d2f057b87b15dd73354731da29646b766ce1396bee23697e"
+      "sha256": "2cfee6ebb28943ec9b64c6fe6110605b4e9463c73acf0da1efc7a0676aad0efb"
     },
     {
       "url": "https://getyano.dev/ai/agent-instructions.md",
@@ -274,11 +274,11 @@
     },
     {
       "url": "https://getyano.dev/ai/configuration.json",
-      "sha256": "169f1296f5a2dc13f2c31471b8f35218fb55915df602653d665213ac36273aac"
+      "sha256": "68956aa237e85f086994f7afb34d621144b4a875679c962672fc9d9419b0ec45"
     },
     {
       "url": "https://getyano.dev/ai/routes.json",
-      "sha256": "f4f79710e61935d5050c5a77ee79460a5405d5b1e6d009a03fb5eadc855b23c0"
+      "sha256": "4c5b0d156b8652bc6196965de1dac8a33b8ae1645108d708871af9befb12ccfb"
     }
   ]
 }
