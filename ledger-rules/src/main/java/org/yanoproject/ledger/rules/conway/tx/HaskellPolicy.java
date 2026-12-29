@@ -352,9 +352,9 @@ public final class HaskellPolicy implements FormatPolicy {
             case KES_SIGNATURE -> sized(value, KES_SIGNATURE_LENGTH, "KES signature");
             case VRF_PROOF -> sized(value, VRF_PROOF_LENGTH, "VRF proof");
             case VRF_CERT -> {
-                // cardano-ledger 1f5b5e7b, DecCBOR.hs:628-653. PV12 accepts either array form
-                // for the pair and checks the output length. The walk checks the proof in both eras.
-                if (era == Era.Dijkstra) {
+                // cardano-ledger 1f5b5e7b, DecCBOR.hs:628-653. From decoder version 12 onwards,
+                // either array form is valid and the output length is checked. The walk checks the proof.
+                if (era.getValue() >= Era.Dijkstra.getValue()) {
                     sized(value.get(0), VRF_OUTPUT_LENGTH, "VRF output");
                 } else {
                     definite(value, "a VRF result (enforceSize)");
