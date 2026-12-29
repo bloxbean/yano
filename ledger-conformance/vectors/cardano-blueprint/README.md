@@ -11,7 +11,7 @@ the events (transactions, slot ticks, epoch changes), the ledger state after, an
 
 | | |
 |---|---|
-| Source | cardano-scaling/cardano-blueprint [PR #71](https://github.com/cardano-scaling/cardano-blueprint/pull/71), "update ledger rules conformance test vectors" (not merged as of 2026-09-29) |
+| Source | cardano-scaling/cardano-blueprint [PR #71](https://github.com/cardano-scaling/cardano-blueprint/pull/71), "update ledger rules conformance test vectors" (open as of 2026-12-29) |
 | Commit | `d57b8d765395e54645824b6718b02c6565bc0ffc` (head of PR #71, branch `ledger-rules-conformance-vectors` in `KtorZ/cardano-blueprint`) |
 | File | `src/ledger/conformance-test-vectors/vectors.tar.gz` |
 | Tarball sha256 | `5041539c9e2908cc897512f249ea16ec26bbb04cb1ec288dc59f47024a9b727d` |
@@ -19,7 +19,7 @@ the events (transactions, slot ticks, epoch changes), the ledger state after, an
 | Contents | 320 vectors under `eras/`, 44 protocol-parameter records under `pparams/` |
 | Vendored | 2026-09-29 |
 
-The same 364 files, byte for byte, are in Amaru at tag `v10.11.20261105` (and `v10.11.20260925`)
+The same 364 files, byte for byte, are in Amaru at tag `v10.11.20261224`
 (`crates/amaru-ledger/tests/data/rules-conformance`), the tag `AMARU_TAG` in
 `ledger-conformance/node-diversity/corpora.env` pins.
 cardano-blueprint `main` (`0f0c17e1` at the time of vendoring) still carries an older tarball in a different format

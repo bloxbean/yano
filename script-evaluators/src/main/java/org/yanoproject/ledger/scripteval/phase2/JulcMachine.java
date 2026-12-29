@@ -7,6 +7,7 @@ import org.julclang.core.Constant;
 import org.julclang.core.PlutusData;
 import org.julclang.core.Program;
 import org.julclang.core.Term;
+import org.julclang.core.flat.FlatDecodingException;
 import org.julclang.vm.EvalOptions;
 import org.julclang.vm.EvalResult;
 import org.julclang.vm.ExBudget;
@@ -15,6 +16,7 @@ import org.julclang.vm.PlutusLanguage;
 import org.julclang.vm.ProtocolVersion;
 import org.julclang.vm.java.JavaVmProvider;
 import org.yanoproject.ledger.rules.conway.utxow.PlutusScriptDecoder;
+import org.yanoproject.ledger.rules.phase2.ScriptCollection;
 
 import java.io.ByteArrayOutputStream;
 import java.util.List;
@@ -61,6 +63,11 @@ class JulcMachine {
         try {
             decode(language, script, target(language, protocolMajor, 0));
             return true;
+        } catch (FlatDecodingException e) {
+            // Flat versions are naturals. A stored program need not fit the VM's executable version type
+            // (Amaru 00423). Require a full ledger decode and leave unavailable versions to phase two.
+            return ScriptCollection.plutusCoreVersionError(language, script, protocolMajor).isPresent()
+                    && PlutusScriptDecoder.isWellFormed(language, script, protocolMajor);
         } catch (RuntimeException e) {
             return false;
         }

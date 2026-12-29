@@ -73,7 +73,8 @@ public final class BaselineReport {
         md.append("- **Scenarios**: ").append(scenarioCount == 0 ? "not configured"
                         : scenarioCount + " Haskell-cross-checked Amaru scenarios (tag `"
                                 + ConformanceSettings.amaruTag() + "`)")
-                .append(", rule `LEDGER`, origin `SYNC`, one `InMemoryLedgerView` per scenario.\n");
+                .append(", origin `SYNC`, one `InMemoryLedgerView` per scenario. ")
+                .append("The Java engine uses `LEDGER` through Conway and `DIJKSTRA_LEDGER` for PV12.\n");
         md.append("- **Mutants**: ").append(Mutations.all().size())
                 .append(" mutants (single faults, or Haskell's whole failure list where a fault always has several) of ")
                 .append(Mutation.Base.values().length).append(" valid base transactions in a preprod-like PV 10 world ")

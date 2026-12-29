@@ -49,18 +49,15 @@ import java.util.Map;
 public final class BlsProbe {
 
     /**
-     * {@code BlsDoublingValidator} compiled by julc 0.1.0-pre16 — source lives in
-     * {@code compat-tests/contracts/bls/}, so the smoke test itself needs no julc
-     * toolchain. The source now builds with julc 0.1.0-pre17 ({@code org.julclang},
-     * typed {@code JulcG1} builtins), which emits a different (larger) script; the
-     * pre16 bytes stay embedded because they are the ones proven against live nodes. Rebuild with {@code cd compat-tests/contracts/bls && ../../ccl/gradlew build}
-     * and copy {@code cborHex} from
-     * {@code build/classes/java/main/META-INF/plutus/BlsDoublingValidator.plutus.json}.
+     * Compiled with JuLC 0.1.0-pre24. The probe embeds the validator so running it needs no compiler.
+     * Rebuild with {@code cd compat-tests/contracts/bls && ../../ccl/gradlew build} and copy {@code cborHex}
+     * from {@code build/classes/java/main/META-INF/plutus/BlsDoublingValidator.plutus.json}.
      */
     static final String SCRIPT_CBOR_HEX =
-            "58635861010100232323232323232533357340022930b191919bb900137766eb8d5d09aab9e375400666ed80040"
-                    + "04ddd9bae357426aae78dd50029aba135573c6ea8004d5d09aba200135573c6ea8004d5d09aba2357440"
-                    + "046ae84d5d10009aab9e3754003";
+            "589858960101003232232323299375400522323293370e00890005a65266e3c004006d93574600569949baa0"
+                    + "07911919499b8700448002d3293371e0020036c9aba3002b4c8c8cddc99bb600100137760046eec01cdd7001"
+                    + "86eb8008601c004601c002375c0061bae00218040011804000ad498600a6aae78dd5180298021aab9e375460"
+                    + "0a60086008004600860060026aae78dd5000aba25743";
 
     static final PlutusV3Script SCRIPT = PlutusV3Script.builder().cborHex(SCRIPT_CBOR_HEX).build();
 
