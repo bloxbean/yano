@@ -24,6 +24,13 @@ at [a5ce5c28](https://github.com/r2rationality/cardano-cbor-dataset/tree/a5ce5c2
 It does not score Dijkstra CBOR. The [rejection baseline](src/test/resources/org/yanoproject/ledger/conformance/diversity/cbor/decoding-baseline.txt)
 lists the 65 known valid-sample differences. All invalid samples must be rejected.
 
+For Dijkstra headers the [PV12 reference in the dataset](https://github.com/r2rationality/cardano-cbor-dataset/blob/a5ce5c28c8933ba85233d4989c0e3fe51a1d9d17/dataset/reports/dijkstra/haskell-latest.json)
+uses ledger `6176e413`. Its valid examples include chunked byte strings. Node 12.0.1
+uses [definite byte strings for fixed-size fields](https://github.com/IntersectMBO/cardano-ledger/blob/1f5b5e7bf9a4400a09c4db1885978da2ae9688db/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs#L354-L362).
+It accepts either array encoding for the [VRF pair](https://github.com/IntersectMBO/cardano-ledger/blob/1f5b5e7bf9a4400a09c4db1885978da2ae9688db/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs#L628-L653)
+and requires a 64-byte VRF output. Recheck the reference revision before using the
+Dijkstra corpus as a release gate.
+
 When updating the pins, fetch into a fresh directory and run both suites. Compare the
 per-version counts and the report with the previous results before changing the baseline.
 

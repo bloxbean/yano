@@ -114,6 +114,33 @@ class DijkstraBlockTest {
         }
     }
 
+    @Test
+    void dijkstraAllowsAnIndefiniteVrfPairButRequiresExactly64OutputBytes() throws IOException {
+        var header = RawBlock.of(fixture("testnet-64973")).header();
+        var vrf = header.get(0).get(5);
+        var encoded = header.replacing(List.of(vrf), List.of(indefiniteArray(vrf)));
+        assertThat(DijkstraBody.readHeader(CborSpan.of(encoded)).vrfResult().orElseThrow().output()).hasSize(64);
+        for (int length : List.of(63, 65)) {
+            var output = new byte[length + 2];
+            output[0] = 0x58;
+            output[1] = (byte) length;
+            var invalid = header.replacing(List.of(vrf.get(0)), List.of(output));
+            assertThatThrownBy(() -> DijkstraBody.readHeader(CborSpan.of(invalid)))
+                    .hasMessageContaining("VRF output of " + length + " bytes");
+        }
+    }
+
+    @Test
+    void dijkstraStillRequiresDefiniteByteStringsForKeys() throws IOException {
+        // cardano-ledger-binary 1.10.3.0, Decoder.hs:354-362. The older PV12 dataset allows chunks.
+        var header = RawBlock.of(fixture("testnet-64973")).header();
+        var key = header.get(0).get(4);
+        byte[] chunked = HexUtil.decodeHexString("5f" + HexUtil.encodeHexString(key.bytes()) + "ff");
+        byte[] encoded = header.replacing(List.of(key), List.of(chunked));
+        assertThatThrownBy(() -> DijkstraBody.readHeader(CborSpan.of(encoded)))
+                .hasMessageContaining("indefinite-length byte string");
+    }
+
     private static byte[] indefiniteArray(CborSpan array) {
         byte[] encoded = Arrays.copyOf(array.bytes(), array.length() + 1);
         encoded[0] = (byte) 0x9f;

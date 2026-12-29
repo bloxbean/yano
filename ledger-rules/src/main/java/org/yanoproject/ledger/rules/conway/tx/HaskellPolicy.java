@@ -40,7 +40,7 @@ import java.util.Set;
  * own policy.
  *
  * <p>A type this class does not name has no rule yet: its values are read by {@link RawTransaction}. Its rules stand
- * for a Conway transaction and for a block header of any era, which no version below 12 changes.
+ * for Conway transactions. Header checks use the enclosing era, including the PV12 rules for CertifiedVRF.
  */
 public final class HaskellPolicy implements FormatPolicy {
 
@@ -59,6 +59,7 @@ public final class HaskellPolicy implements FormatPolicy {
     private static final int REWARD_ACCOUNT_LENGTH = 29;
     private static final int VKEY_LENGTH = 32;
     private static final int SIGNATURE_LENGTH = 64;
+    private static final int VRF_OUTPUT_LENGTH = 64;
     private static final int VRF_PROOF_LENGTH = 80;
     private static final int KES_SIGNATURE_LENGTH = 448;
     private static final int MAX_ASSET_NAME_LENGTH = 32;
@@ -350,7 +351,15 @@ public final class HaskellPolicy implements FormatPolicy {
             case SIGNATURE -> sized(value, SIGNATURE_LENGTH, "signature");
             case KES_SIGNATURE -> sized(value, KES_SIGNATURE_LENGTH, "KES signature");
             case VRF_PROOF -> sized(value, VRF_PROOF_LENGTH, "VRF proof");
-            case VRF_CERT -> definite(value, "a VRF result (enforceSize)");
+            case VRF_CERT -> {
+                // cardano-ledger 1f5b5e7b, DecCBOR.hs:628-653. PV12 accepts either array form
+                // for the pair and checks the output length. The walk checks the proof in both eras.
+                if (era == Era.Dijkstra) {
+                    sized(value.get(0), VRF_OUTPUT_LENGTH, "VRF output");
+                } else {
+                    definite(value, "a VRF result (enforceSize)");
+                }
+            }
             case ADDRESS -> AddressBytes.validate(StrictCbor.definiteBytes(value));
             case VALUE -> {
                 if (StrictCbor.major(value) == MAJOR_ARRAY) {

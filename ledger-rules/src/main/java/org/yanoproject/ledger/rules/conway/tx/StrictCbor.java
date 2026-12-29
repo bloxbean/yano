@@ -12,8 +12,8 @@ import java.util.Map;
  *
  * <p>{@code CborSpan} navigates the original bytes but its scalar accessors are deliberately lenient (an integer may be
  * negative or a bignum, a byte string may be chunked, a type is read through tags). Haskell's decoders are not: an
- * unsigned field is an untagged major-0 integer, hashes and keys are definite-length byte strings below decoder
- * version 12 ({@code decodeBytesDefinite}, cardano-ledger-binary Decoding/Decoder.hs:350-361), and a record has exactly
+ * unsigned field is an untagged major-0 integer, hashes and keys use definite-length byte strings
+ * ({@code decodeBytes}, cardano-ledger-binary 1.10.3.0 Decoding/Decoder.hs:354-362), and a record has exactly
  * its fields. Every read here checks that and fails with a {@link TxDecodingException} ({@code ENGINE.DecodingFailure})
  * otherwise; a tag is never looked through.</p>
  */
@@ -140,8 +140,7 @@ public final class StrictCbor {
     public static int definiteLength(CborSpan item) {
         expect(item, MAJOR_BYTES, "a byte string");
         if (item.isIndefinite()) {
-            throw new TxDecodingException("an indefinite-length byte string at " + item.offset()
-                    + " (definite only below decoder version 12)");
+            throw new TxDecodingException("an indefinite-length byte string at " + item.offset());
         }
         return item.length() - item.headerLength();
     }
