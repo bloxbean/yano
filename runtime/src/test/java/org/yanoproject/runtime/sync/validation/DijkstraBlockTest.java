@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.yanoproject.runtime.validation.shadowsync.SyncBlock;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -97,6 +98,54 @@ class DijkstraBlockTest {
         assertThat(validate(signatures, dijkstra, 7).accepted()).isTrue();
         assertThat(validate(protocolView(12, 0), dijkstra, 7).accepted()).isTrue();
         assertThat(validate(protocolView(11, 0), dijkstra, 7).accepted()).isFalse();
+    }
+
+    @Test
+    void onlyDijkstraAcceptsIndefinitePraosRecordsAcrossTheFork() throws IOException {
+        // Both sides advertise PV12. The enclosing era chooses the decoder.
+        for (String name : List.of("testnet-64738", "testnet-64973")) {
+            var header = RawBlock.of(fixture(name)).header();
+            var body = header.get(0);
+            var indefiniteBody = header.replacing(List.of(body), List.of(indefiniteArray(body)));
+            for (byte[] encoded : List.of(indefiniteArray(header), indefiniteBody)) {
+                assertThat(validate(protocolView(11, 0), encoded, 6).accepted()).isFalse();
+                assertThat(validate(protocolView(12, 0), encoded, 7).accepted()).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void dijkstraAllowsAnIndefiniteVrfPairButRequiresExactly64OutputBytes() throws IOException {
+        var header = RawBlock.of(fixture("testnet-64973")).header();
+        var vrf = header.get(0).get(5);
+        var encoded = header.replacing(List.of(vrf), List.of(indefiniteArray(vrf)));
+        assertThat(DijkstraBody.readHeader(CborSpan.of(encoded)).vrfResult().orElseThrow().output()).hasSize(64);
+        for (int length : List.of(63, 65)) {
+            var output = new byte[length + 2];
+            output[0] = 0x58;
+            output[1] = (byte) length;
+            var invalid = header.replacing(List.of(vrf.get(0)), List.of(output));
+            assertThatThrownBy(() -> DijkstraBody.readHeader(CborSpan.of(invalid)))
+                    .hasMessageContaining("VRF output of " + length + " bytes");
+        }
+    }
+
+    @Test
+    void dijkstraStillRequiresDefiniteByteStringsForKeys() throws IOException {
+        // cardano-ledger-binary 1.10.3.0, Decoder.hs:354-362. The older PV12 dataset allows chunks.
+        var header = RawBlock.of(fixture("testnet-64973")).header();
+        var key = header.get(0).get(4);
+        byte[] chunked = HexUtil.decodeHexString("5f" + HexUtil.encodeHexString(key.bytes()) + "ff");
+        byte[] encoded = header.replacing(List.of(key), List.of(chunked));
+        assertThatThrownBy(() -> DijkstraBody.readHeader(CborSpan.of(encoded)))
+                .hasMessageContaining("indefinite-length byte string");
+    }
+
+    private static byte[] indefiniteArray(CborSpan array) {
+        byte[] encoded = Arrays.copyOf(array.bytes(), array.length() + 1);
+        encoded[0] = (byte) 0x9f;
+        encoded[encoded.length - 1] = (byte) 0xff;
+        return encoded;
     }
 
     @Test

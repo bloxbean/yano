@@ -344,11 +344,16 @@ class HaskellPolicyTest {
                 + KES_SIGNATURE, "VRF result");
     }
 
-    /** {@code decodeRecordNamed} at cardano-ledger 6176e413, of which the dataset holds such headers as valid. */
     @Test
-    void aHeaderAndItsBodyMayBeOfEitherLength() {
-        decodes("9f" + BODY_10 + KES_SIGNATURE + "ff");
-        decodes("82" + "9f" + BODY_10.substring(2) + "ff" + KES_SIGNATURE);
+    void praosRequiresDefiniteHeadersAndBodiesThroughConway() {
+        refuses("9f" + BODY_10 + KES_SIGNATURE + "ff", "HeaderRaw");
+        refuses("82" + "9f" + BODY_10.substring(2) + "ff" + KES_SIGNATURE, "HeaderBody");
+    }
+
+    @Test
+    void tPraosStillAcceptsIndefiniteHeadersAndBodies() {
+        String fields = "0000f6" + KEY + KEY + VRF + VRF + "00" + HASH32 + KEY + "0000" + SIGMA + "0200";
+        decodes("9f9f" + fields + "ff" + KES_SIGNATURE + "ff");
     }
 
     @Test

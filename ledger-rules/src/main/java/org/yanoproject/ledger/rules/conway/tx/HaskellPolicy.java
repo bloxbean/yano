@@ -40,7 +40,7 @@ import java.util.Set;
  * own policy.
  *
  * <p>A type this class does not name has no rule yet: its values are read by {@link RawTransaction}. Its rules stand
- * for a Conway transaction and for a block header of any era, which no version below 12 changes.
+ * for Conway transactions. Header checks use the enclosing era, including the PV12 rules for CertifiedVRF.
  */
 public final class HaskellPolicy implements FormatPolicy {
 
@@ -59,6 +59,7 @@ public final class HaskellPolicy implements FormatPolicy {
     private static final int REWARD_ACCOUNT_LENGTH = 29;
     private static final int VKEY_LENGTH = 32;
     private static final int SIGNATURE_LENGTH = 64;
+    private static final int VRF_OUTPUT_LENGTH = 64;
     private static final int VRF_PROOF_LENGTH = 80;
     private static final int KES_SIGNATURE_LENGTH = 448;
     private static final int MAX_ASSET_NAME_LENGTH = 32;
@@ -159,9 +160,9 @@ public final class HaskellPolicy implements FormatPolicy {
     }
 
     /**
-     * Whether a block header decodes, in either layout. No decoder version below 12 changes a header's rules, so they
-     * are read at Conway's. A header and its body may be of either length: {@code decodeRecordNamed} at the dataset's
-     * cardano-ledger {@code 6176e413} (Praos/BlockHeader.hs:204-226), later than the {@code RecD} of {@code f649f975}.
+     * Checks a pre-Dijkstra header. The flat TPraos layout uses decodeRecordNamed. For the ten-field
+     * Praos layout, both records use RecD until PV12 (cardano-ledger 1f5b5e7b, Praos/BlockHeader.hs:207-248).
+     * The era selects the decoder even if the header advertises the next protocol version.
      *
      * @param header a header as encoded
      * @return CCL's view of it
@@ -170,7 +171,12 @@ public final class HaskellPolicy implements FormatPolicy {
     public static RawHeader header(CborSpan header) {
         try {
             RawHeader.walk(header, CONWAY);
-            return RawHeader.of(header);
+            RawHeader raw = RawHeader.of(header);
+            if (raw.bodySpan().size() == 10) {
+                definite(header, "HeaderRaw");
+                definite(raw.bodySpan(), "HeaderBody");
+            }
+            return raw;
         } catch (CborRuntimeException e) {
             throw new TxDecodingException(e.getMessage(), e);
         }
@@ -345,7 +351,15 @@ public final class HaskellPolicy implements FormatPolicy {
             case SIGNATURE -> sized(value, SIGNATURE_LENGTH, "signature");
             case KES_SIGNATURE -> sized(value, KES_SIGNATURE_LENGTH, "KES signature");
             case VRF_PROOF -> sized(value, VRF_PROOF_LENGTH, "VRF proof");
-            case VRF_CERT -> definite(value, "a VRF result (enforceSize)");
+            case VRF_CERT -> {
+                // cardano-ledger 1f5b5e7b, DecCBOR.hs:628-653. From decoder version 12 onwards,
+                // either array form is valid and the output length is checked. The walk checks the proof.
+                if (era.getValue() >= Era.Dijkstra.getValue()) {
+                    sized(value.get(0), VRF_OUTPUT_LENGTH, "VRF output");
+                } else {
+                    definite(value, "a VRF result (enforceSize)");
+                }
+            }
             case ADDRESS -> AddressBytes.validate(StrictCbor.definiteBytes(value));
             case VALUE -> {
                 if (StrictCbor.major(value) == MAJOR_ARRAY) {

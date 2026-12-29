@@ -12,6 +12,7 @@ import org.yanoproject.ledger.rules.fixtures.tx.ConwayTxBuilder;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
 import org.yanoproject.ledger.rules.fixtures.tx.TxSpec;
 import org.yanoproject.ledger.rules.phase2.ForecastHorizon;
+import org.yanoproject.ledger.rules.phase2.ScriptCollection;
 
 import java.util.List;
 
@@ -129,6 +130,17 @@ class JulcScriptPhaseEvaluatorTest {
         assertThat(EVALUATOR.isWellFormed(3, plutusBinary(MutationWorld.UNAVAILABLE_BUILTIN_SCRIPT.getCborHex()), 10))
                 .isTrue();
         assertThat(EVALUATOR.translatesBootstrapPhaseCertificateDeposits()).isTrue();
+    }
+
+    @Test
+    void aStoredProgramCanDeclareAnUnexecutableVersionButMustStillDecode() {
+        // Amaru 00423. The three Flat version components are naturals.
+        byte[] script = HexUtil.decodeHexString("4e8080808080808080800200004981");
+        assertThat(EVALUATOR.isWellFormed(3, script, 10)).isTrue();
+        assertThat(ScriptCollection.plutusCoreVersionError(3, script, 10))
+                .hasValue("PlutusCoreLanguageNotAvailableError 18446744073709551616.0.0 PlutusV3 protocol version 10");
+        script[script.length - 1] = 0; // missing Flat padding
+        assertThat(EVALUATOR.isWellFormed(3, script, 10)).isFalse();
     }
 
     private static TxSpec failingSpec(boolean isValid) {

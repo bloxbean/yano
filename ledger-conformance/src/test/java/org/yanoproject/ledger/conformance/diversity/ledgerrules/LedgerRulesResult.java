@@ -27,6 +27,9 @@ final class LedgerRulesResult {
         if (observation.valid()) {
             return PASS;
         }
+        if (Observation.CRASH.equals(observation.first().rule())) {
+            throw new IllegalStateException(result.testCase().id() + " crashed: " + observation.first());
+        }
         if (expectedFound(result)) {
             return switch (result.testCase().expected()) {
                 case Expected.Predicate p -> p.corpusName();

@@ -13,7 +13,7 @@ repositories {
 // Pinned independently of the repo version catalog on purpose: this suite must
 // test the CCL line an external integrator resolves from Maven Central, not the
 // snapshot Yano itself compiles against. See VERSIONS.md.
-def cclVersion = '0.8.0-pre5'
+def cclVersion = '0.8.0-pre9'
 
 dependencies {
     implementation "com.bloxbean.cardano:cardano-client-lib:${cclVersion}"
