@@ -109,6 +109,7 @@ import java.util.function.Supplier;
  */
 public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
     private static final int MAX_PEER_RECOVERY_FAILURES = 10;
+    private static final long[] PRODUCER_RETRY_MILLIS = {1_000, 2_000, 3_000, 3_000, 3_000};
     private static final long DEFAULT_SECURITY_PARAM = 2160L;
     private static final double DEFAULT_ACTIVE_SLOTS_COEFF = 0.05D;
     private static final long DEFAULT_SELECTION_ROLLBACK_WINDOW_SLOTS =
@@ -183,8 +184,9 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
     private final Set<String> upstreamsWithoutIntersection = ConcurrentHashMap.newKeySet();
     private final AtomicLong rejectedSyncGeneration = new AtomicLong(-1);
     private volatile boolean steppedBackIntersection;
-    private volatile long behindUpstreamRetryGeneration = -1;
-    private volatile ScheduledFuture<?> behindUpstreamRetryFuture;
+    private int producerRetries;
+    private volatile long intersectionRetryGeneration = -1;
+    private ScheduledFuture<?> intersectionRetryFuture;
     private PipelineConfig pipelineConfig;
     private long blocksProcessed;
     private long lastProcessedSlot;
@@ -1036,7 +1038,7 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
         if (lag > 0) {
             // Not a rejection: a later IntersectNotFound in this session (a resumed handshake) is handled again
             rejectedSyncGeneration.compareAndSet(generation, -1);
-            scheduleBehindUpstreamRetry(generation, lag);
+            scheduleIntersectionRetry(generation, PeerRecoveryReason.NO_PROGRESS, lag == 1);
             return;
         }
         try {
@@ -1057,7 +1059,7 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
      * without this node's latest forged block), not on a longer fork, and Praos chain selection never switches to
      * a shorter chain: no older point is offered, nothing is rolled back, and the upstream does not count as one
      * without an intersection. The session offers its start point again after a delay
-     * ({@link #scheduleBehindUpstreamRetry}). An upstream at the local height is followed, unlike Praos, which keeps
+     * ({@link #scheduleIntersectionRetry}). An upstream at the local height is followed, unlike Praos, which keeps
      * the current chain on equal length: the node follows a single trusted upstream, as when an upstream header
      * replaces a forged block.
      */
@@ -1076,36 +1078,38 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
      * Re-offer the same point once the upstream may have caught up. Yaci only logs
      * IntersectNotFound, so the session would otherwise idle until the no-progress timeout, with forging paused.
      */
-    private void scheduleBehindUpstreamRetry(long generation, long lag) {
-        if (behindUpstreamRetryGeneration == generation) return; // repeated FindIntersect reply
-        behindUpstreamRetryGeneration = generation;
-        ScheduledFuture<?> pending = behindUpstreamRetryFuture;
-        // A relay may still be adopting the last block forged during shutdown. Give a live
-        // producer one early retry, then respect the failover cooldown until intersection.
+    private synchronized void scheduleIntersectionRetry(long generation, PeerRecoveryReason reason, boolean handover) {
+        if (generation != syncGeneration.get() || intersectionRetryGeneration == generation) return;
+        // Either side of a producer handover can still be restarting or adopting the last block.
+        // Share the short retry budget across sessions until the producer finds an intersection.
         long delayMillis = activeUpstreamFailoverCooldownMillis();
-        if (liveDijkstraIssuer() && lag == 1 && pending == null) {
-            delayMillis = Math.min(delayMillis, 1_000L);
+        if (handover && liveDijkstraIssuer() && producerRetries < PRODUCER_RETRY_MILLIS.length) {
+            delayMillis = Math.min(delayMillis, PRODUCER_RETRY_MILLIS[producerRetries++]);
+        } else if (reason == PeerRecoveryReason.DISCONNECT_STALE) {
+            return; // the supervisor owns subsequent disconnect retries
         }
+        intersectionRetryGeneration = generation;
+        ScheduledFuture<?> pending = intersectionRetryFuture;
         if (pending != null) {
             pending.cancel(false);
         }
         try {
-            behindUpstreamRetryFuture = scheduler.schedule(() -> {
+            intersectionRetryFuture = scheduler.schedule(() -> {
                 if (generation != syncGeneration.get() || !runtimeRunning.getAsBoolean()) {
                     return;
                 }
                 try {
                     peerRecoveryExecutor.execute(() -> {
-                        if (generation == syncGeneration.get() && generation == behindUpstreamRetryGeneration) {
-                            recoverPeerSession(PeerRecoveryReason.NO_PROGRESS);
+                        if (generation == syncGeneration.get() && generation == intersectionRetryGeneration) {
+                            recoverPeerSession(reason);
                         }
                     });
                 } catch (RejectedExecutionException e) {
-                    log.warn("Retry of an upstream behind the local chain rejected", e);
+                    log.warn("Intersection retry rejected", e);
                 }
             }, delayMillis, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException e) {
-            log.warn("Retry of an upstream behind the local chain could not be scheduled", e);
+            log.warn("Intersection retry could not be scheduled", e);
         }
     }
 
@@ -2250,6 +2254,8 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
                 isSyncing.set(!failure.terminal());
                 if (switched && shouldFastRetryAfterActiveUpstreamSwitch(reason)) {
                     scheduleImmediatePeerRecovery(reason);
+                } else if (!failure.terminal() && !switched && reason == PeerRecoveryReason.DISCONNECT_STALE) {
+                    scheduleIntersectionRetry(syncGeneration.get(), reason, true);
                 }
             }
         }
@@ -2515,10 +2521,11 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
         return securityParam > 0 ? securityParam : DEFAULT_SECURITY_PARAM;
     }
 
-    private void resetIntersectionSearch() {
-        behindUpstreamRetryGeneration = -1;
-        ScheduledFuture<?> pending = behindUpstreamRetryFuture;
-        behindUpstreamRetryFuture = null;
+    private synchronized void resetIntersectionSearch() {
+        producerRetries = 0;
+        intersectionRetryGeneration = -1;
+        ScheduledFuture<?> pending = intersectionRetryFuture;
+        intersectionRetryFuture = null;
         if (pending != null) pending.cancel(false);
         intersectionBacktrack = 0;
         upstreamsWithoutIntersection.clear();

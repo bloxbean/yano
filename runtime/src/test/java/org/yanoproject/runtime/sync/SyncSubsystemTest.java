@@ -330,8 +330,39 @@ class SyncSubsystemTest {
             clients.getFirst().listener().intersactNotFound(behind); // Yaci can repeat the callback.
             assertThat(sync.isInitialSyncComplete()).isFalse();
             waitForClients(clients, 2);
-            assertThat(startSlots(clients)).containsExactly(200L, 200L);
+            clients.getLast().listener().intersactNotFound(behind);
+            waitForClients(clients, 3);
+            assertThat(startSlots(clients)).containsExactly(200L, 200L, 200L);
             var client = clients.getLast();
+            waitUntil(client::isRunning);
+            client.listener().intersactFound(new Tip(client.startPoint, 20), client.startPoint);
+            assertThat(sync.isInitialSyncComplete()).isTrue();
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
+    void producerRetriesFailedReconnectWhilePeerRestarts() {
+        var config = clientConfig().toBuilder().enableBlockProducer(true).blsSkeyFile("pool.skey").build();
+        var scheduler = Executors.newSingleThreadScheduledExecutor();
+        List<RecordingPeerClient> clients = Collections.synchronizedList(new ArrayList<>());
+        try (var runtime = new TestRuntime(config, scheduler, () -> true, (endpoint, point) -> {
+            var client = new RecordingPeerClient(endpoint, point, new ArrayList<>(), new ArrayList<>(),
+                    clients.size() == 1);
+            clients.add(client);
+            return client;
+        })) {
+            var sync = runtime.sync(config.getRemoteHost());
+            storeChain(runtime, 1, 20);
+            sync.startClientSync();
+            waitForClients(clients, 1);
+            sync.requestPeerRecovery(PeerRecoveryReason.DISCONNECT_STALE);
+            waitForClients(clients, 3);
+            assertThat(startSlots(clients)).containsExactly(200L, 200L, 200L);
+            assertThat(sync.isInitialSyncComplete()).isFalse();
+            var client = clients.getLast();
+            waitUntil(client::isRunning);
             client.listener().intersactFound(new Tip(client.startPoint, 20), client.startPoint);
             assertThat(sync.isInitialSyncComplete()).isTrue();
         } finally {
