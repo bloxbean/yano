@@ -319,6 +319,7 @@ public final class YaciUtxoHistoryDecoder implements CanonicalBlockDecoder<UtxoH
             case 1 -> "plutus_v1";
             case 2 -> "plutus_v2";
             case 3 -> "plutus_v3";
+            case 4 -> "plutus_v4";
             default -> throw new ArchiveStoreException("unknown reference script type " + type);
         };
     }

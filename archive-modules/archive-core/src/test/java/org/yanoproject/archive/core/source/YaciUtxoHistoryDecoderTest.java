@@ -181,6 +181,21 @@ class YaciUtxoHistoryDecoderTest {
     }
 
     @Test
+    void recordsPlutusV4ReferenceScript() {
+        var output = TransactionOutput.builder().address("60" + "33".repeat(28)).amounts(List.of())
+                .scriptRef("820446450102002499").build();
+        var tx = TransactionBody.builder().txHash("11".repeat(32)).outputs(List.of(output)).build();
+        Block block = Block.builder().transactionBodies(List.of(tx)).invalidTransactions(List.of()).build();
+
+        var facts = new YaciUtxoHistoryDecoder(slot -> 0, slot -> 0).derive(block);
+
+        assertThat(facts.outputs()).singleElement().satisfies(value -> {
+            assertThat(value.referenceScriptType()).isEqualTo("plutus_v4");
+            assertThat(value.referenceScriptHash()).hasSize(28);
+        });
+    }
+
+    @Test
     void mirrorsLedgerLastWinsSemanticsForLegacyDuplicateRedeemerPointers() {
         var first = Redeemer.builder().tag(RedeemerTag.Spend).index(0)
                 .data(Datum.builder().hash("88".repeat(32)).cbor("01").build())
