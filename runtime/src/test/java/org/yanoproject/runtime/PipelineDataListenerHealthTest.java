@@ -121,6 +121,28 @@ class PipelineDataListenerHealthTest {
     }
 
     @Test
+    void headerAfterIntersectionMakesRollbackToTheSamePointReal() {
+        var rollbacks = new CopyOnWriteArrayList<Point>();
+        var pipeline = new PipelineDataListener(headerSyncManager, bodyFetchManager, new NoopCallbacks() {
+            @Override
+            public boolean isProducerAtTip(Tip tip) {
+                return true;
+            }
+
+            @Override
+            public void handleChainSyncRollback(Point point) {
+                rollbacks.add(point);
+            }
+        });
+        var parent = new Point(90, "aa".repeat(32));
+        pipeline.intersactFound(new Tip(parent, 1), parent);
+        var child = new Point(100, "bb".repeat(32));
+        pipeline.rollforward(new Tip(child, 2), createSimpleShelleyHeader(100, 2, child.getHash()), new byte[]{1});
+        pipeline.onRollback(parent);
+        assertEquals(List.of(parent), rollbacks);
+    }
+
+    @Test
     void rollforwardRecordsHeaderProgress() {
         listener.rollforward(
                 new Tip(new Point(1000, "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"), 500L),

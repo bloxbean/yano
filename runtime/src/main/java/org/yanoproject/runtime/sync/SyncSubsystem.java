@@ -183,6 +183,7 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
     private final Set<String> upstreamsWithoutIntersection = ConcurrentHashMap.newKeySet();
     private final AtomicLong rejectedSyncGeneration = new AtomicLong(-1);
     private volatile boolean steppedBackIntersection;
+    private volatile long behindUpstreamRetryGeneration = -1;
     private volatile ScheduledFuture<?> behindUpstreamRetryFuture;
     private PipelineConfig pipelineConfig;
     private long blocksProcessed;
@@ -971,6 +972,19 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
     }
 
     @Override
+    public boolean isProducerAtTip(Tip tip) {
+        if (!pipelinedMode || !config.isEnableBlockProducer()) return false;
+        ChainTip header = chainState.getHeaderTip();
+        return matchesTip(chainState.getTip(), tip) && (header == null || matchesTip(header, tip));
+    }
+
+    private static boolean matchesTip(ChainTip local, Tip remote) {
+        return local != null && remote.getPoint().getSlot() == local.getSlot()
+                && remote.getBlock() == local.getBlockNumber()
+                && HexUtil.encodeHexString(local.getBlockHash()).equalsIgnoreCase(remote.getPoint().getHash());
+    }
+
+    @Override
     public void maybeFastTransitionToSteadyState(Tip remoteTip) {
         try {
             if (remoteTip == null || remoteTip.getPoint() == null) {
@@ -986,8 +1000,7 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
             long remoteSlot = remoteTip.getPoint().getSlot();
             // An exact intersection on restart may be the final message until this node forges.
             // A nearby point or a same-height fork still needs a body or rollback before forging.
-            if (remoteSlot == localTip.getSlot() && remoteTip.getBlock() == localTip.getBlockNumber()
-                    && HexUtil.encodeHexString(localTip.getBlockHash()).equalsIgnoreCase(remoteTip.getPoint().getHash())) {
+            if (matchesTip(localTip, remoteTip)) {
                 initialSyncComplete = true;
             }
             long distance = Math.max(0, remoteSlot - localTip.getSlot());
@@ -1019,10 +1032,11 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
         if (rejectedSyncGeneration.getAndSet(generation) == generation) {
             return; // the session repeated its FindIntersect
         }
-        if (isBehindLocalChain(upstreamTip)) {
+        long lag = upstreamLag(upstreamTip);
+        if (lag > 0) {
             // Not a rejection: a later IntersectNotFound in this session (a resumed handshake) is handled again
             rejectedSyncGeneration.compareAndSet(generation, -1);
-            scheduleBehindUpstreamRetry(generation);
+            scheduleBehindUpstreamRetry(generation, lag);
             return;
         }
         try {
@@ -1039,33 +1053,39 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
     }
 
     /**
-     * Whether the upstream's tip is below the height of the local chain. Such an upstream is behind (resyncing, or
+     * How many blocks the upstream is behind the local chain. Such an upstream is behind (resyncing, or
      * without this node's latest forged block), not on a longer fork, and Praos chain selection never switches to
      * a shorter chain: no older point is offered, nothing is rolled back, and the upstream does not count as one
-     * without an intersection. The session offers its start point again after the failover cooldown
+     * without an intersection. The session offers its start point again after a delay
      * ({@link #scheduleBehindUpstreamRetry}). An upstream at the local height is followed, unlike Praos, which keeps
      * the current chain on equal length: the node follows a single trusted upstream, as when an upstream header
      * replaces a forged block.
      */
-    private boolean isBehindLocalChain(Tip upstreamTip) {
+    private long upstreamLag(Tip upstreamTip) {
         ChainTip bodyTip = chainState.getTip();
         ChainTip localTip = bodyTip != null ? bodyTip : chainState.getHeaderTip();
         if (localTip == null || upstreamTip == null || upstreamTip.getBlock() >= localTip.getBlockNumber()) {
-            return false;
+            return 0;
         }
         log.warn("Upstream tip #{} is below the local tip #{}: keeping the local chain until the upstream catches up",
                 upstreamTip.getBlock(), localTip.getBlockNumber());
-        return true;
+        return localTip.getBlockNumber() - upstreamTip.getBlock();
     }
 
     /**
-     * Restarts the session after the failover cooldown, the wait before an upstream that could not serve this node
-     * is tried again, so that the start point is offered again once the upstream may have caught up. Yaci only logs
-     * IntersectNotFound, so the session would otherwise idle until the no-progress timeout, with forging paused. A
-     * later schedule replaces a pending one, and a retry for a replaced session does nothing.
+     * Re-offer the same point once the upstream may have caught up. Yaci only logs
+     * IntersectNotFound, so the session would otherwise idle until the no-progress timeout, with forging paused.
      */
-    private void scheduleBehindUpstreamRetry(long generation) {
+    private void scheduleBehindUpstreamRetry(long generation, long lag) {
+        if (behindUpstreamRetryGeneration == generation) return; // repeated FindIntersect reply
+        behindUpstreamRetryGeneration = generation;
         ScheduledFuture<?> pending = behindUpstreamRetryFuture;
+        // A relay may still be adopting the last block forged during shutdown. Give a live
+        // producer one early retry, then respect the failover cooldown until intersection.
+        long delayMillis = activeUpstreamFailoverCooldownMillis();
+        if (liveDijkstraIssuer() && lag == 1 && pending == null) {
+            delayMillis = Math.min(delayMillis, 1_000L);
+        }
         if (pending != null) {
             pending.cancel(false);
         }
@@ -1076,14 +1096,14 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
                 }
                 try {
                     peerRecoveryExecutor.execute(() -> {
-                        if (generation == syncGeneration.get()) {
+                        if (generation == syncGeneration.get() && generation == behindUpstreamRetryGeneration) {
                             recoverPeerSession(PeerRecoveryReason.NO_PROGRESS);
                         }
                     });
                 } catch (RejectedExecutionException e) {
                     log.warn("Retry of an upstream behind the local chain rejected", e);
                 }
-            }, activeUpstreamFailoverCooldownMillis(), TimeUnit.MILLISECONDS);
+            }, delayMillis, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException e) {
             log.warn("Retry of an upstream behind the local chain could not be scheduled", e);
         }
@@ -2496,6 +2516,10 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
     }
 
     private void resetIntersectionSearch() {
+        behindUpstreamRetryGeneration = -1;
+        ScheduledFuture<?> pending = behindUpstreamRetryFuture;
+        behindUpstreamRetryFuture = null;
+        if (pending != null) pending.cancel(false);
         intersectionBacktrack = 0;
         upstreamsWithoutIntersection.clear();
     }

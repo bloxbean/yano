@@ -63,6 +63,7 @@ public class PipelineDataListener implements BlockChainDataListener {
     private final long ledgerGeneration;
     private final EndorserStore availability;
     private volatile boolean completionRegistered;
+    private volatile Point initialProducerTip;
     private final AtomicInteger activeRollbackCallbacks = new AtomicInteger();
     private final AtomicInteger lastAdmittedTransitionEpoch = new AtomicInteger(-1);
     private final Object rollbackCallbackDrainMonitor = new Object();
@@ -132,6 +133,7 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void rollforward(Tip tip, BlockHeader blockHeader, byte[] originalHeaderBytes) {
+        initialProducerTip = null;
         if (headerSyncManager != null && headerSyncManager.isPaused()
                 && blockHeader != null && blockHeader.getHeaderBody() != null) {
             try {
@@ -173,6 +175,7 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void rollforwardByronEra(Tip tip, ByronBlockHead byronBlockHead, byte[] originalHeaderBytes) {
+        initialProducerTip = null;
         if (availability != null) throw new IllegalArgumentException("Unexpected Byron data");
         if (!acceptsCurrentGeneration("Byron header rollforward")) {
             return;
@@ -198,6 +201,7 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void rollforwardByronEra(Tip tip, ByronEbHead byronEbHead, byte[] originalHeaderBytes) {
+        initialProducerTip = null;
         if (availability != null) throw new IllegalArgumentException("Unexpected Byron data");
         if (!acceptsCurrentGeneration("Byron EB header rollforward")) {
             return;
@@ -483,6 +487,10 @@ public class PipelineDataListener implements BlockChainDataListener {
         // Notify HeaderSyncManager about intersection
         headerSyncManager.intersactFound(tip, point);
 
+        // Record the agreement before the fast path allows a producer to extend it.
+        initialProducerTip = tip != null && point != null && point.equals(tip.getPoint())
+                && callbacks.isProducerAtTip(tip) ? point : null;
+
         // Update sync phase in Yano for rollback classification
         callbacks.onIntersectionFound();
 
@@ -494,6 +502,7 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void intersactNotFound(Tip tip) {
+        initialProducerTip = null;
         if (!acceptsCurrentGeneration("intersection not found")) {
             return;
         }
@@ -508,6 +517,14 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void onRollback(Point point) {
+        // The first RollBackward can simply confirm FindIntersect. Applying it to the
+        // current tip would discard a block forged since that handshake.
+        Point agreed = initialProducerTip;
+        initialProducerTip = null;
+        if (agreed != null && agreed.equals(point)) {
+            bodyFetchManager.intersectionApplied();
+            return;
+        }
         // The peer abandoned its losing sibling. Our selected chain never contained that block.
         if (headerSyncManager != null && (headerSyncManager.rollbackPendingHeaders(point)
                 || headerSyncManager.discardSibling(point))) return;
@@ -544,6 +561,7 @@ public class PipelineDataListener implements BlockChainDataListener {
 
     @Override
     public void onDisconnect() {
+        initialProducerTip = null;
         if (isStartupResetDisconnect()) {
             log.info("Ignoring startup reset disconnect before first sync progress: generation={}", ledgerGeneration);
             return;

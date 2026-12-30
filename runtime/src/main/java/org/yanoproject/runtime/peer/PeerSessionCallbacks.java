@@ -19,6 +19,11 @@ public interface PeerSessionCallbacks {
 
     void onIntersectionFound();
 
+    /** Whether the producer can extend this exact point immediately after FindIntersect. */
+    default boolean isProducerAtTip(Tip tip) {
+        return false;
+    }
+
     /**
      * The upstream has none of the points offered in FindIntersect.
      *

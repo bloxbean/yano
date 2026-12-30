@@ -279,6 +279,67 @@ class SyncSubsystemTest {
     }
 
     @Test
+    void initialRollbackAtExactProducerTipPreservesBlockForgedAfterIntersection() {
+        var config = clientConfig().toBuilder().enableBlockProducer(true).blsSkeyFile("pool.skey").build();
+        var scheduler = Executors.newSingleThreadScheduledExecutor();
+        List<RecordingPeerClient> clients = Collections.synchronizedList(new ArrayList<>());
+        List<RollbackEvent> rollbacks = Collections.synchronizedList(new ArrayList<>());
+        try (var runtime = new TestRuntime(config, scheduler, () -> true, recordingClients(clients))) {
+            var sync = runtime.sync(config.getRemoteHost());
+            runtime.events.subscribe(RollbackEvent.class, ctx -> rollbacks.add(ctx.event()),
+                    SubscriptionOptions.builder().build());
+            storeChain(runtime, 1, 20);
+            storeHeaders(runtime, 1, 20);
+            sync.startClientSync();
+            waitForClients(clients, 1);
+            var client = clients.getFirst();
+            var point = client.startPoint;
+            client.listener().intersactFound(new Tip(point, 20), point);
+            assertThat(sync.isInitialSyncComplete()).isTrue();
+
+            // The scheduler extends the agreed tip before ChainSync delivers its initial RollBackward.
+            storeChain(runtime, 21, 21);
+            storeHeaders(runtime, 21, 21);
+            client.listener().onRollback(new Point(point.getSlot(), point.getHash()));
+            var state = runtime.owned.chainStorage().chainState();
+            assertThat(state.getTip().getBlockNumber()).isEqualTo(21);
+            assertThat(state.getHeaderTip().getBlockNumber()).isEqualTo(21);
+            assertThat(rollbacks).isEmpty();
+
+            // A later rollback to the same parent is a real reorganization.
+            client.listener().onRollback(point);
+            assertThat(state.getTip().getBlockNumber()).isEqualTo(20);
+            assertThat(rollbacks).singleElement().satisfies(event -> assertThat(event.realReorg()).isTrue());
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
+    void producerRetriesOneBlockBehindRelayBeforeFullFailoverCooldown() {
+        var config = clientConfig().toBuilder().enableBlockProducer(true).blsSkeyFile("pool.skey").build();
+        var scheduler = Executors.newSingleThreadScheduledExecutor();
+        List<RecordingPeerClient> clients = Collections.synchronizedList(new ArrayList<>());
+        try (var runtime = new TestRuntime(config, scheduler, () -> true, recordingClients(clients))) {
+            var sync = runtime.sync(config.getRemoteHost());
+            storeChain(runtime, 1, 20);
+            sync.startClientSync();
+            waitForClients(clients, 1);
+            var behind = new Tip(new Point(190, "ee"), 19);
+            clients.getFirst().listener().intersactNotFound(behind);
+            clients.getFirst().listener().intersactNotFound(behind); // Yaci can repeat the callback.
+            assertThat(sync.isInitialSyncComplete()).isFalse();
+            waitForClients(clients, 2);
+            assertThat(startSlots(clients)).containsExactly(200L, 200L);
+            var client = clients.getLast();
+            client.listener().intersactFound(new Tip(client.startPoint, 20), client.startPoint);
+            assertThat(sync.isInitialSyncComplete()).isTrue();
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
     void blockNearTipCompletesInitialSyncOutsideInitialSyncPhase() {
         YanoConfig config = serverOnlyConfig();
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
