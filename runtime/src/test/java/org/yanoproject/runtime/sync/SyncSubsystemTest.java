@@ -288,8 +288,11 @@ class SyncSubsystemTest {
         List<RollbackEvent> rollbacks = Collections.synchronizedList(new ArrayList<>());
         try (var runtime = new TestRuntime(config, scheduler, () -> true, recordingClients(clients))) {
             var sync = runtime.sync(config.getRemoteHost());
-            runtime.events.subscribe(RollbackEvent.class, ctx -> rollbacks.add(ctx.event()),
-                    SubscriptionOptions.builder().build());
+            var readinessDuringRollback = new ArrayList<Boolean>();
+            runtime.events.subscribe(RollbackEvent.class, ctx -> {
+                rollbacks.add(ctx.event());
+                readinessDuringRollback.add(sync.isInitialSyncComplete());
+            }, SubscriptionOptions.builder().build());
             storeChain(runtime, 1, 20);
             storeHeaders(runtime, 1, 20);
             sync.startClientSync();
@@ -311,6 +314,8 @@ class SyncSubsystemTest {
             // A later rollback to the same parent is a real reorganization.
             client.listener().onRollback(point);
             assertThat(state.getTip().getBlockNumber()).isEqualTo(20);
+            assertThat(readinessDuringRollback).containsExactly(false);
+            assertThat(sync.isInitialSyncComplete()).isTrue();
             assertThat(rollbacks).singleElement().satisfies(event -> assertThat(event.realReorg()).isTrue());
         } finally {
             scheduler.shutdownNow();

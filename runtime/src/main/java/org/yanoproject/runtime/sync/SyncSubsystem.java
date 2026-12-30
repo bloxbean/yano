@@ -817,6 +817,8 @@ public final class SyncSubsystem implements Subsystem, PeerSessionCallbacks {
 
     public boolean isInitialSyncComplete() {
         if (!requiresProducerIntersection()) return initialSyncComplete;
+        // The body tip can move before rollback listeners finish restoring epoch parameters.
+        if (rollbackInProgress.get()) return false;
         var current = peerSession;
         if (!initialSyncComplete || current == null || !current.isRunning()) return false;
         var apply = current.getLedgerApplyProcessor();
