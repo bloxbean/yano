@@ -51,6 +51,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -316,57 +318,124 @@ class SyncSubsystemTest {
     }
 
     @Test
-    void producerRetriesOneBlockBehindRelayBeforeFullFailoverCooldown() {
-        var config = clientConfig().toBuilder().enableBlockProducer(true).blsSkeyFile("pool.skey").build();
-        var scheduler = Executors.newSingleThreadScheduledExecutor();
-        List<RecordingPeerClient> clients = Collections.synchronizedList(new ArrayList<>());
-        try (var runtime = new TestRuntime(config, scheduler, () -> true, recordingClients(clients))) {
-            var sync = runtime.sync(config.getRemoteHost());
-            storeChain(runtime, 1, 20);
-            sync.startClientSync();
-            waitForClients(clients, 1);
-            var behind = new Tip(new Point(190, "ee"), 19);
-            clients.getFirst().listener().intersactNotFound(behind);
-            clients.getFirst().listener().intersactNotFound(behind); // Yaci can repeat the callback.
-            assertThat(sync.isInitialSyncComplete()).isFalse();
-            waitForClients(clients, 2);
-            clients.getLast().listener().intersactNotFound(behind);
-            waitForClients(clients, 3);
-            assertThat(startSlots(clients)).containsExactly(200L, 200L, 200L);
-            var client = clients.getLast();
-            waitUntil(client::isRunning);
-            client.listener().intersactFound(new Tip(client.startPoint, 20), client.startPoint);
-            assertThat(sync.isInitialSyncComplete()).isTrue();
-        } finally {
-            scheduler.shutdownNow();
+    void onlyPipelinedProducersAtTheBodyAndHeaderTipCanConfirmAnIntersection() {
+        var producer = clientConfig().toBuilder().enableBlockProducer(true).build();
+        for (var config : List.of(clientConfig(), producer.toBuilder().enablePipelinedSync(false).build(), producer)) {
+            var clients = new ArrayList<RecordingPeerClient>();
+            try (var scheduler = Executors.newSingleThreadScheduledExecutor();
+                 var runtime = new TestRuntime(config, scheduler, () -> true, recordingClients(clients))) {
+                var sync = runtime.sync(config.getRemoteHost());
+                storeChain(runtime, 1, 20);
+                storeHeaders(runtime, 1, 20);
+                sync.startClientSync();
+                var tip = new Tip(clients.getFirst().startPoint, 20);
+                assertThat(sync.isProducerAtTip(tip)).isEqualTo(
+                        config.isEnableBlockProducer() && config.isEnablePipelinedSync());
+                storeHeaders(runtime, 21, 21);
+                assertThat(sync.isProducerAtTip(tip)).isFalse();
+            }
         }
     }
 
     @Test
-    void producerRetriesFailedReconnectWhilePeerRestarts() {
-        var config = clientConfig().toBuilder().enableBlockProducer(true).blsSkeyFile("pool.skey").build();
-        var scheduler = Executors.newSingleThreadScheduledExecutor();
-        List<RecordingPeerClient> clients = Collections.synchronizedList(new ArrayList<>());
-        try (var runtime = new TestRuntime(config, scheduler, () -> true, (endpoint, point) -> {
-            var client = new RecordingPeerClient(endpoint, point, new ArrayList<>(), new ArrayList<>(),
-                    clients.size() == 1);
-            clients.add(client);
-            return client;
-        })) {
+    void praosProducerWaitsForNewIntersectionOnWarmReconnect() throws Exception {
+        var config = clientConfig().toBuilder().enableBlockProducer(true).build();
+        var clients = new ArrayList<RecordingPeerClient>();
+        try (var scheduler = Executors.newSingleThreadScheduledExecutor();
+             var runtime = new TestRuntime(config, scheduler, () -> true, recordingClients(clients))) {
             var sync = runtime.sync(config.getRemoteHost());
             storeChain(runtime, 1, 20);
             sync.startClientSync();
-            waitForClients(clients, 1);
-            sync.requestPeerRecovery(PeerRecoveryReason.DISCONNECT_STALE);
-            waitForClients(clients, 3);
-            assertThat(startSlots(clients)).containsExactly(200L, 200L, 200L);
-            assertThat(sync.isInitialSyncComplete()).isFalse();
-            var client = clients.getLast();
-            waitUntil(client::isRunning);
-            client.listener().intersactFound(new Tip(client.startPoint, 20), client.startPoint);
+            var point = clients.getFirst().startPoint;
+            var tip = new Tip(point, 20);
+            clients.getFirst().listener().intersactFound(tip, point);
             assertThat(sync.isInitialSyncComplete()).isTrue();
-        } finally {
-            scheduler.shutdownNow();
+            sync.requestPeerRecovery(PeerRecoveryReason.DISCONNECT_STALE);
+            runtime.drainRecovery();
+            assertThat(clients).hasSize(2);
+            assertThat(sync.isInitialSyncComplete()).isFalse();
+            clients.getLast().listener().intersactFound(tip, point);
+            assertThat(sync.isInitialSyncComplete()).isTrue();
+            sync.onPeerDisconnected();
+            assertThat(sync.isInitialSyncComplete()).isFalse();
+        }
+    }
+
+    @Test
+    void producerRetriesOneBlockBehindRelayBeforeFullFailoverCooldown() throws Exception {
+        var config = clientConfig().toBuilder().enableBlockProducer(true).blsSkeyFile("pool.skey").build();
+        var clients = new ArrayList<RecordingPeerClient>();
+        try (var scheduler = new RetryScheduler();
+             var runtime = new TestRuntime(config, scheduler, () -> true, recordingClients(clients))) {
+            var sync = runtime.sync(config.getRemoteHost());
+            storeChain(runtime, 1, 20);
+            sync.startClientSync();
+            var behind = new Tip(new Point(190, "ee"), 19);
+            for (long delay : List.of(1000L, 2000L, 3000L, 3000L, 3000L, 30000L)) {
+                var client = clients.getLast();
+                client.listener().intersactNotFound(behind);
+                client.listener().intersactNotFound(behind);
+                assertThat(sync.isInitialSyncComplete()).isFalse();
+                scheduler.take(delay).run();
+                runtime.drainRecovery();
+            }
+            assertThat(startSlots(clients)).hasSize(7).containsOnly(200L);
+            var client = clients.getLast();
+            client.listener().intersactNotFound(behind);
+            var stale = scheduler.take(30000);
+            client.listener().intersactFound(new Tip(client.startPoint, 20), client.startPoint);
+            stale.run(); // cancellation raced with dispatch
+            runtime.drainRecovery();
+            assertThat(clients).hasSize(7);
+            assertThat(sync.isInitialSyncComplete()).isTrue();
+        }
+    }
+
+    @Test
+    void rejectedRetryDoesNotSuppressAnotherReplyInTheSameSession() {
+        var config = clientConfig();
+        var clients = new ArrayList<RecordingPeerClient>();
+        try (var scheduler = new RetryScheduler();
+             var runtime = new TestRuntime(config, scheduler, () -> true, recordingClients(clients))) {
+            var sync = runtime.sync(config.getRemoteHost());
+            storeChain(runtime, 1, 20);
+            sync.startClientSync();
+            var behind = new Tip(new Point(190, "ee"), 19);
+            var listener = clients.getFirst().listener();
+            listener.intersactNotFound(behind);
+            runtime.peerRecoveryExecutor.shutdownNow();
+            scheduler.take(30000).run();
+            listener.intersactNotFound(behind);
+            assertThat(scheduler.delays).containsExactly(30000L);
+        }
+    }
+
+    @Test
+    void failedProducerRedialsShareOneFailureAndRespectShorterCooldown() throws Exception {
+        var config = clientConfig().toBuilder().enableBlockProducer(true).blsSkeyFile("pool.skey")
+                .upstream(UpstreamConfig.builder()
+                        .failover(UpstreamFailoverConfig.builder().cooldownMs(250).build()).build()).build();
+        var clients = new ArrayList<RecordingPeerClient>();
+        try (var scheduler = new RetryScheduler();
+             var runtime = new TestRuntime(config, scheduler, () -> true, (endpoint, point) -> {
+                 var client = new RecordingPeerClient(endpoint, point, new ArrayList<>(), new ArrayList<>(),
+                         !clients.isEmpty());
+                 clients.add(client);
+                 return client;
+             })) {
+            var sync = runtime.sync(config.getRemoteHost());
+            storeChain(runtime, 1, 20);
+            sync.startClientSync();
+            sync.requestPeerRecovery(PeerRecoveryReason.DISCONNECT_STALE);
+            runtime.drainRecovery();
+            for (int i = 0; i < 5; i++) {
+                scheduler.take(250).run();
+                runtime.drainRecovery();
+                assertThat(sync.peerRecoverySnapshot().consecutiveFailures()).isEqualTo(1);
+            }
+            assertThat(scheduler.tasks).isEmpty();
+            assertThat(startSlots(clients)).hasSize(7).containsOnly(200L);
+            assertThat(sync.isInitialSyncComplete()).isFalse();
         }
     }
 
@@ -1598,6 +1667,30 @@ class SyncSubsystemTest {
         assertThat(sync.upstreamStatus().activePeerName()).isEqualTo(expected);
     }
 
+    /** Drive one-shot retries explicitly, including work already dispatched when cancelled. */
+    private static final class RetryScheduler extends ScheduledThreadPoolExecutor {
+        private final List<Runnable> tasks = new ArrayList<>();
+        private final List<Long> delays = new ArrayList<>();
+
+        RetryScheduler() {
+            super(1);
+            setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        }
+
+        @Override
+        public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+            tasks.add(command);
+            delays.add(unit.toMillis(delay));
+            return super.schedule(command, 1, TimeUnit.DAYS);
+        }
+
+        Runnable take(long expectedMillis) {
+            assertThat(delays).containsExactly(expectedMillis);
+            delays.clear();
+            return tasks.removeFirst();
+        }
+    }
+
     private static final class TestRuntime implements AutoCloseable {
         private final YanoConfig config;
         private final ScheduledExecutorService scheduler;
@@ -1636,6 +1729,10 @@ class SyncSubsystemTest {
             this.peerClientFactory = peerClientFactory;
             this.epochParamProviderSupplier = epochParamProviderSupplier;
             this.txDiffusionSupplier = txDiffusionSupplier;
+        }
+
+        private void drainRecovery() throws Exception {
+            peerRecoveryExecutor.submit(() -> {}).get(5, TimeUnit.SECONDS);
         }
 
         private SyncSubsystem sync(String remoteHost) {
