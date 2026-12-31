@@ -121,6 +121,43 @@ class PipelineDataListenerHealthTest {
     }
 
     @Test
+    void onlyTheFirstMatchingRollbackCanConfirmAProducerIntersection() {
+        var rollbacks = new CopyOnWriteArrayList<Point>();
+        var pipeline = new PipelineDataListener(headerSyncManager, bodyFetchManager, new NoopCallbacks() {
+            @Override
+            public boolean isProducerAtTip(Tip tip) {
+                return true;
+            }
+
+            @Override
+            public void handleChainSyncRollback(Point point) {
+                rollbacks.add(point);
+            }
+        });
+        var parent = new Point(90, "aa".repeat(32));
+        var tip = new Tip(parent, 1);
+        var older = new Point(80, "cc".repeat(32));
+        var sibling = new Point(90, "dd".repeat(32));
+        pipeline.intersactFound(tip, parent);
+        pipeline.onRollback(older);
+        pipeline.intersactFound(tip, parent);
+        pipeline.onRollback(sibling);
+        assertEquals(List.of(older, sibling), rollbacks);
+
+        pipeline.intersactFound(tip, parent);
+        var child = new Point(100, "bb".repeat(32));
+        pipeline.rollforward(new Tip(child, 2), createSimpleShelleyHeader(100, 2, child.getHash()), new byte[]{1});
+        pipeline.onRollback(parent);
+        pipeline.intersactFound(tip, parent);
+        pipeline.intersactNotFound(tip);
+        pipeline.onRollback(parent);
+        pipeline.intersactFound(tip, parent);
+        pipeline.onDisconnect();
+        pipeline.onRollback(parent);
+        assertEquals(List.of(older, sibling, parent, parent, parent), rollbacks);
+    }
+
+    @Test
     void rollforwardRecordsHeaderProgress() {
         listener.rollforward(
                 new Tip(new Point(1000, "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"), 500L),
