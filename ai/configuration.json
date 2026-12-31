@@ -1,6 +1,6 @@
 {
-  "sourceRevision": "d1e7986f6b5d97a529dd76ffc68c982d827b4f20",
-  "version": "0.1.0-pre23-SNAPSHOT",
+  "sourceRevision": "e130a8f599550e58692fd9ee8111d94d5380bd36",
+  "version": "0.1.0-pre23",
   "note": "Active packaged YAML values by source file, not resolved runtime defaults. Declared keys may require feature-specific validation. Comments and commented examples are excluded.",
   "configuration": [
     {

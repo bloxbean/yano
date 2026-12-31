@@ -1,6 +1,6 @@
 {
-  "sourceRevision": "d1e7986f6b5d97a529dd76ffc68c982d827b4f20",
-  "version": "0.1.0-pre23-SNAPSHOT",
+  "sourceRevision": "e130a8f599550e58692fd9ee8111d94d5380bd36",
+  "version": "0.1.0-pre23",
   "apiPrefix": "/api/v1",
   "note": "Static literal JAX-RS annotation inventory. Not OpenAPI; excludes generated/dynamic plugin routes and does not encode schemas, authentication, feature gates, or availability. Obtain /q/openapi?format=json from your actual artifact.",
   "routes": [
