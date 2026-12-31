@@ -16,7 +16,7 @@ dependencies {
     api(libs.cf.rewards.calculation) {
         // Exclude transitive google-collections which conflicts with guava in Quarkus
         exclude group: 'com.google.collections', module: 'google-collections'
-        // The upstream 1.1.0 POM accidentally exposes build-only Maven
+        // The CF Rewards POM exposes build-only Maven
         // plugins as runtime dependencies. Ledger code never executes Maven;
         // retaining these plugins adds Guice/Plexus and their classifiers to
         // every node image without a runtime path.
