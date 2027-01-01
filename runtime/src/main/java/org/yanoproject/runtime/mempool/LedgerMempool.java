@@ -16,6 +16,7 @@ import org.yanoproject.api.utxo.model.Utxo;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.LedgerValidationEngine;
+import org.yanoproject.ledger.rules.TxIdentity;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.ValidatedTx;
@@ -316,15 +317,12 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                     "transaction body exceeds the mempool byte limit");
         }
         byte[] owned = Arrays.copyOf(txBytes, txBytes.length);
-        TxProjection projection;
+        String txHash;
         try {
-            projection = TxProjection.of(owned);
+            txHash = TxIdentity.txIdHex(owned);
         } catch (Exception e) {
-            malformedRejections.incrementAndGet();
-            return result(MempoolAdmissionResult.Status.MALFORMED, null,
-                    "transaction projection failed: " + (e.getMessage() != null ? e.getMessage() : e.toString()));
+            return malformed(e);
         }
-        String txHash = projection.txHash();
 
         ensurePublished();
         if (isStale()) {
@@ -344,6 +342,23 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
             if (s == null || status == Status.CATCHING_UP) {
                 catchingUpRejections.incrementAndGet();
                 return catchingUp(txHash);
+            }
+            // Resolve the era on the same ticked base used by validation, after any concurrent rebuild.
+            Era era = null;
+            try {
+                era = s.base().env(envFactory).protocolMajor() == 12 ? Era.Dijkstra : Era.Conway;
+            } catch (LedgerStateUnavailableException unavailable) {
+                // Let the validation callback run and report the retryable state as usual.
+            }
+            TxProjection projection;
+            try {
+                projection = TxProjection.of(owned, txHash, era);
+            } catch (Exception e) {
+                if (era == null) {
+                    catchingUpRejections.incrementAndGet();
+                    return catchingUp(txHash);
+                }
+                return malformed(e);
             }
             MempoolEntry existing = s.indexes().byId().get(txHash);
             if (existing != null) {
@@ -509,6 +524,12 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
             out.add(new VetoableEvent.Rejection(error.rule(), error.message()));
         }
         return out;
+    }
+
+    private MempoolAdmissionResult malformed(Exception e) {
+        malformedRejections.incrementAndGet();
+        return result(MempoolAdmissionResult.Status.MALFORMED, null,
+                "transaction projection failed: " + (e.getMessage() != null ? e.getMessage() : e.toString()));
     }
 
     private MempoolAdmissionResult catchingUp(String txHash) {

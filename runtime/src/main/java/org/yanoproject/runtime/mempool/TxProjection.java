@@ -5,11 +5,11 @@ import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionBody;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
-import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.util.AddressKeyUtil;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
+import org.yanoproject.ledger.rules.TxIdentity;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
@@ -22,7 +22,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -49,22 +48,30 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
      * @throws Exception when the bytes are not a decodable transaction
      */
     public static TxProjection of(byte[] txBytes) throws Exception {
-        String txHash = TransactionUtil.getTxHash(txBytes).toLowerCase(Locale.ROOT);
-        Transaction transaction = Transaction.deserialize(txBytes);
+        return of(txBytes, TxIdentity.txIdHex(txBytes), null);
+    }
+
+    static TxProjection of(byte[] txBytes, String txHash, Era era) throws Exception {
+        Transaction transaction = era == null ? Transaction.deserialize(txBytes) : Transaction.deserialize(txBytes, era);
         if (transaction.getBody() == null) {
             throw new IllegalArgumentException("transaction body is null");
         }
-        boolean dijkstra = transaction.getEra() == Era.Dijkstra;
+        boolean requiresDijkstra = false;
         Set<Outpoint> regular;
         Set<Outpoint> all = new LinkedHashSet<>();
         Map<Outpoint, Utxo> outputs = new LinkedHashMap<>();
         var body = transaction.getBody();
-        if (dijkstra) {
+        if (transaction.getEra() == Era.Dijkstra) {
             regular = new LinkedHashSet<>();
             var raw = RawTx.of(txBytes);
             HaskellPolicy.checkDijkstraTransaction(raw);
             var ids = new HashSet<String>();
-            var children = raw.body(Era.Dijkstra).subTransactions();
+            var parent = raw.body(Era.Dijkstra);
+            var children = parent.subTransactions();
+            // On rollback an ordinary PV12 payment can still be valid in Conway. Era inference
+            // sees batch fields, but does not inspect the language inside a tagged script_ref.
+            requiresDijkstra = !children.isEmpty() || RawTx.eraOf(txBytes, Era.Conway) == Era.Dijkstra
+                    || parent.outputs().stream().anyMatch(o -> o.scriptRef().filter(ref -> ref.type() == 4).isPresent());
             for (int i = 0; i < children.size(); i++) {
                 projectMember(children.get(i), body.getSubTransactions().get(i).getBody(), ids, regular, all, outputs);
             }
@@ -85,7 +92,7 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
         outputs.values().forEach(output -> subjects.computeIfAbsent(output.address(), address ->
                 new SubjectKey(AddressKeyUtil.addrHash28(address), AddressKeyUtil.paymentCred28(address))));
         return new TxProjection(txHash, Collections.unmodifiableSet(regular), Collections.unmodifiableSet(all),
-                Collections.unmodifiableMap(outputs), Map.copyOf(subjects), dijkstra);
+                Collections.unmodifiableMap(outputs), Map.copyOf(subjects), requiresDijkstra);
     }
 
     private static void projectMember(RawTx raw, TransactionBody body, Set<String> ids,

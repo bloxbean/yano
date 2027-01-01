@@ -1,6 +1,7 @@
 package org.yanoproject.runtime.mempool;
 
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import org.junit.jupiter.api.Test;
@@ -77,6 +78,56 @@ class BatchTxProjectionTest {
         assertThat(removed.byteSize()).isZero();
     }
 
+    private static LedgerValidationEngine acceptingEngine(int protocolMajor) {
+        return new LedgerValidationEngine() {
+            @Override public String name() { return "accepted-batch"; }
+
+            @Override
+            public TxValidationOutcome validate(TxValidationRequest request) {
+                var bytes = request.txCbor();
+                var id = TxIdentity.txId(bytes);
+                var validated = new ValidatedTx(bytes, id, protocolMajor, 0, new byte[32], true, request.origin());
+                return new TxValidationOutcome.Valid(TxEffects.ofChanges(HEX.formatHex(id), List.of()), validated, false);
+            }
+        };
+    }
+
+    @Test
+    void standaloneV4OutputUsesTheAdmissionEraEvenWithoutDijkstraEnvelopeFields() {
+        var payment = HEX.parseHex("83a30081825820" + PARENT + "000181" + OUTPUT + "0200a0f6");
+        var params = MutationWorld.protocolParams();
+        for (int major : List.of(11, 12)) {
+            params.setProtocolMajorVer(major);
+            var chain = new MempoolTestWorld.Chain(InMemoryLedgerView.builder().protocolParams(params)
+                    .maxRefScriptSizePerBlock(6).build());
+            try (var pool = new LedgerMempool(acceptingEngine(major), MempoolTestWorld.envFactory(), chain,
+                    new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
+                pool.start();
+                var result = MempoolTestWorld.admit(pool, payment);
+                if (major == 11) {
+                    assertThat(result.status()).isEqualTo(MempoolAdmissionResult.Status.MALFORMED);
+                    assertThat(pool.isEmpty()).isTrue();
+                    continue;
+                }
+                assertThat(result.status()).as(result.detail()).isEqualTo(MempoolAdmissionResult.Status.ACCEPTED);
+                var point = new Outpoint(TxIdentity.txIdHex(payment), 0);
+                var created = pool.resolveUtxos(List.of(point), null).get(point);
+                assertThat(created.referenceScriptHash()).isEqualTo(HEX.formatHex(Blake2bUtil.blake2bHash224(
+                        HEX.parseHex("0401"))));
+                assertThat(created.inlineDatum()).containsExactly(HEX.parseHex(DATUM));
+                assertThat(pool.selectForBlock(MempoolTestWorld.SLOT).transactions()).containsExactly(payment);
+            }
+        }
+    }
+
+    @Test
+    void rollbackDistinguishesV4FromAnOrdinaryPaymentProjectedUnderDijkstra() throws Exception {
+        var payment = HEX.parseHex("83a30081825820" + PARENT + "0001800200a0f6");
+        var publication = HEX.parseHex("83a30081825820" + PARENT + "000181" + OUTPUT + "0200a0f6");
+        assertThat(TxProjection.of(payment, TxIdentity.txIdHex(payment), Era.Dijkstra).requiresDijkstra()).isFalse();
+        assertThat(TxProjection.of(publication, TxIdentity.txIdHex(publication), Era.Dijkstra).requiresDijkstra()).isTrue();
+    }
+
     @Test
     void selectionUsesTheDijkstraLimitAtTheForgeSlotForAnExistingV4ChildReference() throws Exception {
         var params = MutationWorld.protocolParams();
@@ -87,19 +138,7 @@ class BatchTxProjectionTest {
         var chain = new MempoolTestWorld.Chain(base.maxRefScriptSizePerBlock(6).build());
         var candidate = entry(PARENT);
         var payment = HEX.parseHex("83a30081825820" + "dd".repeat(32) + "0001800200a0f6");
-        // Isolate selection after successful ledger validation.
-        var engine = new LedgerValidationEngine() {
-            @Override public String name() { return "accepted-batch"; }
-
-            @Override
-            public TxValidationOutcome validate(TxValidationRequest request) {
-                var bytes = request.txCbor();
-                var id = TxIdentity.txId(bytes);
-                var validated = new ValidatedTx(bytes, id, 12, 0, new byte[32], true, request.origin());
-                return new TxValidationOutcome.Valid(TxEffects.ofChanges(HEX.formatHex(id), List.of()), validated, false);
-            }
-        };
-        try (var pool = new LedgerMempool(engine, MempoolTestWorld.envFactory(), chain,
+        try (var pool = new LedgerMempool(acceptingEngine(12), MempoolTestWorld.envFactory(), chain,
                 new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
             pool.start();
             var admitted = MempoolTestWorld.admit(pool, candidate.txBytes());
