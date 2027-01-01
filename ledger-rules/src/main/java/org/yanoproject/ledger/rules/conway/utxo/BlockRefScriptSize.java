@@ -33,7 +33,7 @@ public final class BlockRefScriptSize {
 
     private final Function<Outpoint, Lookup<byte[]>> preBlockScriptRefs;
     private final boolean cumulative;
-    private final boolean dijkstra;
+    private final Era era;
     private final Map<Outpoint, Lookup<byte[]>> producedScriptRefs = new HashMap<>();
     private long total;
 
@@ -45,7 +45,7 @@ public final class BlockRefScriptSize {
     public BlockRefScriptSize(Function<Outpoint, Lookup<byte[]>> preBlockScriptRefs, int protocolMajor) {
         this.preBlockScriptRefs = Objects.requireNonNull(preBlockScriptRefs, "preBlockScriptRefs");
         this.cumulative = protocolMajor >= 11;
-        this.dijkstra = protocolMajor == 12;
+        this.era = protocolMajor == 12 ? Era.Dijkstra : Era.Conway;
     }
 
     /** Over a ledger view of the pre-block state. */
@@ -64,7 +64,7 @@ public final class BlockRefScriptSize {
      */
     public Lookup<Long> measure(TransactionBody body) {
         var top = measureMember(body);
-        if (!dijkstra || body.getSubTransactions() == null || !top.isPresent()) return top;
+        if (era != Era.Dijkstra || body.getSubTransactions() == null || !top.isPresent()) return top;
         // A union within each member, with repeated use charged again across members.
         // All members see the UTxO from before this batch.
         long size = top.require("parent script size");
@@ -91,7 +91,7 @@ public final class BlockRefScriptSize {
             }
             if (entry instanceof Lookup.Present<byte[]> p) {
                 try {
-                    size += MinFee.scriptOriginalSize(p.value());
+                    size += MinFee.scriptOriginalSize(p.value(), era);
                 } catch (RuntimeException e) {
                     return Lookup.unavailable("reference script of " + in + " does not decode: " + e.getMessage());
                 }
@@ -126,7 +126,7 @@ public final class BlockRefScriptSize {
 
     /** Only a valid batch publishes child outputs, each under its own original body hash. */
     public void addDijkstra(RawTx tx, TransactionBody body, long size) {
-        if (!dijkstra) throw new IllegalStateException("Expected Dijkstra");
+        if (era != Era.Dijkstra) throw new IllegalStateException("Expected Dijkstra");
         if (tx.isValid() && body.getSubTransactions() != null) {
             var raw = tx.body(Era.Dijkstra).subTransactions();
             var children = body.getSubTransactions();
