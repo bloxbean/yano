@@ -96,11 +96,11 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
+          export AMARU_SCENARIOS_DIR="$RUNNER_TEMP/amaru"
           ./gradlew :ledger-conformance:test :ledger-state:test --tests '*DijkstraSnapTest' :runtime:test --tests '*DijkstraDirectTest' --tests '*DijkstraBlockTest' \
-            :ledger-rules:test --tests '*HaskellPolicyTest' :script-evaluators:test --tests '*JulcScriptPhaseEvaluatorTest' \
+            :ledger-rules:test --tests '*HaskellPolicyTest' --tests '*AmaruScenarioLoaderTest' :script-evaluators:test --tests '*JulcScriptPhaseEvaluatorTest' \
             -PskipSigning=true --stacktrace \
-            -Pconformance.strict=true \
-            -PamaruScenariosDir="$RUNNER_TEMP/amaru"
+            -Pconformance.strict=true
 
       - name: Upload the baseline, blueprint, Dijkstra Imp and coverage reports
         if: always()
