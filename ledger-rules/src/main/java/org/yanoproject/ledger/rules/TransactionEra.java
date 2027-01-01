@@ -1,6 +1,7 @@
 package org.yanoproject.ledger.rules;
 
 import com.bloxbean.cardano.client.spec.Era;
+import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSets;
 
 import java.util.Optional;
@@ -18,9 +19,8 @@ public final class TransactionEra {
         return Optional.empty();
     }
 
-    /** A lower bound for excluding newer transactions from legacy paths, not a decoder selection. */
-    public static boolean isDijkstraOrLater(Era era) {
-        // CCL leaves the era unset for a transaction with no era-specific fields.
-        return era != null && era.getValue() >= Era.Dijkstra.getValue();
+    /** Only a compatibility check. An ambiguous envelope (e.g. a V4 script_ref) still needs ledger validation. */
+    public static boolean hasPostConwayFields(byte[] txBytes) {
+        return RawTx.eraOf(txBytes, Era.Conway).getValue() >= Era.Dijkstra.getValue();
     }
 }

@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.chain;
 
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
@@ -891,10 +892,10 @@ public class DefaultMemPool implements MemPool {
     private static Projection project(byte[] txBytes) throws Exception {
         String txHash = TransactionUtil.getTxHash(txBytes);
         TxId txId = TxId.fromHex(txHash);
-        Transaction transaction = Transaction.deserialize(txBytes);
-        if (TransactionEra.isDijkstraOrLater(transaction.getEra())) {
+        if (TransactionEra.hasPostConwayFields(txBytes)) {
             throw new IllegalArgumentException("Dijkstra requires ledger-backed admission");
         }
+        Transaction transaction = Transaction.deserialize(txBytes, Era.Conway);
         if (transaction.getBody() == null) {
             throw new IllegalArgumentException("transaction body is null");
         }

@@ -130,9 +130,10 @@ class BatchTxProjectionTest {
 
     @Test
     void standaloneV4OutputUsesTheAdmissionEraEvenWithoutDijkstraEnvelopeFields() {
+        // The identical CBOR bytes are submitted to each node, with no SDK era hint.
         var payment = HEX.parseHex("83a30081825820" + PARENT + "000181" + OUTPUT + "0200a0f6");
         var params = MutationWorld.protocolParams();
-        for (int major : List.of(11, 12)) {
+        for (int major : List.of(9, 10, 11, 12)) {
             params.setProtocolMajorVer(major);
             var chain = new MempoolTestWorld.Chain(InMemoryLedgerView.builder().protocolParams(params)
                     .maxRefScriptSizePerBlock(6).build());
@@ -140,12 +141,13 @@ class BatchTxProjectionTest {
                     new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
                 pool.start();
                 var result = MempoolTestWorld.admit(pool, payment);
-                if (major == 11) {
+                if (major < 12) {
                     assertThat(result.status()).isEqualTo(MempoolAdmissionResult.Status.MALFORMED);
                     assertThat(pool.isEmpty()).isTrue();
                     continue;
                 }
                 assertThat(result.status()).as(result.detail()).isEqualTo(MempoolAdmissionResult.Status.ACCEPTED);
+                assertThat(result.transaction().txBodyType()).isEqualTo(TxBodyType.DIJKSTRA);
                 var point = new Outpoint(TxIdentity.txIdHex(payment), 0);
                 var created = pool.resolveUtxos(List.of(point), null).get(point);
                 assertThat(created.referenceScriptHash()).isEqualTo(HEX.formatHex(Blake2bUtil.blake2bHash224(

@@ -1157,12 +1157,8 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                     RawTx batch = null;
                     Lookup<Long> refScriptSize;
                     try {
-                        if (era == Era.Dijkstra) {
-                            batch = RawTx.of(e.txBytes());
-                            body = Transaction.deserialize(e.txBytes(), era).getBody();
-                        } else {
-                            body = Transaction.deserialize(e.txBytes()).getBody();
-                        }
+                        body = Transaction.deserialize(e.txBytes(), era).getBody();
+                        if (era == Era.Dijkstra) batch = RawTx.of(e.txBytes());
                         refScriptSize = refScripts.measure(body);
                     } catch (CborDeserializationException | RuntimeException ex) {
                         body = null;

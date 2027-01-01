@@ -53,7 +53,9 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
     }
 
     static TxProjection of(byte[] txBytes, String txHash, Era era) throws Exception {
-        Transaction transaction = era == null ? Transaction.deserialize(txBytes) : Transaction.deserialize(txBytes, era);
+        // CBOR carries no era tag. Only infer a format for a detached projection without a ledger view.
+        Era decodeEra = era != null ? era : RawTx.eraOf(txBytes, Era.Conway);
+        Transaction transaction = Transaction.deserialize(txBytes, decodeEra);
         if (transaction.getBody() == null) {
             throw new IllegalArgumentException("transaction body is null");
         }
@@ -62,7 +64,7 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
         Set<Outpoint> all = new LinkedHashSet<>();
         Map<Outpoint, Utxo> outputs = new LinkedHashMap<>();
         var body = transaction.getBody();
-        if (transaction.getEra() == Era.Dijkstra) {
+        if (decodeEra == Era.Dijkstra) {
             regular = new LinkedHashSet<>();
             var raw = RawTx.of(txBytes);
             HaskellPolicy.checkDijkstraTransaction(raw);
@@ -72,7 +74,7 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
             // On rollback an ordinary PV12 payment can still be valid in Conway. Era inference
             // sees batch fields, but does not inspect the language inside a tagged script_ref.
             requiresDijkstra = !children.isEmpty()
-                    || TransactionEra.isDijkstraOrLater(RawTx.eraOf(txBytes, Era.Conway))
+                    || TransactionEra.hasPostConwayFields(txBytes)
                     || parent.outputs().stream().anyMatch(o -> o.scriptRef().filter(ref -> ref.type() == 4).isPresent());
             for (int i = 0; i < children.size(); i++) {
                 projectMember(children.get(i), body.getSubTransactions().get(i).getBody(), ids, regular, all, outputs);
