@@ -41,7 +41,7 @@ class ConwayRuleSetsTest {
         assertThat(ConwayRuleSets.forProtocol(12)).isEmpty();
         assertThat(ConwayRuleSets.forProtocol(10)).get().extracting(ConwayRuleSet::protocolVersion).isEqualTo(10);
         // The engine-neutral rules (MEMPOOL, the effects deriver) use the latest set after the range, nothing before it.
-        assertThat(ConwayRuleSets.forProtocolOrLatest(12).protocolVersion()).isEqualTo(11);
+        assertThat(ConwayRuleSets.forProtocolOrLatest(13).protocolVersion()).isEqualTo(11);
         assertThat(ConwayRuleSets.forProtocolOrLatest(9).protocolVersion()).isEqualTo(9);
         assertThatThrownBy(() -> ConwayRuleSets.forProtocolOrLatest(8)).isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("before Conway");

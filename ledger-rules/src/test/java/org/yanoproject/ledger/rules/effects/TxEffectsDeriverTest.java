@@ -43,11 +43,15 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.UpdateCom
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
 import com.bloxbean.cardano.client.util.HexUtil;
 
+import org.apache.log4j.Logger;
+import org.apache.log4j.PatternLayout;
+import org.apache.log4j.WriterAppender;
 import org.junit.jupiter.api.Test;
 
 import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.TxIdentity;
+import org.yanoproject.ledger.rules.conway.ruleset.ConwayRuleSets;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountBalanceDelta;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountRegistered;
 import org.yanoproject.ledger.rules.effects.LedgerChange.AccountUnregistered;
@@ -84,6 +88,7 @@ import org.yanoproject.ledger.rules.view.model.ProposalState;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import org.yanoproject.ledger.rules.view.model.Voter;
 
+import java.io.StringWriter;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -584,6 +589,27 @@ class TxEffectsDeriverTest {
                 new DRepUpdated(d, EPOCH + DREP_ACTIVITY - 2));
         assertThat(pv10.changes()).containsExactly(new DRepRegistered(d, DREP_DEPOSIT, EPOCH + DREP_ACTIVITY - 2),
                 new DRepUpdated(d, EPOCH + DREP_ACTIVITY - 2));
+    }
+
+    @Test
+    void dijkstraDRepRegistrationInheritsDormantAdjustedExpiry() {
+        ProtocolParams pp = Fixtures.protocolParams();
+        pp.setProtocolMajorVer(12);
+        LedgerView pre = InMemoryLedgerView.builder().protocolParams(pp).dormantEpochs(2).build();
+        var cert = new RegDRepCert(cred(0x40), DREP_DEPOSIT, null);
+
+        var log = new StringWriter();
+        var appender = new WriterAppender(new PatternLayout("%m%n"), log);
+        var logger = Logger.getLogger(ConwayRuleSets.class);
+        logger.addAppender(appender);
+        try {
+            assertThat(TxEffectsDeriver.certificateChanges(pre, cert, pp, Fixtures.env(12), Era.Dijkstra))
+                    .containsExactly(new DRepRegistered(keyCred(0x40), DREP_DEPOSIT, EPOCH + DREP_ACTIVITY - 2));
+            assertThat(log.toString()).doesNotContain("Conway rules asked for protocol version 12");
+        } finally {
+            logger.removeAppender(appender);
+            appender.close();
+        }
     }
 
     @Test
