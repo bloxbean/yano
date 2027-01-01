@@ -79,6 +79,8 @@ public final class ShadowSyncReport implements AutoCloseable {
      * @param blocksSkippedPreConway blocks before Conway (not validated), including those found pre-Conway after
      *                             capture
      * @param txsSkippedPreConway  their transactions
+     * @param blocksSkippedDijkstra Dijkstra blocks outside the Conway shadow pass
+     * @param txsSkippedDijkstra   their top-level transactions
      * @param blocksEmpty          Conway blocks without transactions
      * @param blockFailures        Conway blocks that could not be validated: failed before plus after submit
      * @param txsInFailedBlocks    their transactions
@@ -106,7 +108,8 @@ public final class ShadowSyncReport implements AutoCloseable {
      */
     public record Stats(Map<String, Map<Integer, Counts>> byEngine, long blocksSubmitted, long blocksValidated,
                         long boundaryBlocks, long blocksSkippedPreConway,
-                        long txsSkippedPreConway, long blocksEmpty, long blockFailures, long txsInFailedBlocks,
+                        long txsSkippedPreConway, long blocksSkippedDijkstra, long txsSkippedDijkstra,
+                        long blocksEmpty, long blockFailures, long txsInFailedBlocks,
                         long blocksPreConwayAfterCapture, long blocksFailedBeforeSubmit, long blocksFailedAfterSubmit,
                         long blocksSkippedAtStop,
                         long refScriptChecks, long refScriptViolations, long refScriptUnavailable,
@@ -162,6 +165,8 @@ public final class ShadowSyncReport implements AutoCloseable {
     private final LongAdder boundaryBlocks = new LongAdder();
     private final LongAdder blocksSkippedPreConway = new LongAdder();
     private final LongAdder txsSkippedPreConway = new LongAdder();
+    private final LongAdder blocksSkippedDijkstra = new LongAdder();
+    private final LongAdder txsSkippedDijkstra = new LongAdder();
     private final LongAdder blocksEmpty = new LongAdder();
     private final LongAdder blockFailures = new LongAdder();
     private final LongAdder txsInFailedBlocks = new LongAdder();
@@ -388,6 +393,11 @@ public final class ShadowSyncReport implements AutoCloseable {
         txsSkippedPreConway.add(txCount);
     }
 
+    void skippedDijkstra(int txCount) {
+        blocksSkippedDijkstra.increment();
+        txsSkippedDijkstra.add(txCount);
+    }
+
     /** Records a Conway block without transactions. */
     public void emptyBlock() {
         blocksEmpty.increment();
@@ -507,7 +517,8 @@ public final class ShadowSyncReport implements AutoCloseable {
             engines.put(engine, Map.copyOf(counts));
         });
         return new Stats(Map.copyOf(engines), blocksSubmitted.sum(), blocksValidated.sum(), boundaryBlocks.sum(),
-                blocksSkippedPreConway.sum(), txsSkippedPreConway.sum(), blocksEmpty.sum(), blockFailures.sum(),
+                blocksSkippedPreConway.sum(), txsSkippedPreConway.sum(), blocksSkippedDijkstra.sum(),
+                txsSkippedDijkstra.sum(), blocksEmpty.sum(), blockFailures.sum(),
                 txsInFailedBlocks.sum(), blocksPreConwayAfterCapture.sum(), blocksFailedBeforeSubmit.sum(),
                 blocksFailedAfterSubmit.sum(), blocksSkippedAtStop.sum(),
                 refScriptChecks.sum(), refScriptViolations.sum(), refScriptUnavailable.sum(), exUnitsChecks.sum(),
@@ -529,7 +540,9 @@ public final class ShadowSyncReport implements AutoCloseable {
                 .append(" skippedAtStop=").append(s.blocksSkippedAtStop())
                 .append(" empty=").append(s.blocksEmpty())
                 .append(" pre-Conway skipped=").append(s.blocksSkippedPreConway())
-                .append(" (txs ").append(s.txsSkippedPreConway()).append(')');
+                .append(" (txs ").append(s.txsSkippedPreConway()).append(')')
+                .append(" Dijkstra skipped=").append(s.blocksSkippedDijkstra())
+                .append(" (txs ").append(s.txsSkippedDijkstra()).append(')');
         s.byEngine().forEach((engine, byPv) -> byPv.forEach((pv, c) -> out.append(" | ").append(engine)
                 .append(" pv").append(pv).append(": validated=").append(c.validated())
                 .append(" agreed=").append(c.agreed())
@@ -590,6 +603,8 @@ public final class ShadowSyncReport implements AutoCloseable {
         node.put("boundaryBlocks", s.boundaryBlocks());
         node.put("blocksSkippedPreConway", s.blocksSkippedPreConway());
         node.put("txsSkippedPreConway", s.txsSkippedPreConway());
+        node.put("blocksSkippedDijkstra", s.blocksSkippedDijkstra());
+        node.put("txsSkippedDijkstra", s.txsSkippedDijkstra());
         node.put("blocksEmpty", s.blocksEmpty());
         node.put("blockFailures", s.blockFailures());
         node.put("txsInFailedBlocks", s.txsInFailedBlocks());

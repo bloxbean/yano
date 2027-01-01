@@ -168,13 +168,14 @@ class ShadowSyncValidatorTest {
     }
 
     @Test
-    void blocksBeforeConwayEmptyBlocksAndBlocksOutsideAWriteSectionAreNotCaptured() {
+    void blocksOutsideConwayEmptyBlocksAndBlocksOutsideAWriteSectionAreNotCaptured() {
         CountingSource source = new CountingSource(10);
         AtomicBoolean inSection = new AtomicBoolean(true);
         try (ShadowSyncValidator validator = validator(settings(2, 1000), List.of(agreeing("java-julc")), source,
                 inSection::get, new ShadowSyncReport(null, null, 0))) {
             validator.onBlockApplied(new BlockAppliedEvent(Era.Babbage, 1, 1, "aa".repeat(32), block(2)));
             validator.onBlockApplied(new BlockAppliedEvent(Era.Byron, 2, 2, "bb".repeat(32), null));
+            validator.onBlockApplied(new BlockAppliedEvent(Era.Dijkstra, 3, 3, "cc".repeat(32), block(3)));
             validator.onBlockApplied(event(3, 0));
             inSection.set(false);
             validator.onBlockApplied(event(4, 1));
@@ -182,6 +183,9 @@ class ShadowSyncValidatorTest {
             ShadowSyncReport.Stats stats = validator.status().report();
             assertThat(stats.blocksSkippedPreConway()).as("Babbage and Byron").isEqualTo(2);
             assertThat(stats.txsSkippedPreConway()).isEqualTo(2);
+            assertThat(stats.blocksSkippedDijkstra()).isOne();
+            assertThat(stats.txsSkippedDijkstra()).isEqualTo(3);
+            assertThat(ShadowSyncReport.summary(stats)).contains("Dijkstra skipped=1 (txs 3)");
             assertThat(stats.blocksEmpty()).isEqualTo(1);
             assertThat(stats.blockFailures()).isEqualTo(1);
             assertThat(stats.blocksFailedBeforeSubmit()).isEqualTo(1);
