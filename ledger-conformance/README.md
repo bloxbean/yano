@@ -12,14 +12,20 @@ and [per-step W49 replay](docs/dijkstra-imp-results.md).
 
 ## Current corpus pins
 
-The [pins](node-diversity/corpora.env) select two different sets of ledger cases.
+The internal ledger checks and the published Node Diversity ledger report use the same
+[pinned Amaru checkout](node-diversity/corpora.env).
 [Amaru v10.11.20261224](https://github.com/pragma-org/amaru/releases/tag/v10.11.20261224)
 has 419 transactions. CI checks 19 at PV9, 394 at PV10, 5 at PV11 and 1 at PV12.
 The Java engines send PV12 transactions to the Dijkstra follower. Case `00424` checks
 withdrawal without DRep delegation. Keep running the Dijkstra Imp tests for broader coverage.
 
-The [Pragma report](https://github.com/pragma-org/node-diversity-conformance/tree/03e2ce3a189f702796518987c33a61c91f1c03f5/scenarios/ledger-rules)
-uses its own 408 Conway fixtures. Its CBOR report covers the 50,644 Conway samples
+The [PRAGMA scorer](https://github.com/pragma-org/node-diversity-conformance/tree/03e2ce3a189f702796518987c33a61c91f1c03f5/scenarios/ledger-rules)
+currently scores 408 IDs from the 419 reported results. It checks freshness separately
+against the last Amaru commit that changed the scenarios. When updating `AMARU_REVISION`,
+use the lookup in `corpora.env` to set `NDC_LEDGER_RULES_DATASET_COMMIT` for that revision.
+Refresh the scenario count and protocol tallies, then regenerate and score the reports.
+
+The CBOR report covers the 50,644 Conway samples
 at [a5ce5c28](https://github.com/r2rationality/cardano-cbor-dataset/tree/a5ce5c28c8933ba85233d4989c0e3fe51a1d9d17/dataset/conway).
 It does not score Dijkstra CBOR. The [rejection baseline](src/test/resources/org/yanoproject/ledger/conformance/diversity/cbor/decoding-baseline.txt)
 lists the 65 known valid-sample differences. All invalid samples must be rejected.

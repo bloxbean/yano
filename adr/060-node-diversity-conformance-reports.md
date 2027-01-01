@@ -17,7 +17,7 @@ cardano-node, Amaru and Dingo are listed today.
 
 | Scenario | Kind | Corpus | Report entry |
 |---|---|---|---|
-| `ledger-rules` | functional | 368 transaction fixtures (from corpus `62800627`) in the pragma repository, `scenarios/ledger-rules/fixtures/` (Amaru's fixture format) | `{id, result}`: `"pass"`, a predicate name from the scenario schema, or `"DecodingFailure"` |
+| `ledger-rules` | functional | 419 transaction scenarios from the Amaru checkout used by the ledger checks | `{id, result}`: `"pass"`, a predicate name from the scenario schema, or `"DecodingFailure"` |
 | `uplc-conformance` | functional | 1,064 UPLC vectors (`uplc-conformance.tar.zst`), protocol versions 10 and 11, cost models included | `{id, title, group, plutus_version, protocol_version, evaluation, budget}` |
 | `uplc-turbo` | performance | 3,997 Flat-encoded mainnet scripts (`turbo.tar.zst`), by epoch | per script: `cpu_us`, `mem_bytes`, `budget_cpu`, `budget_mem`, plus the machine |
 | `cbor-decoding` | functional | `r2rationality/cardano-cbor-dataset`, `dataset/conway`: 97 rules, 10,914 valid and 31,761 invalid samples | format version 2: the outcome of every sample, and the dataset and node commits |
@@ -72,22 +72,25 @@ Gradle task `:ledger-conformance:nodeDiversityReports` follows the existing `con
 
 - It runs the `*DiversityReportTest` classes with `-PnodeDiversityCorpora=<dir>`, or the environment variable
   `NODE_DIVERSITY_CORPORA`.
-- That directory holds the extracted corpora: `node-diversity-conformance/`, `cardano-cbor-dataset/`,
+- That directory holds the extracted corpora: `amaru/`, `node-diversity-conformance/`, `cardano-cbor-dataset/`,
   `uplc-conformance/` and `turbo/`.
 - Each test writes `build/node-diversity/yano-<version>-<yyyymmdd>-<scenario>.json`.
-- A scenario whose corpus is absent is skipped and writes nothing.
+- The ledger report requires the pinned Amaru checkout. The other reports skip absent corpora.
 - A score below 100% never fails the task. A test fails only when the harness itself breaks, or a report would not
   match the scenario's schema.
 - The ordinary `test` task runs each generator's unit tests on small in-repository samples. It never needs the
   corpora.
 
-The corpus revisions are pinned in `ledger-conformance/node-diversity/corpora.env`: git commits for the two
-repositories and SHA-256s for the two tarballs, plus the Amaru commit of the ledger-rules fixtures and SHA-256s of the
-three files taken from it (section 3). `ledger-conformance/node-diversity/fetch-corpora.sh <dir>` fetches and
-verifies them. Each report records the corpus it ran on where the schema allows (`corpus` for CBOR).
+The [corpus pins](../ledger-conformance/node-diversity/corpora.env) record the Amaru, PRAGMA and CBOR repository
+revisions and the SHA-256 digests of the two UPLC archives. `ledger-conformance/node-diversity/fetch-corpora.sh <dir>`
+fetches and verifies them.
 
 ### 3. ledger-rules: the default engine, reported the way the Haskell reference reports
 
+- The report and the internal ledger checks read the same pinned Amaru scenarios and shared documents.
+  Each five-digit ID must occur exactly once. The report records the last commit that changed the scenario
+  directory at that pin. PRAGMA uses this commit for freshness and scores the IDs in its own definitions.
+  At `03e2ce3a` the scorer covers 408 of the 419 scenarios in Amaru `v10.11.20261224`.
 - **Engine:** `java-julc`, Yano's default admission and shadow-sync engine, under rule `LEDGER`, origin `SYNC`, via
   the module's `JavaViewEngine`.
 - **Result selection** matches cardano-node's report. That report is produced by Amaru's Haskell checker
@@ -106,8 +109,7 @@ verifies them. Each report records the corpus it ran on where the schema allows 
   report treat "among the failures" as a match.
 - **Loader changes:** the corpus-name table gains the names the newest fixtures use (`DRepNotRegistered`,
   `StakeKeyNotRegistered`, and from corpus `e02a9e1c` `IncorrectDepositDRep`, Haskell's GOVCERT
-  `ConwayDRepIncorrectDeposit`). The loader also accepts pragma's layout, where shared documents sit beside
-  `scenarios/` rather than under `common/`.
+  `ConwayDRepIncorrectDeposit`). The original report read PRAGMA's separate fixture layout.
 - **Corpus `9dc68a75` (2026-11-14).** 368 fixtures: 78 new ids, 12 renumbered to Amaru's numbering (results unchanged),
   one removed. The table gains 19 names. Seven of them (`ByronTxOutInContext`, `CurrentTreasuryFieldNotSupported`,
   `InlineDatumsNotSupported`, `MissingCostModel`, `ProposalProceduresFieldNotSupported`,
@@ -115,9 +117,8 @@ verifies them. Each report records the corpus it ran on where the schema allows 
   stand for Haskell's `UTXOS.CollectErrors`, and are told apart by the `CollectError` in the failure, as Amaru's checker does
   (`Run.hs:495-504`). `IncorrectDepositDRep` also covers `ConwayDRepIncorrectRefund` (`Run.hs:549-550`). The report
   carries `dataset_commit`, the Amaru commit the fixtures come from (`NDC_LEDGER_RULES_DATASET_COMMIT`), without which the
-  site marks it outdated. 32 fixtures name three protocol-parameter files the pragma repository lacks;
-  `fetch-corpora.sh` adds them from Amaru at that commit, checked by sha256, and fails once pragma has them, so that the
-  workaround is removed. Score: 368/368.
+  site marks it outdated. The original fetch script supplied three missing protocol-parameter files for 32 fixtures.
+  Reading Amaru directly removed this workaround. Score: 368/368.
 - **Corpus `62800627` (2026-11-20).** The five commits after `9dc68a75` change only the ledger-rules and uplc-turbo
   READMEs and add a node (`nodes/scarab`); the fixtures are unchanged. The CBOR dataset is pinned at `ed6c49a4`, four
   commits after `4fd977b2` that change only `dataset/conway/coverage.json` and the Haskell reference reports under
