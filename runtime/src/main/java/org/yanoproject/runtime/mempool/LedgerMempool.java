@@ -1059,8 +1059,12 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                 return BlockSelection.empty();
             }
             ValidationEnv env;
+            long refScriptLimit;
             try {
                 env = base.env(envFactory);
+                refScriptLimit = env.protocolMajor() == 12
+                        ? base.view().maxRefScriptSizePerBlock().require("block reference script limit")
+                        : MAX_REF_SCRIPT_SIZE_PER_BLOCK;
             } catch (LedgerStateUnavailableException e) {
                 log.debug("Block selection for slot {} skips the mempool: {}", forgeSlot, e.getMessage());
                 return BlockSelection.empty();
@@ -1132,10 +1136,17 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                         continue;
                     }
                     long txRefScriptSize = ((Lookup.Present<Long>) refScriptSize).value();
-                    if (refScripts.total() + txRefScriptSize > MAX_REF_SCRIPT_SIZE_PER_BLOCK) {
+                    if (txRefScriptSize > refScriptLimit) {
+                        // Even an empty block cannot fit this batch. Keep it for a possible limit change
+                        // without blocking independent transactions or evicting its dependents.
+                        skipped.add(e.txHash());
+                        tainted = true;
+                        continue;
+                    }
+                    if (refScripts.total() + txRefScriptSize > refScriptLimit) {
                         log.debug("Block selection for slot {} stops at {}: reference scripts {} + {} bytes exceed {}",
                                 forgeSlot, e.txHash(), refScripts.total(), txRefScriptSize,
-                                MAX_REF_SCRIPT_SIZE_PER_BLOCK);
+                                refScriptLimit);
                         break;
                     }
                     try {

@@ -113,6 +113,11 @@ abstract class ForwardingLedgerView implements LedgerView {
     }
 
     @Override
+    public Lookup<Long> maxRefScriptSizePerBlock() {
+        return base.maxRefScriptSizePerBlock();
+    }
+
+    @Override
     public Lookup<ReferenceScriptParams> referenceScripts() {
         return base.referenceScripts();
     }
