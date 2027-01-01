@@ -372,6 +372,9 @@ public class YanoProducer {
     @ConfigProperty(name = YanoPropertyKeys.BlockProducer.SLOT_LEADER_MODE, defaultValue = "false")
     boolean slotLeaderMode;
 
+    @ConfigProperty(name = YanoPropertyKeys.BlockProducer.MAX_UPSTREAM_SILENCE_SLOTS, defaultValue = "0")
+    long maxUpstreamSilenceSlots;
+
     @ConfigProperty(name = YanoPropertyKeys.BlockProducer.STAKE_DATA_PROVIDER_URL)
     java.util.Optional<String> stakeDataProviderUrl;
 
@@ -539,6 +542,7 @@ public class YanoProducer {
                 .kesSkeyFile(kesSkeyFile.orElse(null))
                 .opCertFile(opCertFile.orElse(null))
                 .slotLeaderMode(slotLeaderMode)
+                .maxUpstreamSilenceSlots(maxUpstreamSilenceSlots)
                 .stakeDataProviderUrl(stakeDataProviderUrl.orElse(null))
                 .initialEpochNonce(initialEpochNonce.orElse(null))
                 .initialEpoch(initialEpoch)

@@ -79,6 +79,7 @@ public class YanoConfig implements NodeConfig {
 
     // Slot leader mode (slot-leader block production)
     private boolean slotLeaderMode;                // Enable Praos slot leader selection instead of devnet fixed-interval
+    private long maxUpstreamSilenceSlots;           // Do not forge when no other pool produced within this many slots (0 = off)
     private String stakeDataProviderUrl;            // optional yaci-store base URL for stake data; default: account state
     private String initialEpochNonce;               // Hex-encoded 32-byte nonce for bootstrap seeding
     @Builder.Default
@@ -587,6 +588,10 @@ public class YanoConfig implements NodeConfig {
                     || opCertFile == null || opCertFile.isBlank()) {
                 throw new IllegalArgumentException("Slot leader mode requires VRF, KES, and OpCert key files");
             }
+        }
+
+        if (maxUpstreamSilenceSlots < 0) {
+            throw new IllegalArgumentException("Maximum upstream silence must not be negative");
         }
 
         if (devMode && !enableBlockProducer) {

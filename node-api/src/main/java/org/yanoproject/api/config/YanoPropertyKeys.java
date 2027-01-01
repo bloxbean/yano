@@ -566,6 +566,8 @@ public final class YanoPropertyKeys {
         public static final String OPCERT_FILE = "yano.block-producer.opcert-file";
         public static final String SLOT_LEADER_MODE =
                 "yano.block-producer.slot-leader-mode";
+        public static final String MAX_UPSTREAM_SILENCE_SLOTS =
+                "yano.block-producer.max-upstream-silence-slots";
         public static final String STAKE_DATA_PROVIDER_URL =
                 "yano.block-producer.stake-data-provider-url";
         public static final String INITIAL_EPOCH_NONCE =

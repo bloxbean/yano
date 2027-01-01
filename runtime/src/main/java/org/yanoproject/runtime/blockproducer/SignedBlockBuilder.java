@@ -307,6 +307,10 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
         return HexUtil.encodeHexString(Blake2bUtil.blake2bHash224(issuerVkey));
     }
 
+    boolean isIssuer(byte[] vkey) {
+        return Arrays.equals(issuerVkey, vkey);
+    }
+
     void requireRegisteredVrf(String expectedHash) {
         if (!HexUtil.encodeHexString(Blake2bUtil.blake2bHash256(vrfVkey)).equalsIgnoreCase(expectedHash)) {
             throw new IllegalStateException("VRF key does not match the registration for pool " + getIssuerPoolHashHex());

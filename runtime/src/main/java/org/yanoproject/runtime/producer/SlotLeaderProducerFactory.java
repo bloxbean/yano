@@ -55,6 +55,7 @@ public final class SlotLeaderProducerFactory {
                 poolHash,
                 slotClock,
                 dependencies.readiness());
+        producer.limitUpstreamSilence(dependencies.maxUpstreamSilenceSlots());
         if (ledger != null) producer.enableDijkstra(ledger, voter);
         dependencies.producerSubsystem().installSlotLeader(producer);
         dependencies.producerSubsystem().start();
@@ -108,7 +109,8 @@ public final class SlotLeaderProducerFactory {
 
     /**
      * Runtime collaborators required to install slot-leader producer
-     * strategies. {@code readiness} gates live forging on the sync state.
+     * strategies. {@code readiness} gates live forging on the sync state,
+     * {@code maxUpstreamSilenceSlots} on the age of the newest block by another pool (0 disables it).
      */
     public record Dependencies(
             ChainState chainState,
@@ -117,7 +119,8 @@ public final class SlotLeaderProducerFactory {
             EventBus eventBus,
             ScheduledExecutorService scheduler,
             ProducerSubsystem producerSubsystem,
-            ForgingReadiness readiness) {
+            ForgingReadiness readiness,
+            long maxUpstreamSilenceSlots) {
         public Dependencies {
             Objects.requireNonNull(chainState, "chainState");
             Objects.requireNonNull(transactions, "transactions");

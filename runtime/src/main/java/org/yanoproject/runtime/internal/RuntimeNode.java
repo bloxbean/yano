@@ -2455,7 +2455,8 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                         eventBus,
                         scheduler,
                         producerSubsystem,
-                        forgingReadiness()), liveDijkstra, leiosVoter);
+                        forgingReadiness(),
+                        config.getMaxUpstreamSilenceSlots()), liveDijkstra, leiosVoter);
     }
 
     /** Live forging waits for the upstream sync when this node follows one. */

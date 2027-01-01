@@ -10,6 +10,9 @@ yano:
     vrf-skey-file: config/keys/vrf.skey
     kes-skey-file: config/keys/kes.skey
     opcert-file: config/keys/opcert.cert
+#  # Stop forging when no other pool has produced a block for this many slots: the relay may be cut off from the
+#  # network while still connected. Leave it off (0) on a network where this pool produces most blocks.
+#    max-upstream-silence-slots: 600
 #  # Optional Leios signing. See qa/dijkstra.md for journal and registration requirements.
 #    bls-skey-file: config/keys/bls.skey
 #  upstream:
