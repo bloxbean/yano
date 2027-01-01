@@ -8,27 +8,26 @@ import org.yanoproject.ledger.conformance.engines.JavaViewEngine;
 import org.yanoproject.ledger.conformance.runner.CaseResult;
 import org.yanoproject.ledger.conformance.runner.ConformanceCase;
 import org.yanoproject.ledger.conformance.runner.ConformanceRunner;
+import org.yanoproject.ledger.conformance.runner.ScenarioCases;
 import org.yanoproject.ledger.rules.fixtures.amaru.AmaruScenarioLoader;
 
-import java.nio.file.Path;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * ADR-060 §3: the {@code ledger-rules} report, engine {@code java-julc} over pragma's fixtures.
+ * ADR-060 §3: the {@code ledger-rules} report, engine {@code java-julc} over the pinned Amaru scenarios.
  */
 class LedgerRulesDiversityReportTest {
 
     static final String SCENARIO = "ledger-rules";
-    static final String FIXTURES = "node-diversity-conformance/scenarios/ledger-rules/fixtures";
 
     @Test
     void writesTheReport() {
-        Path fixtures = NodeDiversity.requireCorpus(FIXTURES);
-        List<ConformanceCase> cases = new AmaruScenarioLoader(fixtures).loadAll().stream()
-                .map(ConformanceCase::of)
-                .toList();
+        List<ConformanceCase> cases = ScenarioCases.cases().orElseThrow();
+        assertThat(cases).hasSize(AmaruScenarioLoader.EXPECTED_SCENARIOS)
+                .allSatisfy(c -> assertThat(c.id()).matches("\\d{5}-.*"));
+        assertThat(cases).extracting(c -> c.id().substring(0, 5)).doesNotHaveDuplicates();
         List<CaseResult> results = ConformanceRunner.run(new JavaViewEngine(), cases);
 
         ObjectNode report = NodeDiversity.report(SCENARIO);
@@ -42,9 +41,8 @@ class LedgerRulesDiversityReportTest {
                 matched++;
             }
         }
+        assertThat(results).hasSameSizeAs(cases);
         NodeDiversity.write(SCENARIO, report);
         System.out.printf("ledger-rules: %d of %d match the fixtures%n", matched, results.size());
-
-        assertThat(results).isNotEmpty().allSatisfy(r -> assertThat(r.testCase().id()).matches("\\d{5}-.*"));
     }
 }

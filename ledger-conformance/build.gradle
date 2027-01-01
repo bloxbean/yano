@@ -82,9 +82,8 @@ tasks.withType(Test).configureEach {
     systemProperty 'conformance.report.dir', layout.buildDirectory.dir('conformance').get().asFile.absolutePath
     if (nodeDiversityCorpora) {
         systemProperty 'node.diversity.corpora', file(nodeDiversityCorpora).absolutePath
-        // The cbor-decoding report names both commits; the ledger-rules report names its dataset's.
+        // The cbor-decoding report names both the dataset and implementation commits.
         systemProperty 'node.diversity.cborDatasetCommit', corpusPin('CBOR_DATASET_REVISION')
-        systemProperty 'node.diversity.ledgerRulesDatasetCommit', corpusPin('NDC_LEDGER_RULES_DATASET_COMMIT')
         systemProperty 'node.diversity.commit',
                 providers.exec { commandLine 'git', 'rev-parse', 'HEAD' }.standardOutput.asText.get().trim()
     }
@@ -142,6 +141,11 @@ tasks.named('test', Test) {
 
 tasks.register('nodeDiversityReports', Test) {
     group = 'verification'
+    // Always report the fetched pin, even when the ordinary tests use a separate Amaru checkout.
+    if (nodeDiversityCorpora) {
+        systemProperty 'amaru.scenarios.dir', file(nodeDiversityCorpora + '/amaru').absolutePath
+        systemProperty 'node.diversity.ledgerRulesDatasetCommit', corpusPin('NDC_LEDGER_RULES_DATASET_COMMIT')
+    }
     description = 'ADR-060: writes the Cardano node-diversity conformance reports (needs -PnodeDiversityCorpora).'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
