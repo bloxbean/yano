@@ -9,6 +9,7 @@ import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.util.AddressKeyUtil;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
+import org.yanoproject.ledger.rules.TransactionEra;
 import org.yanoproject.ledger.rules.TxIdentity;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
@@ -70,7 +71,8 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
             var children = parent.subTransactions();
             // On rollback an ordinary PV12 payment can still be valid in Conway. Era inference
             // sees batch fields, but does not inspect the language inside a tagged script_ref.
-            requiresDijkstra = !children.isEmpty() || RawTx.eraOf(txBytes, Era.Conway) == Era.Dijkstra
+            requiresDijkstra = !children.isEmpty()
+                    || TransactionEra.isDijkstraOrLater(RawTx.eraOf(txBytes, Era.Conway))
                     || parent.outputs().stream().anyMatch(o -> o.scriptRef().filter(ref -> ref.type() == 4).isPresent());
             for (int i = 0; i < children.size(); i++) {
                 projectMember(children.get(i), body.getSubTransactions().get(i).getBody(), ids, regular, all, outputs);

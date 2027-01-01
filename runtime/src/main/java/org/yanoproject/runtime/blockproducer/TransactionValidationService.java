@@ -1,11 +1,11 @@
 package org.yanoproject.runtime.blockproducer;
 
 import com.bloxbean.cardano.client.api.model.Utxo;
-import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
 import org.yanoproject.api.utxo.UtxoState;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.TransactionEra;
 import org.yanoproject.ledger.rules.TransactionValidator;
 import org.yanoproject.ledger.rules.ScriptReferenceResolverScope;
 import org.yanoproject.ledger.rules.ValidationError;
@@ -96,7 +96,7 @@ public class TransactionValidationService {
                     ValidationError.Phase.PHASE_1));
         }
 
-        if (transaction.getEra() == Era.Dijkstra) {
+        if (TransactionEra.isDijkstraOrLater(transaction.getEra())) {
             return ValidationResult.failure(new ValidationError("EraNotSupported",
                     "Legacy validation cannot authorize Dijkstra", ValidationError.Phase.PHASE_1));
         }

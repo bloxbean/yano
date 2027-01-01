@@ -34,6 +34,9 @@ class ProtocolParamsMapperTest {
         assertEquals(25600, pv12.getRefScriptCostStride());
         assertEquals(new BigDecimal("1.200000000000000001"), pv12.getRefScriptCostMultiplier());
         assertEquals(new BigDecimal("15"), pv12.getMinFeeRefScriptCostPerByte());
+        var later = ProtocolParamsMapper.fromNodeProtocolParam(json.replace(":12,", ":13,"));
+        assertEquals(pv12.getRefScriptCostStride(), later.getRefScriptCostStride());
+        assertEquals(pv12.getRefScriptCostMultiplier(), later.getRefScriptCostMultiplier());
         var conway = ProtocolParamsMapper.fromNodeProtocolParam(json.replace(":12,", ":11,"));
         assertNull(conway.getRefScriptCostStride());
         assertNull(conway.getRefScriptCostMultiplier());
@@ -52,6 +55,7 @@ class ProtocolParamsMapperTest {
                 BigInteger.TEN.pow(18));
         assertEquals(rules, snapshot.referenceScripts());
         assertEquals(rules, snapshot.withEpoch(6).referenceScripts());
+        assertEquals(rules, ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json.replace(":12,", ":13,"), 6).referenceScripts());
         assertNull(ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json.replace(":12,", ":11,"), 4).referenceScripts());
         assertThrows(IllegalArgumentException.class, () -> ProtocolParamsMapper.fromNodeProtocolParamSnapshot(
                 json.replace("4294967295", "4294967296"), 5));
@@ -81,7 +85,7 @@ class ProtocolParamsMapperTest {
         var provider = new EpochParamProvider() {
             @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
             @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
-            @Override public int getProtocolMajor(long epoch) { return 12; }
+            @Override public int getProtocolMajor(long epoch) { return epoch == 5 ? 12 : 13; }
             @Override public Long getMaxRefScriptSizePerTx(long epoch) { return 204_800L; }
             @Override public Long getRefScriptCostStride(long epoch) { return 25_600L; }
             @Override public NonNegativeInterval getRefScriptCostMultiplier(long epoch) {
@@ -90,7 +94,9 @@ class ProtocolParamsMapperTest {
         };
         assertEquals(new ReferenceScriptParams(204_800, 25_600, BigInteger.valueOf(4), BigInteger.valueOf(3)),
                 ReferenceScriptParams.from(provider, 5));
+        assertEquals(ReferenceScriptParams.from(provider, 5), ReferenceScriptParams.from(provider, 6));
         assertThrows(ArithmeticException.class, () -> ProtocolParamsMapper.fromEpochParamProvider(provider, 5));
+        assertThrows(ArithmeticException.class, () -> ProtocolParamsMapper.fromEpochParamProvider(provider, 6));
     }
 
     @Test

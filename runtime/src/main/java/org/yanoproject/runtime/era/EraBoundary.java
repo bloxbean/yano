@@ -29,7 +29,7 @@ public final class EraBoundary {
     }
 
     public static final class UnsupportedEra extends IllegalStateException {
-        private UnsupportedEra(String reason) {
+        public UnsupportedEra(String reason) {
             super(reason);
         }
     }

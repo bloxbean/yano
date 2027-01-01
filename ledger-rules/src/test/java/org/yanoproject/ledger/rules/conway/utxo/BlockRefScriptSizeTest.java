@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class BlockRefScriptSizeTest {
 
@@ -37,6 +38,12 @@ class BlockRefScriptSizeTest {
 
     private static BlockRefScriptSize preBlock(Map<Outpoint, byte[]> scriptRefs, int protocolMajor) {
         return new BlockRefScriptSize(in -> Lookup.ofNullable(scriptRefs.get(in)), protocolMajor);
+    }
+
+    @Test
+    void unsupportedProtocolCannotUseConwaySizing() {
+        assertThatThrownBy(() -> preBlock(Map.of(), 13))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("13");
     }
 
     private static long measure(BlockRefScriptSize size, TransactionBody body) {

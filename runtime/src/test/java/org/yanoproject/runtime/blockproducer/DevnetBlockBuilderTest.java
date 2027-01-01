@@ -43,6 +43,14 @@ class DevnetBlockBuilderTest {
     }
 
     @Test
+    void writerRejectsUnknownProtocolsWithoutNarrowingTheMajorVersion() {
+        for (long major : List.of(13L, (1L << 32) + 12)) {
+            assertThatThrownBy(() -> new ProtocolVersion(major, 0).writerEra())
+                    .isInstanceOf(EraBoundary.UnsupportedEra.class).hasMessageContaining("protocol " + major);
+        }
+    }
+
+    @Test
     void conwayWriterCannotForgeAtOrBeyondTheDijkstraBoundary() {
         for (int major : List.of(12, 13)) {
             assertThatThrownBy(() -> new DevnetBlockBuilder(major, 0).buildBlock(1, 2, null, List.of()))
