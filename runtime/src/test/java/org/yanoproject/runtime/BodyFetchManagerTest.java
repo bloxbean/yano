@@ -22,6 +22,7 @@ import org.yanoproject.api.SyncPhase;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.events.ByronMainBlockAppliedEvent;
+import org.yanoproject.api.events.PostEpochTransitionEvent;
 import org.yanoproject.api.events.TipChangedEvent;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
 import org.yanoproject.runtime.chain.InMemoryChainState;
@@ -210,6 +211,27 @@ class BodyFetchManagerTest {
         
         // At minimum, verify the gap was detected correctly
         assertTrue(gapSize > 0, "Gap should be detected");
+    }
+
+    @Test
+    void dijkstraFollowerCompletesEmptyEpochBeforeApplyingTheNextBlock() throws Exception {
+        bodyFetchManager.setEpochParamProvider(new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public long getEpochLength() { return 1200; }
+            @Override public int getProtocolMajor(long epoch) { return 12; }
+        });
+        bodyFetchManager.initializePreviousEpoch(2);
+        List<PostEpochTransitionEvent> completed = new ArrayList<>();
+        eventBus.subscribe(PostEpochTransitionEvent.class, ctx -> completed.add(ctx.event()),
+                SubscriptionOptions.builder().build());
+        Method publish = BodyFetchManager.class.getDeclaredMethod("publishEpochTransitionEventsIfNeeded",
+                long.class, long.class);
+        publish.setAccessible(true);
+        publish.invoke(bodyFetchManager, 5127L, 2393L);
+        assertEquals(List.of(new PostEpochTransitionEvent(2, 3, 5127, 2393),
+                new PostEpochTransitionEvent(3, 4, 5127, 2393)), completed);
+        assertEquals(-1, bodyFetchManager.pendingEpochTransitionForSlot(5128));
     }
 
     @Test

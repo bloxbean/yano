@@ -89,6 +89,28 @@ class EpochNonceStateTest {
     }
 
     @Test
+    void emptyEpochReplaysLedgerBoundariesButTicksPraosOnlyOnceForTheNextHeader() {
+        var nonce = new EpochNonceState(1200, SECURITY_PARAM, ACTIVE_SLOTS_COEFF);
+        nonce.initFromGenesis("genesis-gap".getBytes());
+        byte[] epochOneHash = Blake2bUtil.blake2bHash256("previous-1".getBytes());
+        byte[] epochTwoHash = Blake2bUtil.blake2bHash256("previous-2".getBytes());
+        nonce.advanceEpochIfNeeded(1200);
+        nonce.onBlockProduced(1200, epochOneHash, new byte[64]);
+        nonce.advanceEpochIfNeeded(2557);
+        nonce.onBlockProduced(2557, epochTwoHash, new byte[64]);
+
+        // Praos.tickChainDepState checks isNewEpoch once for the incoming header.
+        byte[] expected = EpochNonceState.combineNonces(nonce.getCandidateNonce(), epochOneHash);
+        assertArrayEquals(expected, nonce.previewEpochNonceForSlot(5127));
+        assertEquals(2, nonce.getCurrentEpoch());
+        nonce.advanceEpochIfNeeded(5127);
+        assertEquals(4, nonce.getCurrentEpoch());
+        assertArrayEquals(expected, nonce.getEpochNonce());
+        assertArrayEquals(EpochNonceState.combineNonces(nonce.getCandidateNonce(), epochTwoHash),
+                nonce.previewEpochNonceForSlot(6000));
+    }
+
+    @Test
     void previewEpochNonceForSlot_returnsBoundaryNonceWithoutMutating() {
         state.initFromGenesis("genesis-preview".getBytes());
 

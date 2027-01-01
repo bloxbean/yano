@@ -13,12 +13,10 @@ import com.bloxbean.cardano.yaci.events.api.PublishOptions;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.events.BlockProducedEvent;
-import org.yanoproject.api.events.EpochTransitionEvent;
 import org.yanoproject.api.events.GenesisBlockEvent;
-import org.yanoproject.api.events.PostEpochTransitionEvent;
-import org.yanoproject.api.events.PreEpochTransitionEvent;
 import org.yanoproject.api.genesis.GenesisBootstrapData;
 import org.yanoproject.api.utxo.UtxoState;
+import org.yanoproject.runtime.EpochTransitionPublisher;
 import org.yanoproject.runtime.chain.DijkstraFollower;
 import org.yanoproject.runtime.chain.MemPool;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
@@ -44,10 +42,8 @@ public final class BlockProducerHelper {
     private static volatile Supplier<GenesisBootstrapData> genesisBootstrapDataSupplier = GenesisBootstrapData::empty;
     private static volatile Supplier<String> producerPoolHashSupplier = () -> null;
 
-    // When true, a multi-epoch jump (restart/restore at wall-clock slots) fires one
-    // transition per skipped epoch instead of a single collapsed transition, so every
-    // epoch gets full boundary processing (params, snapshot, AdaPot, rewards, governance).
-    // Off by default: a long-idle devnet can jump thousands of epochs.
+    // Pre-Dijkstra devnets opt into individual boundaries across long idle periods.
+    // Dijkstra always needs each boundary to build the next Leios stake snapshot.
     private static volatile boolean processSkippedEpochs;
 
     private BlockProducerHelper() {}
@@ -72,7 +68,7 @@ public final class BlockProducerHelper {
     }
 
     /**
-     * Enable per-epoch boundary processing across multi-epoch jumps
+     * Enable per-epoch boundary processing across pre-Dijkstra jumps
      * ({@code yano.block-producer.process-skipped-epochs}).
      */
     public static void setProcessSkippedEpochs(boolean enabled) {
@@ -349,38 +345,12 @@ public final class BlockProducerHelper {
             transitioned = true;
             log.info("Epoch transition detected (block producer): {} -> {} at slot {}, block {}",
                     previousEpoch, currentEpoch, slot, blockNumber);
-            EventMetadata meta = EventMetadata.builder()
-                    .origin(origin)
-                    .slot(slot)
-                    .blockNo(blockNumber)
-                    .build();
-            PublishOptions opts = PublishOptions.builder().build();
-
-            if (processSkippedEpochs && currentEpoch - previousEpoch > 1) {
-                // Fire one full transition per skipped epoch so each gets complete
-                // boundary processing (params, snapshot, AdaPot, rewards, governance).
-                log.info("Processing {} skipped epoch transitions individually ({} -> {})",
-                        currentEpoch - previousEpoch, previousEpoch, currentEpoch);
-                for (int epoch = previousEpoch + 1; epoch <= currentEpoch; epoch++) {
-                    publishEpochTransition(eventBus, epoch - 1, epoch, slot, blockNumber, meta, opts);
-                }
-            } else {
-                publishEpochTransition(eventBus, previousEpoch, currentEpoch, slot, blockNumber, meta, opts);
-            }
+            EpochTransitionPublisher.publish(eventBus, epochProvider, previousEpoch, currentEpoch, slot,
+                    blockNumber, origin, processSkippedEpochs, epoch -> previousEpoch = epoch);
+        } else {
+            previousEpoch = currentEpoch;
         }
-        previousEpoch = currentEpoch;
         return transitioned;
-    }
-
-    private static void publishEpochTransition(EventBus eventBus, int fromEpoch, int toEpoch,
-                                               long slot, long blockNumber,
-                                               EventMetadata meta, PublishOptions opts) {
-        eventBus.publish(new PreEpochTransitionEvent(fromEpoch, toEpoch, slot, blockNumber),
-                meta, opts);
-        eventBus.publish(new EpochTransitionEvent(fromEpoch, toEpoch, slot, blockNumber),
-                meta, opts);
-        eventBus.publish(new PostEpochTransitionEvent(fromEpoch, toEpoch, slot, blockNumber),
-                meta, opts);
     }
 
     private static int epochForSlot(long slot) {

@@ -1914,22 +1914,13 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
             long startedNanos = System.nanoTime();
             log.info("Epoch transition detected: {} -> {} at slot {}, block {}",
                     previousEpoch, currentEpoch, slot, blockNumber);
-            EventMetadata meta = EventMetadata.builder()
-                    .origin("runtime")
-                    .slot(slot)
-                    .blockNo(blockNumber)
-                    .build();
-            PublishOptions opts = PublishOptions.builder().build();
-            eventBus.publish(new PreEpochTransitionEvent(previousEpoch, currentEpoch, slot, blockNumber),
-                    meta, opts);
-            eventBus.publish(new EpochTransitionEvent(previousEpoch, currentEpoch, slot, blockNumber),
-                    meta, opts);
-            eventBus.publish(new PostEpochTransitionEvent(previousEpoch, currentEpoch, slot, blockNumber),
-                    meta, opts);
+            int fromEpoch = previousEpoch;
+            EpochTransitionPublisher.publish(eventBus, epochParamProvider, fromEpoch, currentEpoch, slot,
+                    blockNumber, "runtime", false, epoch -> previousEpoch = epoch);
             long elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L;
             if (elapsedMs >= SLOW_EPOCH_TRANSITION_WARN_MS) {
                 log.warn("Slow epoch transition processing: {} -> {}, slot={}, block={}, elapsedMs={}, thread={}",
-                        previousEpoch, currentEpoch, slot, blockNumber, elapsedMs, Thread.currentThread().getName());
+                        fromEpoch, currentEpoch, slot, blockNumber, elapsedMs, Thread.currentThread().getName());
             }
         }
         previousEpoch = currentEpoch;

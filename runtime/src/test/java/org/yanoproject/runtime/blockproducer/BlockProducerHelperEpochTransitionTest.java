@@ -21,11 +21,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Epoch transition emission across multi-epoch jumps (devnet restart/restore at
- * wall-clock slots). Default: one collapsed transition for the whole jump.
- * With process-skipped-epochs: one full transition per skipped epoch.
+ * wall-clock slots). Dijkstra requires all boundaries. Earlier eras opt in
+ * with process-skipped-epochs.
  */
 class BlockProducerHelperEpochTransitionTest {
 
@@ -52,7 +53,32 @@ class BlockProducerHelperEpochTransitionTest {
     }
 
     @Test
-    @DisplayName("Multi-epoch jump collapses into a single transition by default")
+    void dijkstraJumpCompletesEachBoundaryAndRetriesFromTheLastSuccess() {
+        BlockProducerHelper.setEpochParamProvider(new EpochParamProvider() {
+            @Override public BigInteger getKeyDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public BigInteger getPoolDeposit(long epoch) { return BigInteger.ZERO; }
+            @Override public long getEpochLength() { return 1200; }
+            @Override public int getProtocolMajor(long epoch) { return 12; }
+        });
+        BlockProducerHelper.resetEpochTrackingToSlot(2557);
+        eventBus.failOnce = new PreEpochTransitionEvent(3, 4, 5127, 2393);
+        assertThatThrownBy(() -> BlockProducerHelper.prepareEpochTransitionBeforeBlock(eventBus, 5127, 2393, "test"))
+                .hasMessage("interrupted");
+        assertThat(eventBus.events()).containsExactly(
+                new PreEpochTransitionEvent(2, 3, 5127, 2393),
+                new EpochTransitionEvent(2, 3, 5127, 2393),
+                new PostEpochTransitionEvent(2, 3, 5127, 2393));
+
+        assertThat(BlockProducerHelper.prepareEpochTransitionBeforeBlock(eventBus, 5128, 2393, "test")).isTrue();
+        assertThat(eventBus.events().subList(3, eventBus.events().size())).containsExactly(
+                new PreEpochTransitionEvent(3, 4, 5128, 2393),
+                new EpochTransitionEvent(3, 4, 5128, 2393),
+                new PostEpochTransitionEvent(3, 4, 5128, 2393));
+        assertThat(BlockProducerHelper.prepareEpochTransitionBeforeBlock(eventBus, 5129, 2394, "test")).isFalse();
+    }
+
+    @Test
+    @DisplayName("Pre-Dijkstra jump collapses into a single transition by default")
     void jumpCollapsesIntoSingleTransitionByDefault() {
         BlockProducerHelper.resetEpochTrackingToSlot(50); // epoch 0
 
@@ -108,6 +134,7 @@ class BlockProducerHelperEpochTransitionTest {
     }
 
     static final class RecordingEventBus implements EventBus {
+        private Event failOnce;
         private final List<Event> events = new ArrayList<>();
 
         @Override
@@ -128,6 +155,10 @@ class BlockProducerHelperEpochTransitionTest {
 
         @Override
         public <E extends Event> void publish(E event, EventMetadata metadata, PublishOptions options) {
+            if (event.equals(failOnce)) {
+                failOnce = null;
+                throw new IllegalStateException("interrupted");
+            }
             events.add(event);
         }
 
