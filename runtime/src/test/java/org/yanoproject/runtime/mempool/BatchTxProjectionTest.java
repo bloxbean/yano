@@ -94,7 +94,7 @@ class BatchTxProjectionTest {
         return new TxValidationOutcome.Valid(effects, validated, false, applied);
     }
 
-    private static LedgerValidationEngine acceptingEngine(int protocolMajor) {
+    private static LedgerValidationEngine acceptingEngine() {
         return new LedgerValidationEngine() {
             @Override public String name() { return "accepted-batch"; }
 
@@ -102,20 +102,18 @@ class BatchTxProjectionTest {
             public TxValidationOutcome validate(TxValidationRequest request) {
                 var bytes = request.txCbor();
                 var id = TxIdentity.txId(bytes);
-                return accepted(request, protocolMajor, TxEffects.ofChanges(HEX.formatHex(id), List.of()), 0);
+                var effects = TxEffects.ofChanges(HEX.formatHex(id), List.of());
+                return accepted(request, request.env().protocolMajor(), effects, 0);
             }
         };
     }
 
     @Test
     void standaloneV4OutputUsesTheAdmissionEraEvenWithoutDijkstraEnvelopeFields() {
-        var payment = HEX.parseHex("83a30081825820" + PARENT + "000181" + OUTPUT + "0200a0f6");
-        var params = MutationWorld.protocolParams();
+        var payment = publication();
         for (int major : List.of(11, 12)) {
-            params.setProtocolMajorVer(major);
-            var chain = new MempoolTestWorld.Chain(InMemoryLedgerView.builder().protocolParams(params)
-                    .maxRefScriptSizePerBlock(6).build());
-            try (var pool = new LedgerMempool(acceptingEngine(major), MempoolTestWorld.envFactory(), chain,
+            var chain = new MempoolTestWorld.Chain(world(major));
+            try (var pool = new LedgerMempool(acceptingEngine(), MempoolTestWorld.envFactory(), chain,
                     new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
                 pool.start();
                 var result = MempoolTestWorld.admit(pool, payment);
@@ -135,12 +133,72 @@ class BatchTxProjectionTest {
         }
     }
 
+    private static byte[] publication() {
+        return HEX.parseHex("83a30081825820" + PARENT + "000181" + OUTPUT + "0200a0f6");
+    }
+
+    private static byte[] v4CollateralReturn(String input) {
+        return HEX.parseHex("83a40081825820" + input + "000180020010" + OUTPUT + "a0f6");
+    }
+
+    private static InMemoryLedgerView world(int major) {
+        var params = MutationWorld.protocolParams();
+        params.setProtocolMajorVer(major);
+        return InMemoryLedgerView.builder().protocolParams(params).maxRefScriptSizePerBlock(6).build();
+    }
+
     @Test
-    void rollbackDistinguishesV4FromAnOrdinaryPaymentProjectedUnderDijkstra() throws Exception {
-        var payment = HEX.parseHex("83a30081825820" + PARENT + "0001800200a0f6");
-        var publication = HEX.parseHex("83a30081825820" + PARENT + "000181" + OUTPUT + "0200a0f6");
-        assertThat(TxProjection.of(payment, TxIdentity.txIdHex(payment), Era.Dijkstra).requiresDijkstra()).isFalse();
-        assertThat(TxProjection.of(publication, TxIdentity.txIdHex(publication), Era.Dijkstra).requiresDijkstra()).isTrue();
+    void conwayAdmissionGuardsDijkstraOnlyBytesEvenWithAPermissiveEngine() {
+        var chain = new MempoolTestWorld.Chain(world(11));
+        var deposit = HEX.parseHex("83a40081825820" + PARENT + "00018002001819a1581de0" + "11".repeat(28) + "01a0f6");
+        try (var pool = new LedgerMempool(acceptingEngine(), MempoolTestWorld.envFactory(), chain,
+                new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
+            pool.start();
+            for (var tx : List.of(batch(PARENT), deposit, v4CollateralReturn(PARENT))) {
+                var result = MempoolTestWorld.admit(pool, tx);
+                assertThat(result.status()).as(result.detail())
+                        .isEqualTo(MempoolAdmissionResult.Status.LEDGER_REJECTED);
+                assertThat(pool.isEmpty()).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void missingEraMakesV4PublicationRetryable() {
+        var chain = new MempoolTestWorld.Chain(InMemoryLedgerView.builder().build());
+        try (var pool = new LedgerMempool(acceptingEngine(), MempoolTestWorld.envFactory(), chain,
+                new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
+            pool.start();
+            var retry = MempoolTestWorld.admit(pool, publication());
+            assertThat(retry.status()).isEqualTo(MempoolAdmissionResult.Status.CATCHING_UP);
+            assertThat(pool.isEmpty()).isTrue();
+            chain.publish(world(12));
+            assertThat(pool.rebuildNow()).isTrue();
+            assertThat(MempoolTestWorld.admit(pool, publication()).accepted()).isTrue();
+        }
+    }
+
+    @Test
+    void rollbackDropsV4OutputsAndCollateralButKeepsOrdinaryPaymentsAcrossTheFork() {
+        var chain = new MempoolTestWorld.Chain(world(12));
+        var ordinary = payment(READ);
+        var collateral = v4CollateralReturn(SPEND);
+        try (var pool = new LedgerMempool(acceptingEngine(), MempoolTestWorld.envFactory(), chain,
+                new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
+            pool.start();
+            for (var tx : List.of(publication(), collateral, ordinary)) {
+                var result = MempoolTestWorld.admit(pool, tx);
+                assertThat(result.status()).as(result.detail()).isEqualTo(MempoolAdmissionResult.Status.ACCEPTED);
+            }
+            chain.publish(world(11));
+            assertThat(pool.rebuildNow()).isTrue();
+            assertThat(pool.size()).isOne();
+            assertThat(pool.selectForBlock(MempoolTestWorld.SLOT).transactions()).containsExactly(ordinary);
+
+            chain.publish(world(12));
+            assertThat(pool.rebuildNow()).isTrue();
+            assertThat(pool.selectForBlock(MempoolTestWorld.SLOT).transactions()).containsExactly(ordinary);
+        }
     }
 
     @Test
