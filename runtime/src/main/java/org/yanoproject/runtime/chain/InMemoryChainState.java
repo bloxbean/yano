@@ -101,7 +101,7 @@ public class InMemoryChainState implements EndorserStore, NonceStateStore,
         blockStore.put(key, block);
         boolean ebb = slot != null && java.util.Arrays.equals(ebbHeaderHashBySlot.get(slot), blockHash);
         if (!ebb) {
-            blockHeaderStore.put(key, block);
+            blockHeaderStore.putIfAbsent(key, block);
             blockHashByNumber.put(blockNumber, blockHash);
             blockNumberBySlot.put(slot, blockNumber);
             indexMainHeader(blockHash, blockNumber, slot);

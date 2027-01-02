@@ -1,5 +1,6 @@
 package org.yanoproject.runtime.blockproducer;
 
+import com.bloxbean.cardano.client.util.HexUtil;
 import com.bloxbean.cardano.yaci.core.common.Constants;
 import com.bloxbean.cardano.yaci.events.api.EventBus;
 import com.bloxbean.cardano.yaci.events.impl.NoopEventBus;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.yanoproject.runtime.producer.SlotLeaderKeyMaterial;
 import org.yanoproject.runtime.producer.SlotLeaderSigningComponents;
+import org.yanoproject.runtime.sync.validation.ShelleyHeaderView;
 import org.yanoproject.runtime.tx.BlockTransactionSelector;
 
 import java.math.BigInteger;
@@ -184,6 +186,57 @@ class SlotLeaderBlockProducerTest {
         } finally {
             BlockProducerHelper.setEpochParamProvider(null);
         }
+    }
+
+    @Test
+    void stopsForgingOnceNoOtherPoolHasProducedWithinTheLimit() {
+        SlotLeaderBlockProducer producer = startedProducer();
+        producer.limitUpstreamSilence(10);
+        storeBlockOfAnotherPool(1, 100);
+
+        producer.checkSlot(105);
+        producer.checkSlot(110);
+        assertThat(chainState.getTip().getSlot()).as("the other pool's block is 10 slots old").isEqualTo(110);
+
+        producer.checkSlot(111);
+        producer.checkSlot(5_000);
+        assertThat(chainState.getTip().getSlot()).as("own blocks do not count").isEqualTo(110);
+
+        storeBlockOfAnotherPool(4, 5_010);
+        producer.checkSlot(5_011);
+        assertThat(chainState.getTip().getSlot()).as("resumes with the next block of another pool").isEqualTo(5_011);
+    }
+
+    @Test
+    void aRestartDoesNotResetTheUpstreamSilence() {
+        SlotLeaderBlockProducer first = startedProducer();
+        storeBlockOfAnotherPool(1, 100);
+        first.checkSlot(120);
+        first.stop();
+
+        SlotLeaderBlockProducer restarted = startedProducer();
+        restarted.limitUpstreamSilence(10);
+        restarted.checkSlot(121);
+        assertThat(chainState.getTip().getSlot()).isEqualTo(120);
+    }
+
+    @Test
+    void forgesThroughUpstreamSilenceWithoutALimit() {
+        SlotLeaderBlockProducer producer = startedProducer();
+        storeBlockOfAnotherPool(1, 100);
+
+        producer.checkSlot(1_000);
+        assertThat(chainState.getTip().getSlot()).isEqualTo(1_000);
+    }
+
+    /** A block of the devnet pool with the issuer key replaced; only the header's issuer and parent are read back. */
+    private void storeBlockOfAnotherPool(long number, long slot) {
+        var block = signing.signedBlockBuilder().buildBlock(number, slot, chainState.getTip().getBlockHash(), List.of());
+        byte[] issuer = ShelleyHeaderView.read(block.wrappedHeaderCbor()).issuerVkey();
+        byte[] header = HexUtil.decodeHexString(HexUtil.encodeHexString(block.wrappedHeaderCbor())
+                .replace(HexUtil.encodeHexString(issuer), "ab".repeat(32)));
+        BlockProducerHelper.storeProducedBlock(chainState, signing.signedBlockBuilder(),
+                new DevnetBlockBuilder.BlockBuildResult(block.blockCbor(), header, block.blockHash(), number, slot));
     }
 
     private SlotLeaderBlockProducer startedProducer() {

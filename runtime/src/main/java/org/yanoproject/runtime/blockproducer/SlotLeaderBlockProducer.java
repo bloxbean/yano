@@ -10,6 +10,7 @@ import com.bloxbean.cardano.yaci.events.api.EventBus;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.runtime.chain.DijkstraFollower;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
+import org.yanoproject.runtime.sync.validation.ShelleyHeaderView;
 import org.yanoproject.runtime.tx.BlockTransactionSelector;
 import lombok.extern.slf4j.Slf4j;
 
@@ -63,7 +64,19 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
         if (voter != null) leios = voter.attach(blockBuilder);
     }
 
+    /**
+     * Limits how far forging may run on without a block from another pool. An upstream that is connected but cut off
+     * from the network still looks caught up, so without a limit the producer extends a dead chain for as long as the
+     * isolation lasts.
+     *
+     * @param slots the greatest age in slots of the newest block by another pool on the local chain; 0 disables the limit
+     */
+    public synchronized void limitUpstreamSilence(long slots) {
+        maxUpstreamSilenceSlots = slots;
+    }
+
     // Runtime state
+    private long maxUpstreamSilenceSlots;
     private ScheduledFuture<?> scheduledTask;
     private volatile boolean running;
     private long run; // incremented by each start(), so a tick of an earlier run never reschedules
@@ -225,6 +238,11 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
         }
 
         log.info("SLOT LEADER! Elected for slot {} (epoch {})", currentSlot, currentEpoch);
+        if (upstreamSilent(tip, currentSlot)) {
+            log.error("Not forging slot {}: no block from another pool in the last {} slots, upstream may be isolated",
+                    currentSlot, maxUpstreamSilenceSlots);
+            return;
+        }
         try {
             if (dijkstra != null && !pv12 && !dijkstra.canForgeConway(tip.getSlot(), currentSlot)) return;
             if (epochNonceState.epochForSlot(tip.getSlot()) == currentEpoch) {
@@ -244,6 +262,21 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
             }
         } catch (Exception e) {
             log.error("Failed to produce block for slot {}", currentSlot, e);
+        }
+    }
+
+    /** Walks back from the tip over this pool's own blocks. The chain is the evidence, so a restart changes nothing. */
+    private boolean upstreamSilent(ChainTip tip, long currentSlot) {
+        if (maxUpstreamSilenceSlots == 0) return false;
+        byte[] hash = tip.getBlockHash();
+        while (true) {
+            byte[] bytes = chainState.getBlockHeader(hash);
+            if (bytes == null) return true;
+            var header = ShelleyHeaderView.read(bytes);
+            if (currentSlot - header.slot() > maxUpstreamSilenceSlots) return true;
+            if (!blockBuilder.isIssuer(header.issuerVkey())) return false;
+            if (header.prevHash().isEmpty()) return true;
+            hash = header.prevHash().get();
         }
     }
 

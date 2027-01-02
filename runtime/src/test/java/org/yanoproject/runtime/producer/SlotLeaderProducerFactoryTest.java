@@ -84,7 +84,7 @@ class SlotLeaderProducerFactoryTest {
                         new NoopEventBus(),
                         scheduler,
                         producerSubsystem,
-                        ForgingReadiness.STANDALONE), null, null);
+                        ForgingReadiness.STANDALONE, 0), null, null);
     }
 
     private static SlotLeaderSigningComponents signingComponents(EpochNonceState nonceState) throws Exception {
