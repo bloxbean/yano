@@ -159,14 +159,15 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         ValidationEnv env = request.env();
         ProtocolParams params = view.protocolParams().require("protocol parameters");
         int major = env.ledgerProtocolMajor(params);
-        boolean dijkstra = TransactionEra.forProtocol(major).orElse(null) == Era.Dijkstra;
+        boolean dijkstra = TransactionEra.forProtocol(major).filter(Era.Dijkstra::equals).isPresent();
         boolean follower = request.rule() == TxValidationRequest.Rule.DIJKSTRA_LEDGER;
         boolean admission = dijkstra && dijkstraAdmission && request.rule() == TxValidationRequest.Rule.MEMPOOL
                 && (request.origin() == TxValidationRequest.Origin.LOCAL || request.origin() == TxValidationRequest.Origin.PEER);
         boolean selection = dijkstra && dijkstraBlockSelection && request.rule() == TxValidationRequest.Rule.LEDGER
                 && request.origin() == TxValidationRequest.Origin.BLOCK_BUILD;
         if (follower || admission || selection) {
-            if ((follower && request.origin() != TxValidationRequest.Origin.SYNC) || !dijkstra || env.protocolMajor() != major)
+            if ((follower && request.origin() != TxValidationRequest.Origin.SYNC)
+                    || !dijkstra || env.protocolMajor() != major)
                 return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported("PV12 required"));
             if (params.getProtocolMajorVer() == null || !Objects.equals(params.getProtocolMinorVer(), env.protocolMinor()))
                 return TxValidationOutcome.Invalid.of(LedgerFailure.ledgerStateUnavailable(
@@ -195,7 +196,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
 
         Transaction tx;
         try {
-            tx = Transaction.deserialize(txCbor);
+            tx = Transaction.deserialize(txCbor, Era.Conway);
         } catch (Exception e) {
             return engine(DECODING_FAILURE, "the transaction does not decode: " + e.getMessage());
         }

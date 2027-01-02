@@ -119,7 +119,8 @@ class BatchTxProjectionTest {
             var payment = publication();
             var result = MempoolTestWorld.admit(pool, payment);
             assertThat(result.status()).isEqualTo(MempoolAdmissionResult.Status.LEDGER_REJECTED);
-            assertThat(result.rejections()).extracting(r -> r.source()).containsExactly(LedgerFailure.ERA_NOT_SUPPORTED);
+            assertThat(result.rejections()).extracting(r -> r.source())
+                    .containsExactly(LedgerFailure.ERA_NOT_SUPPORTED);
             assertThat(pool.isEmpty()).isTrue();
         }
     }

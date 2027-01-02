@@ -48,7 +48,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     protected ProtocolVersion resolveProtocolVersion(long slot) {
         if (!dijkstraEnabled) return super.resolveProtocolVersion(slot);
         var version = protocolVersionSupplier.getProtocolVersion(slot);
-        version.writerEra();
+        version.requireWriterEra();
         return version;
     }
 
@@ -165,7 +165,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
                                           BlockSigner.VrfSignResult proof) {
         ensureNoPendingNonceCommit();
         var version = resolveProtocolVersion(slot);
-        if (version.writerEra() != Era.Dijkstra || parent == null || number <= 0 || references == null)
+        if (version.requireWriterEra() != Era.Dijkstra || parent == null || number <= 0 || references == null)
             throw new IllegalArgumentException("Expected Dijkstra successor and endorser references");
         var body = computeBlockBody(version, List.of());
         enforceBlockLimits(slot, body, List.of());
@@ -184,7 +184,9 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
                                            long slotMs, LongToIntFunction epochAt, BlockSigner.VrfSignResult proof) {
         ensureNoPendingNonceCommit();
         var version = resolveProtocolVersion(slot);
-        if (version.writerEra() != Era.Dijkstra) throw new IllegalStateException("A certifier requires Dijkstra");
+        if (version.requireWriterEra() != Era.Dijkstra) {
+            throw new IllegalStateException("A certifier requires Dijkstra");
+        }
         var certificate = committee.certify(parent, slot, votes, params, slotMs, epochAt);
         var body = RawBlockBody.dijkstra(List.of(), certificate, null);
         enforceBlockBodySize(slot, body.size());

@@ -301,7 +301,8 @@ public class SlotLeaderBlockProducer implements BlockProducerService {
         var election = pv12 ? leios : null;
         boolean finishing = election != null && election.pending();
         try {
-            if (dijkstra != null && (blockBuilder.resolveProtocolVersion(slot).writerEra() == Era.Dijkstra) != pv12)
+            if (dijkstra != null
+                    && (blockBuilder.resolveProtocolVersion(slot).requireWriterEra() == Era.Dijkstra) != pv12)
                 throw new IllegalStateException("Selected parent and enacted protocol disagree");
             if (pv12 && election == null) LeiosProducer.requireRegisteredVrf(dijkstra, blockBuilder, slot);
             var candidate = BlockProducerHelper.selectCandidate(blockBuilder, transactions,

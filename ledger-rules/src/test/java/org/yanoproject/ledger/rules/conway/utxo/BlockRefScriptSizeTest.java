@@ -42,8 +42,10 @@ class BlockRefScriptSizeTest {
 
     @Test
     void unsupportedProtocolCannotUseConwaySizing() {
-        assertThatThrownBy(() -> preBlock(Map.of(), 13))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("13");
+        for (int major : List.of(8, 13)) {
+            assertThatThrownBy(() -> preBlock(Map.of(), major))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(Integer.toString(major));
+        }
     }
 
     private static long measure(BlockRefScriptSize size, TransactionBody body) {

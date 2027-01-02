@@ -44,8 +44,17 @@ class DevnetBlockBuilderTest {
 
     @Test
     void writerRejectsUnknownProtocolsWithoutNarrowingTheMajorVersion() {
-        for (long major : List.of(13L, (1L << 32) + 12)) {
-            assertThatThrownBy(() -> new ProtocolVersion(major, 0).writerEra())
+        for (long major : List.of(8L, 13L, (1L << 32) + 12)) {
+            assertThatThrownBy(() -> new ProtocolVersion(major, 0).requireWriterEra())
+                    .isInstanceOf(EraBoundary.UnsupportedEra.class).hasMessageContaining("protocol " + major);
+        }
+    }
+
+    @Test
+    void conwayWriterRejectsUnsupportedVersionsAtResolution() {
+        for (int major : List.of(8, 12, 13)) {
+            var writer = new DevnetBlockBuilder(major, 0);
+            assertThatThrownBy(() -> writer.resolveProtocolVersion(2))
                     .isInstanceOf(EraBoundary.UnsupportedEra.class).hasMessageContaining("protocol " + major);
         }
     }

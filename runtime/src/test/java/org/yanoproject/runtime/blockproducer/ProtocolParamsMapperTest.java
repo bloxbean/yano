@@ -55,7 +55,8 @@ class ProtocolParamsMapperTest {
                 BigInteger.TEN.pow(18));
         assertEquals(rules, snapshot.referenceScripts());
         assertEquals(rules, snapshot.withEpoch(6).referenceScripts());
-        assertEquals(rules, ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json.replace(":12,", ":13,"), 6).referenceScripts());
+        var future = ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json.replace(":12,", ":13,"), 6);
+        assertEquals(rules, future.referenceScripts());
         assertNull(ProtocolParamsMapper.fromNodeProtocolParamSnapshot(json.replace(":12,", ":11,"), 4).referenceScripts());
         assertThrows(IllegalArgumentException.class, () -> ProtocolParamsMapper.fromNodeProtocolParamSnapshot(
                 json.replace("4294967295", "4294967296"), 5));

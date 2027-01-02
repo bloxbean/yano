@@ -17,7 +17,7 @@ public record ProtocolVersion(long major, long minor) {
         }
     }
 
-    Era writerEra() {
+    Era requireWriterEra() {
         return TransactionEra.forProtocol(major).orElseThrow(() ->
                 new EraBoundary.UnsupportedEra("Unsupported block production protocol " + major));
     }
