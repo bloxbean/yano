@@ -5,6 +5,7 @@ import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionBody;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
+import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.util.AddressKeyUtil;
 import org.yanoproject.api.utxo.model.Outpoint;
@@ -12,6 +13,7 @@ import org.yanoproject.api.utxo.model.Utxo;
 import org.yanoproject.ledger.rules.TransactionEra;
 import org.yanoproject.ledger.rules.TxIdentity;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
+import org.yanoproject.ledger.rules.conway.tx.RawScript;
 import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.view.model.Outpoints;
 import org.yanoproject.runtime.chain.TransactionOutputProjector;
@@ -59,11 +61,15 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
         if (transaction.getBody() == null) {
             throw new IllegalArgumentException("transaction body is null");
         }
-        boolean requiresDijkstra = false;
         Set<Outpoint> regular;
         Set<Outpoint> all = new LinkedHashSet<>();
         Map<Outpoint, Utxo> outputs = new LinkedHashMap<>();
         var body = transaction.getBody();
+        // Admission and rollback need the minimum era of the bytes, independent of the node's decoding era.
+        // Envelope fields identify batches and direct deposits. The language tag lives inside script_ref.
+        boolean requiresDijkstra = TransactionEra.hasPostConwayFields(txBytes)
+                || hasV4Reference(body.getCollateralReturn())
+                || (body.getOutputs() != null && body.getOutputs().stream().anyMatch(TxProjection::hasV4Reference));
         if (decodeEra == Era.Dijkstra) {
             regular = new LinkedHashSet<>();
             var raw = RawTx.of(txBytes);
@@ -71,11 +77,6 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
             var ids = new HashSet<String>();
             var parent = raw.body(Era.Dijkstra);
             var children = parent.subTransactions();
-            // On rollback an ordinary PV12 payment can still be valid in Conway. Era inference
-            // sees batch fields, but does not inspect the language inside a tagged script_ref.
-            requiresDijkstra = !children.isEmpty()
-                    || TransactionEra.hasPostConwayFields(txBytes)
-                    || parent.outputs().stream().anyMatch(o -> o.scriptRef().filter(ref -> ref.type() == 4).isPresent());
             for (int i = 0; i < children.size(); i++) {
                 projectMember(children.get(i), body.getSubTransactions().get(i).getBody(), ids, regular, all, outputs);
             }
@@ -97,6 +98,11 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
                 new SubjectKey(AddressKeyUtil.addrHash28(address), AddressKeyUtil.paymentCred28(address))));
         return new TxProjection(txHash, Collections.unmodifiableSet(regular), Collections.unmodifiableSet(all),
                 Collections.unmodifiableMap(outputs), Map.copyOf(subjects), requiresDijkstra);
+    }
+
+    private static boolean hasV4Reference(TransactionOutput output) {
+        return output != null && output.getScriptRef() != null
+                && RawScript.fromScriptRef(output.getScriptRef(), Era.Dijkstra).language() == RawScript.PLUTUS_V4;
     }
 
     private static void projectMember(RawTx raw, TransactionBody body, Set<String> ids,
