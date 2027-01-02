@@ -52,6 +52,7 @@ public final class RecordingLedgerView implements LedgerView {
     public static final String GUARDRAIL = "guardrailScriptHash";
     public static final String DORMANT_EPOCHS = "dormantEpochs";
     public static final String TREASURY = "treasury";
+    public static final String BLOCK_REFERENCE_LIMIT = "maxRefScriptSizePerBlock";
     public static final String REFERENCE_SCRIPTS = "referenceScripts";
     public static final String PROTOCOL_PARAMS = "protocolParams";
 
@@ -177,6 +178,11 @@ public final class RecordingLedgerView implements LedgerView {
     @Override
     public Lookup<ReferenceScriptParams> referenceScripts() {
         return record(REFERENCE_SCRIPTS, "", delegate.referenceScripts());
+    }
+
+    @Override
+    public Lookup<Long> maxRefScriptSizePerBlock() {
+        return record(BLOCK_REFERENCE_LIMIT, "", delegate.maxRefScriptSizePerBlock());
     }
 
     @Override
