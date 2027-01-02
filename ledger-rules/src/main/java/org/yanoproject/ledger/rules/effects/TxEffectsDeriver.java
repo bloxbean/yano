@@ -424,7 +424,7 @@ public final class TxEffectsDeriver {
      */
     static long drepExpiryVersioned(ProtocolParams pp, ValidationEnv env, LedgerView state) {
         int major = env.ledgerProtocolMajor(pp);
-        var rules = major == 12 ? ConwayRuleSets.forProtocol(11).orElseThrow()
+        var rules = major == 12 ? ConwayRuleSets.inheritedByDijkstra()
                 : ConwayRuleSets.forProtocolOrLatest(major);
         return rules.drepExpiry().expiry(pp, env.currentEpoch(), state);
     }

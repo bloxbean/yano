@@ -39,6 +39,7 @@ class ConwayRuleSetsTest {
         assertThat(JavaLedgerValidationEngine.SUPPORTED).isEqualTo(ConwayRuleSets.SUPPORTED);
         assertThat(ConwayRuleSets.forProtocol(8)).isEmpty();
         assertThat(ConwayRuleSets.forProtocol(12)).isEmpty();
+        assertThat(ConwayRuleSets.inheritedByDijkstra().protocolVersion()).isEqualTo(11);
         assertThat(ConwayRuleSets.forProtocol(10)).get().extracting(ConwayRuleSet::protocolVersion).isEqualTo(10);
         // The engine-neutral rules (MEMPOOL, the effects deriver) use the latest set after the range, nothing before it.
         assertThat(ConwayRuleSets.forProtocolOrLatest(13).protocolVersion()).isEqualTo(11);

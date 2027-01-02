@@ -53,6 +53,11 @@ public final class ConwayRuleSets {
         return Optional.of(SETS.get(protocolMajor - SUPPORTED.min()));
     }
 
+    /** Conway rules shared by Dijkstra CERT, GOV and DRep expiry, pinned independently of the latest set. */
+    public static ConwayRuleSet inheritedByDijkstra() {
+        return forProtocol(11).orElseThrow();
+    }
+
     /**
      * For the engine-neutral rules other engines share ({@code MempoolRule}, the effects deriver), which may be asked
      * about a protocol version newer than the Java engine knows: the rule set of {@code protocolMajor}, else the latest

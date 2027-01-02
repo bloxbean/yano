@@ -47,6 +47,8 @@ import org.apache.log4j.Logger;
 import org.apache.log4j.PatternLayout;
 import org.apache.log4j.WriterAppender;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import org.yanoproject.api.governance.GovernanceAnchor;
 import org.yanoproject.api.utxo.model.Outpoint;
@@ -592,21 +594,36 @@ class TxEffectsDeriverTest {
     }
 
     @Test
-    void dijkstraDRepRegistrationInheritsDormantAdjustedExpiry() {
+    @ResourceLock(Resources.GLOBAL)
+    void dijkstraDRepRegistrationInheritsDormantAdjustedExpiry() throws ReflectiveOperationException {
         ProtocolParams pp = Fixtures.protocolParams();
         pp.setProtocolMajorVer(12);
         LedgerView pre = InMemoryLedgerView.builder().protocolParams(pp).dormantEpochs(2).build();
         var cert = new RegDRepCert(cred(0x40), DREP_DEPOSIT, null);
 
+        // The fallback warns once per version in this JVM. Isolate both versions from earlier and later tests.
+        var field = ConwayRuleSets.class.getDeclaredField("WARNED");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var warned = (Set<Integer>) field.get(null);
+        var previous = Set.copyOf(warned);
+        var versions = Set.of(12, 13);
         var log = new StringWriter();
-        var appender = new WriterAppender(new PatternLayout("%m%n"), log);
+        var appender = new WriterAppender(new PatternLayout("%p %m%n"), log);
         var logger = Logger.getLogger(ConwayRuleSets.class);
         logger.addAppender(appender);
         try {
+            warned.removeAll(versions);
             assertThat(TxEffectsDeriver.certificateChanges(pre, cert, pp, Fixtures.env(12), Era.Dijkstra))
                     .containsExactly(new DRepRegistered(keyCred(0x40), DREP_DEPOSIT, EPOCH + DREP_ACTIVITY - 2));
-            assertThat(log.toString()).doesNotContain("Conway rules asked for protocol version 12");
+            // A future version must still warn through the same path, proving the capture is active.
+            pp.setProtocolMajorVer(13);
+            TxEffectsDeriver.drepExpiryVersioned(pp, Fixtures.env(13), pre);
+            assertThat(log.toString()).doesNotContain("Conway rules asked for protocol version 12")
+                    .contains("WARN Conway rules asked for protocol version 13");
         } finally {
+            warned.removeAll(versions);
+            warned.addAll(previous);
             logger.removeAppender(appender);
             appender.close();
         }
