@@ -419,12 +419,14 @@ public final class TxEffectsDeriver {
     /**
      * {@code computeDRepExpiryVersioned} (GovCert.hs:282-292), the expiry of a new DRep: the
      * {@link ConwayPolicies#DREP_EXPIRY} policy of the rule set of {@link ValidationEnv#ledgerProtocolMajor} (ADR-056
-     * Phase 5c; the bootstrap phase ignores the dormant epochs). A version after the latest rule set uses the latest
-     * policy ({@link ConwayRuleSets#forProtocolOrLatest}).
+     * Phase 5c). Dijkstra/Rules/GovCert.hs delegates to conwayGovCertTransition, inheriting the PV11 policy.
+     * Unknown versions still use {@link ConwayRuleSets#forProtocolOrLatest}.
      */
     static long drepExpiryVersioned(ProtocolParams pp, ValidationEnv env, LedgerView state) {
-        return ConwayRuleSets.forProtocolOrLatest(env.ledgerProtocolMajor(pp)).drepExpiry()
-                .expiry(pp, env.currentEpoch(), state);
+        int major = env.ledgerProtocolMajor(pp);
+        var rules = major == 12 ? ConwayRuleSets.inheritedByDijkstra()
+                : ConwayRuleSets.forProtocolOrLatest(major);
+        return rules.drepExpiry().expiry(pp, env.currentEpoch(), state);
     }
 
     /** computeDRepExpiry = currentEpoch + drepActivity - numDormantEpochs (GovCert.hs:294-306). */

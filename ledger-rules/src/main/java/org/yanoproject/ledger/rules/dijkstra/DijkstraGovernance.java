@@ -23,7 +23,7 @@ import java.util.stream.Stream;
 
 /** Dijkstra/Rules/{Gov,SubGov}.hs both use conwayGovTransition, with Dijkstra's ppuWellFormed. */
 final class DijkstraGovernance {
-    private static final ConwayRuleSet RULES = ConwayRuleSets.forProtocol(11).orElseThrow();
+    private static final ConwayRuleSet RULES = ConwayRuleSets.inheritedByDijkstra();
     private static final List<Integer> NON_ZERO_KEYS =
             Stream.concat(GovChecks.NON_ZERO_KEYS.stream(), Stream.of(17, 8, 7)).toList();
 

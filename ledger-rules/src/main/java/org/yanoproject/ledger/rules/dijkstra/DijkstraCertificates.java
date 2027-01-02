@@ -20,7 +20,7 @@ final class DijkstraCertificates {
     static void check(CertSubject subject, boolean child, List<LedgerFailure> failures) {
         // Pin just the shared leaf predicates. Never run a Conway transition or its state step.
         var scope = CertsRule.scopeOf(subject.raw());
-        for (var check : ConwayRuleSets.forProtocol(11).orElseThrow().units(scope)) {
+        for (var check : ConwayRuleSets.inheritedByDijkstra().units(scope)) {
             if (check instanceof PoolChecks.CostTooLow) continue;
             if (check instanceof PoolChecks.VrfKeyHashAlreadyRegistered) {
                 checkKeys(subject, child, failures);
