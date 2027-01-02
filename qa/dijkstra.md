@@ -63,9 +63,23 @@ extraction for a new chain. Never reuse the Conway database or development
 keys on a public network.
 
 ```sh
-curl -fsS http://127.0.0.1:7070/api/v1/epochs/latest/parameters | jq '.protocol_major_ver, (.cost_models_raw.PlutusV4 | length)'
+curl -fsS http://127.0.0.1:7070/api/v1/epochs/latest/parameters | jq '.protocol_major_ver, (.cost_models_raw | map_values(length))'
 curl -fsS http://127.0.0.1:7070/api/v1/node/tip
 ```
+
+On a fresh `devnet-dijkstra` the V1 through V4 lengths are 166, 175, 251 and
+369. [Dijkstra's parameter upgrade](https://github.com/IntersectMBO/cardano-ledger/blob/89d02d31f78cb8116866d10683f08e78c8d40e59/eras/dijkstra/impl/src/Cardano/Ledger/Dijkstra/PParams.hs#L617-L625)
+adds the V4 model and preserves earlier languages. The bundled Conway genesis
+supplies [251 V3 prices](https://github.com/IntersectMBO/cardano-ledger/blob/89d02d31f78cb8116866d10683f08e78c8d40e59/libs/cardano-ledger-core/src/Cardano/Ledger/Plutus/CostModels.hs#L300-L306).
+
+JuLC's PV12 warning about 369 expected and 251 supplied is expected here.
+Like [Plutus 1.73](https://github.com/IntersectMBO/plutus/blob/1.73.0.0/plutus-ledger-api/src/PlutusLedgerApi/Common/ParamName.hs#L94-L112),
+the evaluator assigns the maximum signed 64-bit value to missing coefficients.
+A V3 script using only priced operations can still succeed. A V3 script
+executing an unpriced builtin such as `assetCount` exhausts its budget.
+Keep the original vector for script integrity hashes and the parameters API.
+Run `./gradlew :script-evaluators:test --tests '*JulcDijkstraTest'` to check
+both cases. Other networks can have different enacted prices.
 
 Expect 12, 369 and an advancing tip. This profile produces ordinary ranking
 blocks by default. The [Leios tests](#leios-production-on-a-private-network)
