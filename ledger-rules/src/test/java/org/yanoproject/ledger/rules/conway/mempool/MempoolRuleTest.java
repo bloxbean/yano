@@ -14,6 +14,7 @@ import com.bloxbean.cardano.client.transaction.spec.governance.actions.GovAction
 import org.junit.jupiter.api.Test;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
 import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
 import org.yanoproject.ledger.rules.view.LedgerStateUnavailableException;
 import org.yanoproject.ledger.rules.view.model.CommitteeMemberState;
@@ -65,9 +66,9 @@ class MempoolRuleTest {
                 view().build(), 10);
 
         assertThat(result.continueToLedger()).isFalse();
+        String text = "All inputs are spent. Transaction has probably already been included";
         assertThat(result.failures()).containsExactly(new LedgerFailure(LedgerRuleName.LEDGER,
-                "ConwayMempoolFailure", LedgerFailure.Phase.PHASE_1,
-                "All inputs are spent. Transaction has probably already been included"));
+                "ConwayMempoolFailure", LedgerFailure.Phase.PHASE_1, text, new PredicatePayload.MempoolFailure(text)));
     }
 
     @Test

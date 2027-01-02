@@ -34,6 +34,11 @@ import org.yanoproject.ledger.rules.ValidatedTx;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
 import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload.ScriptFault;
+import org.yanoproject.ledger.rules.conway.failure.PurposeItem;
+import org.yanoproject.ledger.rules.conway.tx.Hashes;
+import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.fixtures.conformance.Covers;
 import org.yanoproject.ledger.rules.fixtures.tx.ConwayTxBuilder;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
@@ -48,6 +53,7 @@ import org.yanoproject.ledger.rules.view.model.DRepState;
 import java.math.BigInteger;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.TreeSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.yanoproject.ledger.rules.conway.EngineTestSupport.run;
@@ -65,11 +71,13 @@ class UtxowRuleTest {
 
     @Test
     @Covers("UTXOW.ScriptWitnessNotValidatingUTXOW")
-    void aNeededNativeScriptThatDoesNotHoldFails() {
+    void aNeededNativeScriptThatDoesNotHoldFails() throws Exception {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.inputs.add(MutationWorld.TIMELOCK_INPUT);
         spec.nativeScripts.add(MutationWorld.TIMELOCK_SCRIPT);
         assertThat(run(spec)).containsExactly("UTXOW.ScriptWitnessNotValidatingUTXOW");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(scripts(ScriptFault.NOT_VALIDATING,
+                HexUtil.encodeHexString(MutationWorld.TIMELOCK_SCRIPT.getScriptHash())));
 
         TxSpec signed = MutationWorld.simpleSpec();
         signed.inputs.add(MutationWorld.NATIVE_INPUT);
@@ -87,18 +95,22 @@ class UtxowRuleTest {
 
     @Test
     @Covers("UTXOW.ExtraneousScriptWitnessesUTXOW")
-    void aWitnessScriptNothingNeedsIsExtraneous() {
+    void aWitnessScriptNothingNeedsIsExtraneous() throws Exception {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.nativeScripts.add(MutationWorld.NATIVE_SCRIPT);
         assertThat(run(spec)).containsExactly("UTXOW.ExtraneousScriptWitnessesUTXOW");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(scripts(ScriptFault.EXTRANEOUS,
+                HexUtil.encodeHexString(MutationWorld.NATIVE_SCRIPT.getScriptHash())));
     }
 
     @Test
     @Covers("UTXOW.MissingScriptWitnessesUTXOW")
-    void aNeededScriptThatIsNotProvidedIsMissing() {
+    void aNeededScriptThatIsNotProvidedIsMissing() throws Exception {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.inputs.add(MutationWorld.NATIVE_INPUT);
         assertThat(run(spec)).containsExactly("UTXOW.MissingScriptWitnessesUTXOW");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(scripts(ScriptFault.MISSING,
+                HexUtil.encodeHexString(MutationWorld.NATIVE_SCRIPT.getScriptHash())));
     }
 
     /** A reference input's script satisfies the need; the same script as a witness too is extraneous. */
@@ -134,6 +146,8 @@ class UtxowRuleTest {
         spec.plutusScripts.clear();
         spec.plutusV2Scripts.add(MutationWorld.ALWAYS_SUCCEEDS_V2);
         assertThat(run(spec)).containsExactly("UTXOW.UnspendableUTxONoDatumHash");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(new PredicatePayload.UnspendableUtxoNoDatumHash(
+                new TreeSet<>(List.of(new TxInRef("a".repeat(64), 0)))));
 
         assertThat(run(MutationWorld.scriptSpec())).as("PlutusV3 needs no datum (CIP-69)").containsExactly("Valid");
     }
@@ -144,6 +158,9 @@ class UtxowRuleTest {
         TxSpec spec = MutationWorld.scriptSpec();
         spec.inputs.set(1, MutationWorld.DATUM_SCRIPT_INPUT);
         assertThat(run(spec)).containsExactly("UTXOW.MissingRequiredDatums");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(new PredicatePayload.MissingRequiredDatums(
+                new TreeSet<>(List.of(HexUtil.encodeHexString(MutationWorld.datumHash(MutationWorld.DATUM)))),
+                new TreeSet<>()));
 
         spec.datums.add(MutationWorld.DATUM);
         assertThat(run(spec)).containsExactly("Valid");
@@ -155,6 +172,9 @@ class UtxowRuleTest {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.datums.add(MutationWorld.DATUM);
         assertThat(run(spec)).containsExactly("UTXOW.NotAllowedSupplementalDatums");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(new PredicatePayload.NotAllowedSupplementalDatums(
+                new TreeSet<>(List.of(HexUtil.encodeHexString(MutationWorld.datumHash(MutationWorld.DATUM)))),
+                new TreeSet<>()));
 
         TxSpec named = spec.copy();
         TransactionOutput output = MutationWorld.output(TestKey.DEV_AA.enterpriseAddress(MutationWorld.NETWORK),
@@ -177,11 +197,13 @@ class UtxowRuleTest {
         spec.redeemers.add(Redeemer.builder().tag(RedeemerTag.Mint).index(BigInteger.ZERO).data(ConstrPlutusData.of(0))
                 .exUnits(ExUnits.builder().mem(BigInteger.ONE).steps(BigInteger.ONE).build()).build());
         assertThat(run(spec)).containsExactly("UTXOW.ExtraRedeemers");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(new PredicatePayload.ExtraRedeemers(
+                List.of(new PredicatePayload.RedeemerIndex(1, 0))));
     }
 
     @Test
     @Covers("UTXOW.MissingRedeemers")
-    void aNeededPlutusScriptWithoutARedeemerIsMissingOneAndCannotBeCollected() {
+    void aNeededPlutusScriptWithoutARedeemerIsMissingOneAndCannotBeCollected() throws Exception {
         TxSpec spec = MutationWorld.scriptSpec();
         spec.redeemers.clear();
         StubEvaluator evaluator = new StubEvaluator();
@@ -191,6 +213,10 @@ class UtxowRuleTest {
         assertThat(EngineTestSupport.names(outcome)).containsExactly("UTXOW.MissingRedeemers", "UTXOS.CollectErrors");
         assertThat(((TxValidationOutcome.Invalid) outcome).failures().getFirst().detail())
                 .contains("ConwaySpending (AsItem " + "2".repeat(64) + "#0)");
+        assertThat(EngineTestSupport.payloads(outcome).getFirst()).isEqualTo(new PredicatePayload.MissingRedeemers(
+                List.of(new PredicatePayload.MissingRedeemer(
+                        new PurposeItem.Spending(new TxInRef("2".repeat(64), 0)),
+                        HexUtil.encodeHexString(MutationWorld.ALWAYS_SUCCEEDS.getScriptHash())))));
     }
 
     // ------------------------------------------------------------------ vkey and bootstrap witnesses
@@ -201,6 +227,8 @@ class UtxowRuleTest {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.corruptFirstSignature = true;
         assertThat(run(spec)).containsExactly("UTXOW.InvalidWitnessesUTXOW");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(new PredicatePayload.InvalidWitnesses(
+                List.of(HexUtil.encodeHexString(TestKey.DEV_42.verificationKey()))));
     }
 
     @Test
@@ -209,6 +237,8 @@ class UtxowRuleTest {
         TxSpec spec = MutationWorld.simpleSpec();
         spec.signers = List.of(TestKey.DEV_AA);
         assertThat(run(spec)).containsExactly("UTXOW.MissingVKeyWitnessesUTXOW");
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(
+                new PredicatePayload.MissingVKeyWitnesses(new TreeSet<>(List.of(TestKey.DEV_42.keyHash()))));
     }
 
     /** A Byron input is witnessed by a bootstrap witness whose key hash is the address root. */
@@ -328,14 +358,22 @@ class UtxowRuleTest {
         TxSpec dropped = metadataSpec();
         dropped.dropAuxData = true;
         assertThat(run(dropped)).containsExactly("UTXOW.MissingTxMetadata");
+        PredicatePayload.MissingTxMetadata stated =
+                (PredicatePayload.MissingTxMetadata) EngineTestSupport.payloads(dropped).getFirst();
 
         TxSpec omitted = metadataSpec();
         omitted.auxDataHash = TxSpec.AuxDataHash.OMITTED;
         assertThat(run(omitted)).containsExactly("UTXOW.MissingTxBodyMetadataHash");
+        assertThat(EngineTestSupport.payloads(omitted)).as("the hash the body should state").containsExactly(
+                new PredicatePayload.MissingTxBodyMetadataHash(stated.bodyHash()));
 
         TxSpec wrong = metadataSpec();
         wrong.auxDataHash = TxSpec.AuxDataHash.WRONG;
         assertThat(run(wrong)).containsExactly("UTXOW.ConflictingMetadataHash");
+        PredicatePayload.ConflictingMetadataHash conflict =
+                (PredicatePayload.ConflictingMetadataHash) EngineTestSupport.payloads(wrong).getFirst();
+        assertThat(conflict.expected()).isEqualTo(stated.bodyHash());
+        assertThat(conflict.supplied()).isNotEqualTo(stated.bodyHash());
 
         assertThat(run(metadataSpec())).containsExactly("Valid");
     }
@@ -406,6 +444,12 @@ class UtxowRuleTest {
         assertThat(EngineTestSupport.names(outcome)).containsExactly("UTXOW.ScriptIntegrityHashMismatch");
         assertThat(((TxValidationOutcome.Invalid) outcome).failures().getFirst().detail())
                 .as("PV11 carries the expected preimage").contains("SJust a1");
+        PredicatePayload.ScriptIntegrityHashMismatch pv11Mismatch =
+                (PredicatePayload.ScriptIntegrityHashMismatch) EngineTestSupport.payloads(outcome).getFirst();
+        assertThat(pv11Mismatch.expected()).as("the hash of the preimage").isEqualTo(HexUtil.encodeHexString(
+                Hashes.blake2b256(HexUtil.decodeHexString(pv11Mismatch.preimage()))));
+        assertThat(EngineTestSupport.payloads(spec)).containsExactly(new PredicatePayload.PpViewHashesDontMatch(
+                pv11Mismatch.supplied(), pv11Mismatch.expected()));
     }
 
     /** A view without raw cost models cannot compute the integrity hash of a Plutus transaction: fail closed. */
@@ -473,6 +517,10 @@ class UtxowRuleTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private static PredicatePayload scripts(ScriptFault fault, String hash) {
+        return new PredicatePayload.ScriptWitnesses(fault, new TreeSet<>(List.of(hash)));
+    }
 
     private static TxSpec metadataSpec() {
         TxSpec spec = MutationWorld.simpleSpec();

@@ -19,9 +19,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.ValidatedTx;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
+import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
+import org.yanoproject.ledger.rules.conway.mempool.MempoolRule;
+import org.yanoproject.ledger.rules.conway.tx.TxInRef;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
@@ -41,6 +46,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -49,6 +55,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.ADA;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.admit;
+import static org.yanoproject.runtime.mempool.MempoolTestWorld.admitLocal;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.build;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.confirm;
 import static org.yanoproject.runtime.mempool.MempoolTestWorld.extraInput;
@@ -233,6 +240,8 @@ class LedgerMempoolTest {
         MempoolAdmissionResult alone = admit(mempool, b);
         assertThat(alone.status()).isEqualTo(MempoolAdmissionResult.Status.LEDGER_REJECTED);
         assertThat(alone.rejections()).anyMatch(r -> r.reason().contains("DELEG.StakeKeyNotRegisteredDELEG"));
+        assertThat(alone.ledgerFailures()).extracting(LedgerFailure::qualifiedName)
+                .contains("DELEG.StakeKeyNotRegisteredDELEG");
 
         accept(a);
         accept(b);
@@ -675,6 +684,81 @@ class LedgerMempoolTest {
         assertThat(chain.liveBases()).isEqualTo(2);
         frozenBase.release();
         assertThat(chain.liveBases()).as("back to the published baseline").isEqualTo(1);
+    }
+
+    // ------------------------------------------------------------------ the MEMPOOL rule's verdict for local clients
+
+    /**
+     * Conway's MEMPOOL rule (Conway/Rules/Mempool.hs:110-120, cardano-ledger-conway 1.22.1.0) rejects a transaction
+     * none of whose spending inputs is in the mempool's UTxO with ConwayMempoolFailure only. A local conflict keeps
+     * its CONFLICT status and carries that verdict.
+     */
+    @Test
+    void aLocalConflictOnEveryInputCarriesTheMempoolFailure() {
+        accept(pay(0));
+
+        MempoolAdmissionResult conflict = admitLocal(mempool, build(payment(extraInput(0),
+                ADA.multiply(BigInteger.TWO).add(BigInteger.ONE)), world));
+
+        assertThat(conflict.status()).isEqualTo(MempoolAdmissionResult.Status.CONFLICT);
+        assertThat(conflict.ledgerFailures()).containsExactly(
+                ConwayPredicate.CONWAY_MEMPOOL_FAILURE.failure(new PredicatePayload.MempoolFailure(
+                        MempoolRule.ALL_INPUTS_SPENT)));
+    }
+
+    @Test
+    void aLocalConflictOnSomeInputsIsBadInputsForThoseInputs() {
+        accept(pay(0));
+        TxSpec spec = payment(extraInput(0), ADA.multiply(BigInteger.TWO));
+        spec.inputs.add(extraInput(1));
+
+        MempoolAdmissionResult conflict = admitLocal(mempool, build(spec, world));
+
+        assertThat(conflict.status()).isEqualTo(MempoolAdmissionResult.Status.CONFLICT);
+        assertThat(conflict.ledgerFailures()).extracting(LedgerFailure::qualifiedName)
+                .contains("UTXO.BadInputsUTxO").doesNotContain("LEDGER.ConwayMempoolFailure");
+        assertThat(conflict.ledgerFailures()).extracting(LedgerFailure::payload)
+                .filteredOn(PredicatePayload.BadInputs.class::isInstance)
+                .containsExactly(new PredicatePayload.BadInputs(new TreeSet<>(List.of(
+                        new TxInRef(extraInput(0).getTransactionId(), 0)))));
+    }
+
+    @Test
+    void aPeerConflictIsNotValidated() {
+        accept(pay(0));
+
+        MempoolAdmissionResult conflict = admit(mempool, build(payment(extraInput(0), ADA.multiply(BigInteger.TWO)
+                .add(BigInteger.ONE)), world), TxValidationRequest.Origin.PEER);
+
+        assertThat(conflict.status()).isEqualTo(MempoolAdmissionResult.Status.CONFLICT);
+        assertThat(conflict.ledgerFailures()).isEmpty();
+    }
+
+    @Test
+    void inputsSpentOnChainAreOnlyTheMempoolFailure() {
+        chain.publish(confirm(world, evaluator, pay(0)));
+        mempool.rebuildNow();
+
+        MempoolAdmissionResult rejected = admit(mempool, build(payment(extraInput(0), ADA.multiply(BigInteger.TWO)
+                .add(BigInteger.ONE)), world));
+
+        assertThat(rejected.status()).isEqualTo(MempoolAdmissionResult.Status.LEDGER_REJECTED);
+        assertThat(rejected.ledgerFailures()).containsExactly(
+                ConwayPredicate.CONWAY_MEMPOOL_FAILURE.failure(new PredicatePayload.MempoolFailure(
+                        MempoolRule.ALL_INPUTS_SPENT)));
+    }
+
+    @Test
+    void aLocalDuplicateCarriesTheMempoolFailure() {
+        byte[] tx = pay(0);
+        accept(tx);
+
+        MempoolAdmissionResult duplicate = admitLocal(mempool, tx);
+
+        assertThat(duplicate.status()).isEqualTo(MempoolAdmissionResult.Status.DUPLICATE);
+        assertThat(duplicate.ledgerFailures()).containsExactly(
+                ConwayPredicate.CONWAY_MEMPOOL_FAILURE.failure(new PredicatePayload.MempoolFailure(
+                        MempoolRule.ALL_INPUTS_SPENT)));
     }
 
     // ------------------------------------------------------------------ phase-2-invalid policy

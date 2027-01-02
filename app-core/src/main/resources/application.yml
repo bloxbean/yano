@@ -187,6 +187,11 @@ yano:
   server:
     enabled: true
     port: 13337
+  n2c:
+    # Unix socket path of the local node-to-client server (chain sync, local
+    # state query, local tx submission and tx monitor). Empty keeps it off.
+    # It does not depend on yano.server.enabled.
+    socket-path:
   storage:
     rocksdb: true
     path: "./chainstate"

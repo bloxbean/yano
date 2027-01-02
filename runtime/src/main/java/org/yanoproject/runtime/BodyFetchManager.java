@@ -792,8 +792,13 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
                         + ", slot=" + slot + ", reason=" + rejectionReason);
             }
 
-            canonicalWrite = CanonicalStateGate.of(chainState).enterWrite();
-            CanonicalStateGate.of(chainState).eraBoundary().requireReady();
+            CanonicalStateGate gate = CanonicalStateGate.of(chainState);
+            canonicalWrite = gate.enterWrite();
+            gate.eraBoundary().requireReady();
+            if (startsNewEpoch(slot)) {
+                // The epoch boundary runs in this section, for minutes on mainnet.
+                gate.serveStateBeforeWrite();
+            }
             tipBeforeStore = chainState.getTip();
             boolean freshChain = tipBeforeStore == null;
             BlockAppliedEvent applied;
@@ -1892,6 +1897,11 @@ public class BodyFetchManager implements BlockChainDataListener, Runnable, Heade
         if (chainState instanceof EraMetadataStore eraMetadataStore) {
             eraMetadataStore.setEraStartSlot(era.getValue(), slot);
         }
+    }
+
+    /** Whether applying the block at {@code slot} runs an epoch boundary ({@link #publishEpochTransitionEventsIfNeeded}). */
+    private boolean startsNewEpoch(long slot) {
+        return previousEpoch >= 0 && epochForSlot(slot) > previousEpoch;
     }
 
     /**

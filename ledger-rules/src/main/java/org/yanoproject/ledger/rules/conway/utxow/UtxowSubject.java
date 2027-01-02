@@ -4,6 +4,8 @@ import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.client.util.HexUtil;
 
 import org.yanoproject.ledger.rules.conway.TransitionContext;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload.MissingRedeemer;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload.RedeemerIndex;
 import org.yanoproject.ledger.rules.conway.tx.RawOutput;
 import org.yanoproject.ledger.rules.conway.tx.RawRedeemer;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
@@ -58,7 +60,7 @@ public final class UtxowSubject {
      * @param extra   the redeemer keys no needed Plutus script has, in the redeemer map's order
      * @param missing the needed Plutus scripts without a redeemer, in {@code scriptsNeeded} order
      */
-    public record Redeemers(List<String> extra, List<String> missing) {
+    public record Redeemers(List<RedeemerIndex> extra, List<MissingRedeemer> missing) {
     }
 
     private final TransitionContext ctx;
@@ -269,14 +271,14 @@ public final class UtxowSubject {
         for (RawRedeemer r : actual) {
             present.add(r.key());
         }
-        List<String> extra = new ArrayList<>();
+        List<RedeemerIndex> extra = new ArrayList<>();
         for (RawRedeemer r : actual) {
             if (!neededKeys.containsKey(r.key())) {
-                extra.add(WitnessNeeds.purposeName(r.tag()) + " (AsIx " + r.index() + ")");
+                extra.add(new RedeemerIndex(r.tag(), r.index()));
             }
         }
-        List<String> missing = neededList.stream().filter(n -> !present.contains(n.key()))
-                .map(NeededScript::toString).toList();
+        List<MissingRedeemer> missing = neededList.stream().filter(n -> !present.contains(n.key()))
+                .map(n -> new MissingRedeemer(n.item(), n.hash())).toList();
         return new Redeemers(List.copyOf(extra), missing);
     }
 

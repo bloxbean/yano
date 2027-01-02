@@ -11,6 +11,11 @@ public enum SnapshotPurpose {
     BLOCK_BUILD,
     /** Rebuild of the mempool state after a canonical change. Never refused. */
     REBUILD,
+    /**
+     * A local client's acquired state query session, held until the client releases it. Never refused and not
+     * counted against {@code max-live-snapshots}: the local state query provider bounds its own sessions.
+     */
+    LOCAL_STATE_QUERY,
     /** Shadow (comparison) engines. Refused when the cap is reached. */
     SHADOW,
     /**

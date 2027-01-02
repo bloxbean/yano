@@ -22,8 +22,13 @@ import org.yanoproject.api.SyncPhase;
 import org.yanoproject.api.EpochParamProvider;
 import org.yanoproject.api.events.BlockAppliedEvent;
 import org.yanoproject.api.events.ByronMainBlockAppliedEvent;
+import org.yanoproject.api.events.EpochTransitionEvent;
 import org.yanoproject.api.events.TipChangedEvent;
+import org.yanoproject.ledger.rules.view.Lookup;
+import org.yanoproject.runtime.ledger.canonical.CanonicalSnapshot;
+import org.yanoproject.runtime.ledger.canonical.CanonicalSnapshotSource;
 import org.yanoproject.runtime.ledger.canonical.CanonicalStateGate;
+import org.yanoproject.runtime.ledger.canonical.SnapshotPurpose;
 import org.yanoproject.runtime.chain.InMemoryChainState;
 import org.yanoproject.runtime.events.PropagatingEventBus;
 import org.junit.jupiter.api.Test;
@@ -34,6 +39,7 @@ import org.junit.jupiter.api.DisplayName;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.math.BigInteger;
@@ -769,6 +775,57 @@ class BodyFetchManagerTest {
     // Helper Methods for Creating Test Objects
     // ================================================================
     
+    @Test
+    @DisplayName("State queries are answered from the old epoch while the epoch boundary runs")
+    void stateQueriesAreAnsweredDuringTheEpochBoundary() {
+        bodyFetchManager.setEpochParamProvider(new EpochParamProvider() {
+            @Override
+            public BigInteger getKeyDeposit(long epoch) {
+                return BigInteger.ZERO;
+            }
+
+            @Override
+            public BigInteger getPoolDeposit(long epoch) {
+                return BigInteger.ZERO;
+            }
+
+            @Override
+            public long getEpochLength() {
+                return 100L;
+            }
+
+            @Override
+            public long getByronSlotsPerEpoch() {
+                return 10L;
+            }
+        });
+        bodyFetchManager.initializePreviousEpoch(0);
+        CanonicalStateGate gate = CanonicalStateGate.of(chainState);
+        gate.installSnapshotSource(tip -> new CanonicalSnapshotSource.Captured(null, null, null, () -> { }));
+        gate.runWrite(() -> chainState.storeBlock(hexToBytes(String.format("%064x", 99)), 99L, 99L, new byte[]{1}));
+
+        List<Long> served = new ArrayList<>();
+        eventBus.subscribe(EpochTransitionEvent.class, ctx -> {
+            try {
+                served.add(CompletableFuture.supplyAsync(() ->
+                        ((Lookup.Present<CanonicalSnapshot>) gate.acquireSnapshot(SnapshotPurpose.LOCAL_STATE_QUERY)).value())
+                        .thenApply(snapshot -> {
+                            snapshot.release();
+                            return snapshot.tip().slot();
+                        }).get(2, TimeUnit.SECONDS));
+            } catch (Exception e) {
+                served.add(-1L);
+            }
+        }, SubscriptionOptions.builder().build());
+
+        bodyFetchManager.onBlock(Era.Conway, createTestBlock(100L, 100L, String.format("%064x", 100)),
+                Collections.emptyList());
+
+        assertEquals(List.of(99L), served);
+        assertEquals(100L, gate.tip().slot());
+        assertEquals(0, gate.liveSnapshotCount());
+    }
+
     private Block createTestBlock(long slot, long blockNumber, String hash) {
         HeaderBody headerBody = HeaderBody.builder()
             .slot(slot)

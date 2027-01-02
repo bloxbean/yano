@@ -119,6 +119,7 @@ dependencies {
     testImplementation libs.cardano.client.backend.blockfrost
     testImplementation libs.cardano.client.quicktx
     testImplementation libs.cardano.client.cip20
+    testImplementation 'org.testcontainers:testcontainers'
 
 }
 
@@ -316,6 +317,12 @@ tasks.register('e2eTest', Test) {
     maxHeapSize = '4g'
     if (System.getProperty('yano.e2e.baseUrl') != null) {
         systemProperty 'yano.e2e.baseUrl', System.getProperty('yano.e2e.baseUrl')
+    }
+    // N2cOgmiosE2ETest: n2c.ogmios.e2e opts in; n2c.ogmios.url and n2c.ogmios.socket select an external Ogmios
+    ['n2c.ogmios.e2e', 'n2c.ogmios.url', 'n2c.ogmios.socket'].each { name ->
+        if (System.getProperty(name) != null) {
+            systemProperty name, System.getProperty(name)
+        }
     }
 }
 

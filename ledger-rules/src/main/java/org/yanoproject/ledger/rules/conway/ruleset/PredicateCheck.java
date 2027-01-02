@@ -46,8 +46,14 @@ public abstract class PredicateCheck<S> implements RuleUnit<S> {
 
     @Override
     public final List<LedgerFailure> apply(S subject) {
+        LedgerFailure failure = failure(subject);
+        return failure == null ? List.of() : List.of(failure);
+    }
+
+    /** @return the failure when the check fails, or null when it holds: the constructor with {@link #detail} */
+    LedgerFailure failure(S subject) {
         String detail = detail(subject);
-        return detail == null ? List.of() : List.of(predicate.failure(detail));
+        return detail == null ? null : predicate.failure(detail);
     }
 
     public final ConwayPredicate predicate() {

@@ -18,6 +18,7 @@ import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport;
 import org.yanoproject.ledger.rules.conway.EngineTestSupport.StubEvaluator;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
 import org.yanoproject.ledger.rules.conway.JavaLedgerValidationEngine;
 import org.yanoproject.ledger.rules.fixtures.conformance.Covers;
 import org.yanoproject.ledger.rules.fixtures.tx.BuiltTx;
@@ -61,6 +62,8 @@ class UtxosRuleTest {
         LedgerFailure failure = ((TxValidationOutcome.Invalid) outcome).failures().getFirst();
         assertThat(failure.phase()).isEqualTo(LedgerFailure.Phase.PHASE_2);
         assertThat(failure.detail()).contains("IsValid True", "FailedUnexpectedly", "spend[1]");
+        assertThat(failure.payload())
+                .isEqualTo(new PredicatePayload.ValidationTagMismatch(true, List.of("spend[1]: error")));
     }
 
     @Test
@@ -72,6 +75,8 @@ class UtxosRuleTest {
         assertThat(EngineTestSupport.names(outcome)).containsExactly("UTXOS.ValidationTagMismatch");
         assertThat(((TxValidationOutcome.Invalid) outcome).failures().getFirst().detail())
                 .contains("IsValid False", "PassedUnexpectedly");
+        assertThat(EngineTestSupport.payloads(outcome))
+                .containsExactly(new PredicatePayload.ValidationTagMismatch(false, List.of()));
 
         TxSpec noScripts = MutationWorld.simpleSpec();
         noScripts.isValid = false;

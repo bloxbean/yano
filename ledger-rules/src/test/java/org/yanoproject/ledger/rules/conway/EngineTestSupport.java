@@ -11,6 +11,7 @@ import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.ValidatedTx;
 import org.yanoproject.ledger.rules.ValidationEnv;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
 import org.yanoproject.ledger.rules.fixtures.tx.BuiltTx;
 import org.yanoproject.ledger.rules.fixtures.tx.ConwayTxBuilder;
 import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
@@ -99,6 +100,16 @@ public final class EngineTestSupport {
     /** Builds {@code spec} and validates it against the mutation world with a passing evaluator. */
     public static List<String> run(TxSpec spec) {
         return names(validate(new StubEvaluator(), build(spec).cbor()));
+    }
+
+    /** @return the typed payloads of an invalid outcome's failures, in order ({@code null} for an untyped one) */
+    public static List<PredicatePayload> payloads(TxValidationOutcome outcome) {
+        return ((TxValidationOutcome.Invalid) outcome).failures().stream().map(LedgerFailure::payload).toList();
+    }
+
+    /** Builds {@code spec}, validates it like {@link #run} and returns its failures' payloads. */
+    public static List<PredicatePayload> payloads(TxSpec spec) {
+        return payloads(validate(new StubEvaluator(), build(spec).cbor()));
     }
 
     /** @return the mutation world's parameters at another protocol major version */

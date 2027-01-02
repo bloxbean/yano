@@ -148,6 +148,10 @@ import org.yanoproject.p2p.peer.DefaultPeerClientFactory;
 import org.yanoproject.p2p.peer.LocalBindAddressResolver;
 import org.yanoproject.p2p.peer.PeerClientFactory;
 import org.yanoproject.runtime.server.ServeSubsystem;
+import org.yanoproject.runtime.server.local.LocalServeSubsystem;
+import org.yanoproject.runtime.server.local.YanoLocalStateProvider;
+import org.yanoproject.runtime.server.local.YanoTxMonitorProvider;
+import org.yanoproject.runtime.server.local.YanoTxSubmissionProvider;
 import org.yanoproject.runtime.sync.validation.HeaderValidationLedgerViewProvider;
 import org.yanoproject.runtime.sync.validation.HeaderValidationCustomizer;
 import org.yanoproject.runtime.sync.validation.LedgerStateHeaderValidationLedgerViewProvider;
@@ -180,6 +184,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -221,6 +226,7 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
 
     // Server components (for serving other clients)
     private final ServeSubsystem serveSubsystem;
+    private final LocalServeSubsystem localServeSubsystem;
     private final PluginOperationsRegistry pluginOperationsRegistry;
     // Wired at the ledger-state construction point; empty for plugins before then.
     private volatile EpochSnapshotReader epochSnapshotReader;
@@ -451,6 +457,15 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                 () -> peerStoreSupplierRef.get().get(),
                 relayConnectionManager,
                 log);
+        String n2cSocketPath = resolveString(this.runtimeOptions.globals(), YanoPropertyKeys.N2c.SOCKET_PATH, "");
+        this.localServeSubsystem = new LocalServeSubsystem(
+                n2cSocketPath.isEmpty() ? null : Path.of(n2cSocketPath),
+                protocolMagic,
+                chainState,
+                localStateProvider(protocolMagic),
+                new YanoTxSubmissionProvider(txSubsystem, this::forwardAcceptedTransaction),
+                new YanoTxMonitorProvider(txSubsystem::mempoolTransactions, chainState::getTip,
+                        txSubsystem::mempoolMaxBytes, eventBus, scheduler));
 
         Set<String> requiredPlugins = PluginRuntimeEnvironment.requiredBundles(this.runtimeOptions.globals());
         try {
@@ -601,6 +616,8 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
                     runtimeKernelSubsystems(),
                     new SubsystemContext(eventBus, schedulers, this.runtimeOptions.globals(), new ServiceRegistry()));
             wireCanonicalStateGate();
+            CanonicalStateGate.of(chainState)
+                    .addPublicationListener(tip -> localServeSubsystem.notifyNewDataAvailable());
             constructionCleanup.clear();
         } catch (Throwable failure) {
             throw propagateConstructionFailure(
@@ -841,6 +858,21 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         return java.util.Optional.ofNullable(rocksDbAccessOrNull());
     }
 
+    private YanoLocalStateProvider localStateProvider(long protocolMagic) {
+        return new YanoLocalStateProvider(this::getCanonicalStateGate, chainState, new YanoLocalStateProvider.Sources(
+                protocolMagic,
+                () -> resolvedGenesisTimestamp > 0
+                        ? Instant.ofEpochMilli(resolvedGenesisTimestamp)
+                        : Instant.parse(genesisConfig.getSystemStart()),
+                () -> YanoLocalStateProvider.eraBounds(genesisConfig, eraMetadataStoreOrNull()),
+                epoch -> getDefaultAccountStateStore()
+                        .map(DefaultAccountStateStore::getParamTracker)
+                        .filter(EpochParamTracker::isEnabled)
+                        .map(tracker -> tracker.getResolvedParams(epoch))
+                        .orElse(null),
+                this::getUtxoState));
+    }
+
     private EraMetadataStore eraMetadataStoreOrNull() {
         return chainStorage.eraMetadataStoreOrNull();
     }
@@ -856,7 +888,9 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
 
     private List<Subsystem> runtimeKernelSubsystems() {
         hostLifecycle.seal();
-        return RuntimeKernelStages.create(runtimeKernelActions(), hostLifecycle.subsystems());
+        List<Subsystem> prePublication = new ArrayList<>(hostLifecycle.subsystems());
+        prePublication.add(localServeSubsystem);
+        return RuntimeKernelStages.create(runtimeKernelActions(), prePublication);
     }
 
     private String runtimeNetwork() {
@@ -2821,10 +2855,14 @@ public class RuntimeNode implements NodeLifecycle, ChainQuery, LedgerQuery, TxGa
         if (!isRunning.get()) {
             throw new IllegalStateException("Cannot submit transaction while node is not running");
         }
-        return txSubsystem.submitTransaction(txCbor, (txHash, ignored) -> {
-            var pending = txSubsystem.pendingTransaction(txHash);
-            if (pending != null) syncSubsystem.submitTxBytes(txHash, pending.txBytes(), pending.txBodyType());
-        });
+        return txSubsystem.submitTransaction(txCbor, this::forwardAcceptedTransaction);
+    }
+
+    /** Takes a transaction the mempool accepted from a local client (REST or the local socket) to the network. */
+    private void forwardAcceptedTransaction(String txHash, byte[] ignored) {
+        // The mempool owns the accepted bytes and the era validation selected.
+        var pending = txSubsystem.pendingTransaction(txHash);
+        if (pending != null) syncSubsystem.submitTxBytes(txHash, pending.txBytes(), pending.txBodyType());
     }
 
     @Override

@@ -5,6 +5,7 @@ import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.conway.CheckLabel;
 import org.yanoproject.ledger.rules.conway.TransitionContext;
 import org.yanoproject.ledger.rules.conway.failure.ConwayPredicate;
+import org.yanoproject.ledger.rules.conway.failure.PredicatePayload;
 import org.yanoproject.ledger.rules.conway.ruleset.RuleUnit;
 import org.yanoproject.ledger.rules.conway.ruleset.UnitKind;
 import org.yanoproject.ledger.rules.conway.tx.RawCertificate;
@@ -14,7 +15,6 @@ import org.yanoproject.ledger.rules.phase2.ScriptPhaseEvaluator;
 import org.yanoproject.ledger.rules.phase2.ScriptPhaseResult;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * The {@code UTXOS} units ({@code utxosTransition}, Conway/Rules/Utxos.hs:207-242), of {@code ConwayScopes.UTXOS}
@@ -111,10 +111,11 @@ public final class UtxosChecks {
             }
             return switch (result) {
                 case ScriptPhaseResult.Passed passed -> claimedValid ? List.of()
-                        : List.of(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure("IsValid False, PassedUnexpectedly"));
+                        : List.of(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure(
+                        new PredicatePayload.ValidationTagMismatch(false, List.of())));
                 case ScriptPhaseResult.Failed failed -> !claimedValid ? List.of()
                         : List.of(ConwayPredicate.VALIDATION_TAG_MISMATCH.failure(
-                        "IsValid True, FailedUnexpectedly " + describe(failed.scripts())));
+                        new PredicatePayload.ValidationTagMismatch(true, describe(failed.scripts()))));
                 // The preparation already passed, so this is an evaluator whose collect step does not see everything
                 // its evaluate step does; the failures are phase one either way.
                 case ScriptPhaseResult.Rejected rejected -> rejected.failures();
@@ -141,10 +142,10 @@ public final class UtxosChecks {
             return List.of(ConwayPredicate.VALIDATION_TAG_MISMATCH);
         }
 
-        private static String describe(List<ScriptOutcome> scripts) {
+        private static List<String> describe(List<ScriptOutcome> scripts) {
             return scripts.stream().filter(s -> !s.success())
                     .map(s -> s.purpose() + "[" + s.index() + "]" + (s.error() != null ? ": " + s.error() : ""))
-                    .collect(Collectors.joining(", ", "[", "]"));
+                    .toList();
         }
     }
 

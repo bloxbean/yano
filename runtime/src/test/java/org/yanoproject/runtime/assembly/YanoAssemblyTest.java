@@ -250,6 +250,7 @@ class YanoAssemblyTest {
                     "chronology",
                     "serve-deferred",
                     "sync",
+                    "serve-local",
                     "runtime-startup-publication",
                     "runtime-shutdown-boundary"), subsystemNames);
             assertTrue(node.kernel().orElseThrow().health().stream()

@@ -6,6 +6,16 @@ package org.yanoproject.runtime.tx;
 public interface TransactionAdmission {
     String admitTransaction(byte[] txCbor, String origin);
 
+    /**
+     * As {@link #admitTransaction}, for a node-to-client submission: a transaction the mempool already holds is
+     * refused ({@code MempoolAdmissionException}, {@code DUPLICATE}) rather than answered with its hash, as
+     * cardano-node's local tx submission rejects it. An implementation that reports no duplicates admits as
+     * {@link #admitTransaction} does.
+     */
+    default String admitLocalTransaction(byte[] txCbor, String origin) {
+        return admitTransaction(txCbor, origin);
+    }
+
     int mempoolSize();
 
     /**
