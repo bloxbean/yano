@@ -1,17 +1,33 @@
 package org.yanoproject.runtime.mempool;
 
 import com.bloxbean.cardano.client.crypto.Blake2bUtil;
+import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.yaci.core.common.TxBodyType;
 import org.junit.jupiter.api.Test;
 import org.yanoproject.api.model.MemPoolTransaction;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.LedgerFailure;
+import org.yanoproject.ledger.rules.LedgerRuleName;
+import org.yanoproject.ledger.rules.LedgerValidationEngine;
+import org.yanoproject.ledger.rules.TxIdentity;
+import org.yanoproject.ledger.rules.TxValidationOutcome;
+import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.TxValidationRequest.Origin;
 import org.yanoproject.ledger.rules.ValidatedTx;
+import org.yanoproject.ledger.rules.dijkstra.DijkstraChecks;
+import org.yanoproject.ledger.rules.dijkstra.ExecutionUnitTotal;
+import org.yanoproject.ledger.rules.effects.TxEffects;
+import org.yanoproject.ledger.rules.fixtures.tx.MutationWorld;
+import org.yanoproject.ledger.rules.view.InMemoryLedgerView;
+import org.yanoproject.ledger.rules.view.model.UtxoEntry;
 import org.yanoproject.runtime.chain.DefaultMemPool;
 import org.yanoproject.runtime.chain.MempoolAdmissionException;
+import org.yanoproject.runtime.chain.MempoolAdmissionResult;
 
+import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,6 +81,72 @@ class BatchTxProjectionTest {
         assertThat(removed.parentsOf(dependent)).isEmpty();
         assertThat(removed.entryCount()).isZero();
         assertThat(removed.byteSize()).isZero();
+    }
+
+    @Test
+    void selectionDefersAnOversizedBatchAndItsDependentButStillIncludesIndependentPayments() throws Exception {
+        var candidate = entry(PARENT);
+        var dependent = payment(ID);
+        var independent = payment("dd".repeat(32));
+        var params = MutationWorld.protocolParams();
+        params.setProtocolMajorVer(12);
+        // Only the engine supplies the measured sizes. Selection must not try to resolve the V4 reference again.
+        var base = InMemoryLedgerView.builder().protocolParams(params);
+        var chain = new MempoolTestWorld.Chain(base.maxRefScriptSizePerBlock(6).build());
+        var engine = new LedgerValidationEngine() {
+            @Override public String name() { return "accepted-batch"; }
+
+            @Override
+            public TxValidationOutcome validate(TxValidationRequest request) {
+                var bytes = request.txCbor();
+                var id = TxIdentity.txId(bytes);
+                boolean parent = Arrays.equals(bytes, candidate.txBytes());
+                boolean spendsChild = Arrays.equals(bytes, dependent);
+                if (spendsChild && request.view().utxo(CREATED).isAbsent()) {
+                    return TxValidationOutcome.Invalid.of(new LedgerFailure(LedgerRuleName.UTXO, "BadInputsUTxO",
+                            LedgerFailure.Phase.PHASE_1, "Missing child output"));
+                }
+                var produced = parent ? List.of(new UtxoEntry(CREATED, new TransactionOutput())) : List.<UtxoEntry>of();
+                var effects = new TxEffects(HEX.formatHex(id), true, List.of(), produced, List.of());
+                var validated = new ValidatedTx(bytes, id, 12, 0, new byte[32], true, request.origin());
+                long size = parent ? 6 : spendsChild ? 1 : 0;
+                var applied = request.origin() == Origin.BLOCK_BUILD ? new DijkstraChecks.Applied(effects,
+                        BigInteger.ZERO, BigInteger.ZERO, size, ExecutionUnitTotal.ZERO, false) : null;
+                return new TxValidationOutcome.Valid(effects, validated, false, applied);
+            }
+        };
+        try (var pool = new LedgerMempool(engine, MempoolTestWorld.envFactory(), chain,
+                new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
+            pool.start();
+            for (var tx : List.of(candidate.txBytes(), dependent, independent)) {
+                var admitted = MempoolTestWorld.admit(pool, tx);
+                assertThat(admitted.status()).as(admitted.detail()).isEqualTo(MempoolAdmissionResult.Status.ACCEPTED);
+            }
+
+            chain.blockBuildWorld = InMemoryLedgerView.builder().protocolParams(params).build();
+            assertThat(pool.selectForBlock(MempoolTestWorld.SLOT).transactions()).isEmpty();
+
+            chain.blockBuildWorld = base.maxRefScriptSizePerBlock(5).build();
+            var over = pool.selectForBlock(MempoolTestWorld.SLOT + 1);
+            assertThat(over.transactions()).containsExactly(independent);
+            assertThat(over.skipped()).containsExactly(candidate.txHash(), HEX.formatHex(TxIdentity.txId(dependent)));
+            assertThat(over.rejected()).isEmpty();
+            assertThat(over.transientFailures()).isEmpty();
+
+            // Both fit individually but not together. Stop the prefix before the dependent.
+            chain.blockBuildWorld = base.maxRefScriptSizePerBlock(6).build();
+            var prefix = pool.selectForBlock(MempoolTestWorld.SLOT + 2);
+            assertThat(prefix.transactions()).containsExactly(candidate.txBytes());
+            assertThat(prefix.rejected()).isEmpty();
+
+            chain.blockBuildWorld = base.maxRefScriptSizePerBlock(7).build();
+            var exact = pool.selectForBlock(MempoolTestWorld.SLOT + 3);
+            assertThat(exact.transactions()).containsExactly(candidate.txBytes(), dependent, independent);
+        }
+    }
+
+    private static byte[] payment(String input) {
+        return HEX.parseHex("83a30081825820" + input + "0001800200a0f6");
     }
 
     @Test

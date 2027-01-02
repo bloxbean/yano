@@ -28,7 +28,8 @@ import java.util.function.ToDoubleFunction;
  *       without a snapshot, on a full queue, or cancelled at {@code snapshot-max-age-ms};</li>
  *   <li>Shadow sync (ADR-056 Phase 7a), when on: {@code yano_validation_shadow_sync_txs_total{engine,pv,outcome}}
  *       (outcome {@code validated|agreed|disagreed|engine_failure}, pv 9-15),
- *       {@code yano_validation_shadow_sync_blocks_total{outcome}} ({@code validated|failed|empty|pre_conway}),
+ *       {@code yano_validation_shadow_sync_blocks_total{outcome}}
+ *       ({@code validated|failed|empty|pre_conway|dijkstra_skipped}),
  *       {@code yano_validation_shadow_sync_block_rule_violations_total{check}} ({@code ref_scripts|ex_units|body}),
  *       {@code yano_validation_shadow_sync_backpressure_wait_ms_total} and the
  *       {@code yano_validation_shadow_sync_in_flight} gauge.</li>
@@ -107,6 +108,7 @@ public class ValidationEngineMetrics {
         syncBlocks(sync, "failed", s -> s.blockFailures());
         syncBlocks(sync, "empty", s -> s.blocksEmpty());
         syncBlocks(sync, "pre_conway", s -> s.blocksSkippedPreConway());
+        syncBlocks(sync, "dijkstra_skipped", s -> s.blocksSkippedDijkstra());
         blockRule(sync, "ref_scripts", st -> st.refScriptViolations());
         blockRule(sync, "ex_units", st -> st.exUnitsViolations());
         blockRule(sync, "body", st -> st.bodyViolations());

@@ -67,6 +67,7 @@ class TickedLedgerViewTest {
             LedgerView::guardrailScriptHash,
             LedgerView::dormantEpochs,
             LedgerView::treasury,
+            LedgerView::maxRefScriptSizePerBlock,
             LedgerView::protocolParams);
 
     @TempDir
@@ -280,6 +281,27 @@ class TickedLedgerViewTest {
             var boundary = ticked.boundaryPreview().require("first Conway header");
             assertThat(boundary.headerParams().orElseThrow().major()).isEqualTo(9);
             assertThat(reason(ticked.protocolParams())).contains("Conway transition");
+        }
+    }
+
+    @Test
+    void blockReferenceLimitUsesTheForgeEpochWithoutChangingTheCanonicalSnapshot() throws Exception {
+        node = new TickingTestNode(tempDir.resolve("db"),
+                TickingTestNode.baseParams(TickingTestNode.EPOCH_LENGTH, 0, 12), 2, true, true);
+        node.finalizeParams(10);
+        node.tracker.applyEnactedParamChange(10, ProtocolParamUpdate.builder().maxRefScriptSizePerBlock(6L).build());
+        node.setTip(slot(10) + 1);
+        node.apply(slot(10) + 10, List.of(TransactionBody.builder()
+                .txHash("77".repeat(32))
+                .update(new Update(Map.of("genesis",
+                        ProtocolParamUpdate.builder().maxRefScriptSizePerBlock(5L).build()), 10))
+                .build()));
+        try (var base = view(); var same = TickedLedgerView.of(base, slot(10) + 11);
+             var next = TickedLedgerView.of(base, slot(11))) {
+            assertThat(same.maxRefScriptSizePerBlock()).isEqualTo(Lookup.present(6L));
+            assertThat(next.maxRefScriptSizePerBlock()).isEqualTo(Lookup.present(5L));
+            assertThat(base.maxRefScriptSizePerBlock()).isEqualTo(Lookup.present(6L));
+            assertThat(node.tracker.getResolvedParams(11)).isNull();
         }
     }
 

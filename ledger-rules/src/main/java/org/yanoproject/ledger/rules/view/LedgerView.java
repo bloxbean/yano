@@ -168,6 +168,11 @@ public interface LedgerView {
      */
     Lookup<ProtocolParams> protocolParams();
 
+    /** Epoch-effective ranking block limit (Dijkstra parameter 34), read from the block-build base. */
+    default Lookup<Long> maxRefScriptSizePerBlock() {
+        return Lookup.unavailable("Dijkstra block reference script limit unavailable");
+    }
+
     /** Enacted PV12 limit and exact tiers omitted by CCL's decimal transaction-construction model. */
     default Lookup<ReferenceScriptParams> referenceScripts() {
         return Lookup.unavailable("Dijkstra reference script parameters unavailable");

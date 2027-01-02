@@ -1,6 +1,7 @@
 package org.yanoproject.ledger.rules.conway.utxo;
 
 import com.bloxbean.cardano.client.plutus.spec.PlutusV2Script;
+import com.bloxbean.cardano.client.transaction.spec.SubTransaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionBody;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
@@ -10,6 +11,7 @@ import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.ledger.rules.view.Lookup;
 
 import java.math.BigInteger;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
@@ -69,6 +71,38 @@ class BlockRefScriptSizeTest {
                 .isEqualTo(scriptSize);
         size.add("bb".repeat(32), reader, true, scriptSize);
         assertThat(size.total()).isEqualTo(scriptSize);
+    }
+
+    @Test
+    void dijkstraCountsV4SpendingAndReferenceInputsPerMember() {
+        var spend = new TransactionInput(HOLDER, 0);
+        var read = new TransactionInput(HOLDER, 1);
+        var scripts = Map.of(new Outpoint(HOLDER, 0), HexFormat.of().parseHex("820446450102002499"),
+                new Outpoint(HOLDER, 1), HexFormat.of().parseHex("d818458204420102"));
+        var parent = TransactionBody.builder().inputs(List.of(spend)).referenceInputs(List.of(read)).build();
+        var size = preBlock(scripts, 12);
+
+        assertThat(measure(size, parent)).isEqualTo(8);
+        var child = TransactionBody.builder().inputs(List.of(read))
+                .referenceInputs(List.of(spend, read)).build();
+        parent.setSubTransactions(List.of(SubTransaction.builder().body(child).build()));
+        assertThat(measure(size, parent)).as("union within a member, charged again across members").isEqualTo(16);
+        assertThat(preBlock(scripts, 11).measure(parent)).isInstanceOf(Lookup.Unavailable.class);
+    }
+
+    @Test
+    void dijkstraMeasuresEarlierOutputsAndRejectsMalformedV4() {
+        var size = preBlock(Map.of(), 12);
+        var output = plain();
+        output.setScriptRef(HexFormat.of().parseHex("820446450102002499"));
+        var malformed = plain();
+        malformed.setScriptRef(HexFormat.of().parseHex("820401"));
+        size.add(TX_A, TransactionBody.builder().outputs(List.of(output, malformed)).build(), true, 0);
+
+        var read = TransactionBody.builder().referenceInputs(List.of(new TransactionInput(TX_A, 0))).build();
+        assertThat(measure(size, read)).isEqualTo(6);
+        read.setReferenceInputs(List.of(new TransactionInput(TX_A, 1)));
+        assertThat(size.measure(read)).isInstanceOf(Lookup.Unavailable.class);
     }
 
     @Test

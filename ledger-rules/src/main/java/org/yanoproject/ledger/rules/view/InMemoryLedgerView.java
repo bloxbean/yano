@@ -65,6 +65,7 @@ public final class InMemoryLedgerView implements LedgerView {
     private final long dormantEpochs;
     private final BigInteger treasury;
     private final ReferenceScriptParams referenceScripts;
+    private final Long maxRefScriptSizePerBlock;
     private final ProtocolParams protocolParams;
     private final Set<Area> unavailableAreas;
     private final Set<Object> unavailableKeys;
@@ -82,6 +83,7 @@ public final class InMemoryLedgerView implements LedgerView {
         this.dormantEpochs = b.dormantEpochs;
         this.treasury = b.treasury;
         this.referenceScripts = b.referenceScripts;
+        this.maxRefScriptSizePerBlock = b.maxRefScriptSizePerBlock;
         this.protocolParams = b.protocolParams;
         this.unavailableAreas = b.unavailableAreas.isEmpty() ? Set.of() : EnumSet.copyOf(b.unavailableAreas);
         this.unavailableKeys = Set.copyOf(b.unavailableKeys);
@@ -227,6 +229,12 @@ public final class InMemoryLedgerView implements LedgerView {
     }
 
     @Override
+    public Lookup<Long> maxRefScriptSizePerBlock() {
+        if (maxRefScriptSizePerBlock == null) return LedgerView.super.maxRefScriptSizePerBlock();
+        return read(Area.PARAMS, null, () -> maxRefScriptSizePerBlock);
+    }
+
+    @Override
     public Lookup<ReferenceScriptParams> referenceScripts() {
         if (referenceScripts == null) return LedgerView.super.referenceScripts();
         return read(Area.PARAMS, null, () -> referenceScripts);
@@ -256,6 +264,7 @@ public final class InMemoryLedgerView implements LedgerView {
         private long dormantEpochs;
         private BigInteger treasury = BigInteger.ZERO;
         private ReferenceScriptParams referenceScripts;
+        private Long maxRefScriptSizePerBlock;
         private ProtocolParams protocolParams;
 
         private Builder() {
@@ -326,6 +335,11 @@ public final class InMemoryLedgerView implements LedgerView {
 
         public Builder treasury(BigInteger amount) {
             this.treasury = Objects.requireNonNull(amount, "treasury");
+            return this;
+        }
+
+        public Builder maxRefScriptSizePerBlock(long bytes) {
+            this.maxRefScriptSizePerBlock = bytes;
             return this;
         }
 

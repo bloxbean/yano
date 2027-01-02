@@ -1,5 +1,6 @@
 package org.yanoproject.ledger.rules.conway.utxo;
 
+import com.bloxbean.cardano.client.spec.Era;
 import org.yanoproject.api.model.ReferenceScriptParams;
 import org.yanoproject.ledger.rules.conway.ConwayLedgerConstants;
 import org.yanoproject.ledger.rules.conway.ConwayParams;
@@ -113,7 +114,11 @@ public final class MinFee {
      *                  wrapper)
      */
     public static int scriptOriginalSize(byte[] scriptRef) {
-        return RawScript.fromScriptRef(scriptRef).bytes().length;
+        return scriptOriginalSize(scriptRef, Era.Conway);
+    }
+
+    static int scriptOriginalSize(byte[] scriptRef, Era era) {
+        return RawScript.fromScriptRef(scriptRef, era).bytes().length;
     }
 
     /** A non-negative exact fraction. */

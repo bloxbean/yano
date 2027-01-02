@@ -548,6 +548,12 @@ public final class TickedLedgerView implements LedgerView, AutoCloseable {
     }
 
     @Override
+    public Lookup<Long> maxRefScriptSizePerBlock() {
+        return answer("block reference script limit", CanonicalLedgerView::maxRefScriptSizePerBlock,
+                boundary -> CanonicalLedgerView.blockReferenceLimit(boundary.protocolParams().orElse(null)));
+    }
+
+    @Override
     public Lookup<ReferenceScriptParams> referenceScripts() {
         return answer("reference script parameters", CanonicalLedgerView::referenceScripts,
                 boundary -> boundary.protocolParams().map(ProtocolParamsSnapshot::referenceScripts)

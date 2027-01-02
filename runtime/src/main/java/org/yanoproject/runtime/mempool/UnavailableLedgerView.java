@@ -108,6 +108,11 @@ final class UnavailableLedgerView implements LedgerView {
     }
 
     @Override
+    public Lookup<Long> maxRefScriptSizePerBlock() {
+        return no();
+    }
+
+    @Override
     public Lookup<ProtocolParams> protocolParams() {
         return no();
     }

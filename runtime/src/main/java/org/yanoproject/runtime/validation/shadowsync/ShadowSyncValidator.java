@@ -184,6 +184,11 @@ public final class ShadowSyncValidator implements AutoCloseable {
             return;
         }
         List<TransactionBody> bodies = block.getTransactionBodies() != null ? block.getTransactionBodies() : List.of();
+        if (event.era() == Era.Dijkstra) {
+            // DijkstraBlockTransition checks the batch during sync. This shadow pass is Conway-only.
+            report.skippedDijkstra(bodies.size());
+            return;
+        }
         if (event.era() != Era.Conway) {
             report.skippedPreConway(bodies.size());
             return;

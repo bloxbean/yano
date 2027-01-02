@@ -793,7 +793,8 @@ class JavaEngineFactoriesTest {
                 TxValidationRequest.Origin.BLOCK_BUILD, null);
         assertThat(EngineTestSupport.names(engine.validate(candidate))).containsExactly("ENGINE.EraNotSupported");
         engine.enableDijkstraBlockSelection();
-        assertThat(engine.validate(candidate)).isInstanceOf(TxValidationOutcome.Valid.class);
+        var selected = (TxValidationOutcome.Valid) engine.validate(candidate);
+        assertThat(selected.dijkstra().referenceScriptBytes()).isEqualTo(valid.dijkstra().referenceScriptBytes());
         assertThat(engine.validate(new TxValidationRequest(bytes, base, env, candidate.rule(),
                 candidate.origin(), null)).isValid()).isFalse();
     }
@@ -1132,14 +1133,19 @@ class JavaEngineFactoriesTest {
         assertKeySigned("a6" + prefix + collateral + "1101" + noRedeemer, "ENGINE.EraNotSupported");
     }
 
+    private static final String V4_REFERENCE = "1281825820" + "11".repeat(32) + "09";
+
+    private static String sharedReferenceBatch() {
+        String child = "178183a30081825820" + CHILD_INPUT + "000180" + V4_REFERENCE + "a0f6";
+        return "a50081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + V4_REFERENCE + child;
+    }
+
     @Test
     void chargesTheSameV4ReferenceOncePerBodyAndFloorsTheCombinedTierPrice() {
         var params = EngineTestSupport.params(12);
         params.setMinFeeA(0);
-        String ref = "1281825820" + "11".repeat(32) + "09";
-        String child = "178183a30081825820" + CHILD_INPUT + "000180" + ref + "a0f6";
-        String single = "a40081825820" + PARENT_INPUT + "000180" + ONE_INPUT_FEE + ref;
-        String batch = "a50081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + ref + child;
+        String single = "a40081825820" + PARENT_INPUT + "000180" + ONE_INPUT_FEE + V4_REFERENCE;
+        String batch = sharedReferenceBatch();
         assertReferenceFee(batch, params, "ENGINE.LedgerStateUnavailable");
         params.setRefScriptCostStride(3);
         params.setRefScriptCostMultiplier(new BigDecimal("1.2"));
@@ -1158,10 +1164,8 @@ class JavaEngineFactoriesTest {
     void checksTheEnactedReferenceLimitAcrossTheBatchBeforeChargingFees() {
         var params = EngineTestSupport.params(12);
         params.setMinFeeA(0);
-        String ref = "1281825820" + "11".repeat(32) + "09";
-        String child = "178183a30081825820" + CHILD_INPUT + "000180" + ref + "a0f6";
-        String single = "a40081825820" + PARENT_INPUT + "000180" + ONE_INPUT_FEE + ref;
-        String batch = "a50081825820" + PARENT_INPUT + "000180" + TWO_INPUT_FEE + ref + child;
+        String single = "a40081825820" + PARENT_INPUT + "000180" + ONE_INPUT_FEE + V4_REFERENCE;
+        String batch = sharedReferenceBatch();
         // At 4/3 the last byte costs exactly 20. Truncating to 1.333... loses one lovelace.
         var four = new ReferenceScriptParams(4, 3, BigInteger.valueOf(4), BigInteger.valueOf(3));
         params.setMinFeeB(10_000_000 - 65);
@@ -1180,16 +1184,46 @@ class JavaEngineFactoriesTest {
     }
 
     private void assertReferenceFee(String body, ProtocolParams params, ReferenceScriptParams reference, String expected) {
+        var view = referenceView(params, reference);
+        var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(
+                HexFormat.of().parseHex("84" + body + "a10181" + FREE_SCRIPT + "f5f6"), view, EngineTestSupport.env(12),
+                TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
+        assertThat(EngineTestSupport.names(result)).as("%s", result).containsExactly(expected);
+    }
+
+    @Test
+    void selectionAndSyncChargeTheSameV4ReferenceForBothMembers() {
+        var params = EngineTestSupport.params(12);
+        var view = referenceView(params, new ReferenceScriptParams(8, 3, BigInteger.ONE, BigInteger.ONE));
+        String signed = sharedReferenceBatch() + "a10181" + FREE_SCRIPT;
+        var env = EngineTestSupport.env(12);
+        var engine = new JavaLedgerValidationEngine(new StubEvaluator());
+        engine.enableDijkstraAdmission();
+        engine.enableDijkstraBlockSelection();
+        var wire = HexFormat.of().parseHex("83" + signed + "f6");
+        var candidate = new TxValidationRequest(wire, view, env, TxValidationRequest.Rule.LEDGER,
+                TxValidationRequest.Origin.BLOCK_BUILD, null);
+        var blockTx = HexFormat.of().parseHex("84" + signed + "f5f6");
+        var selected = (TxValidationOutcome.Valid) engine.validate(candidate);
+        var synced = (TxValidationOutcome.Valid) engine.validate(TxValidationRequest.dijkstraSync(blockTx, view, env));
+        assertThat(selected.dijkstra().referenceScriptBytes()).isEqualTo(8)
+                .isEqualTo(synced.dijkstra().referenceScriptBytes());
+        for (var origin : List.of(TxValidationRequest.Origin.LOCAL, TxValidationRequest.Origin.PEER)) {
+            var request = new TxValidationRequest(wire, view, env, TxValidationRequest.Rule.MEMPOOL, origin, null);
+            var admission = (TxValidationOutcome.Valid) engine.validate(request);
+            assertThat(admission.dijkstra()).isNull();
+            assertThatThrownBy(() -> new TxValidationOutcome.Valid(selected.effects(), admission.validated(),
+                    false, selected.dijkstra())).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    private LedgerView referenceView(ProtocolParams params, ReferenceScriptParams reference) {
         var output = MutationWorld.output(MutationWorld.scriptAddress(), BigInteger.TEN);
         output.setScriptRef(HexFormat.of().parseHex("82044401020304"));
         var builder = MutationWorld.builder(params).utxo("11".repeat(32), 9, output)
                 .utxo(PARENT_INPUT, 0, nativeInput(false)).utxo(CHILD_INPUT, 0, nativeInput(false));
         if (reference != null) builder.referenceScripts(reference);
-        var view = builder.build();
-        var result = new JavaLedgerValidationEngine(new StubEvaluator()).validate(new TxValidationRequest(
-                HexFormat.of().parseHex("84" + body + "a10181" + FREE_SCRIPT + "f5f6"), view, EngineTestSupport.env(12),
-                TxValidationRequest.Rule.LEDGER, TxValidationRequest.Origin.SYNC, null));
-        assertThat(EngineTestSupport.names(result)).as("%s", result).containsExactly(expected);
+        return builder.build();
     }
 
     private static String witness(String body) {

@@ -136,6 +136,11 @@ public final class ReplayLedgerView implements LedgerView {
     }
 
     @Override
+    public Lookup<Long> maxRefScriptSizePerBlock() {
+        return answer(RecordingLedgerView.BLOCK_REFERENCE_LIMIT, "");
+    }
+
+    @Override
     public Lookup<ProtocolParams> protocolParams() {
         return answer(RecordingLedgerView.PROTOCOL_PARAMS, "");
     }

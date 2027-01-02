@@ -120,7 +120,8 @@ public final class ViewReadCodec {
             }
             case RecordingLedgerView.ENACTED_ROOTS -> roots((EnactedRoots) value);
             case RecordingLedgerView.GUARDRAIL -> JSON.textNode((String) value);
-            case RecordingLedgerView.DORMANT_EPOCHS -> JSON.numberNode((Long) value);
+            case RecordingLedgerView.DORMANT_EPOCHS, RecordingLedgerView.BLOCK_REFERENCE_LIMIT ->
+                    JSON.numberNode((Long) value);
             case RecordingLedgerView.TREASURY -> JSON.textNode(value.toString());
             case RecordingLedgerView.PROTOCOL_PARAMS -> MAPPER.valueToTree((ProtocolParams) value);
             case RecordingLedgerView.REFERENCE_SCRIPTS -> MAPPER.valueToTree((ReferenceScriptParams) value);
@@ -315,7 +316,8 @@ public final class ViewReadCodec {
             case RecordingLedgerView.ENACTED_ROOTS -> new EnactedRoots(actionId(value, "pparamUpdate"),
                     actionId(value, "hardFork"), actionId(value, "committee"), actionId(value, "constitution"));
             case RecordingLedgerView.GUARDRAIL -> value.asText();
-            case RecordingLedgerView.DORMANT_EPOCHS -> value.asLong();
+            case RecordingLedgerView.DORMANT_EPOCHS, RecordingLedgerView.BLOCK_REFERENCE_LIMIT ->
+                    value.asLong();
             case RecordingLedgerView.TREASURY -> new BigInteger(value.asText());
             case RecordingLedgerView.PROTOCOL_PARAMS -> MAPPER.convertValue(value, ProtocolParams.class);
             case RecordingLedgerView.REFERENCE_SCRIPTS -> MAPPER.convertValue(value, ReferenceScriptParams.class);

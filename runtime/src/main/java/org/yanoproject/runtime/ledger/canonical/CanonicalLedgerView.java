@@ -831,6 +831,18 @@ public final class CanonicalLedgerView implements LedgerView, AutoCloseable {
     }
 
     @Override
+    public Lookup<Long> maxRefScriptSizePerBlock() {
+        return read("block reference script limit", state -> blockReferenceLimit(state.protocolParams()));
+    }
+
+    static Lookup<Long> blockReferenceLimit(ProtocolParamsSnapshot params) {
+        if (params == null || params.dijkstra() == null || params.dijkstra().maxRefScriptSizePerBlock() == null) {
+            return Lookup.unavailable("Dijkstra block reference script limit unavailable");
+        }
+        return Lookup.present(params.dijkstra().maxRefScriptSizePerBlock());
+    }
+
+    @Override
     public Lookup<ReferenceScriptParams> referenceScripts() {
         return read("reference script parameters", state -> {
             var params = state.protocolParams();
