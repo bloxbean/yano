@@ -18,7 +18,7 @@ public sealed interface TxValidationOutcome permits TxValidationOutcome.Valid, T
      * @param effects   the transaction's effects for its phase-2 verdict
      * @param validated provenance to keep and pass back as {@code previous}
      * @param reapplied true when static checks were skipped because {@code previous} was reusable
-     * @param dijkstra full batch result for Dijkstra sync, otherwise null
+     * @param dijkstra full batch result for Dijkstra sync or block selection, otherwise null
      */
     record Valid(TxEffects effects, ValidatedTx validated, boolean reapplied, DijkstraChecks.Applied dijkstra)
             implements TxValidationOutcome {
@@ -29,9 +29,12 @@ public sealed interface TxValidationOutcome permits TxValidationOutcome.Valid, T
         public Valid {
             Objects.requireNonNull(effects, "effects");
             Objects.requireNonNull(validated, "validated");
-            if (dijkstra != null && (effects != dijkstra.effects() || reapplied
-                    || validated.origin() != TxValidationRequest.Origin.SYNC || validated.validatedProtocolMajor() != 12)) {
-                throw new IllegalArgumentException("Dijkstra requires the original fully checked sync effects");
+            if (dijkstra != null) {
+                boolean block = validated.origin() == TxValidationRequest.Origin.SYNC
+                        || validated.origin() == TxValidationRequest.Origin.BLOCK_BUILD;
+                if (!block || validated.validatedProtocolMajor() != 12 || reapplied || effects != dijkstra.effects()) {
+                    throw new IllegalArgumentException("Dijkstra requires fully checked sync or block build effects");
+                }
             }
         }
     }
