@@ -72,6 +72,7 @@ class ShadowDumpBundleTest {
                 .guardrailScriptHash(hash28(0x24))
                 .dormantEpochs(3)
                 .treasury(BigInteger.valueOf(123_456))
+                .maxRefScriptSizePerBlock(4_294_967_295L)
                 .referenceScripts(new ReferenceScriptParams(7, 3, BigInteger.valueOf(4), BigInteger.valueOf(3)))
                 .protocolParams(protocolParams())
                 .build();
@@ -94,6 +95,7 @@ class ShadowDumpBundleTest {
         recording.guardrailScriptHash();
         recording.dormantEpochs();
         recording.treasury();
+        recording.maxRefScriptSizePerBlock();
         recording.referenceScripts();
         recording.protocolParams();
 
@@ -142,6 +144,7 @@ class ShadowDumpBundleTest {
         assertThat(replay.guardrailScriptHash()).isEqualTo(base.guardrailScriptHash());
         assertThat(replay.dormantEpochs()).isEqualTo(base.dormantEpochs());
         assertThat(replay.treasury()).isEqualTo(base.treasury());
+        assertThat(replay.maxRefScriptSizePerBlock()).isEqualTo(base.maxRefScriptSizePerBlock());
         assertThat(replay.referenceScripts()).isEqualTo(base.referenceScripts());
         assertThat(replay.protocolParams().orElseThrowUnavailable().orElseThrow().getKeyDeposit())
                 .isEqualTo(protocolParams().getKeyDeposit());

@@ -185,7 +185,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
             var effects = applied.effects();
             var validated = new ValidatedTx(txCbor, HexUtil.decodeHexString(effects.txId()), major, env.currentEpoch(),
                     env.phase2EnvDigest(), effects.phase2Valid(), request.origin());
-            return new TxValidationOutcome.Valid(effects, validated, false, follower ? applied : null);
+            return new TxValidationOutcome.Valid(effects, validated, false, follower || selection ? applied : null);
         }
         Optional<ConwayRuleSet> rules = ConwayRuleSets.forProtocol(major);
         if (rules.isEmpty()) {

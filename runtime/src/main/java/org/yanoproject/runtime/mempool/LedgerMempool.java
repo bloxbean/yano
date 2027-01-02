@@ -3,7 +3,6 @@ package org.yanoproject.runtime.mempool;
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
 import com.bloxbean.cardano.client.exception.CborDeserializationException;
 import com.bloxbean.cardano.client.spec.Era;
-import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionBody;
 import com.bloxbean.cardano.client.transaction.util.TransactionUtil;
@@ -1091,29 +1090,37 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                 return BlockSelection.empty();
             }
             ValidationEnv env;
-            Era era;
-            long refScriptLimit;
             try {
                 env = base.env(envFactory);
-                var supported = TransactionEra.forProtocol(env.protocolMajor());
-                if (supported.isEmpty()) {
-                    log.debug("Skipping block selection at slot {} for unsupported protocol {}", forgeSlot, env.protocolMajor());
-                    return BlockSelection.empty();
-                }
-                era = supported.get();
-                refScriptLimit = era == Era.Dijkstra
-                        ? base.view().maxRefScriptSizePerBlock().require("block reference script limit")
-                        : MAX_REF_SCRIPT_SIZE_PER_BLOCK;
             } catch (LedgerStateUnavailableException e) {
                 log.debug("Block selection for slot {} skips the mempool: {}", forgeSlot, e.getMessage());
                 return BlockSelection.empty();
+            }
+            var supported = TransactionEra.forProtocol(env.protocolMajor());
+            if (supported.isEmpty()) {
+                log.debug("Skipping block selection at slot {} for unsupported protocol {}",
+                        forgeSlot, env.protocolMajor());
+                return BlockSelection.empty();
+            }
+            Era era = supported.get();
+            boolean dijkstra = era == Era.Dijkstra;
+            long refScriptLimit = MAX_REF_SCRIPT_SIZE_PER_BLOCK;
+            if (dijkstra) {
+                var limit = base.view().maxRefScriptSizePerBlock();
+                if (!(limit instanceof Lookup.Present<Long> present)) {
+                    log.warn("Skipping mempool at slot {}: Dijkstra parameter 34 unavailable: {}", forgeSlot, limit);
+                    return BlockSelection.empty();
+                }
+                refScriptLimit = present.value();
             }
             // Bound the work: the builder keeps a prefix that fits the block's size limit, so candidates past
             // twice that size can never be forged in this block.
             long byteCap = selectionByteCap(base);
             OverlayLedgerView overlay = OverlayLedgerView.over(base.view());
             // BBODY.BodyRefScriptsSizeTooBig: stop before the block's reference scripts exceed the limit.
-            BlockRefScriptSize refScripts = BlockRefScriptSize.over(base.view(), env.protocolMajor());
+            BlockRefScriptSize conway = dijkstra ? null
+                    : BlockRefScriptSize.over(base.view(), env.protocolMajor());
+            long remainingRefBytes = refScriptLimit;
             List<byte[]> selected = new ArrayList<>();
             List<String> rejected = new ArrayList<>();
             List<String> skipped = new ArrayList<>();
@@ -1151,18 +1158,20 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                     continue;
                 }
                 if (outcome instanceof TxValidationOutcome.Valid valid) {
-                    // Measured once valid: an invalid candidate is rejected without decoding it again, and never
-                    // holds the queue.
-                    TransactionBody body;
-                    RawTx batch = null;
+                    // Dijkstra validation already charged the whole batch against this candidate's overlay.
+                    TransactionBody body = null;
                     Lookup<Long> refScriptSize;
-                    try {
-                        body = Transaction.deserialize(e.txBytes(), era).getBody();
-                        if (era == Era.Dijkstra) batch = RawTx.of(e.txBytes());
-                        refScriptSize = refScripts.measure(body);
-                    } catch (CborDeserializationException | RuntimeException ex) {
-                        body = null;
-                        refScriptSize = Lookup.unavailable(ex.toString());
+                    if (dijkstra) {
+                        var applied = valid.dijkstra();
+                        refScriptSize = applied == null ? Lookup.unavailable("missing Dijkstra block selection result")
+                                : Lookup.present(applied.referenceScriptBytes());
+                    } else {
+                        try {
+                            body = Transaction.deserialize(e.txBytes(), era).getBody();
+                            refScriptSize = conway.measure(body);
+                        } catch (CborDeserializationException | RuntimeException ex) {
+                            refScriptSize = Lookup.unavailable(ex.toString());
+                        }
                     }
                     if (refScriptSize instanceof Lookup.Unavailable<Long> u) {
                         skipped.add(e.txHash());
@@ -1174,14 +1183,15 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                     if (txRefScriptSize > refScriptLimit) {
                         // Even an empty block cannot fit this batch. Keep it for a possible limit change
                         // without blocking independent transactions or evicting its dependents.
+                        log.debug("Block selection at slot {} defers {}: {} reference script bytes exceed limit {}",
+                                forgeSlot, e.txHash(), txRefScriptSize, refScriptLimit);
                         skipped.add(e.txHash());
                         tainted = true;
                         continue;
                     }
-                    if (refScripts.total() + txRefScriptSize > refScriptLimit) {
-                        log.debug("Block selection for slot {} stops at {}: reference scripts {} + {} bytes exceed {}",
-                                forgeSlot, e.txHash(), refScripts.total(), txRefScriptSize,
-                                refScriptLimit);
+                    if (txRefScriptSize > remainingRefBytes) {
+                        log.debug("Block selection at slot {} stops at {}: {} reference script bytes exceed {} left",
+                                forgeSlot, e.txHash(), txRefScriptSize, remainingRefBytes);
                         break;
                     }
                     try {
@@ -1194,8 +1204,8 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                     }
                     selected.add(e.txBytes());
                     bytes += e.size();
-                    if (batch != null) refScripts.addDijkstra(batch, body, txRefScriptSize);
-                    else refScripts.add(e.txHash(), body, true, txRefScriptSize);
+                    remainingRefBytes -= txRefScriptSize;
+                    if (conway != null) conway.add(e.txHash(), body, true, txRefScriptSize);
                     if (valid.reapplied()) {
                         reapplied++;
                         blockSelectionReapplications.incrementAndGet();
