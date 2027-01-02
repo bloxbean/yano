@@ -109,20 +109,57 @@ class BatchTxProjectionTest {
     }
 
     @Test
+    void unsupportedProtocolIsRejectedBeforeProjectionEvenWithAPermissiveEngine() {
+        var params = MutationWorld.protocolParams();
+        params.setProtocolMajorVer(13);
+        var chain = new MempoolTestWorld.Chain(InMemoryLedgerView.builder().protocolParams(params).build());
+        try (var pool = new LedgerMempool(acceptingEngine(), MempoolTestWorld.envFactory(), chain,
+                new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
+            pool.start();
+            var payment = publication();
+            var result = MempoolTestWorld.admit(pool, payment);
+            assertThat(result.status()).isEqualTo(MempoolAdmissionResult.Status.LEDGER_REJECTED);
+            assertThat(result.rejections()).extracting(r -> r.source())
+                    .containsExactly(LedgerFailure.ERA_NOT_SUPPORTED);
+            assertThat(pool.isEmpty()).isTrue();
+        }
+    }
+
+    @Test
+    void unsupportedForecastCannotSelectConwayTransactions() {
+        var params = MutationWorld.protocolParams();
+        params.setProtocolMajorVer(11);
+        var chain = new MempoolTestWorld.Chain(InMemoryLedgerView.builder().protocolParams(params).build());
+        try (var pool = new LedgerMempool(acceptingEngine(), MempoolTestWorld.envFactory(), chain,
+                new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
+            pool.start();
+            var payment = HEX.parseHex("84a30081825820" + PARENT + "0001800200a0f5f6");
+            assertThat(MempoolTestWorld.admit(pool, payment).accepted()).isTrue();
+            var future = MutationWorld.protocolParams();
+            future.setProtocolMajorVer(13);
+            chain.blockBuildWorld = InMemoryLedgerView.builder().protocolParams(future).build();
+            assertThat(pool.selectForBlock(MempoolTestWorld.SLOT).transactions()).isEmpty();
+            chain.blockBuildWorld = null;
+            assertThat(pool.selectForBlock(MempoolTestWorld.SLOT).transactions()).containsExactly(payment);
+        }
+    }
+
+    @Test
     void standaloneV4OutputUsesTheAdmissionEraEvenWithoutDijkstraEnvelopeFields() {
         var payment = publication();
-        for (int major : List.of(11, 12)) {
+        for (int major : List.of(9, 10, 11, 12)) {
             var chain = new MempoolTestWorld.Chain(world(major));
             try (var pool = new LedgerMempool(acceptingEngine(), MempoolTestWorld.envFactory(), chain,
                     new MempoolTestWorld.HeldExecutor(), null, LedgerMempool.Settings.defaults())) {
                 pool.start();
                 var result = MempoolTestWorld.admit(pool, payment);
-                if (major == 11) {
+                if (major < 12) {
                     assertThat(result.status()).isEqualTo(MempoolAdmissionResult.Status.MALFORMED);
                     assertThat(pool.isEmpty()).isTrue();
                     continue;
                 }
                 assertThat(result.status()).as(result.detail()).isEqualTo(MempoolAdmissionResult.Status.ACCEPTED);
+                assertThat(result.transaction().txBodyType()).isEqualTo(TxBodyType.DIJKSTRA);
                 var point = new Outpoint(TxIdentity.txIdHex(payment), 0);
                 var created = pool.resolveUtxos(List.of(point), null).get(point);
                 assertThat(created.referenceScriptHash()).isEqualTo(HEX.formatHex(Blake2bUtil.blake2bHash224(

@@ -1,6 +1,7 @@
 package org.yanoproject.ledger.rules.conway;
 
 import com.bloxbean.cardano.client.api.model.ProtocolParams;
+import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.RawTx;
 import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.util.HexUtil;
@@ -9,6 +10,7 @@ import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.LedgerValidationEngine;
 import org.yanoproject.ledger.rules.LedgerValidationEngines;
+import org.yanoproject.ledger.rules.TransactionEra;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.TxValidationRequest;
 import org.yanoproject.ledger.rules.ValidatedTx;
@@ -157,19 +159,21 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
         ValidationEnv env = request.env();
         ProtocolParams params = view.protocolParams().require("protocol parameters");
         int major = env.ledgerProtocolMajor(params);
+        boolean dijkstra = TransactionEra.forProtocol(major).filter(Era.Dijkstra::equals).isPresent();
         boolean follower = request.rule() == TxValidationRequest.Rule.DIJKSTRA_LEDGER;
-        boolean admission = major == 12 && dijkstraAdmission && request.rule() == TxValidationRequest.Rule.MEMPOOL
+        boolean admission = dijkstra && dijkstraAdmission && request.rule() == TxValidationRequest.Rule.MEMPOOL
                 && (request.origin() == TxValidationRequest.Origin.LOCAL || request.origin() == TxValidationRequest.Origin.PEER);
-        boolean selection = major == 12 && dijkstraBlockSelection && request.rule() == TxValidationRequest.Rule.LEDGER
+        boolean selection = dijkstra && dijkstraBlockSelection && request.rule() == TxValidationRequest.Rule.LEDGER
                 && request.origin() == TxValidationRequest.Origin.BLOCK_BUILD;
         if (follower || admission || selection) {
-            if ((follower && request.origin() != TxValidationRequest.Origin.SYNC) || major != 12 || env.protocolMajor() != 12)
+            if ((follower && request.origin() != TxValidationRequest.Origin.SYNC)
+                    || !dijkstra || env.protocolMajor() != major)
                 return TxValidationOutcome.Invalid.of(LedgerFailure.eraNotSupported("PV12 required"));
             if (params.getProtocolMajorVer() == null || !Objects.equals(params.getProtocolMinorVer(), env.protocolMinor()))
                 return TxValidationOutcome.Invalid.of(LedgerFailure.ledgerStateUnavailable(
                         "Dijkstra protocol version missing or inconsistent with the ticked view"));
         }
-        if (major == 12) {
+        if (dijkstra) {
             if (admission || selection) {
                 if (RawTx.of(txCbor).span().size() != 3)
                     return engine(DECODING_FAILURE, "Dijkstra mempool transactions omit the block validity flag");
@@ -192,7 +196,7 @@ public final class JavaLedgerValidationEngine implements LedgerValidationEngine 
 
         Transaction tx;
         try {
-            tx = Transaction.deserialize(txCbor);
+            tx = Transaction.deserialize(txCbor, Era.Conway);
         } catch (Exception e) {
             return engine(DECODING_FAILURE, "the transaction does not decode: " + e.getMessage());
         }

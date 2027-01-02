@@ -15,6 +15,7 @@ import org.yanoproject.api.utxo.model.Utxo;
 import org.yanoproject.ledger.rules.LedgerFailure;
 import org.yanoproject.ledger.rules.LedgerRuleName;
 import org.yanoproject.ledger.rules.LedgerValidationEngine;
+import org.yanoproject.ledger.rules.TransactionEra;
 import org.yanoproject.ledger.rules.TxIdentity;
 import org.yanoproject.ledger.rules.TxValidationOutcome;
 import org.yanoproject.ledger.rules.TxValidationRequest;
@@ -345,7 +346,13 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
             // Resolve the era on the same ticked base used by validation, after any concurrent rebuild.
             Era era = null;
             try {
-                era = s.base().env(envFactory).protocolMajor() == 12 ? Era.Dijkstra : Era.Conway;
+                int major = s.base().env(envFactory).protocolMajor();
+                var supported = TransactionEra.forProtocol(major);
+                if (supported.isEmpty()) {
+                    return ledgerRejected(txHash, TxValidationOutcome.Invalid.of(
+                            LedgerFailure.eraNotSupported("Unsupported transaction protocol " + major)));
+                }
+                era = supported.get();
             } catch (LedgerStateUnavailableException unavailable) {
                 // Let the validation callback run and report the retryable state as usual.
             }
@@ -453,9 +460,7 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                         rejections, "ledger validation rejected transaction");
             }
             if (outcome instanceof TxValidationOutcome.Invalid invalid) {
-                ledgerRejections++;
-                return new MempoolAdmissionResult(MempoolAdmissionResult.Status.LEDGER_REJECTED, txHash, null,
-                        rejections(invalid), "ledger validation rejected transaction");
+                return ledgerRejected(txHash, invalid);
             }
             TxValidationOutcome.Valid valid = (TxValidationOutcome.Valid) outcome;
             OverlayLedgerView next;
@@ -523,6 +528,12 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
             out.add(new VetoableEvent.Rejection(error.rule(), error.message()));
         }
         return out;
+    }
+
+    private MempoolAdmissionResult ledgerRejected(String txHash, TxValidationOutcome.Invalid invalid) {
+        ledgerRejections++;
+        return new MempoolAdmissionResult(MempoolAdmissionResult.Status.LEDGER_REJECTED, txHash, null,
+                rejections(invalid), "ledger validation rejected transaction");
     }
 
     private MempoolAdmissionResult malformed(Exception e) {
@@ -1085,7 +1096,14 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                 log.debug("Block selection for slot {} skips the mempool: {}", forgeSlot, e.getMessage());
                 return BlockSelection.empty();
             }
-            boolean dijkstra = env.protocolMajor() == 12;
+            var supported = TransactionEra.forProtocol(env.protocolMajor());
+            if (supported.isEmpty()) {
+                log.debug("Skipping block selection at slot {} for unsupported protocol {}",
+                        forgeSlot, env.protocolMajor());
+                return BlockSelection.empty();
+            }
+            Era era = supported.get();
+            boolean dijkstra = era == Era.Dijkstra;
             long refScriptLimit = MAX_REF_SCRIPT_SIZE_PER_BLOCK;
             if (dijkstra) {
                 var limit = base.view().maxRefScriptSizePerBlock();
@@ -1149,7 +1167,7 @@ public final class LedgerMempool implements MemPool, AutoCloseable {
                                 : Lookup.present(applied.referenceScriptBytes());
                     } else {
                         try {
-                            body = Transaction.deserialize(e.txBytes()).getBody();
+                            body = Transaction.deserialize(e.txBytes(), era).getBody();
                             refScriptSize = conway.measure(body);
                         } catch (CborDeserializationException | RuntimeException ex) {
                             refScriptSize = Lookup.unavailable(ex.toString());

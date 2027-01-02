@@ -9,6 +9,8 @@ import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import org.yanoproject.api.model.MemPoolTransaction;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
+import org.yanoproject.api.util.AddressKeyUtil;
+import org.yanoproject.ledger.rules.TransactionEra;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -28,7 +30,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import org.yanoproject.api.util.AddressKeyUtil;
 
 /**
  * In-memory FIFO mempool with one fair mutation lane and a derived, bounded UTXO
@@ -891,10 +892,10 @@ public class DefaultMemPool implements MemPool {
     private static Projection project(byte[] txBytes) throws Exception {
         String txHash = TransactionUtil.getTxHash(txBytes);
         TxId txId = TxId.fromHex(txHash);
-        Transaction transaction = Transaction.deserialize(txBytes);
-        if (transaction.getEra() == Era.Dijkstra) {
+        if (TransactionEra.hasPostConwayFields(txBytes)) {
             throw new IllegalArgumentException("Dijkstra requires ledger-backed admission");
         }
+        Transaction transaction = Transaction.deserialize(txBytes, Era.Conway);
         if (transaction.getBody() == null) {
             throw new IllegalArgumentException("transaction body is null");
         }

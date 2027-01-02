@@ -6,6 +6,7 @@ import com.bloxbean.cardano.client.transaction.spec.Transaction;
 import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
 import org.yanoproject.api.utxo.UtxoState;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.TransactionEra;
 import org.yanoproject.ledger.rules.TransactionValidator;
 import org.yanoproject.ledger.rules.ScriptReferenceResolverScope;
 import org.yanoproject.ledger.rules.ValidationError;
@@ -87,18 +88,17 @@ public class TransactionValidationService {
         // Deserialize to extract input references for UTXO resolution
         Transaction transaction;
         try {
-            transaction = Transaction.deserialize(txCbor);
+            if (TransactionEra.hasPostConwayFields(txCbor)) {
+                return ValidationResult.failure(new ValidationError("EraNotSupported",
+                        "Legacy validation cannot authorize Dijkstra", ValidationError.Phase.PHASE_1));
+            }
+            transaction = Transaction.deserialize(txCbor, Era.Conway);
         } catch (Exception e) {
             log.debug("Failed to deserialize transaction CBOR: {}", e.getMessage());
             return ValidationResult.failure(new ValidationError(
                     "CborDeserialization",
                     "Failed to deserialize transaction: " + e.getMessage(),
                     ValidationError.Phase.PHASE_1));
-        }
-
-        if (transaction.getEra() == Era.Dijkstra) {
-            return ValidationResult.failure(new ValidationError("EraNotSupported",
-                    "Legacy validation cannot authorize Dijkstra", ValidationError.Phase.PHASE_1));
         }
 
         // Collect all inputs that need resolution: regular + reference + collateral

@@ -10,6 +10,7 @@ import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.util.AddressKeyUtil;
 import org.yanoproject.api.utxo.model.Outpoint;
 import org.yanoproject.api.utxo.model.Utxo;
+import org.yanoproject.ledger.rules.TransactionEra;
 import org.yanoproject.ledger.rules.TxIdentity;
 import org.yanoproject.ledger.rules.conway.tx.HaskellPolicy;
 import org.yanoproject.ledger.rules.conway.tx.RawScript;
@@ -54,8 +55,9 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
     }
 
     static TxProjection of(byte[] txBytes, String txHash, Era era) throws Exception {
-        Transaction transaction = era == null
-                ? Transaction.deserialize(txBytes) : Transaction.deserialize(txBytes, era);
+        // CBOR carries no era tag. Only infer a format for a detached projection without a ledger view.
+        Era decodeEra = era != null ? era : RawTx.eraOf(txBytes, Era.Conway);
+        Transaction transaction = Transaction.deserialize(txBytes, decodeEra);
         if (transaction.getBody() == null) {
             throw new IllegalArgumentException("transaction body is null");
         }
@@ -65,10 +67,10 @@ public record TxProjection(String txHash, Set<Outpoint> regularInputs, Set<Outpo
         var body = transaction.getBody();
         // Admission and rollback need the minimum era of the bytes, independent of the node's decoding era.
         // Envelope fields identify batches and direct deposits. The language tag lives inside script_ref.
-        boolean requiresDijkstra = RawTx.eraOf(txBytes, Era.Conway) == Era.Dijkstra
+        boolean requiresDijkstra = TransactionEra.hasPostConwayFields(txBytes)
                 || hasV4Reference(body.getCollateralReturn())
                 || (body.getOutputs() != null && body.getOutputs().stream().anyMatch(TxProjection::hasV4Reference));
-        if (transaction.getEra() == Era.Dijkstra) {
+        if (decodeEra == Era.Dijkstra) {
             regular = new LinkedHashSet<>();
             var raw = RawTx.of(txBytes);
             HaskellPolicy.checkDijkstraTransaction(raw);

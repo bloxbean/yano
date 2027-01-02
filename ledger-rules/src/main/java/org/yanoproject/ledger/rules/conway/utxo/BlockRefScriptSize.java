@@ -7,6 +7,7 @@ import com.bloxbean.cardano.client.transaction.spec.TransactionInput;
 import com.bloxbean.cardano.client.transaction.spec.TransactionOutput;
 import com.bloxbean.cardano.client.util.HexUtil;
 import org.yanoproject.api.utxo.model.Outpoint;
+import org.yanoproject.ledger.rules.TransactionEra;
 import org.yanoproject.ledger.rules.view.LedgerView;
 import org.yanoproject.ledger.rules.view.Lookup;
 import org.yanoproject.ledger.rules.view.model.UtxoEntry;
@@ -45,7 +46,8 @@ public final class BlockRefScriptSize {
     public BlockRefScriptSize(Function<Outpoint, Lookup<byte[]>> preBlockScriptRefs, int protocolMajor) {
         this.preBlockScriptRefs = Objects.requireNonNull(preBlockScriptRefs, "preBlockScriptRefs");
         this.cumulative = protocolMajor >= 11;
-        this.era = protocolMajor == 12 ? Era.Dijkstra : Era.Conway;
+        this.era = TransactionEra.forProtocol(protocolMajor)
+                .orElseThrow(() -> new IllegalArgumentException("Unsupported transaction protocol " + protocolMajor));
     }
 
     /** Over a ledger view of the pre-block state. */

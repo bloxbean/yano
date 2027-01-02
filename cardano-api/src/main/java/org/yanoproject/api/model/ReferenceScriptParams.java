@@ -15,7 +15,7 @@ public record ReferenceScriptParams(long maxBytesPerTx, long stride, BigInteger 
     }
 
     public static ReferenceScriptParams from(EpochParamProvider provider, int epoch) {
-        if (provider.getProtocolMajor(epoch) != 12) return null;
+        if (provider.getProtocolMajor(epoch) < 12) return null;
         var limit = provider.getMaxRefScriptSizePerTx(epoch);
         var stride = provider.getRefScriptCostStride(epoch);
         var factor = provider.getRefScriptCostMultiplier(epoch);

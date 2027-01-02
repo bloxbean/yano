@@ -112,7 +112,7 @@ public class DevnetBlockBuilder {
      * mempool and are eligible for the next block.
      */
     public List<byte[]> fitTransactions(long slot, List<byte[]> transactions) {
-        Era era = writerEra(resolveProtocolVersion(slot));
+        Era era = resolveProtocolVersion(slot).requireWriterEra();
         if (transactions == null || transactions.isEmpty()) {
             return List.of();
         }
@@ -206,13 +206,8 @@ public class DevnetBlockBuilder {
     }
 
     protected RawBlockBody computeBlockBody(ProtocolVersion version, List<byte[]> transactions) {
-        return writerEra(version) == Era.Dijkstra ? encodeBody(Era.Dijkstra, transactions) : computeBlockBody(transactions);
-    }
-
-    private static Era writerEra(ProtocolVersion version) {
-        if (version.major() == 12) return Era.Dijkstra;
-        EraBoundary.requireSupportedProtocol(version.major());
-        return Era.Conway;
+        return version.requireWriterEra() == Era.Dijkstra
+                ? encodeBody(Era.Dijkstra, transactions) : computeBlockBody(transactions);
     }
 
     private static RawBlockBody encodeBody(Era era, List<byte[]> transactions) {
@@ -314,7 +309,7 @@ public class DevnetBlockBuilder {
             return ExecutionUnitTotal.dijkstra(RawTx.of(txCbor));
         }
         try {
-            Transaction transaction = Transaction.deserialize(txCbor);
+            Transaction transaction = Transaction.deserialize(txCbor, era);
             if (transaction.getWitnessSet() == null
                     || transaction.getWitnessSet().getRedeemers() == null) {
                 return ExecutionUnitTotal.ZERO;
@@ -395,7 +390,7 @@ public class DevnetBlockBuilder {
     /** Append the complete tail before KES signing. */
     protected static void appendHeaderTail(Array headerBody, ProtocolVersion version, boolean certifies,
                                            RawEbReferences announcement, boolean dijkstraEnabled) {
-        boolean dijkstra = writerEra(version) == Era.Dijkstra;
+        boolean dijkstra = version.requireWriterEra() == Era.Dijkstra;
         var info = new Array();
         // At PV11 an upgraded producer can signal readiness while still writing Conway blocks.
         // CIP-0203 reserves software tag zero for implementations without a registered ID.
@@ -418,7 +413,9 @@ public class DevnetBlockBuilder {
 
     protected ProtocolVersion resolveProtocolVersion(long slot) {
         ProtocolVersion version = protocolVersionSupplier.getProtocolVersion(slot);
-        EraBoundary.requireSupportedProtocol(version.major());
+        if (version.requireWriterEra() != Era.Conway) {
+            throw new EraBoundary.UnsupportedEra("Conway block writer cannot use protocol " + version.major());
+        }
         return version;
     }
 }

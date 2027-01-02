@@ -10,7 +10,6 @@ import com.bloxbean.cardano.client.transaction.raw.RawBlockBody;
 import com.bloxbean.cardano.client.transaction.raw.RawEbReferences;
 import com.bloxbean.cardano.yaci.core.model.ProtocolParamUpdate;
 import org.yanoproject.runtime.sync.validation.LeiosCommittee;
-import org.yanoproject.runtime.era.EraBoundary;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -49,7 +48,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
     protected ProtocolVersion resolveProtocolVersion(long slot) {
         if (!dijkstraEnabled) return super.resolveProtocolVersion(slot);
         var version = protocolVersionSupplier.getProtocolVersion(slot);
-        if (version.major() != 12) EraBoundary.requireSupportedProtocol(version.major());
+        version.requireWriterEra();
         return version;
     }
 
@@ -166,7 +165,7 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
                                           BlockSigner.VrfSignResult proof) {
         ensureNoPendingNonceCommit();
         var version = resolveProtocolVersion(slot);
-        if (version.major() != 12 || parent == null || number <= 0 || references == null)
+        if (version.requireWriterEra() != Era.Dijkstra || parent == null || number <= 0 || references == null)
             throw new IllegalArgumentException("Expected Dijkstra successor and endorser references");
         var body = computeBlockBody(version, List.of());
         enforceBlockLimits(slot, body, List.of());
@@ -185,7 +184,9 @@ public class SignedBlockBuilder extends DevnetBlockBuilder {
                                            long slotMs, LongToIntFunction epochAt, BlockSigner.VrfSignResult proof) {
         ensureNoPendingNonceCommit();
         var version = resolveProtocolVersion(slot);
-        if (version.major() != 12) throw new IllegalStateException("A certifier requires Dijkstra");
+        if (version.requireWriterEra() != Era.Dijkstra) {
+            throw new IllegalStateException("A certifier requires Dijkstra");
+        }
         var certificate = committee.certify(parent, slot, votes, params, slotMs, epochAt);
         var body = RawBlockBody.dijkstra(List.of(), certificate, null);
         enforceBlockBodySize(slot, body.size());

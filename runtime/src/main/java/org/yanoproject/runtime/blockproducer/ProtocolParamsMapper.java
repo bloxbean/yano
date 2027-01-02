@@ -158,7 +158,7 @@ public class ProtocolParamsMapper {
         setInt(root, pp::setDrepActivity, "dRepActivity", "drepActivity", "drep_activity");
         setBigDecimal(root, pp::setMinFeeRefScriptCostPerByte, "minFeeRefScriptCostPerByte", "min_fee_ref_script_cost_per_byte");
 
-        if (Integer.valueOf(12).equals(pp.getProtocolMajorVer())) {
+        if (pp.getProtocolMajorVer() != null && pp.getProtocolMajorVer() >= 12) {
             // The default node mapper reads floating point tokens as doubles. Preserve the PV12 prices exactly.
             JsonNode exact = MAPPER.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(json);
             var stride = bigDecimalValue(exact, "refScriptCostStride", "ref_script_cost_stride");
@@ -217,7 +217,8 @@ public class ProtocolParamsMapper {
         JsonNode protocolVersion = node(root, "protocolVersion", "protocol_version");
         Integer major = protocolVersion != null ? intValue(protocolVersion, "major")
                 : intValue(root, "protocolMajorVer", "protocol_major_ver");
-        if (major != null && major >= 12) {
+        boolean dijkstraOrLater = major != null && major >= 12;
+        if (dijkstraOrLater) {
             root = MAPPER.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(json);
         }
         JsonNode executionUnitPrices = node(root, "executionUnitPrices", "execution_unit_prices");
@@ -331,8 +332,8 @@ public class ProtocolParamsMapper {
                 bigIntegerValue(root, "dRepDeposit", "drepDeposit", "drep_deposit"),
                 intValue(root, "dRepActivity", "drepActivity", "drep_activity"),
                 bigDecimalValue(root, "minFeeRefScriptCostPerByte", "min_fee_ref_script_cost_per_byte"),
-                Integer.valueOf(12).equals(major) ? referenceScripts(root) : null,
-                major != null && major >= 12 ? dijkstraParams(root) : null
+                dijkstraOrLater ? referenceScripts(root) : null,
+                dijkstraOrLater ? dijkstraParams(root) : null
         );
     }
 
@@ -527,7 +528,7 @@ public class ProtocolParamsMapper {
                 provider.getDRepActivity(epoch),
                 provider.getMinFeeRefScriptCostPerByte(epoch)
         ));
-        if (Integer.valueOf(12).equals(params.getProtocolMajorVer())) {
+        if (params.getProtocolMajorVer() != null && params.getProtocolMajorVer() >= 12) {
             var stride = provider.getRefScriptCostStride(epoch);
             var factor = provider.getRefScriptCostMultiplier(epoch);
             if (stride != null) params.setRefScriptCostStride(Math.toIntExact(stride));
